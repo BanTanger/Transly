@@ -280,6 +280,42 @@ export const fixtures: readonly ContractFixture[] = [
       },
   },
   {
+    name: "engine_response.segment_result",
+    type: "EngineResponse",
+    valid: true,
+    value:       {
+        "engine_generation": 3,
+        "kind": "response",
+        "request_id": "019ba100-0000-7000-8000-000000000004",
+        "result": {
+          "generation": 1,
+          "job_id": "019ba100-0000-7000-8000-000000000003",
+          "request_id": "019ba100-0000-7000-8000-000000000004",
+          "result": {
+            "segments": [
+              {
+                "origin_locator": "capture:selection:0:8",
+                "source_end": 8,
+                "source_start": 0,
+                "source_text": "今日は晴れです。"
+              },
+              {
+                "origin_locator": "capture:selection:9:17",
+                "source_end": 17,
+                "source_start": 9,
+                "source_text": "今日は晴れです。"
+              }
+            ]
+          },
+          "schema_version": 1,
+          "stage": "segment",
+          "type": "unit_result",
+          "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        },
+        "v": 1
+      },
+  },
+  {
     name: "engine_response.unit_result",
     type: "EngineResponse",
     valid: true,
@@ -1657,6 +1693,108 @@ export const fixtures: readonly ContractFixture[] = [
       },
   },
   {
+    name: "invalid.segment_candidate.segment_id",
+    type: "SegmentCandidate",
+    valid: false,
+    value:       {
+        "origin_locator": "capture:selection:0:8",
+        "segment_id": "019ba100-0000-7000-8000-000000000002",
+        "source_end": 8,
+        "source_start": 0,
+        "source_text": "今日は晴れです。"
+      },
+  },
+  {
+    name: "invalid.segment_output.bad_range",
+    type: "SegmentOutput",
+    valid: false,
+    value:       {
+        "segments": [
+          {
+            "origin_locator": "capture:selection:0:8",
+            "source_end": 8,
+            "source_start": 0,
+            "source_text": "今日は晴れです。"
+          },
+          {
+            "origin_locator": "capture:selection:9:17",
+            "source_end": 10,
+            "source_start": 10,
+            "source_text": "今日は晴れです。"
+          }
+        ]
+      },
+  },
+  {
+    name: "invalid.segment_output.duplicate_locator",
+    type: "SegmentOutput",
+    valid: false,
+    value:       {
+        "segments": [
+          {
+            "origin_locator": "capture:selection:0:8",
+            "source_end": 8,
+            "source_start": 0,
+            "source_text": "今日は晴れです。"
+          },
+          {
+            "origin_locator": "capture:selection:0:8",
+            "source_end": 17,
+            "source_start": 9,
+            "source_text": "今日は晴れです。"
+          }
+        ]
+      },
+  },
+  {
+    name: "invalid.segment_output.empty",
+    type: "SegmentOutput",
+    valid: false,
+    value:       {
+        "segments": []
+      },
+  },
+  {
+    name: "invalid.segment_output.overlap",
+    type: "SegmentOutput",
+    valid: false,
+    value:       {
+        "segments": [
+          {
+            "origin_locator": "capture:selection:0:8",
+            "source_end": 8,
+            "source_start": 0,
+            "source_text": "今日は晴れです。"
+          },
+          {
+            "origin_locator": "capture:selection:9:17",
+            "source_end": 17,
+            "source_start": 7,
+            "source_text": "今日は晴れです。"
+          }
+        ]
+      },
+  },
+  {
+    name: "invalid.segment_unit.empty_text",
+    type: "SegmentUnit",
+    valid: false,
+    value:       {
+        "source_lang": "ja",
+        "source_text": ""
+      },
+  },
+  {
+    name: "invalid.segment_unit.unknown_field",
+    type: "SegmentUnit",
+    valid: false,
+    value:       {
+        "source_lang": "ja",
+        "source_text": "今日は晴れです。\n今日は晴れです。",
+        "text": "not part of a segment request"
+      },
+  },
+  {
     name: "invalid.settings.accelerator.consecutive_plus",
     type: "Settings",
     valid: false,
@@ -2895,6 +3033,147 @@ export const fixtures: readonly ContractFixture[] = [
       },
   },
   {
+    name: "invalid.unit_exchange.segment_duplicate_locator",
+    type: "UnitExchange",
+    valid: false,
+    value:       {
+        "request": {
+          "execution_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "generation": 1,
+          "input_fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "job_id": "019ba100-0000-7000-8000-000000000003",
+          "payload": {
+            "source_lang": "ja",
+            "source_text": "今日は晴れです。\n今日は晴れです。"
+          },
+          "request_id": "019ba100-0000-7000-8000-000000000004",
+          "schema_version": 1,
+          "stage": "segment",
+          "type": "unit_request",
+          "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        },
+        "result": {
+          "generation": 1,
+          "job_id": "019ba100-0000-7000-8000-000000000003",
+          "request_id": "019ba100-0000-7000-8000-000000000004",
+          "result": {
+            "segments": [
+              {
+                "origin_locator": "capture:selection:0:8",
+                "source_end": 8,
+                "source_start": 0,
+                "source_text": "今日は晴れです。"
+              },
+              {
+                "origin_locator": "capture:selection:0:8",
+                "source_end": 17,
+                "source_start": 9,
+                "source_text": "今日は晴れです。"
+              }
+            ]
+          },
+          "schema_version": 1,
+          "stage": "segment",
+          "type": "unit_result",
+          "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      },
+  },
+  {
+    name: "invalid.unit_exchange.segment_out_of_bounds",
+    type: "UnitExchange",
+    valid: false,
+    value:       {
+        "request": {
+          "execution_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "generation": 1,
+          "input_fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "job_id": "019ba100-0000-7000-8000-000000000003",
+          "payload": {
+            "source_lang": "ja",
+            "source_text": "今日は晴れです。\n今日は晴れです。"
+          },
+          "request_id": "019ba100-0000-7000-8000-000000000004",
+          "schema_version": 1,
+          "stage": "segment",
+          "type": "unit_request",
+          "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        },
+        "result": {
+          "generation": 1,
+          "job_id": "019ba100-0000-7000-8000-000000000003",
+          "request_id": "019ba100-0000-7000-8000-000000000004",
+          "result": {
+            "segments": [
+              {
+                "origin_locator": "capture:selection:0:8",
+                "source_end": 8,
+                "source_start": 0,
+                "source_text": "今日は晴れです。"
+              },
+              {
+                "origin_locator": "capture:selection:9:17",
+                "source_end": 18,
+                "source_start": 9,
+                "source_text": "今日は晴れです。"
+              }
+            ]
+          },
+          "schema_version": 1,
+          "stage": "segment",
+          "type": "unit_result",
+          "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      },
+  },
+  {
+    name: "invalid.unit_exchange.segment_stage_mismatch",
+    type: "UnitExchange",
+    valid: false,
+    value:       {
+        "request": {
+          "execution_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "generation": 1,
+          "input_fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "job_id": "019ba100-0000-7000-8000-000000000003",
+          "payload": {
+            "source_lang": "ja",
+            "source_text": "今日は晴れです。\n今日は晴れです。"
+          },
+          "request_id": "019ba100-0000-7000-8000-000000000004",
+          "schema_version": 1,
+          "stage": "translate",
+          "type": "unit_request",
+          "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        },
+        "result": {
+          "generation": 1,
+          "job_id": "019ba100-0000-7000-8000-000000000003",
+          "request_id": "019ba100-0000-7000-8000-000000000004",
+          "result": {
+            "segments": [
+              {
+                "origin_locator": "capture:selection:0:8",
+                "source_end": 8,
+                "source_start": 0,
+                "source_text": "今日は晴れです。"
+              },
+              {
+                "origin_locator": "capture:selection:9:17",
+                "source_end": 17,
+                "source_start": 9,
+                "source_text": "今日は晴れです。"
+              }
+            ]
+          },
+          "schema_version": 1,
+          "stage": "segment",
+          "type": "unit_result",
+          "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      },
+  },
+  {
     name: "invalid.unit_payload.duplicate",
     type: "UnitPayload",
     valid: false,
@@ -2960,6 +3239,32 @@ export const fixtures: readonly ContractFixture[] = [
       },
   },
   {
+    name: "invalid.unit_request.segment_translate_payload",
+    type: "UnitRequest",
+    valid: false,
+    value:       {
+        "execution_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "generation": 1,
+        "input_fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "job_id": "019ba100-0000-7000-8000-000000000003",
+        "payload": {
+          "segments": [
+            {
+              "segment_id": "019ba100-0000-7000-8000-000000000002",
+              "source_lang": "ja",
+              "source_revision": 1,
+              "source_text": "今日は晴れです。"
+            }
+          ]
+        },
+        "request_id": "019ba100-0000-7000-8000-000000000004",
+        "schema_version": 1,
+        "stage": "segment",
+        "type": "unit_request",
+        "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+  },
+  {
     name: "invalid.unit_request.wrong_type",
     type: "UnitRequest",
     valid: false,
@@ -2996,6 +3301,28 @@ export const fixtures: readonly ContractFixture[] = [
         "result": {},
         "schema_version": 1,
         "stage": "translate",
+        "type": "unit_result",
+        "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+  },
+  {
+    name: "invalid.unit_result.segment_translate_output",
+    type: "UnitResult",
+    valid: false,
+    value:       {
+        "generation": 1,
+        "job_id": "019ba100-0000-7000-8000-000000000003",
+        "request_id": "019ba100-0000-7000-8000-000000000004",
+        "result": {
+          "segments": [
+            {
+              "segment_id": "019ba100-0000-7000-8000-000000000002",
+              "text": "今天天气晴朗。"
+            }
+          ]
+        },
+        "schema_version": 1,
+        "stage": "segment",
         "type": "unit_result",
         "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
       },
@@ -3329,6 +3656,38 @@ export const fixtures: readonly ContractFixture[] = [
       },
   },
   {
+    name: "segment_candidate",
+    type: "SegmentCandidate",
+    valid: true,
+    value:       {
+        "origin_locator": "capture:selection:0:8",
+        "source_end": 8,
+        "source_start": 0,
+        "source_text": "今日は晴れです。"
+      },
+  },
+  {
+    name: "segment_output",
+    type: "SegmentOutput",
+    valid: true,
+    value:       {
+        "segments": [
+          {
+            "origin_locator": "capture:selection:0:8",
+            "source_end": 8,
+            "source_start": 0,
+            "source_text": "今日は晴れです。"
+          },
+          {
+            "origin_locator": "capture:selection:9:17",
+            "source_end": 17,
+            "source_start": 9,
+            "source_text": "今日は晴れです。"
+          }
+        ]
+      },
+  },
+  {
     name: "segment_summary",
     type: "SegmentSummary",
     valid: true,
@@ -3360,6 +3719,15 @@ export const fixtures: readonly ContractFixture[] = [
         "source_text_ref": null,
         "stale_reasons": [],
         "translatable": true
+      },
+  },
+  {
+    name: "segment_unit",
+    type: "SegmentUnit",
+    valid: true,
+    value:       {
+        "source_lang": "ja",
+        "source_text": "今日は晴れです。\n今日は晴れです。"
       },
   },
   {
@@ -3894,6 +4262,53 @@ export const fixtures: readonly ContractFixture[] = [
       },
   },
   {
+    name: "unit_exchange.segment",
+    type: "UnitExchange",
+    valid: true,
+    value:       {
+        "request": {
+          "execution_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "generation": 1,
+          "input_fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "job_id": "019ba100-0000-7000-8000-000000000003",
+          "payload": {
+            "source_lang": "ja",
+            "source_text": "今日は晴れです。\n今日は晴れです。"
+          },
+          "request_id": "019ba100-0000-7000-8000-000000000004",
+          "schema_version": 1,
+          "stage": "segment",
+          "type": "unit_request",
+          "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        },
+        "result": {
+          "generation": 1,
+          "job_id": "019ba100-0000-7000-8000-000000000003",
+          "request_id": "019ba100-0000-7000-8000-000000000004",
+          "result": {
+            "segments": [
+              {
+                "origin_locator": "capture:selection:0:8",
+                "source_end": 8,
+                "source_start": 0,
+                "source_text": "今日は晴れです。"
+              },
+              {
+                "origin_locator": "capture:selection:9:17",
+                "source_end": 17,
+                "source_start": 9,
+                "source_text": "今日は晴れです。"
+              }
+            ]
+          },
+          "schema_version": 1,
+          "stage": "segment",
+          "type": "unit_result",
+          "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        }
+      },
+  },
+  {
     name: "unit_payload",
     type: "UnitPayload",
     valid: true,
@@ -3935,6 +4350,26 @@ export const fixtures: readonly ContractFixture[] = [
       },
   },
   {
+    name: "unit_request.segment",
+    type: "UnitRequest",
+    valid: true,
+    value:       {
+        "execution_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "generation": 1,
+        "input_fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "job_id": "019ba100-0000-7000-8000-000000000003",
+        "payload": {
+          "source_lang": "ja",
+          "source_text": "今日は晴れです。\n今日は晴れです。"
+        },
+        "request_id": "019ba100-0000-7000-8000-000000000004",
+        "schema_version": 1,
+        "stage": "segment",
+        "type": "unit_request",
+        "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+  },
+  {
     name: "unit_result",
     type: "UnitResult",
     valid: true,
@@ -3957,6 +4392,36 @@ export const fixtures: readonly ContractFixture[] = [
       },
   },
   {
+    name: "unit_result.segment",
+    type: "UnitResult",
+    valid: true,
+    value:       {
+        "generation": 1,
+        "job_id": "019ba100-0000-7000-8000-000000000003",
+        "request_id": "019ba100-0000-7000-8000-000000000004",
+        "result": {
+          "segments": [
+            {
+              "origin_locator": "capture:selection:0:8",
+              "source_end": 8,
+              "source_start": 0,
+              "source_text": "今日は晴れです。"
+            },
+            {
+              "origin_locator": "capture:selection:9:17",
+              "source_end": 17,
+              "source_start": 9,
+              "source_text": "今日は晴れです。"
+            }
+          ]
+        },
+        "schema_version": 1,
+        "stage": "segment",
+        "type": "unit_result",
+        "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+  },
+  {
     name: "unit_spec",
     type: "UnitSpec",
     valid: true,
@@ -3974,6 +4439,21 @@ export const fixtures: readonly ContractFixture[] = [
           ]
         },
         "stage": "translate",
+        "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+  },
+  {
+    name: "unit_spec.segment",
+    type: "UnitSpec",
+    valid: true,
+    value:       {
+        "execution_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "input_fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "payload": {
+          "source_lang": "ja",
+          "source_text": "今日は晴れです。\n今日は晴れです。"
+        },
+        "stage": "segment",
         "unit_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
       },
   },

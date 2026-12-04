@@ -137,6 +137,59 @@ def state_transition_violation(source_state: object, target_state: object) -> st
     return None
 
 
+def _segment_identity_violations(segments: object) -> list[str]:
+    if not isinstance(segments, list) or not segments:
+        return ["missing or duplicate segment ID"]
+    shape = None
+    identifiers: list[object] = []
+    ranges: list[tuple[int, int]] = []
+    for item in segments:
+        if not isinstance(item, dict):
+            return ["segment entries must be objects"]
+        has_id = "segment_id" in item
+        has_locator = "origin_locator" in item
+        if has_id == has_locator:
+            return ["segment entries need one stable identifier"]
+        current = "segment_id" if has_id else "origin_locator"
+        if shape is None:
+            shape = current
+        elif shape != current:
+            return ["segment entries mix identifier shapes"]
+        if current == "origin_locator":
+            start, end = item.get("source_start"), item.get("source_end")
+            if (not isinstance(start, int) or isinstance(start, bool)
+                    or not isinstance(end, int) or isinstance(end, bool)
+                    or start < 0 or end <= start):
+                return ["segment range is invalid"]
+            ranges.append((start, end))
+        identifiers.append(item[current])
+    if any(not isinstance(identifier, str) or not identifier for identifier in identifiers):
+        return ["missing or duplicate segment ID"]
+    if len(set(identifiers)) != len(identifiers):
+        return ["missing or duplicate segment ID"]
+    ranges.sort()
+    if any(right[0] < left[1] for left, right in zip(ranges, ranges[1:])):
+        return ["segment ranges overlap"]
+    return []
+
+
+def _segment_range_violations(source_text: object, segments: object) -> list[str]:
+    if not isinstance(source_text, str) or not isinstance(segments, list):
+        return ["segment stage requires source text and candidates"]
+    total = len(source_text)
+    errors: list[str] = []
+    for item in segments:
+        if not isinstance(item, dict):
+            errors.append("segment entries must be objects")
+            continue
+        start, end = item.get("source_start"), item.get("source_end")
+        if (not isinstance(start, int) or isinstance(start, bool)
+                or not isinstance(end, int) or isinstance(end, bool)
+                or start < 0 or end <= start or end > total):
+            errors.append("segment range is outside the source text")
+    return errors
+
+
 def unit_id_violations(value: object) -> list[str]:
     errors: list[str] = []
     if isinstance(value, list):
@@ -145,9 +198,7 @@ def unit_id_violations(value: object) -> list[str]:
     elif isinstance(value, dict):
         segments = value.get("segments")
         if isinstance(segments, list):
-            ids = [item.get("segment_id") for item in segments if isinstance(item, dict)]
-            if not ids or len(ids) != len(set(ids)):
-                errors.append("missing or duplicate segment ID")
+            errors.extend(_segment_identity_violations(segments))
         request, result = value.get("request"), value.get("result")
         if isinstance(request, dict) and isinstance(result, dict):
             for field in ("schema_version", "request_id", "job_id", "generation", "unit_key", "stage"):
@@ -155,10 +206,14 @@ def unit_id_violations(value: object) -> list[str]:
                     errors.append("unit envelope mismatch: " + field)
             requested, produced = request.get("payload"), result.get("result")
             if isinstance(requested, dict) and isinstance(produced, dict):
-                requested_ids = [item.get("segment_id") for item in requested.get("segments", []) if isinstance(item, dict)]
-                produced_ids = [item.get("segment_id") for item in produced.get("segments", []) if isinstance(item, dict)]
-                if set(requested_ids) != set(produced_ids):
-                    errors.append("missing or foreign segment ID")
+                stage = request.get("stage")
+                if stage == "translate":
+                    requested_ids = [item.get("segment_id") for item in requested.get("segments", []) if isinstance(item, dict)]
+                    produced_ids = [item.get("segment_id") for item in produced.get("segments", []) if isinstance(item, dict)]
+                    if set(requested_ids) != set(produced_ids):
+                        errors.append("missing or foreign segment ID")
+                elif stage == "segment":
+                    errors.extend(_segment_range_violations(requested.get("source_text"), produced.get("segments")))
         inner = value.get("result")
         if value.get("kind") == "response" and isinstance(inner, dict) and inner.get("type") == "unit_result":
             if value.get("request_id") != inner.get("request_id"):
@@ -576,14 +631,69 @@ export function stateTransitionViolation(sourceState: unknown, targetState: unkn
   return null;
 }}
 
+function segmentIdentityViolations(segments: unknown): string[] {{
+  if (!Array.isArray(segments) || segments.length === 0) return ["missing or duplicate segment ID"];
+  let shape: string | null = null;
+  const identifiers: unknown[] = [];
+  const ranges: [number, number][] = [];
+  for (const item of segments) {{
+    if (!isRecord(item)) return ["segment entries must be objects"];
+    const hasId = "segment_id" in item;
+    const hasLocator = "origin_locator" in item;
+    if (hasId === hasLocator) return ["segment entries need one stable identifier"];
+    const current = hasId ? "segment_id" : "origin_locator";
+    if (shape === null) shape = current;
+    else if (shape !== current) return ["segment entries mix identifier shapes"];
+    if (current === "origin_locator") {{
+      const start = item["source_start"], end = item["source_end"];
+      if (typeof start !== "number" || typeof end !== "number"
+          || !Number.isInteger(start) || !Number.isInteger(end)
+          || start < 0 || end <= start) return ["segment range is invalid"];
+      ranges.push([start, end]);
+    }}
+    identifiers.push(item[current]);
+  }}
+  if (identifiers.some((identifier) => typeof identifier !== "string" || identifier.length === 0)) {{
+    return ["missing or duplicate segment ID"];
+  }}
+  if (new Set(identifiers).size !== identifiers.length) return ["missing or duplicate segment ID"];
+  ranges.sort((left, right) => left[0] - right[0]);
+  let previousEnd = -1;
+  for (const [start, end] of ranges) {{
+    if (start < previousEnd) return ["segment ranges overlap"];
+    previousEnd = end;
+  }}
+  return [];
+}}
+
+function segmentRangeViolations(sourceText: unknown, segments: unknown): string[] {{
+  if (typeof sourceText !== "string" || !Array.isArray(segments)) {{
+    return ["segment stage requires source text and candidates"];
+  }}
+  const total = Array.from(sourceText).length;
+  const errors: string[] = [];
+  for (const item of segments) {{
+    if (!isRecord(item)) {{
+      errors.push("segment entries must be objects");
+      continue;
+    }}
+    const start = item["source_start"], end = item["source_end"];
+    if (typeof start !== "number" || typeof end !== "number"
+        || !Number.isInteger(start) || !Number.isInteger(end)
+        || start < 0 || end <= start || end > total) {{
+      errors.push("segment range is outside the source text");
+    }}
+  }}
+  return errors;
+}}
+
 function unitIdViolations(value: unknown): string[] {{
   if (Array.isArray(value)) return value.flatMap(unitIdViolations);
   if (!isRecord(value)) return [];
   const errors: string[] = [];
   const segments = value["segments"];
   if (Array.isArray(segments)) {{
-    const ids = segments.filter(isRecord).map((item) => item["segment_id"]);
-    if (ids.length === 0 || new Set(ids).size !== ids.length) errors.push("missing or duplicate segment ID");
+    errors.push(...segmentIdentityViolations(segments));
   }}
   const request = value["request"], result = value["result"];
   if (isRecord(request) && isRecord(result)) {{
@@ -592,10 +702,15 @@ function unitIdViolations(value: unknown): string[] {{
     }}
     const requested = request["payload"], produced = result["result"];
     if (isRecord(requested) && isRecord(produced)) {{
-      const left = requested["segments"], right = produced["segments"];
-      const wanted = new Set(Array.isArray(left) ? left.filter(isRecord).map((item) => item["segment_id"]) : []);
-      const actual = new Set(Array.isArray(right) ? right.filter(isRecord).map((item) => item["segment_id"]) : []);
-      if (wanted.size !== actual.size || [...wanted].some((id) => !actual.has(id))) errors.push("missing or foreign segment ID");
+      const stage = request["stage"];
+      if (stage === "translate") {{
+        const left = requested["segments"], right = produced["segments"];
+        const wanted = new Set(Array.isArray(left) ? left.filter(isRecord).map((item) => item["segment_id"]) : []);
+        const actual = new Set(Array.isArray(right) ? right.filter(isRecord).map((item) => item["segment_id"]) : []);
+        if (wanted.size !== actual.size || [...wanted].some((id) => !actual.has(id))) errors.push("missing or foreign segment ID");
+      }} else if (stage === "segment") {{
+        errors.push(...segmentRangeViolations(requested["source_text"], produced["segments"]));
+      }}
     }}
   }}
   const inner = value["result"];

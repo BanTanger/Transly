@@ -56,14 +56,69 @@ export function stateTransitionViolation(sourceState: unknown, targetState: unkn
   return null;
 }
 
+function segmentIdentityViolations(segments: unknown): string[] {
+  if (!Array.isArray(segments) || segments.length === 0) return ["missing or duplicate segment ID"];
+  let shape: string | null = null;
+  const identifiers: unknown[] = [];
+  const ranges: [number, number][] = [];
+  for (const item of segments) {
+    if (!isRecord(item)) return ["segment entries must be objects"];
+    const hasId = "segment_id" in item;
+    const hasLocator = "origin_locator" in item;
+    if (hasId === hasLocator) return ["segment entries need one stable identifier"];
+    const current = hasId ? "segment_id" : "origin_locator";
+    if (shape === null) shape = current;
+    else if (shape !== current) return ["segment entries mix identifier shapes"];
+    if (current === "origin_locator") {
+      const start = item["source_start"], end = item["source_end"];
+      if (typeof start !== "number" || typeof end !== "number"
+          || !Number.isInteger(start) || !Number.isInteger(end)
+          || start < 0 || end <= start) return ["segment range is invalid"];
+      ranges.push([start, end]);
+    }
+    identifiers.push(item[current]);
+  }
+  if (identifiers.some((identifier) => typeof identifier !== "string" || identifier.length === 0)) {
+    return ["missing or duplicate segment ID"];
+  }
+  if (new Set(identifiers).size !== identifiers.length) return ["missing or duplicate segment ID"];
+  ranges.sort((left, right) => left[0] - right[0]);
+  let previousEnd = -1;
+  for (const [start, end] of ranges) {
+    if (start < previousEnd) return ["segment ranges overlap"];
+    previousEnd = end;
+  }
+  return [];
+}
+
+function segmentRangeViolations(sourceText: unknown, segments: unknown): string[] {
+  if (typeof sourceText !== "string" || !Array.isArray(segments)) {
+    return ["segment stage requires source text and candidates"];
+  }
+  const total = Array.from(sourceText).length;
+  const errors: string[] = [];
+  for (const item of segments) {
+    if (!isRecord(item)) {
+      errors.push("segment entries must be objects");
+      continue;
+    }
+    const start = item["source_start"], end = item["source_end"];
+    if (typeof start !== "number" || typeof end !== "number"
+        || !Number.isInteger(start) || !Number.isInteger(end)
+        || start < 0 || end <= start || end > total) {
+      errors.push("segment range is outside the source text");
+    }
+  }
+  return errors;
+}
+
 function unitIdViolations(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(unitIdViolations);
   if (!isRecord(value)) return [];
   const errors: string[] = [];
   const segments = value["segments"];
   if (Array.isArray(segments)) {
-    const ids = segments.filter(isRecord).map((item) => item["segment_id"]);
-    if (ids.length === 0 || new Set(ids).size !== ids.length) errors.push("missing or duplicate segment ID");
+    errors.push(...segmentIdentityViolations(segments));
   }
   const request = value["request"], result = value["result"];
   if (isRecord(request) && isRecord(result)) {
@@ -72,10 +127,15 @@ function unitIdViolations(value: unknown): string[] {
     }
     const requested = request["payload"], produced = result["result"];
     if (isRecord(requested) && isRecord(produced)) {
-      const left = requested["segments"], right = produced["segments"];
-      const wanted = new Set(Array.isArray(left) ? left.filter(isRecord).map((item) => item["segment_id"]) : []);
-      const actual = new Set(Array.isArray(right) ? right.filter(isRecord).map((item) => item["segment_id"]) : []);
-      if (wanted.size !== actual.size || [...wanted].some((id) => !actual.has(id))) errors.push("missing or foreign segment ID");
+      const stage = request["stage"];
+      if (stage === "translate") {
+        const left = requested["segments"], right = produced["segments"];
+        const wanted = new Set(Array.isArray(left) ? left.filter(isRecord).map((item) => item["segment_id"]) : []);
+        const actual = new Set(Array.isArray(right) ? right.filter(isRecord).map((item) => item["segment_id"]) : []);
+        if (wanted.size !== actual.size || [...wanted].some((id) => !actual.has(id))) errors.push("missing or foreign segment ID");
+      } else if (stage === "segment") {
+        errors.push(...segmentRangeViolations(requested["source_text"], produced["segments"]));
+      }
     }
   }
   const inner = value["result"];
@@ -89,6 +149,7 @@ export function invariantViolations(contract: string, value: unknown): readonly 
   if (contract === "EngineRequest") violations.push(...unitIdViolations(value));
   if (contract === "EngineResponse") violations.push(...unitIdViolations(value));
   if (contract === "EngineRunRequest") violations.push(...unitIdViolations(value));
+  if (contract === "SegmentOutput") violations.push(...unitIdViolations(value));
   if (contract === "StagePath" && isRecord(value)) {
     const message = stagePathViolation(value["pipeline"], value["stages"]);
     if (message !== null) violations.push(message);
