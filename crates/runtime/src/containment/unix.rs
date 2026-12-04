@@ -62,26 +62,39 @@ impl Prepared {
         adopt(child, session)
     }
 }
+
+/// True only when the live process is still the child this record adopted.
+///
+/// An adopted child may `exec` after adoption: a launcher can be a wrapper, and
+/// on macOS `/usr/bin/python3` is a shim that re-execs the framework
+/// interpreter. `exec` keeps the PID, the creation time and the process group;
+/// it only swaps the executable image. Comparing the image path would therefore
+/// report a live, owned child as foreign and disarm cleanup, so the recorded
+/// path stays in the identity as evidence while creation time is the anchor: a
+/// recycled PID cannot share it, and this guard keeps the unreaped `Child`, so
+/// the PID is either a live descendant or our own zombie.
 pub fn is_alive_verified(identity: &ProcessIdentity) -> bool {
     if !process_exists(identity.pid) {
         return false;
     }
-    match (start_time(identity.pid), executable_path(identity.pid)) {
-        (Ok(start), Ok(executable)) => {
-            start == identity.start_time && executable == identity.executable
-                && unsafe { libc::getpgid(identity.pid as libc::pid_t) } == identity.pid as libc::pid_t
+    match start_time(identity.pid) {
+        Ok(start) => {
+            start == identity.start_time
+                && unsafe { libc::getpgid(identity.pid as libc::pid_t) }
+                    == identity.pid as libc::pid_t
         }
-        _ => false,
+        Err(_) => false,
     }
 }
 
 impl PlatformGuard {
     /// Signal this group only when ownership is provable: either the leader is
     /// still an unreaped child of this process, so its zombie pins the group ID,
-    /// or the live leader still matches the recorded PID, creation time,
-    /// canonical executable and group. A recycled PID, an `exec`-replaced
-    /// executable or a failed identity lookup is never signalled, so cleanup
-    /// can never kill an unrelated user process.
+    /// or the live leader still matches the recorded PID, creation time and
+    /// group. A recycled PID or a failed identity lookup is never signalled, so
+    /// cleanup can never kill an unrelated user process. A child that `exec`ed
+    /// after adoption still matches, which is what lets a release confirm that
+    /// the process is gone.
     pub fn release_group(&mut self, identity: &ProcessIdentity) {
         if self.group <= 0 {
             return;
@@ -359,9 +372,17 @@ mod tests {
         assert!(alive(leader));
         assert!(alive(leftover));
 
-        // Simulate a recycled PID: the recorded canonical executable no longer
-        // matches the live process, so ownership cannot be proven.
+        // The recorded executable is evidence, not the anchor: a child that
+        // execs keeps its PID, creation time and group, so ownership holds.
         guard.identity.executable = PathBuf::from("/definitely-not-the-spawned-executable");
+        assert!(
+            guard.is_alive_verified(),
+            "an exec by an owned child must not break ownership"
+        );
+
+        // Simulate a recycled PID: the recorded creation time no longer
+        // matches the live process, so ownership cannot be proven.
+        guard.identity.start_time = guard.identity.start_time.wrapping_add(1);
         guard.terminate(Duration::from_millis(200));
         assert!(alive(leader), "an unverified leader must survive");
         assert!(alive(leftover), "unrelated group members must survive");
