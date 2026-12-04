@@ -1,0 +1,28 @@
+{
+  "entry": "qwen3-8b-iq4_xs",
+  "retrieved_at": "2026-12-04T16:35:57Z",
+  "tree_api": "https://huggingface.co/api/models/unsloth/Qwen3-8B-GGUF/tree/a6adef130ffb23ddaf1a62fec9dced968c9bc482?recursive=true",
+  "commit": "a6adef130ffb23ddaf1a62fec9dced968c9bc482",
+  "members": {
+    "Qwen3-8B-IQ4_XS.gguf": {
+      "size_bytes": 4581287744,
+      "sha256": "30a433372c4c986754e30cfaa05848ab78896d38d34b6b275b24c409857801cb",
+      "digest_source": "hf_lfs_oid",
+      "url": "https://huggingface.co/unsloth/Qwen3-8B-GGUF/resolve/a6adef130ffb23ddaf1a62fec9dced968c9bc482/Qwen3-8B-IQ4_XS.gguf",
+      "git_blob_sha1": null
+    },
+    "LICENSE": {
+      "size_bytes": 11544,
+      "sha256": "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd",
+      "digest_source": "pinned_download",
+      "url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/LICENSE",
+      "git_blob_sha1": "6f9739bb281a3d2ade8fb5f6dd6dde597a739c80"
+    }
+  },
+  "template": {
+    "bundle": "templates/qwen3-chatml.jinja",
+    "source": "https://huggingface.co/Qwen/Qwen3-8B/resolve/b968826d9c46dd6066d109eabc6255188de91218/tokenizer_config.json",
+    "field": "chat_template",
+    "note": "bundled verbatim from the pinned upstream tokenizer_config.json; the 4B template at 1cfa9a72 is byte-identical"
+  }
+}

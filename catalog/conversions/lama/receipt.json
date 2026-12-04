@@ -1,0 +1,227 @@
+{
+  "schema": "transly.t07.conversion/1",
+  "model_id": "lama-onnx",
+  "created_at": "2026-12-04T17:54:13.689254+00:00",
+  "origin": {
+    "kind": "huggingface",
+    "repo": "smartywu/big-lama",
+    "revision": "05cb2be7f8dbe6ca7c6e78f4fc827a4b2baaa4a9"
+  },
+  "architecture_source": {
+    "repo": "advimman/lama",
+    "revision": "786f5936b27fb3dacd2b1ad799e4de968ea697e7",
+    "generator": {
+      "input_nc": 4,
+      "output_nc": 3,
+      "ngf": 64,
+      "n_downsampling": 3,
+      "n_blocks": 18,
+      "add_out_act": "sigmoid",
+      "init_conv_kwargs": {
+        "ratio_gin": 0,
+        "ratio_gout": 0,
+        "enable_lfu": false
+      },
+      "downsample_conv_kwargs": {
+        "ratio_gin": 0,
+        "ratio_gout": 0,
+        "enable_lfu": false
+      },
+      "resnet_conv_kwargs": {
+        "ratio_gin": 0.75,
+        "ratio_gout": 0.75,
+        "enable_lfu": false
+      }
+    }
+  },
+  "rights": {
+    "code_id": "Apache-2.0",
+    "weights_id": "Apache-2.0",
+    "basis": "advimman/lama LICENSE is Apache-2.0; the official README links this exact archive; smartywu/big-lama card declares apache-2.0",
+    "license_text": {
+      "path": "LICENSE",
+      "sha256": "4ceeeac5a802e86c413c22b16cce8e9a22027b0250c97e6f8ac97c14cf0542c0",
+      "source_url": "https://raw.githubusercontent.com/advimman/lama/552cd55c94c9a143080aa855e7a8bdb2998d55bb/LICENSE"
+    },
+    "archive": {
+      "path": "/tmp/transly-controlled-models/lama/big-lama.zip",
+      "size_bytes": 381428720,
+      "sha256": "f1b358ca24093b93a106183b98a3dea6e8ed09f3b43ea7251eb2c81e7b4575f6"
+    }
+  },
+  "source_members": [
+    {
+      "path": "big-lama/config.yaml",
+      "size_bytes": 3947,
+      "sha256": "4fdeed49926e13b101c4dd9e193acec9e58677dfdb4ba49dd6a3a8927964e2a7"
+    },
+    {
+      "path": "big-lama/models/best.ckpt",
+      "size_bytes": 410046389,
+      "sha256": "fccb7adffd53ec0974ee5503c3731c2c2f1e7e07856fd9228cdcc0b46fd5d423"
+    }
+  ],
+  "checkpoint": {
+    "loader": "torch.load(weights_only=False, pickle_module=<restricted>)",
+    "loader_policy": "tensor rebuilds and safe builtin/collection/typing globals only; model metadata classes map to inert stubs without executing their code",
+    "stubbed_globals": [
+      "omegaconf.base.ContainerMetadata",
+      "omegaconf.base.Metadata",
+      "omegaconf.dictconfig.DictConfig",
+      "omegaconf.listconfig.ListConfig",
+      "omegaconf.nodes.AnyNode",
+      "pytorch_lightning.callbacks.model_checkpoint.ModelCheckpoint"
+    ],
+    "top_level_keys": [
+      "callbacks",
+      "epoch",
+      "global_step",
+      "hparams_name",
+      "hparams_type",
+      "hyper_parameters",
+      "lr_schedulers",
+      "pytorch-lightning_version",
+      "state_dict"
+    ],
+    "state_dict_tensor_count": 2185,
+    "generator_tensor_count": 989
+  },
+  "members": [
+    {
+      "path": "model.onnx",
+      "kind": "weights",
+      "size_bytes": 205672470,
+      "sha256": "aa1a97cdaaa76698dc3c4f20cb94ac3c4ccaf3dd4128eddee3914b42cdb8fcc5"
+    },
+    {
+      "path": "config.yaml",
+      "kind": "config",
+      "size_bytes": 3947,
+      "sha256": "4fdeed49926e13b101c4dd9e193acec9e58677dfdb4ba49dd6a3a8927964e2a7"
+    },
+    {
+      "path": "LICENSE",
+      "kind": "license",
+      "size_bytes": 11348,
+      "sha256": "4ceeeac5a802e86c413c22b16cce8e9a22027b0250c97e6f8ac97c14cf0542c0"
+    }
+  ],
+  "export": {
+    "opset": 17,
+    "op_types": [
+      "Add",
+      "BatchNormalization",
+      "Cast",
+      "Concat",
+      "Constant",
+      "ConstantOfShape",
+      "Conv",
+      "ConvTranspose",
+      "DFT",
+      "Gather",
+      "Mul",
+      "Neg",
+      "Pad",
+      "Range",
+      "Reciprocal",
+      "Relu",
+      "Reshape",
+      "Shape",
+      "Sigmoid",
+      "Slice",
+      "Sqrt",
+      "Squeeze",
+      "Sub",
+      "Transpose",
+      "Unsqueeze"
+    ],
+    "input": "float32 NCHW [1,4,H,W], H and W multiples of 8; channels = RGB in [0,1] then mask in {0,1}",
+    "dynamic_height_width": true,
+    "patched_vs_original_max_abs_diff": 0.0
+  },
+  "parity": {
+    "provider": "CPUExecutionProvider",
+    "tolerance_max_abs": 0.001,
+    "cases": [
+      {
+        "input_shape": [
+          1,
+          4,
+          512,
+          512
+        ],
+        "max_abs_diff": 3.266334533691406e-05,
+        "mean_abs_diff": 3.939968280519679e-07,
+        "output_shape": [
+          1,
+          3,
+          512,
+          512
+        ],
+        "torch_output_range": [
+          3.0952571705711307e-06,
+          1.0
+        ]
+      },
+      {
+        "input_shape": [
+          1,
+          4,
+          256,
+          320
+        ],
+        "max_abs_diff": 3.629922866821289e-05,
+        "mean_abs_diff": 9.29455666209833e-07,
+        "output_shape": [
+          1,
+          3,
+          256,
+          320
+        ],
+        "torch_output_range": [
+          0.00018894262029789388,
+          1.0
+        ]
+      },
+      {
+        "input_shape": [
+          1,
+          4,
+          128,
+          152
+        ],
+        "max_abs_diff": 2.0802021026611328e-05,
+        "mean_abs_diff": 6.056107508811692e-07,
+        "output_shape": [
+          1,
+          3,
+          128,
+          152
+        ],
+        "torch_output_range": [
+          0.00996543187648058,
+          1.0
+        ]
+      }
+    ]
+  },
+  "build": {
+    "recipe": "catalog/conversions/lama/convert_lama.py",
+    "recipe_sha256": "13a88fea8bc548f747a7429824c5be1df3eb60acee9cb3f4fdae800d01dcc9dc"
+  },
+  "toolchain": {
+    "python": "3.12.13",
+    "platform": "macOS-26.3-arm64-arm-64bit",
+    "torch": "2.8.0",
+    "onnx": "1.19.1",
+    "onnxruntime": "1.23.2",
+    "numpy": "2.3.5",
+    "safetensors": "0.6.2",
+    "kornia": "0.8.1",
+    "pytorch_lightning": "2.5.6",
+    "pyyaml": "6.0.4"
+  },
+  "commands": {
+    "convert": "python convert_lama.py --archive <big-lama.zip> --lama-src <checkout> --out-dir <out> --license <apache text> --receipt <receipt>"
+  }
+}
