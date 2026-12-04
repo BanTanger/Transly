@@ -1,5 +1,5 @@
 # 统一数据模型与管线契约
-采用单机单库，以 Document 保存内容、Segment 保存翻译单元、TextBlock 保存源布局、Translation 保存不可变译文版本，Job 负责可恢复执行，实时语音默认只在内存中保留。
+采用单机单库，以 Document 保存内容、Segment 保存翻译单元、TextBlock 保存源布局、Translation 保存不可变译文版本，Job 负责可恢复执行。语音入口先录制到临时音频，停止后作为普通 Job 排队转写；首版没有实时 partial 会话。
 
 ## 决策
 
@@ -16,7 +16,7 @@
 | 恢复 | Job 的输入快照、幂等键、generation 与分单元 checkpoint 一起决定是否续跑 | 进程重启不能凭百分比推断已完成内容，也不能接收旧进程迟到的译文 | `00-synthesis.md` §3、§4；`13-runtime.md` §2.1、§2.2 |
 | 本地与云 | 每次 Job 固定一个 ProviderProfile 快照。默认本地；云必须显式启用且选中 | 本地失败只显示原文和错误，不自动切云。API key 只存 OS 凭据引用 | `00-synthesis.md` §4；`02-cloud-byok.md` §2.2 |
 | 存储与边界 | Rust 是 SQLite 唯一写入者，Python 只返回带 generation 的结果；WebView 只收摘要或分页 | 防止多进程竞争写库与跨窗口重复执行，避免在事件中传整本内容 | `07-desktop-shell.md` §1.1、§2；`13-runtime.md` §2.1 |
-| 实时语音 | memory 与 persisted 是明确的存储类别，不以 document_id 是否为空猜测 | partial 可被覆盖，final 可显式保存；停止监听不能隐式建立历史 | `00-synthesis.md` §3、§4；`06-asr-subtitles.md` §4、§5 |
+| 语音录制 | 录制先写 `job_temp` 音频，停止后才建立普通 Job；未显式保存的录音随任务清理，不另建内存 Job | 没有一条显示链路需要在说话时出结果；录制不产生 partial，转写与翻译复用批量管线 | `00-synthesis.md` §3、§4；`06-asr-subtitles.md` §4、§5；`19-realtime-viability.md` §7 |
 
 ## 契约
 
@@ -59,13 +59,11 @@ erDiagram
 
 ```text
 Id = UUIDv7 lowercase string                         # 持久化实体
-MemoryId = "mem:" + session_uuid + ":" + sequence      # 只在内存命名空间
 Time = RFC3339 UTC string，毫秒精度
 Lang = BCP47 string                                  # 未识别源语言用 und，目标不允许 und
 Hash = "sha256:" + 64 lowercase hex
-Storage = memory | persisted
 Quality = fast | standard | refined
-Pipeline = subtitle | audio | web_link | realtime_speech | capture | video_link
+Pipeline = subtitle | audio | web_link | speech | capture | video_link
 DocumentKind = subtitle | audio | web | speech | text | image | comic | pdf | video
 Point = [x: number, y: number]                       # 两值均在 [0,1]
 BBox = {x0:number,y0:number,x1:number,y1:number}       # 0<=x0<x1<=1，0<=y0<y1<=1
@@ -230,6 +228,7 @@ CREATE TABLE subtitle_cue (
 	document_id TEXT NOT NULL REFERENCES document(id) ON DELETE CASCADE,
 	track_key TEXT NOT NULL,
 	role TEXT NOT NULL CHECK(role IN ('source','target','bilingual')),
+	source TEXT CHECK(source IN ('srt','manual','automatic','bitmap','hardsub','asr','both')),
 	ordinal INTEGER NOT NULL CHECK(ordinal >= 0),
 	start_ms INTEGER NOT NULL CHECK(start_ms >= 0),
 	end_ms INTEGER NOT NULL CHECK(end_ms > start_ms),
@@ -257,9 +256,9 @@ CREATE TABLE subtitle_cue_segment (
 CREATE TABLE job (
 	id TEXT PRIMARY KEY,
 	document_id TEXT REFERENCES document(id) ON DELETE CASCADE,
-	pipeline TEXT NOT NULL CHECK(pipeline IN ('subtitle','audio','web_link','realtime_speech','capture','video_link')),
+	pipeline TEXT NOT NULL CHECK(pipeline IN ('subtitle','audio','web_link','speech','capture','video_link')),
 	state TEXT NOT NULL CHECK(state IN ('queued','running','waiting_resource','waiting_input','interrupted','cancelling','succeeded','failed','cancelled')),
-	stage TEXT NOT NULL CHECK(stage IN ('ingest','resolve_link','extract_web','fetch_images','select_subtitle','download_subtitle','download_audio','parse_subtitle','capture_input','capture_audio','vad','transcribe','render_pages','detect_text','ocr','segment','screen_keywords','translate','repair_image','typeset','reflow_subtitles','export','cleanup')),
+	stage TEXT NOT NULL CHECK(stage IN ('ingest','resolve_link','extract_web','fetch_images','select_subtitle','download_subtitle','download_audio','parse_subtitle','probe_media','extract_bitmap_subtitle','ocr_bitmap_subtitle','detect_region','sample_frames','ocr_hardsub','extract_audio','merge_cues','capture_input','capture_audio','vad','transcribe','render_pages','detect_text','ocr','segment','screen_keywords','translate','polish_translation','repair_image','typeset','reflow_subtitles','export','cleanup')),
 	attempt INTEGER NOT NULL CHECK(attempt >= 1),
 	generation INTEGER NOT NULL CHECK(generation >= 1),
 	client_request_id TEXT NOT NULL UNIQUE,
@@ -408,6 +407,7 @@ Translation.provenance = {
 	provider_kind:"local"|"cloud"|"user",source_text_hash:Hash
 }
 Translation.qa = {back_translation:string|null,flags:[string],reviewed:bool}
+SubtitleCue.source = null | "srt" | "manual" | "automatic" | "bitmap" | "hardsub" | "asr" | "both"
 SubtitleCue.lines = [string]                         # 已排版纯文本，1 或 2 行
 SubtitleCue.settings = {
 	language:Lang,bilingual:bool,cps_limit:number,max_line_chars:int,
@@ -482,15 +482,17 @@ canonical_json 使用键排序、UTF-8、无空白、有限数字。术语 hash 
 
 ```text
 Stage = ingest | resolve_link | extract_web | fetch_images | select_subtitle |
-	download_subtitle | download_audio | parse_subtitle | capture_input |
+	download_subtitle | download_audio | parse_subtitle | probe_media |
+	extract_bitmap_subtitle | ocr_bitmap_subtitle | detect_region |
+	sample_frames | ocr_hardsub | extract_audio | merge_cues | capture_input |
 	capture_audio | vad | transcribe | render_pages | detect_text | ocr |
-	segment | screen_keywords | translate | repair_image | typeset |
+	segment | screen_keywords | translate | polish_translation | repair_image | typeset |
 	reflow_subtitles | export | cleanup
 
 Job.options = {
 	quality:Quality,target_lang:Lang,provider_profile_id:Id|null,
 	output_format:"none"|"srt"|"ass"|"vtt"|"png"|"webp"|"pdf"|"json",
-	bilingual:bool,allow_stale_user:bool,rerun_nonce:string|null,
+	bilingual:bool,polish:bool,allow_stale_user:bool,rerun_nonce:string|null,
 	selected_segment_ids:[Id],keyword_rules_version:string,
 	pipeline_schema_version:1
 }
@@ -500,7 +502,7 @@ Job.execution = {
 		attempt:int,generation:int,effective_fingerprint:Hash,model_asset_id:Id|null,
 		model_manifest_hash:Hash|null,model_file_hashes:[Hash],
 		parameters:{runtime:ProviderProfile.runtime,defaults:ProviderProfile.defaults,quality:Quality},
-		reason:"initial"|"resume"|"oom_downgrade",partial_published:bool
+		reason:"initial"|"resume"|"oom_downgrade",committed_any:bool
 	}]
 }
 Job.checkpoint = {
@@ -518,9 +520,11 @@ Job.error = null|{
 # domain=null 时 domain_code 必须为 null。domain="video_link" 时 domain_code 取 #18 的封闭枚举
 # VideoLinkError（VL_*），由 core 生成同一份 Rust/Python/前端校验；未知组合拒绝，不落自由文本。
 # 用户可见文案由 domain_code 映射，code 仍表达通用类别，二者都要保留。
+# 传输与桌面码（20-desktop-integration.md §2 的表）只在 IPC 与用户动作选择时出现，不写入 Job.error。
+# 需要结束 Job 时按该节映射表转成 ErrorCode；Warning.code 与 ErrorCode 是两套封闭枚举，不能互相顶替。
 ErrorCode = INVALID_ARGUMENT | INVALID_GEOMETRY | NOT_FOUND | CURSOR_STALE |
 	INPUT_REQUIRED | PERMISSION_DENIED | SOURCE_UNAVAILABLE | MODEL_UNAVAILABLE |
-	MODEL_IN_USE | PROVIDER_DISABLED | LOCAL_INFERENCE_FAILED | CLOUD_REQUEST_FAILED |
+	MODEL_IN_USE | QUEUE_FULL | PROVIDER_DISABLED | LOCAL_INFERENCE_FAILED | CLOUD_REQUEST_FAILED |
 	CHECKPOINT_INCOMPATIBLE | STORAGE_FULL | STORAGE_ERROR | REVISION_CONFLICT |
 	SUBTITLE_QA_FAILED | CANCELLED | INTERNAL_ERROR
 
@@ -537,11 +541,13 @@ unit_key = SHA256(canonical_json({job_id,stage,stable_unit_locator,input_fingerp
 | subtitle | ingest → parse_subtitle → segment → screen_keywords → translate → reflow_subtitles → export → cleanup |
 | audio | ingest → vad → transcribe → segment → screen_keywords → translate → reflow_subtitles → export → cleanup |
 | web_link | resolve_link → extract_web → fetch_images → segment → screen_keywords → translate → export → cleanup。正文图片子任务用 detect_text → ocr → segment → screen_keywords → translate → repair_image → typeset，仍归原 Job |
-| realtime_speech | capture_audio → 循环 vad → transcribe → segment → screen_keywords → translate → capture_audio；停止后 cleanup。内存 Job 不承诺续录 |
+| speech | capture_audio → ingest → vad → transcribe → segment → screen_keywords → translate → reflow_subtitles → export → cleanup。停止录制才入队；没有 partial 或常驻会话 |
 | capture | capture_input → 选中文本或剪贴板直接 segment；截图走 detect_text → ocr → segment；再 screen_keywords → translate → export → cleanup |
-| video_link | resolve_link → select_subtitle。有字幕走 download_subtitle → parse_subtitle，无字幕走 download_audio → vad → transcribe；两支合流 segment → screen_keywords → translate → reflow_subtitles → export → cleanup |
+| video_link | probe_media → 文本轨 select_subtitle → download_subtitle → parse_subtitle；图形轨 extract_bitmap_subtitle → ocr_bitmap_subtitle；本地画面字幕 detect_region → sample_frames → ocr_hardsub；都无可用来源才 extract_audio → vad → transcribe。需要双路时 merge_cues。之后合流 segment → screen_keywords → translate →（可选 polish_translation）→ reflow_subtitles → export → cleanup |
 
 图片、漫画、PDF 不新增第七个功能入口。它们作为 capture 的文件输入或 web_link 的图片子任务执行。PDF 前置 ingest → render_pages，文本层提取直接 segment，扫描页 detect_text → ocr → segment；后接 screen_keywords → translate → repair_image → typeset → export → cleanup。文本层无需 repair_image 的页跳过该阶段。每个阶段是否执行由管线图决定，不用伪造进度为 100% 表示跳过。
+
+`polish_translation` 是可选阶段，默认关闭，只在 `Job.options.polish=true` 时对已定稿 cue 执行。它只改一条 cue 的译文，条数、行数、时间码与来源标记不变；单条失败保留原译，可单条重试或还原。润色不参与 `merge_cues`，也不新建、合并或拆分 cue；跨 cue 重写是另一个用户确认的动作，不属于本阶段。
 
 ```text
 queued -> running                                  # 调度取得执行权
@@ -564,13 +570,13 @@ succeeded|cancelled -> 无后继                       # 重新处理创建新 J
 3. 原始输入没变、单个可重建输出缺失时，只撤销该单元及依赖单元 checkpoint，回到最早受影响阶段。失去视频临时音频或 cookie 时进入 waiting_input，重新选择输入后再运行，不保留 cookie 以实现恢复。
 4. 新建 Job 的 attempt 和 generation 从 1 开始，首次取得执行权不再递增；恢复、重试、OOM 配置转换时两者加 1。仅等待同一资源后重新入队不增代。每个结果都带 job_id、generation、unit_key，Rust 在提交事务中再检查 state=running、cancel_requested=0 和 generation 相等。旧 sidecar 的结果丢弃。
 5. ASR 按已提交音频边界续跑，并带 overlap_ms 重读。以源音频绝对毫秒和稳定 chunk locator 去重，重叠区只替换未提交尾部，不重复插句。
-6. 一个单元的 Translation、cue、Asset 元数据和 checkpoint 在同一个 SQLite 事务中提交。partial token 永不写入成功版本。输出先写同目录 `.part`、flush/fsync、rename，再提交记录；崩溃产生的未引用文件可识别并在重启清理。
+6. 一个单元的 Translation、cue、Asset 元数据和 checkpoint 在同一个 SQLite 事务中提交。未提交的流式结果永不写入成功版本。输出先写同目录 `.part`、flush/fsync、rename，再提交记录；崩溃产生的未引用文件可识别并在重启清理。
 7. `cancel_job` 重复调用返回同一 Job。取消先阻止新单元，再取消 HTTP/sidecar 请求。已提交内容保留，未提交结果丢弃；无法中断的模型请求可等其返回但不得提交。取消不等于删除 Document。
 8. 导出只引用其快照中的 Translation ID。正式导出文件未原子提交前不能显示 succeeded。应用外目标目录由 Rust 文件授权句柄控制，绝不把任意路径交给 Python 或 WebView。
 
 GPU 租约由 #16 的 Rust supervisor 管理。Job 只进入 waiting_resource，不持久化 lease ID 或占用标志。阶段切换先释放旧租约，再申请新模型，不允许 ASR、OCR、翻译各自认为自己占有 GPU。
 
-#16 定义本地 OOM 降级链。它不修改 ProviderProfile 或 Job 请求快照，不触发云端。仅当当前 attempt 尚未向 UI 发布 partial 时，才可增加 attempt/generation 并自动尝试下一个已安装且校验通过的本地模型配置；否则进入 interrupted，等待显式 resume。缺少候选模型进入 waiting_input，不自动下载。最多 5 次配置转换，耗尽返回 LOCAL_INFERENCE_FAILED。已提交的 Translation 保留各自实际指纹，未提交单元使用新 effective_fingerprint。恢复优先复用每个已提交单元所记执行快照，不能因混合模型结果而重写已完成句子。
+#16 定义本地 OOM 降级链。它不修改 ProviderProfile 或 Job 请求快照，不触发云端。仅当当前 attempt 尚未提交任何单元时，才可增加 attempt/generation 并自动尝试下一个已安装且校验通过的本地模型配置；否则进入 interrupted，等待显式 resume。缺少候选模型进入 waiting_input，不自动下载。最多 5 次配置转换，耗尽返回 LOCAL_INFERENCE_FAILED。已提交的 Translation 保留各自实际指纹，未提交单元使用新 effective_fingerprint。恢复优先复用每个已提交单元所记执行快照，不能因混合模型结果而重写已完成句子。
 
 ### 2.8 最小关键词拦截
 
@@ -602,7 +608,7 @@ create_job(client_request_id:Id,document_id:Id|null,pipeline:Pipeline,
 resume_job(job_id:Id) -> Result<JobSummary>
 cancel_job(job_id:Id) -> Result<JobSummary>
 select_translation(segment_id:Id,translation_id:Id,expected_source_revision:int) -> Result<TranslationSummary>
-save_history(session_id:string,through_sequence:int) -> Result<HistorySummary>
+retain_recording(asset_id:Id) -> Result<AssetSummary>
 
 Result<T> = {schema_version:1,ok:true,data:T}
           | {schema_version:1,ok:false,error:{code:ErrorCode,message_key:string,retryable:bool}}
@@ -610,13 +616,14 @@ Result<T> = {schema_version:1,ok:true,data:T}
 
 create_job 的 input_ref 使用带 type 的联合。持久输入为 `{type:"asset",asset_id}` 或 `{type:"document",document_id}`；临时输入为 `{type:"web",url}`、`{type:"video",url,browser,profile_ref}`、`{type:"capture",capture_token}`、`{type:"speech",capture_token}`。后四类只在 Rust/Python 内存存活，browser 为白名单，profile_ref 是 Rust 已授权的选择句柄，不是任意路径。响应及事件从不回显 url、profile_ref 或 capture_token。
 
+`retain_recording` 只把当前 Job 的 `job_temp` 音频 Asset 转为 persistent；它不创建 Document、Segment 或 Translation。未调用的录音在任务结束、取消或退出后由 cleanup 删除，不进入历史、日志或导出。字幕条的 `bar_session.start / tick / stop` 是内存会话，不是 Tauri 持久命令：它没有 job_id、不写库、不产生 Document，时钟与 cue 选择只在 core 纯函数中运行。导入的 SRT 由 Rust 在内存解析，不复制文件、不记路径；要翻译它必须先走 F1 生成结果再挂载。
+
 ```json
 {
 	"schema_version": 1,
 	"ok": true,
 	"data": {
 		"id": "019ba100-0000-7000-8000-000000000001",
-		"storage": "persisted",
 		"kind": "pdf",
 		"title": "样本",
 		"source_lang": "ja",
@@ -642,7 +649,6 @@ DocumentSummary 不含正文、source_ref、绝对路径或 Provider 凭据。tr
 		"document_revision": 4,
 		"items": [{
 			"id": "019ba100-0000-7000-8000-000000000002",
-			"storage": "persisted",
 			"ordinal": 0,
 			"kind": "sentence",
 			"source_text": "今日は晴れです。",
@@ -680,7 +686,6 @@ max_bytes 是未转义文本的 UTF-8 上限，响应还必须满足 JSON 编码
 	"event": "job.progress",
 	"job_id": "019ba100-0000-7000-8000-000000000003",
 	"document_id": "019ba100-0000-7000-8000-000000000001",
-	"storage": "persisted",
 	"generation": 2,
 	"event_seq": 41,
 	"state": "running",
@@ -710,13 +715,35 @@ event_seq 是同一 Job 跨 attempt 单调递增序号，Rust 在状态提交后
 
 请求同样携带 schema_version、request_id、job_id、generation、unit_key、stage 和 payload。翻译请求还带 input_fingerprint 与 execution_fingerprint；Rust 比较已调度快照，不信任 Python 自报 Profile。返回 ID 缺失、重复或不属于请求时整个单元失败，不按数组位置回填。协议版本不兼容返回 CHECKPOINT_INCOMPATIBLE 并停止该 Job，不自行降级协议。
 
+`output_format=json` 时 export 阶段按 `DocumentExport` 写临时文件并原子提交 Asset，目标目录由 Rust 授权句柄提供。
+
+```text
+DocumentExport = {
+	schema_version:1,kind:"document_export",document_id:Id,
+	source_lang:Lang,target_lang:Lang,quality:Quality,title:string,
+	reading_direction:"ltr"|"rtl",
+	items:[{
+		ordinal:int,kind:DocumentKind,
+		source_text:string,target_text:string|null,
+		start_ms:int|null,end_ms:int|null,
+		source:"srt"|"manual"|"automatic"|"bitmap"|"hardsub"|"asr"|"both"|null,
+		keyword_blocked:bool,stale:bool,
+		page:int|null,bbox:[number,number,number,number]|null
+	}]
+}
+# 顺序固定 (ordinal,id)。不含 source_ref、绝对路径、cookie、原始 URL、模型或凭据。
+# 单条 source_text 或 target_text 超过 4 KiB 时改走 text_ref 与 read_text_range，预算与分页相同。
+```
+
+图片结果仍导出 png 或 webp，PDF 仍导出 pdf；json 只描述文字、时间码与来源标记，不编码图片字节。
+
 ### 2.10 Settings、GlossaryTerm、HistoryEntry 的导入导出
 
-仅做本地 JSON 文件。三个 kind 共用以下 JSON Schema 2020-12，文件一次只导出一种 kind，schema_version 与数据库 user_version 分开演进。Settings 的本地运行值在导出字段之外还包含 `quality_overrides`、`cloud_enabled`、`history_enabled`、`video_link`、`desktop`。默认 cloud_enabled=false、history_enabled=true；实时语音始终要显式保存，不受普通历史自动保存开关影响。
+仅做本地 JSON 文件。三个 kind 共用以下 JSON Schema 2020-12，文件一次只导出一种 kind，schema_version 与数据库 user_version 分开演进。Settings 的本地运行值在导出字段之外还包含 `quality_overrides`、`cloud_enabled`、`history_enabled`、`video_link`、`desktop`。默认 cloud_enabled=false、history_enabled=true；录制任务完成后仍生成结果文档与历史快照，但录音默认不保留，只有显式“保存录音”才转为持久 Asset。
 
 导出文件只含上表的可移植子集（ui_language、target_lang、quality、bilingual、theme）；`video_link`、`desktop`（快捷键、悬浮球、自动划词、设备、登录启动）、quality_overrides、cloud_enabled、history_enabled 是本机运行值，写进 Settings.value 但不进导出。Profile、模型路径、API key、api_key_ref、cookie、热键授权、TCC 状态、默认 Provider 引用不跨机器导出。设置导入不启用云，不改本机 Provider 选择。OS 热键与设备选择由 #20 本机配置负责，不混入可移植设置；这些本机值仍存 Settings.value，不另建第二份配置文件。
 
-Settings.value 的完整结构为 `{ui_language:Lang,target_lang:Lang,quality:Quality,bilingual:bool,theme:Theme,quality_overrides:{fast:Id|null,standard:Id|null,refined:Id|null},cloud_enabled:bool,history_enabled:bool,video_link:{browser_preference:Browser,declaration_version:uint32},desktop:{shortcuts:{launcher:string|null,selection:string|null,screenshot:string|null,speech:string|null},auto_selection_enabled:bool,floating_ball:{enabled:bool,x:float|null,y:float|null},audio_device_id:string|null,start_at_login:bool}}`。默认 Provider 在 SQL 独立列中。三档覆盖引用必须存在且启用；删 Profile 时同事务将覆盖引用置 null。`Theme = quiet|liquid|paper|swiss|terminal|bento`，默认 `quiet`，取值与 UI `data-theme` 一致；六套主题只换 token，不换结构，不提供 light/dark 或跟随系统开关。热键每动作一个绑定，`null` 表示未绑定/禁用，默认值见 `#20` §4；`floating_ball` 默认关闭，`x/y` 为工作区归一化坐标，关闭时为 null；`auto_selection_enabled` 默认 false；`start_at_login` 默认 false。Browser 取 `#18` 的 `none|firefox|chrome|edge|safari`，默认 `firefox`。desktop 的快捷键规范与设备枚举由 #20 校验，OS 权限本身不写作已授权布尔值。
+Settings.value 的完整结构为 `{ui_language:Lang,target_lang:Lang,quality:Quality,bilingual:bool,theme:Theme,quality_overrides:{fast:Id|null,standard:Id|null,refined:Id|null},cloud_enabled:bool,history_enabled:bool,video_link:{browser_preference:Browser,declaration_version:uint32},desktop:{shortcuts:{launcher:string|null,selection:string|null,screenshot:string|null,speech:string|null},auto_selection_enabled:bool,floating_ball:{enabled:bool,x:float|null,y:float|null},audio_device_id:string|null,start_at_login:bool,speech_bar:{width_px:int,font_scale:number,opacity:int,text_color:"follow_theme"|"white"|"black"|"warm_yellow",position:{x:number,y:number}|null,locked:bool,calibration_enabled:bool}}}`。`speech_bar` 默认 `{width_px:720,font_scale:1.0,opacity:92,text_color:"follow_theme",position:null,locked:true,calibration_enabled:false}`，范围 360–1200 px、0.85–1.6 倍、40–100%；`position` 为 null 时主屏底部居中，显示器移除后夹回主屏可见区。默认 Provider 在 SQL 独立列中。三档覆盖引用必须存在且启用；删 Profile 时同事务将覆盖引用置 null。`Theme = quiet|liquid|paper|swiss|terminal|bento`，默认 `quiet`，取值与 UI `data-theme` 一致；六套主题只换 token，不换结构，不提供 light/dark 或跟随系统开关。热键每动作一个绑定，`null` 表示未绑定/禁用，默认值见 `#20` §4；`floating_ball` 默认关闭，`x/y` 为工作区归一化坐标，关闭时为 null；`auto_selection_enabled` 默认 false；`start_at_login` 默认 false。Browser 取 `#18` 的 `none|firefox|chrome|edge|safari`，默认 `firefox`。desktop 的快捷键规范与设备枚举由 #20 校验，OS 权限本身不写作已授权布尔值。
 
 ```json
 {
@@ -830,33 +857,36 @@ Rust 启动持有单实例数据根锁。另一个应用实例只唤醒现有窗
 
 备份和手动数据根复制必须关闭连接或用 SQLite backup API，不能只复制活跃的 transly.sqlite3 而丢 WAL。idle 和正常退出时做被动 checkpoint，长读连接不强制截断 WAL。资产清理先检查外键和 Translation 引用，再删除文件及记录；Document 删除、模型删除由明确用户命令执行，不由任务取消触发。磁盘满事务回滚，Job interrupted 或 failed，已提交的版本仍可读取。
 
-### 2.12 实时语音的内存模型
+### 2.12 语音录制的持久化模型
+
+首版没有实时内存会话。语音入口先录制到临时音频，停止后才建立普通 Job；转写、分句、翻译和字幕导出全部复用批量管线。
 
 ```text
-RuntimeDocument = {
-	id:MemoryId,storage:"memory",kind:"speech",revision:int,title:string,
-	source_lang:Lang,target_lang:Lang,flags:DocumentFlags,
-	source_ref:{type:"speech",session_label:string},metadata:Document.metadata
-}
-RuntimeSegment = {
-	id:MemoryId,document_id:MemoryId,storage:"memory",sequence:int,
-	asr_revision:int,final:bool,start_ms:int,end_ms:int|null,
-	source_text:string,translation:string|null,flags:SegmentFlags
-}
-RuntimeJob = {
-	id:MemoryId,document_id:MemoryId,storage:"memory",pipeline:"realtime_speech",
-	state:Job.state,stage:Stage,attempt:1,generation:int,event_seq:int,
-	progress:Progress,warnings:[Warning],error:Job.error,cancel_requested:bool
-}
+录制中：
+	AudioCapture = {
+		capture_id:string, source:"system_audio"|"microphone",
+		device_id:string|null, started_at:Time,
+		temp_asset:{kind:"audio",retention:"job_temp",mime_type:"audio/wav"}
+	}
+	每次开始录制使用新的 capture_id；同一时刻只有一个录制。
+
+停止后：
+	Document.kind = "speech"
+	Document.source_ref = {type:"speech",session_label:string}
+	Asset.kind = "audio", Asset.retention = "job_temp", Asset.job_id = 当前 Job.id
+	Job.pipeline = "speech"
+	Job.stage 路径 = capture_audio → ingest → vad → transcribe → segment
+		→ screen_keywords → translate → reflow_subtitles → export → cleanup
 ```
 
-同一个语音句的 partial 复用 MemoryId，asr_revision 单调递增。final 后 source_text 冻结，迟到 partial 丢弃。翻译结果同时匹配 MemoryId 和 asr_revision；旧 partial 的结果不覆盖 final。事件 `speech://segment` 携带 schema_version、session_id、generation、event_seq 和 RuntimeSegment，默认不写 SQLite、HistoryEntry 或日志。每次启动监听新 session_id，不能接续上次录音。
+- 录制中不建 Document、不建 Job、不启动任何推理，也没有 partial 事件。停止后才登记 `job_temp` 音频 Asset 并入队。
+- ASR 以源音频绝对毫秒和稳定 chunk locator 提交已完成的 chunk；没有“当前句”可被覆盖。已提交的 Segment 与 Translation 是唯一结果。
+- 用户显式“保存录音”调用 `retain_recording`，只把该 `job_temp` Asset 转为 persistent。未保存的录音在任务结束、取消或退出后由 cleanup 删除，不进入历史、日志与导出。
+- 结果 Document 与 HistoryEntry 按 `history_enabled` 正常生成；历史快照不含音频、临时路径或捕获权限。
+- 单个 WAV 最长 4 小时、≤2 GiB，开始前检查磁盘空间。权限拒绝、设备丢失或空间不足立即停止录制并保留已写部分；系统声音失败不自动切麦克风。
+- 队列与批量任务同一套：多个录制各自成为 queued Job，同一时刻只运行一个重任务。关闭主窗口、隐藏托盘或关闭悬浮球都不取消已入队 Job。
+- 字幕条不是 Job，也不属于本节模型。它的 `bar_session` 只有内存 cue 表、区域坐标与单调时钟，见 `20-desktop-integration.md` §4 与 `research/19-realtime-viability.md` §6.6。
 
-音频环形缓冲上限 30 秒，完成 VAD/ASR 的原始帧及时释放；待处理 VAD chunk 最多 2 个，满时停止接受新 chunk 并发出显式 SOURCE_FALLBACK 警告，不堆积无限音频。已 final 文本保留最多 10 分钟且最多 500 个 Segment，以先达到的界限逐出。partial 最多 1 个。以上是内存上限设计，不是延迟承诺。
-
-`save_history(session_id,through_sequence)` 将仍在缓冲区、sequence 不大于指定值的 final 项复制成一个 HistoryEntry.snapshot，一次事务落库。不保存 partial、原始音频、临时 Segment ID 或捕获权限。相同快照 hash 再保存 no-op。保存不把临时 Segment 转成持久 Segment，因此不会改变悬浮字幕身份；若将来需要可编辑语音 Document，必须使用单独的显式保存为 Document 命令，当前不承诺此功能。
-
-停止监听清空音频和 partial。已 final 文本继续保留到关闭浮层或 10 分钟上限，给用户保存机会。退出应用清空所有未保存文本。持久化历史以 `HistoryEntry.id` 和 snapshot 表达，永远不把 `mem:` ID 写入任何外键列。
 
 ## 流程
 
@@ -881,12 +911,12 @@ RuntimeJob = {
 4. 取消事务先设置 cancel_requested，再撤销运行请求和 GPU 等待。未提交结果不落库。
 5. cleanup 成功或记录清理警告后变 cancelled。用户已完成译文和源 Asset 保留，删除需要另一个显式命令。
 
-### 术语更新与实时历史
+### 术语更新与录制历史
 
 1. 术语导入先完整校验再合并。成功更新使对应语对 glossary_fingerprint 改变，不自动推理。
 2. Document 查询显示 stale 数量。用户重翻译时只调度失效模型版本；人工版本保留并提示。
-3. 实时监听只发布 memory Segment。final 译文与 ASR revision 匹配才显示。
-4. 用户保存时冻结 through_sequence 之前仍保留的 final 文本，生成不带音频和临时 ID 的 HistoryEntry。
+3. 录制停止后任务入队，转写与翻译按普通 Job 提交 Segment 与 Translation。没有 memory Segment，也没有 partial 显示。
+4. 未显式“保存录音”时，cleanup 删除 `job_temp` 音频；结果 Document 与 HistoryEntry 按 `history_enabled` 保留，历史快照不含音频或临时路径。
 5. 导出历史按 schema 白名单生成 JSON。导入在另一台机器只恢复可读快照，不尝试恢复录音、cookie 或 Job。
 
 ## 验收
@@ -907,8 +937,8 @@ RuntimeJob = {
 12. list_segments 最多返回 100 条且响应不超过 768 KiB，巨型正文用 text_ref 与 Unicode scalar 范围读取，不截断 ID 或正文冒充完整值。结构变更后的旧 cursor 返回 CURSOR_STALE。进度事件不含正文、绝对路径、cookie 或 key，乱序事件不倒退前端状态。
 13. SQLite foreign_keys 在每个连接生效。迁移中断可回滚，较新 user_version 拒绝写入，活跃库备份可重开且不丢最后已提交事务。
 14. 三种导出文件通过 schema 校验；重复导入不增加重复术语或历史。非法单项导致整份回滚，同键冲突报告且不覆盖本地。设置导入不启用云或恢复凭据。
-15. 实时 partial 更新不产生任何 SQLite 写入。final 后旧 ASR revision 被丢弃。未显式保存便退出时没有 HistoryEntry，保存后只有 final 快照且无 `mem:` ID 或音频。
-16. 达到实时音频、chunk 和文本界限时内存结构有明确上限，发出积压告警，不形成无限队列。关闭浮层会清空未保存会话内容。
+15. 录制停止前没有 Document、Job、Segment 或任何推理调用；停止后音频以 `job_temp` Asset 入队，转写只提交完整 chunk。未显式“保存录音”时任务结束、取消和退出后音频文件被删除，历史与导出不含音频或临时路径；显式保存只转音频 Asset，不复制成第二份业务数据。
+16. 达到 4 小时、2 GiB 或磁盘空间不足时在开始录制前拒绝，或停止录制并保留已写部分；系统声音失败不自动切麦克风。多个录制各自排队，关闭窗口或悬浮球不取消已入队 Job。
 17. #16 能仅凭 Asset.id、ProviderProfile.revision、execution_fingerprint 管理模型；#18 视频链接仅使用通用 Job 与临时 Asset；#20 能凭 Job 快照与分页重建窗口，安装位置变化不影响持久相对资产引用。
 
 ## 待拍板
@@ -922,7 +952,8 @@ RuntimeJob = {
 - [已定] OCR 检测坐标、文字 mask、右到左及竖排是回填前提，见 `03-ocr.md` §2、§3；取色与 LaMa、气泡内排版见 `04-image-pipeline.md` §2、§3、§4。本设计不采用研究中列出的 AOT-GAN 或 PyMuPDF。
 - [已定] PDF 页渲染、文本提取和装配采用宽松许可栈，见 `05-pdf.md` §2–§6。句级与整页上下文、三档质量、先译后拼双语见 `12-translation-quality.md` §一、§四。
 - [推断] UUIDv7、单库、Rust 唯一写入者、版本 fingerprint、保守术语失效、原子 checkpoint 与 JSON 合并规则是本票设计，不是研究实测结论。选择单库时 Jev 返回 single_library，confidence=0.994；不据此声称实现已经验证。
-- [推断] 内存上限、导入大小限制和 100ms 进度合并是工程保护值。它们不替代 `00-synthesis.md` §4 的实时延迟真机验证。
+- [已定] 实时字幕移出首版，语音入口改为录制后排队转写；录制、画面字幕和字幕条对齐以 `research/19-realtime-viability.md` §5–§7 为准。没有 memory Job、partial 发布或常驻识别会话。
+- [推断] 导入大小限制、100ms 进度合并与 4 小时/2 GiB 录制上限是工程保护值。它们不替代真机转写耗时与磁盘预检。
 - [待测] 归一化几何在旋转 PDF、扫描漫画和高 DPI 截图上的回填误差，按 `03-ocr.md` §5、`05-pdf.md` §11 验证。此项影响组件质量，不改变坐标契约。
 - [待测] 两小时音频的 ASR chunk 重叠去重、字幕时间漂移和 SQLite 长任务内存，按 `06-asr-subtitles.md` §5、§7 验证。失败必须调整实现或参数，不放宽数据完整性规则。
 

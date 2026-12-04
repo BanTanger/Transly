@@ -1,0 +1,145 @@
+{
+  "generatedAt": "2026-12-04T12:31:58.356Z",
+  "base": "http://127.0.0.1:4173/docs/ui/transly-demo/",
+  "spaceId": 154,
+  "page": "p1",
+  "results": [
+    {
+      "id": "D01",
+      "name": "启动器与空历史",
+      "status": "PASS",
+      "detail": "6 modes, empty task dock, no recent cards"
+    },
+    {
+      "id": "D02a",
+      "name": "字幕历史与示例到结果",
+      "status": "PASS",
+      "detail": "history -> sample -> completed task row"
+    },
+    {
+      "id": "D03",
+      "name": "检查器开关与 296px",
+      "status": "PASS",
+      "detail": "296px, top reset, closes"
+    },
+    {
+      "id": "D05",
+      "name": "编辑译文并导出真实 SRT",
+      "status": "PASS",
+      "detail": "harbor-morning.srt, 458 bytes"
+    },
+    {
+      "id": "D04",
+      "name": "非法 SRT 持久错误",
+      "status": "PASS",
+      "detail": {
+        "toast": false,
+        "inline": true
+      }
+    },
+    {
+      "id": "D02b",
+      "name": "音频示例",
+      "status": "PASS",
+      "detail": "local ASR sample"
+    },
+    {
+      "id": "D02c",
+      "name": "网页示例与缺图说明",
+      "status": "PASS",
+      "detail": "article + image warning"
+    },
+    {
+      "id": "D02d",
+      "name": "截图、漫画、PDF 示例",
+      "status": "PASS",
+      "detail": "text/comic/pdf"
+    },
+    {
+      "id": "D02e",
+      "name": "链接视频与本地视频",
+      "status": "PASS",
+      "detail": "link and local paths"
+    },
+    {
+      "id": "D02f",
+      "name": "语音录制到结果",
+      "status": "PASS",
+      "detail": "record then transcribe"
+    },
+    {
+      "id": "D08",
+      "name": "任务取消与清理",
+      "status": "PASS",
+      "detail": "cancelled, no result document"
+    },
+    {
+      "id": "D10",
+      "name": "网页输入非法地址",
+      "status": "PASS",
+      "detail": "不接受本机或内网地址。"
+    },
+    {
+      "id": "D18",
+      "name": "BYOK 默认关闭且不存 key",
+      "status": "PASS",
+      "detail": "key not stored"
+    },
+    {
+      "id": "D19",
+      "name": "设置 JSON 导出不含 key",
+      "status": "PASS",
+      "detail": "transly-settings.json, 197 bytes"
+    },
+    {
+      "id": "D15",
+      "name": "设置 720×520 与六主题",
+      "status": "PASS",
+      "detail": "720x520, 5 categories, themes switch"
+    },
+    {
+      "id": "D17",
+      "name": "缺模型状态与一键恢复",
+      "status": "PASS",
+      "detail": "missing model card, demo download resumes"
+    },
+    {
+      "id": "D16",
+      "name": "历史搜索与打开",
+      "status": "PASS",
+      "detail": "local search"
+    },
+    {
+      "id": "D13/D14",
+      "name": "字幕条播放与可选校准",
+      "status": "PASS",
+      "detail": "clock-only then OCR calibration"
+    },
+    {
+      "id": "D20/D21",
+      "name": "说明页功能与动画",
+      "status": "PASS",
+      "detail": "h1=视频, step advanced, 12 links"
+    },
+    {
+      "id": "D23",
+      "name": "后台任务与进度状态",
+      "status": "PASS",
+      "detail": "running -> completed in task dock"
+    },
+    {
+      "id": "D22",
+      "name": "窄窗口无横向溢出",
+      "status": "PASS",
+      "detail": "width 900"
+    },
+    {
+      "id": "D22b",
+      "name": "无未处理 JS 错误",
+      "status": "PASS",
+      "detail": "0 errors"
+    }
+  ],
+  "passed": 22,
+  "failed": 0
+}

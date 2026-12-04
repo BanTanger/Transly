@@ -1,5 +1,5 @@
 # Transly 实施计划
-用 34 张依赖无环的实施票交付 M0–M6。UI 宿主先于消费方，M2/M4 分别交付可见结果和可停止字幕。每张票拥有实现、注册、场景与验收入口，共享生成器和打包入口按票号顺序交接。
+用 35 张依赖无环的实施票交付 M0–M6。UI 宿主先于消费方，M2/M4 分别交付可见结果和可停止字幕。每张票拥有实现、注册、场景与验收入口，共享生成器和打包入口按票号顺序交接。前端部分的 PR 拆分、依赖图与每 PR 验证见 [前端实施计划](implementation-frontend.md) 与 [前端架构](design/21-frontend-architecture.md)；真人素材的端到端验收见 [验收计划](verification-plan.md)。
 
 ## 决策
 
@@ -25,13 +25,13 @@
 | M1，T05–T10、T31 | canonical 持久化、本地翻译与 UI 宿主 | driver 完成真实本地翻译且重启可读；安装 App 的最小窗口经实际 IPC 可创建/取消文本 Job 和分页读结果；契约冻结后 feature 可独立接入，无云请求 |
 | M2，T11–T14、T32 | 字幕与视觉输入闭环 | 字幕可导出 srt/ass/vtt；两端安装 App 经热键划词和截图显示真实原文/译文，缺模型/权限有可执行补救；漫画可导出实际回填图，driver 输出不能代替窗口 |
 | M3，T15–T17、T34 | 文件、网页与跨能力资源交接 | 音频产出字幕；三类 PDF 产出逐页译文 PDF；静态和隔离 SPA 正文带图片可重新打开；真实 LLM/ASR/LaMa 竞争满足单 GPU 租约 |
-| M4，T18–T20、T33 | 视频与实时语音 | 单视频字幕优先、无字幕本地 ASR 都可用；安装 App 先显示声源，实时 partial/final 可见，采集中及隐藏/恢复后始终有停止入口；默认退出不落历史，driver 输出不能代验 |
-| M5，T21–T25 | 完整启动器、统一文档与可移植数据 | 在既有宿主/浮层/实时视图上完成六入口、完整文档和检查器；五类设置、六主题、术语、历史、显式 BYOK 与备份可操作，P02/P14/P16/P25 从实际 App 断言 |
+| M4，T18–T20、T33、T35 | 视频、语音录制与字幕条 | 链接与本地视频按 文本轨→图形轨→画面→音频 判定；录制停止后入队并产出可导出 SRT；导入或生成的 SRT 可挂载字幕条，只播放不请求屏幕权限，开启画面校准才识别，关闭后释放识别会话与订阅；默认退出不落历史，driver 输出不能代验 |
+| M5，T21–T25 | 完整启动器、统一文档与可移植数据 | 在既有宿主/浮层/录制视图上完成六入口、完整文档和检查器；五类设置、六主题、术语、历史、显式 BYOK 与备份可操作，P02/P14/P16/P25 从实际 App 断言 |
 | M6，T26–T30 | 冻结安装产物与质量验收 | T29 先冻结签名 zip、NSIS 及 A/B 包摘要，T28 在同一包上完成权限/隐私/资源场景，T30 绑定 full 与人工证据；干净安装和手动替换保留数据 |
 
 ### 2. 实施票
 
-`scope` 是本票独占的写入范围，包含本票实现、注册描述、fixture 与场景。相同路径只允许本文列明的前后票顺序交接，例如 T04 → T29 的审计器、T10 → T31 的构建入口。`parallel_group` 相同的票可并行，但各自依赖必须完成。批次字母不是里程碑，T26 可提前准备，新增票 T31–T34 按 milestone 与依赖插入，不按编号排到 M6 之后。路径和产品命令均为待实现契约，不声称当前已存在。
+`scope` 是本票独占的写入范围，包含本票实现、注册描述、fixture 与场景。相同路径只允许本文列明的前后票顺序交接，例如 T04 → T29 的审计器、T10 → T31 的构建入口。`parallel_group` 相同的票可并行，但各自依赖必须完成。批次字母不是里程碑，T26 可提前准备，新增票 T31–T35 按 milestone 与依赖插入，不按编号排到 M6 之后。路径和产品命令均为待实现契约，不声称当前已存在。
 
 ```json
 {
@@ -54,7 +54,7 @@
       "depends_on": ["T01"],
       "scope": ["crates/core/src/", "contracts/", "scripts/generate-contracts/", "engine/transly_engine/generated/", "frontend/src/generated/", "engine/tests/contracts/", "frontend/tests/contracts/"],
       "change": "实现 #15 权威类型、状态机和 JSON Schema 生成器，将 #20 外层信封与 #15 单元载荷按技术方案嵌套。完整纳入 #18 video_link 和 #20 桌面 Settings。theme 只含六个 data-theme ID，默认 quiet，没有 appearance_mode。",
-      "acceptance": ["六种 Pipeline 的 Stage 路径可校验，未知枚举、非法状态迁移、重复或缺失单元 ID 被拒绝", "Rust/Python/前端使用同一组生成 fixture，theme 只接受 quiet/liquid/paper/swiss/terminal/bento，Settings 无 cookie、永久权限授权或第二配置源"],
+      "acceptance": ["六种 Pipeline 的 Stage 路径可校验，未知枚举、非法状态迁移、重复或缺失单元 ID 被拒绝", "Rust/Python/前端使用同一组生成 fixture，theme 只接受 quiet/liquid/paper/swiss/terminal/bento，Settings 无 cookie、永久权限授权或第二配置源", "Settings 含 `desktop.speech_bar` 且默认值与范围同 #15；`Job.error` 只接受 ErrorCode，传输码不落库，VL_* 只作 `domain_code`"],
       "design_refs": ["docs/design/15-data-model.md#22-公共值类型与字段规则", "docs/design/15-data-model.md#27-job-阶段状态机与幂等", "docs/design/15-data-model.md#210-settingsglossarytermhistoryentry-的导入导出", "docs/tech-proposal.md#3-共享接口与契约冻结"],
       "parallel_group": "B"
     },
@@ -120,7 +120,7 @@
       "depends_on": ["T06", "T07"],
       "scope": ["crates/runtime/src/model_install/", "crates/runtime/tests/model_install.rs", "src-tauri/src/model_operations.rs", "tools/driver/src/scenarios/model_import.rs", "tests/fixtures/gguf/", "src-tauri/src/command_specs/models.json"],
       "change": "实现空间预检、锁、Range/ETag 续传、成员校验、receipt、隔离坏文件和完整分片手动导入。操作完成交 app 提交 model Asset，runtime 不直写 SQLite。",
-      "acceptance": ["206 续传不重复完整分片，200/416/ETag 变化执行规定重置，篡改文件不能进入 verified", "导入先预检再二次确认复制，缺 split、选择后源变更和未知模板均失败，删除托管模型不删原导入文件"],
+      "acceptance": ["206 续传不重复完整分片，200/416/ETag 变化执行规定重置，篡改文件不能进入 verified", "导入先预检再二次确认复制，缺 split、选择后源变更和未知模板均失败，删除托管模型不删原导入文件", "暂停、继续、取消与校验中→就绪按 #16 §10 六态投影，关闭设置不取消下载；许可文本哈希与声明落库，文本变化使旧接受失效"],
       "design_refs": ["docs/design/16-model-manager.md#4-下载续传与磁盘", "docs/design/16-model-manager.md#5-手动离线-gguf-导入", "docs/design/16-model-manager.md#9-tauri-command-api-与事件"],
       "parallel_group": "E"
     },
@@ -131,7 +131,7 @@
       "depends_on": ["T03", "T07"],
       "scope": ["crates/runtime/src/llm/", "crates/runtime/src/scheduler/", "crates/runtime/src/hardware/", "crates/runtime/tests/runtime.rs", "tools/driver/src/scenarios/runtime_resources.rs"],
       "change": "实现实际二进制探测、llama guard/Job object、UDS/loopback HTTP、SSE、单 GPU 租约、CPU-heavy 槽、64 阶段队列、TTL、熔断和固定 OOM 配置链。 本票仅验收真实 LLM 生命周期和调度器授予/释放契约；真实 ASR/LaMa/LLM 跨能力竞争由 T34 在能力就绪后验收。 本票同时实现 scope 内 driver 场景、独占描述符与本票 fixture，沿用 T01 自动发现，不修改共享场景表。",
-      "acceptance": ["真实本地 LLM 推理遵守 GPU 单租约；调度契约测试中第 65 阶段返回 QUEUE_FULL 且原单元可继续，batch 等待 30 秒后提升至 interactive 并按原入队时间执行；契约请求不冒充尚未实现的 ASR/LaMa", "900 秒空闲后进程实际退出；普通崩溃只重启两次，OOM 每配置最多一次且缺权重暂停，partial 后不自动重放，无云请求"],
+      "acceptance": ["真实本地 LLM 推理遵守 GPU 单租约；调度契约测试中第 65 阶段返回 QUEUE_FULL 且原单元可继续，batch 等待 30 秒后提升至 interactive 并按原入队时间执行；契约请求不冒充尚未实现的 ASR/LaMa", "900 秒空闲后进程实际退出；普通崩溃只重启两次，OOM 每配置最多一次且缺权重暂停，已提交输出后不自动重放，无云请求"],
       "design_refs": ["docs/design/16-model-manager.md#6-硬件探测与档位", "docs/design/16-model-manager.md#7-运行时gpu-租约与队列", "docs/design/16-model-manager.md#8-oom-的固定动作", "docs/design/20-desktop-integration.md#1-进程拓扑与状态机"],
       "parallel_group": "D"
     },
@@ -153,7 +153,7 @@
       "depends_on": ["T10"],
       "scope": ["engine/transly_engine/subtitle/", "engine/tests/subtitle/", "tools/driver/src/scenarios/subtitle.rs", "src-tauri/src/pipeline_handlers/subtitle.rs", "engine/transly_engine/pipelines/registrations/subtitle.py"],
       "change": "本地入口仅接受产品白名单的 UTF-8 SRT；内部统一解析 SRT/ASS/VTT/json3/srv3/ttml，服务受支持平台字幕和容器文本轨。保留词级 offset，建立一对多映射与单语/双语重排，输出经 QA 的 srt/ass/vtt。 T11 独占 subtitle 的 Rust/Python 注册文件，按 T10 冻结协议接通实际 Stage 处理函数，不修改共享 dispatcher。 本票同时实现 scope 内 driver 场景、独占描述符与本票 fixture，沿用 T01 自动发现，不修改共享场景表。",
-      "acceptance": ["五种平台格式和容器文本轨 fixtures 均产生合法源 cue，本地文件入口拒绝非 SRT，重翻译不改变源 cue 身份", "一 cue 两句和一句两输出 cue 均可导出；非法时间、重叠、CPS/行长/时长超限不输出伪成功文件且不截断文本", "本票 subtitle driver 从产品 Job 入口经 T10 的 Rust/Python 调度器执行真实能力，注册缺失/重复测试失败；不得直接调用能力函数绕过 Stage 路由冒充接通"],
+      "acceptance": ["五种平台格式和容器文本轨 fixtures 均产生合法源 cue，本地文件入口拒绝非 SRT；带 BOM 的 UTF-8 SRT 正常解析，非 UTF-8 在条目级报错；重翻译不改变源 cue 身份", "一 cue 两句和一句两输出 cue 均可导出；非法时间、重叠、CPS/行长/时长超限不输出伪成功文件且不截断文本", "本票 subtitle driver 从产品 Job 入口经 T10 的 Rust/Python 调度器执行真实能力，注册缺失/重复测试失败；不得直接调用能力函数绕过 Stage 路由冒充接通"],
       "design_refs": ["docs/design/15-data-model.md#27-job-阶段状态机与幂等", "docs/design/17-eval.md#指标计算与硬门限", "docs/design/18-video-link.md#yt-dlp-参数集"],
       "parallel_group": "G"
     },
@@ -197,7 +197,7 @@
       "depends_on": ["T11"],
       "scope": ["engine/transly_engine/asr/", "engine/tests/asr/", "tools/driver/src/scenarios/audio.rs", "src-tauri/src/pipeline_handlers/asr.rs", "engine/transly_engine/pipelines/registrations/asr.py"],
       "change": "接通受控音频规范化、Silero VAD、SenseVoice CPU 和 turbo 平台 variant，按源绝对时间 chunk 输出及恢复；有外挂或内嵌文本字幕的容器先转字幕路径。 T15 独占 asr 的 Rust/Python 注册文件，按 T10 冻结协议接通实际 Stage 处理函数，不修改共享 dispatcher。 本票同时实现 scope 内 driver 场景、独占描述符与本票 fixture，沿用 T01 自动发现，不修改共享场景表。",
-      "acceptance": ["zh/yue 与其他语言分别命中规定 ASR adapter，有可用文本字幕时 ASR 调用数为零，纯静音不造字幕", "中断后从已提交边界加 overlap 恢复且不重复句；缺模型、GPU→CPU 失败、取消均不上传音频且不提交半成品", "本票 asr driver 从产品 Job 入口经 T10 的 Rust/Python 调度器执行真实能力，注册缺失/重复测试失败；不得直接调用能力函数绕过 Stage 路由冒充接通"],
+      "acceptance": ["zh/yue 与其他语言分别命中规定 ASR adapter，有可用文本字幕时 ASR 调用数为零，纯静音不造字幕；空文件、无音轨、加密或损坏媒体在转写前拒绝，不把后缀当解码成功", "中断后从已提交边界加 overlap 恢复且不重复句；缺模型、GPU→CPU 失败、取消均不上传音频且不提交半成品", "本票 asr driver 从产品 Job 入口经 T10 的 Rust/Python 调度器执行真实能力，注册缺失/重复测试失败；不得直接调用能力函数绕过 Stage 路由冒充接通"],
       "design_refs": ["docs/design/15-data-model.md#27-job-阶段状态机与幂等", "docs/design/16-model-manager.md#3-内置清单与硬件最低值", "docs/design/17-eval.md#运行请求adapter-与退出码"],
       "parallel_group": "H"
     },
@@ -219,7 +219,7 @@
       "depends_on": ["T14"],
       "scope": ["engine/transly_engine/web/", "engine/tests/web/", "tools/driver/src/scenarios/web.rs", "src-tauri/src/pipeline_handlers/web.rs", "engine/transly_engine/pipelines/registrations/web.py"],
       "change": "实现公网 URL 校验、Trafilatura、正文结构与图片、DOM provenance、受支持系统浏览器的新隔离上下文 SPA 渲染。正文图片调用既有处理能力，不附着用户 profile。 T17 独占 web 的 Rust/Python 注册文件，按 T10 冻结协议接通实际 Stage 处理函数，不修改共享 dispatcher。 本票同时实现 scope 内 driver 场景、独占描述符与本票 fixture，沿用 T01 自动发现，不修改共享场景表。",
-      "acceptance": ["静态、SPA、表格列表图片 fixture 产生有序正文及图片位置，动态页面实际执行渲染而非测试注入结果", "缺浏览器、私网 DNS/重定向、登录墙、图片失败各有确定结果；WebView 不执行原网页脚本，存储无原 HTML、cookie 或带 query URL", "本票 web driver 从产品 Job 入口经 T10 的 Rust/Python 调度器执行真实能力，注册缺失/重复测试失败；不得直接调用能力函数绕过 Stage 路由冒充接通"],
+      "acceptance": ["静态、SPA、表格列表图片 fixture 产生有序正文及图片位置，动态页面实际执行渲染而非测试注入结果；只抓当前页，不递归跟随目录、分页或站内链接；结果可按 output_format=json 导出 DocumentExport", "缺浏览器、私网 DNS/重定向、登录墙、图片失败各有确定结果；WebView 不执行原网页脚本，存储无原 HTML、cookie 或带 query URL", "本票 web driver 从产品 Job 入口经 T10 的 Rust/Python 调度器执行真实能力，注册缺失/重复测试失败；不得直接调用能力函数绕过 Stage 路由冒充接通"],
       "design_refs": ["docs/design/15-data-model.md#24-json-子结构与-161820-引用", "docs/design/17-eval.md#运行请求adapter-与退出码", "docs/tech-proposal.md#4-网页链接-web_link"],
       "parallel_group": "I"
     },
@@ -230,30 +230,30 @@
       "depends_on": ["T10"],
       "scope": ["engine/transly_engine/video/cookies/", "engine/tests/video/cookies/", "tools/driver/src/scenarios/cookie_audit.rs", "verification/cookies/"],
       "change": "锁定 yt-dlp 并实现内存 SQLite 快照、WAL/stat 拒绝、平台 cookie 解密和只读 Netscape 导入。遵守八格支持矩阵，不新建 cookie 副本、不改源库。",
-      "acceptance": ["成功、失败、取消、崩溃四路径的 canary 在应用目录、日志、IPC 和导出中均零命中，文件访问跟踪没有新建 Cookie DB 或 Local State 副本", "非空 WAL、源 stat 变化、拒绝授权、非法 cookies.txt 和跨 Job grant 全部按 #18 分类；Windows Chromium 直接读取不能发起"],
+      "acceptance": ["成功、失败、取消、崩溃四路径的 canary 在应用目录、日志、IPC 和导出中均零命中，文件访问跟踪没有新建 Cookie DB 或 Local State 副本", "非空 WAL、源 stat 变化、拒绝授权、非法 cookies.txt 和跨 Job grant 全部按 #18 分类；Windows Chromium 直接读取不能发起", "八格浏览器矩阵逐格断言：macOS Chrome/Edge 需 Keychain、Safari 需 Full Disk Access、Windows Chromium 直接读取禁用、未装 Firefox 不预选，匿名失败不自动读取任何浏览器"],
       "design_refs": ["docs/design/18-video-link.md#浏览器支持矩阵", "docs/design/18-video-link.md#不落盘的内存读取适配", "docs/design/18-video-link.md#手动-cookiestxt-入口与校验"],
       "parallel_group": "G"
     },
     {
       "id": "T19",
-      "title": "实现单视频解析、字幕优先与受控音频回退",
+      "title": "实现视频探测、四类来源与受控音频回退",
       "milestone": "M4",
       "depends_on": ["T11", "T15", "T18"],
       "scope": ["engine/transly_engine/video/resolve.py", "engine/transly_engine/video/worker.py", "engine/tests/video/media/", "tools/driver/src/scenarios/video.rs", "src-tauri/src/pipeline_handlers/video.rs", "engine/transly_engine/pipelines/registrations/video.py", "tests/fixtures/video/"],
-      "change": "实现单媒体及逐跳公网检查、源语言等待与候选选择、字幕和音频下载、预算、错误映射及清理。调用已有 subtitle/ASR 能力，不新写另一条字幕管线。 T19 独占 video 的 Rust/Python 注册文件，按 T10 冻结协议接通实际 Stage 处理函数，不修改共享 dispatcher。 本票同时实现 scope 内 driver 场景、独占描述符与本票 fixture，沿用 T01 自动发现，不修改共享场景表。",
-      "acceptance": ["人工字幕存在时只下载一个允许语言的人工轨且不下音频，无候选才本地 ASR；频道、entries、直播和第二并发任务下载前被拒绝", "401/403/429、超时、空间不足和取消遵守 #18 次数/时限，登录失败不转 ASR 绕过；退出清 jar、临时媒体和 worker，恢复需重新输入及授权", "本票 video driver 从产品 Job 入口经 T10 的 Rust/Python 调度器执行真实能力，注册缺失/重复测试失败；不得直接调用能力函数绕过 Stage 路由冒充接通"],
-      "design_refs": ["docs/design/18-video-link.md#yt-dlp-参数集", "docs/design/18-video-link.md#错误分类与用户动作", "docs/design/18-video-link.md#取消崩溃与恢复"],
+      "change": "实现链接与本地文件的单媒体探测、逐跳公网检查、源语言等待与候选选择、文本/图形字幕与音频下载、预算、错误映射及清理。按 文本轨→图形轨→画面字幕→音频 命中即停；画面字幕与双路合并由 T35 提供，本票只负责调度与合流。调用已有 subtitle/ASR 能力，不新写另一条字幕管线。 T19 独占 video 的 Rust/Python 注册文件，按 T10 冻结协议接通实际 Stage 处理函数，不修改共享 dispatcher。 本票同时实现 scope 内 driver 场景、独占描述符与本票 fixture，沿用 T01 自动发现，不修改共享场景表。",
+      "acceptance": ["人工字幕存在时只下载一个允许语言的人工轨且不下音频；无文本轨才试图形轨，无图形轨且本地文件才试画面字幕；三者都无有效 cue 才本地 ASR。频道、entries、直播下载前被拒绝；8192 字节 URL、4 小时、2 GiB 与 60 秒冷却逐项拒绝；面板固定展示单条声明", "P29：第二个视频任务进入 queued 并显示位置，不返回 VL_BUSY；链接不下载视频画面，本地文件不读浏览器会话；`polish_translation` 默认关闭，只改单条译文，不参与合并、不改时间码与来源标记", "401/403/429、超时、空间不足和取消遵守 #18 次数/时限，登录失败不转 ASR 绕过；退出清 jar、临时媒体和 worker，恢复需重新输入及授权", "本票 video driver 从产品 Job 入口经 T10 的 Rust/Python 调度器执行真实能力，注册缺失/重复测试失败；不得直接调用能力函数绕过 Stage 路由冒充接通"],
+      "design_refs": ["docs/design/18-video-link.md#yt-dlp-参数集", "docs/design/18-video-link.md#错误分类与用户动作", "docs/design/18-video-link.md#流程", "docs/design/22-hardsub-ocr.md#契约"],
       "parallel_group": "J"
     },
     {
       "id": "T20",
-      "title": "实现两端实时音频与内存语音会话",
+      "title": "实现两端录制音频、临时落盘与任务入队",
       "milestone": "M4",
       "depends_on": ["T12", "T15"],
       "scope": ["crates/capture/src/audio/", "crates/runtime/src/audio_transport/", "engine/transly_engine/protocol/audio.py", "src-tauri/src/speech/", "tools/driver/src/scenarios/speech.rs", "src-tauri/src/command_specs/speech.json", "tools/driver/src/scenarios/speech_backpressure.rs", "verification/speech/"],
-      "change": "接通 SCK/WASAPI 与显式麦克风、UDS/named pipe PCM、MemoryId 与 ASR revision、partial/final、音频和文字窗口、停止及显式保存历史。 本票接通独占 speech command 描述；T33 负责实际字幕与停止界面，后续 T21 负责与统一启动器、托盘及历史的整合。 本票同时实现 scope 内 driver 场景、独占描述符与本票 fixture，沿用 T01 自动发现，不修改共享场景表。",
-      "acceptance": ["两端用户启动后才捕获指定源，系统声拒绝不换麦克风；2s 传输积压停止并 AUDIO_OVERRUN，控制 ping 不阻塞", "partial/final 默认无 SQLite 写入，旧 revision 不覆盖 final；窗口上限可验证，显式保存只有 final 快照且无音频或 mem 外键，停止与退出不续录"],
-      "design_refs": ["docs/design/15-data-model.md#212-实时语音的内存模型", "docs/design/20-desktop-integration.md#2-ipc事件与分页", "docs/design/20-desktop-integration.md#4-捕获快捷键与常驻行为"],
+      "change": "接通 SCK/WASAPI 与显式麦克风、UDS/named pipe PCM、录制临时 WAV、4 小时/2 GiB 预检、停止入队与显式保存录音。没有 MemoryId、partial/final 或常驻语音会话；停止后才登记 `job_temp` 音频 Asset 并进入普通 Job 队列。 T33 负责录制视图与字幕条窗口，T21 负责与统一启动器、托盘及历史整合。 本票同时实现 scope 内 driver 场景、独占描述符与本票 fixture，沿用 T01 自动发现，不修改共享场景表。",
+      "acceptance": ["两端用户开始录制后才捕获指定源，系统声拒绝不换麦克风；写缓冲达到 2s 或磁盘低于 128 MiB 时停止并报 AUDIO_OVERRUN，保留已写部分，控制 ping 不阻塞", "停止前没有 Document、Job、Segment 或推理调用；停止后音频以 job_temp Asset 入队，转写只提交完整 chunk，没有 partial 事件；未显式保存时任务结束、取消和退出后音频删除，保存只转 Asset 保留类别", "4 小时、2 GiB 与磁盘空间不足在开始前拒绝或停止并保留已写部分；多个录制各自排队，关闭主窗或悬浮球不取消已入队 Job"],
+      "design_refs": ["docs/design/15-data-model.md#212-语音录制的持久化模型", "docs/design/20-desktop-integration.md#2-ipc事件与分页", "docs/design/20-desktop-integration.md#4-捕获快捷键与常驻行为"],
       "parallel_group": "I"
     },
     {
@@ -262,8 +262,8 @@
       "milestone": "M5",
       "depends_on": ["T16", "T17", "T19", "T33", "T22", "T23", "T24", "T25", "T32"],
       "scope": ["frontend/src/features/launcher/", "frontend/src/features/document/", "frontend/src/app/product.ts", "frontend/src/app/product-mounts.json", "tests/ui/document/", "tests/ui/launcher-document/"],
-      "change": "在 T31 的可运行宿主与 IPC 上组装六模式启动器和完整结果文档，复用 T32 结果浮层和 T33 实时字幕。消费 T10 已实现的编辑/重译命令，交付原文校正、人工版本、排序、版本选择和显式重译 UI。实现文档检查器、来源标签、QA 定位与导出重试；集成设置、Provider、JSON、备份、实时停止与历史，不再拥有底层 IPC、音频或编辑后端。",
-      "acceptance": ["P02：对六模式的已就绪来源逐个在实际打包应用计数，首页最多三步开始；进度卡原地处理，完成切结果，返回首页，无侧栏或功能页；P03 六入口白名单及单来源校验通过", "完整文档通过 T10 命令编辑、调序和重译后稳定 ID、旧版本、stale 与人工稿保护均成立；长文虚拟阅读和检查器 QA 定位可用；P14 检查器宽 296px、默认关闭且关闭无占位，历史首屏最多六条且无分页/批量动作", "P16：六主题切换时输入、运行任务与焦点顺序保持，系统 reduced-motion 关闭非必要动效；组件色值扫描只允许语义 token，主题切换不改结构", "P25：launcher-document 实际应用套件逐域触发模型、权限、网络、字幕、OCR、导出及全部空状态，断言原因与可执行补救、持久阻断提示和敏感值零暴露；不接受原始异常或仅短暂 toast", "P07/P08/P15/P20：从启动器/托盘进入实时字幕，始终可停止；关闭未保存会话无历史，显式保存 final 可从历史重开只读快照；五类设置、Provider、JSON 和备份从实际 UI 可执行；取消迟到结果不显示成新成功", "P01：无模型启动仍显示六模式/设置且零下载、零权限申请、零云请求；SRT 缺模型时由卡片进入安装/导入，校验完成保留来源并继续到首个结果"],
+      "change": "在 T31 的可运行宿主与 IPC 上组装六模式启动器和完整结果文档，复用 T32 结果浮层和 T33 录制结果与字幕条。消费 T10 已实现的编辑/重译命令，交付原文校正、人工版本、排序、版本选择和显式重译 UI。实现文档检查器、来源标签、QA 定位与导出重试；集成设置、Provider、JSON、备份、录制停止、字幕条与历史，不再拥有底层 IPC、音频或编辑后端。",
+      "acceptance": ["P02：对六模式的已就绪来源逐个在实际打包应用计数，首页最多三步开始；进度卡原地处理，完成切结果，返回首页，无侧栏或功能页；P03 六入口白名单及单来源校验通过", "完整文档通过 T10 命令编辑、调序和重译后稳定 ID、旧版本、stale 与人工稿保护均成立；长文虚拟阅读和检查器 QA 定位可用；P14 检查器宽 296px、默认关闭且关闭无占位，历史首屏最多六条且无分页/批量动作", "P16：六主题切换时输入、运行任务与焦点顺序保持，系统 reduced-motion 关闭非必要动效；组件色值扫描只允许语义 token，主题切换不改结构", "P25：launcher-document 实际应用套件逐域触发模型、权限、网络、字幕、OCR、导出及全部空状态，断言原因与可执行补救、持久阻断提示和敏感值零暴露；不接受原始异常或仅短暂 toast", "P07/P08/P15/P20：从启动器/托盘进入录制与字幕条，始终可停止；未保存录制无历史，显式保存录音后可从历史重开只读快照；五类设置、Provider、JSON 和备份从实际 UI 可执行；取消迟到结果不显示成新成功；挂载 SRT 只播放不请求屏幕权限", "P01：无模型启动仍显示六模式/设置且零下载、零权限申请、零云请求；SRT 缺模型时由卡片进入安装/导入，校验完成保留来源并继续到首个结果", "P29：字幕结果显示可选润色，默认关闭；条数、行数、时间码和来源标记不变；单条失败保留原译并可还原；模拟输出不作为模型质量证据", "文档导出按 output_format 分派 srt/ass/vtt/png/webp/pdf/json；json 使用 DocumentExport 形状并保留来源标记"],
       "design_refs": ["docs/design/15-data-model.md#29-tauri-command事件与分页", "docs/design/20-desktop-integration.md#2-ipc事件与分页", "docs/tech-proposal.md#1-系统总览与所有权", "docs/spec.md#验收", "docs/ui/DESIGN.md#13-验收", "docs/ui/components.md#6-检查器"],
       "parallel_group": "L"
     },
@@ -273,8 +273,8 @@
       "milestone": "M5",
       "depends_on": ["T08", "T12", "T31"],
       "scope": ["frontend/src/features/preferences/shell/", "frontend/src/features/preferences/models/", "frontend/src/features/preferences/desktop/", "frontend/src/features/preferences/mount.json", "frontend/src/styles/", "src-tauri/src/desktop_windows.rs", "src-tauri/src/tray.rs", "src-tauri/src/settings_commands.rs", "src-tauri/src/command_specs/settings.json", "tests/ui/preferences/"],
-      "change": "实现五类即时设置、通用中的模型与运行、安装进度、单字段六主题、热键、默认关闭的悬浮球及自动划词、托盘和隐藏/退出行为。通过 T31 冻结的 preference mount v1 嵌入已交付的 provider 子视图，T24 未完成时不显示假能力；最终组合由 T21 验收。T22 交付非实时独立设置，不等待音频 T20；监听停止及实时历史集成归 T33/T21。",
-      "acceptance": ["P14/P17：实际应用偏好为 720×520、五分类、无保存按钮，即时生效且重开保持；默认 Settings 与 spec 一致，改变目标/质量/Provider 不重启活动 Job，云关闭拒绝新请求", "P16：preferences-desktop 在六主题逐个切换时保持输入、活动 Job 与焦点顺序，布局不变且 reduced-motion 生效；扫描组件无独立硬编码色值，theme 只对应六个 data-theme ID、默认 quiet，无明暗开关", "P15：悬浮球关闭不停止 Job，截图不含球；托盘失败仍有入口，热键冲突保留旧绑定；实时停止不在本票声称已验证，由 T33/T21 验证", "P25：preferences-desktop 在实际应用触发模型缺失/损坏/下载失败、权限拒绝、空列表与非法设置，逐项断言对应安装/导入/重试/系统设置动作，无原始异常、敏感值或短暂 toast 阻断；其余错误域由 T21 覆盖"],
+      "change": "实现五类即时设置、通用中的模型与运行、安装进度、单字段六主题、热键、默认关闭的悬浮球及自动划词、托盘和隐藏/退出行为。通过 T31 冻结的 preference mount v1 嵌入已交付的 provider 子视图，T24 未完成时不显示假能力；最终组合由 T21 验收。T22 交付独立设置，不等待录音 T20；录制停止与字幕条历史整合归 T33/T21。",
+      "acceptance": ["P14/P17：实际应用偏好为 720×520、五分类、无保存按钮，即时生效且重开保持；默认 Settings 与 spec 一致，改变目标/质量/Provider 不重启活动 Job，云关闭拒绝新请求", "P16：preferences-desktop 在六主题逐个切换时保持输入、活动 Job 与焦点顺序，布局不变且 reduced-motion 生效；扫描组件无独立硬编码色值，theme 只对应六个 data-theme ID、默认 quiet，无明暗开关", "P15：悬浮球关闭不停止 Job，截图不含球；托盘失败仍有入口，热键冲突保留旧绑定；录制停止与字幕条不在本票声称已验证，由 T33/T21 验证", "P25：preferences-desktop 在实际应用触发模型缺失/损坏/下载失败、权限拒绝、空列表与非法设置，逐项断言对应安装/导入/重试/系统设置动作，无原始异常、敏感值或短暂 toast 阻断；其余错误域由 T21 覆盖", "模型安装六态（未下载/下载中/校验中/就绪/运行中/失败）按 #16 §10 优先级投影，暂停/继续/取消与许可接受可操作，关闭设置不取消下载"],
       "design_refs": ["docs/design/15-data-model.md#210-settingsglossarytermhistoryentry-的导入导出", "docs/design/16-model-manager.md#10-ui-状态进入与退出", "docs/design/20-desktop-integration.md#4-捕获快捷键与常驻行为", "docs/spec.md#验收", "docs/ui/components.md#7-偏好窗口", "docs/ui/DESIGN.md#9-动效"],
       "parallel_group": "J"
     },
@@ -284,9 +284,9 @@
       "milestone": "M5",
       "depends_on": ["T10", "T31"],
       "scope": ["crates/store/src/portable/", "frontend/src/features/glossary/", "frontend/src/features/history/", "src-tauri/src/portable_commands.rs", "tests/integration/portable/", "src-tauri/src/command_specs/portable.json", "frontend/src/features/glossary/mount.json", "frontend/src/features/history/mount.json", "tests/ui/glossary-history/", "crates/store/tests/portable.rs"],
-      "change": "实现术语编辑与 fingerprint 失效、可搜索历史浮层、Settings/Glossary/History JSON 全量校验与合并，导出保密提示，不恢复 Job、来源或 secret。通过 T31 宿主直接挂载与验收，不等待 T20；本票以普通完成文档及 portable final 快照验证历史，真实语音保存/不保存集成归 T33/T21。",
+      "change": "实现术语编辑与 fingerprint 失效、可搜索历史浮层、Settings/Glossary/History JSON 全量校验与合并，导出保密提示，不恢复 Job、来源或 secret。通过 T31 宿主直接挂载与验收，不等待 T20；本票以普通完成文档及 portable final 快照验证历史，录制保存/不保存集成归 T33/T21。",
       "acceptance": ["术语改变只标相关模型版本 stale，人工译文不被覆盖；无原 Document/Asset 的导入 final 历史仍可只读阅读且无续跑动作，历史首屏最多六条、可搜索且无分页/批量动作", "重复导入不重复术语或历史，单项非法使整份回滚，同键冲突保留本地并列清单；设置导入不启云、不改本机 Provider/设备选择"],
-      "design_refs": ["docs/design/15-data-model.md#26-稳定身份重翻译和术语失效", "docs/design/15-data-model.md#210-settingsglossarytermhistoryentry-的导入导出", "docs/design/15-data-model.md#212-实时语音的内存模型"],
+      "design_refs": ["docs/design/15-data-model.md#26-稳定身份重翻译和术语失效", "docs/design/15-data-model.md#210-settingsglossarytermhistoryentry-的导入导出", "docs/design/15-data-model.md#212-语音录制的持久化模型"],
       "parallel_group": "J"
     },
     {
@@ -316,8 +316,8 @@
       "title": "建立固定原创语料、权利记录与人工 golden",
       "milestone": "M6",
       "depends_on": ["T02"],
-      "scope": ["eval/corpus/", "eval/corpus-manifest.json", "eval/rights/", "eval/tools/build-fixtures.py", "eval/tests/test_corpus.py"],
-      "change": "按 #17 固定 ID 和配额创建原创字幕、漫画、网页、PDF 与人工 golden，编写可重建非录音资源的工具，纳入有真实同意声明的真人录音。冻结 core/full 成员、所有资产 hash 与权利证据。",
+      "scope": ["eval/corpus/", "eval/rights/", "eval/tools/build-fixtures.py", "eval/tests/test_corpus.py"],
+      "change": "按 #17 固定 ID 和配额创建原创字幕、漫画、网页、PDF 与人工 golden，编写可重建非录音资源的工具，纳入有真实同意声明的真人录音。冻结 core/full 成员、所有资产 hash 与权利证据。suite 成员由 per-sample `manifest.json` 计算，不另建顶层清单。",
       "acceptance": ["manifest 可计算 full 恰 60、core 恰 40，语言、类型和现象配额满足 #17，缺任一资产、权利或 hash 的校验返回 E_INPUT", "全部转录、时间窗、正文、区域和参考译文有人工作者复核记录，录音具有再分发同意，不用 TTS、合成参考或模型 judge 冒充真人与人工 golden"],
       "design_refs": ["docs/design/17-eval.md#语料规模与-checklist", "docs/design/17-eval.md#采源与许可证", "docs/design/17-eval.md#目录与-manifest"],
       "parallel_group": "C"
@@ -329,7 +329,7 @@
       "depends_on": ["T15", "T16", "T17", "T26", "T34"],
       "scope": ["eval/run.py", "eval/adapters/", "eval/metrics/", "eval/policy/", "eval/tests/test_adapters.py", "eval/tests/test_metrics.py", "eval/tests/test_policy.py", "eval/requests/", "tools/driver/src/eval_host.rs"],
       "change": "实现 #17 run/finalize/baseline，四个 adapter 调产品 pipelines 和 Rust host，计算自动指标、校验人工记录与指纹、按固定 policy 生成 report/summary。COMET 校准前只标 uncalibrated。",
-      "acceptance": ["四 adapter 都执行真实提取/识别/翻译/导出，gold 只由评测阶段读取，断网运行且 COMET 不与翻译并占 GPU", "失败、缺测、取消、口径不兼容、人工待审各返回规定退出码；finalize 不重跑推理，缺人工不能用模型评分补成 pass"],
+      "acceptance": ["四 adapter 都执行真实提取/识别/翻译/导出，gold 只由评测阶段读取，断网运行且 COMET 不与翻译并占 GPU", "失败、缺测、取消、口径不兼容、人工待审各返回规定退出码；finalize 不重跑推理，缺人工不能用模型评分补成 pass", "policy/v1.json 与 #17 Q01–Q07 门限逐项一致，缺任一项或数值被本地改写即失败"],
       "design_refs": ["docs/design/17-eval.md#指标计算与硬门限", "docs/design/17-eval.md#自动指标与人工分工", "docs/design/17-eval.md#运行请求adapter-与退出码"],
       "parallel_group": "K"
     },
@@ -340,7 +340,7 @@
       "depends_on": ["T29"],
       "scope": ["tests/desktop/", "tests/security/", "tools/driver/src/scenarios/desktop.rs", "verification/desktop/"],
       "change": "消费 T29 冻结的两端 A/B 安装包及 frozen-packages.json，不从工作树重建替代。建立并执行 #20 D01–D18、#18 cookie canary 和 #16 资源边界场景，覆盖最低 OS/架构、双屏、权限拒绝、设备丢失、父死、乱序和背压。所有结果记录包 SHA-256、build、OS 与设备；T29 任一包变更使对应 T28 证据失效。 本票同时实现 scope 内 driver 场景、独占描述符与本票 fixture，沿用 T01 自动发现，不修改共享场景表。",
-      "acceptance": ["对 T29 冻结包逐个核验摘要并安装，各平台/架构具备真实 build/OS/设备结果，D15 使用同一 A/B 冻结包验证固定路径权限与替换；缺真机标缺测，不从终端代验 TCC", "所有必需场景 pass；日志/IPC/磁盘 canary 零泄漏，取消和父死无核验所属残留，拒绝权限无绕过或自动云请求"],
+      "acceptance": ["对 T29 冻结包逐个核验摘要并安装，各平台/架构具备真实 build/OS/设备结果，D15 使用同一 A/B 冻结包验证固定路径权限与替换；缺真机标缺测，不从终端代验 TCC", "所有必需场景 pass；日志/IPC/磁盘 canary 零泄漏，取消和父死无核验所属残留，拒绝权限无绕过或自动云请求", "日志按 #20 §6 轮转（每份 2 MiB、最多 5 份、7 天），崩溃记录最多 10 份、30 天"],
       "design_refs": ["docs/design/20-desktop-integration.md#验收", "docs/design/18-video-link.md#验收", "docs/design/16-model-manager.md#验收"],
       "parallel_group": "N"
     },
@@ -412,21 +412,22 @@
     },
     {
       "id": "T33",
-      "title": "交付 M4 实时字幕与始终可用的停止界面",
+      "title": "交付 M4 录制结果与字幕条挂载界面",
       "milestone": "M4",
       "depends_on": [
         "T20",
         "T31"
       ],
       "scope": ["frontend/src/features/speech/", "tests/ui/speech/", "src-tauri/src/speech_window.rs", "src-tauri/src/command_specs/speech_window.json"],
-      "change": "在 T31 宿主挂载真实语音视图，通过 T20 已注册 command 选择系统声或显式麦克风，显示 partial/final、积压、权限/设备错误与停止动作。提供显式保存 final 及关闭清空，T21 仅整合统一启动器/托盘/历史入口。 T33 独占原生字幕窗口和注册描述，主窗隐藏仍保留可见字幕/停止浮层；关闭字幕浮层先停止会话，不依赖 M5 托盘才能停止。",
+      "change": "在 T31 宿主挂载真实录制视图，通过 T20 已注册 command 选择系统声或显式麦克风，显示声源、录制指示、计时、权限/设备错误与停止动作；停止后入口变为任务卡片。提供显式“保存录音”与关闭清理。 T33 独占原生字幕条窗口：挂载 Document 生成的 SRT 或一次性导入的 SRT，播放只读内存 cue 表，不请求屏幕权限；只有用户开启“画面校准”时才请求屏幕录制并框选区域。主窗隐藏仍保留可见字幕条/退出入口；关闭字幕条先停会话并释放识别订阅，不依赖 M5 托盘才能停止。",
       "acceptance": [
-        "两端实际 App 在开始前可见声源，采集中和隐藏/恢复视图后均有可执行停止入口；权限拒绝或设备丢失终止录制且不换麦克风，partial/final 实时可见；不接受 driver 输出代验",
-        "未保存退出后 SQLite、历史、音频文件与正文日志均无会话内容；显式保存只保留 final，停止不续录；缓冲上限在窗口显示积压提示，旧 revision 不覆盖 final"
+        "两端实际 App 在开始前可见声源，录制中有计时和可执行停止入口，停止后变为任务卡片；权限拒绝或设备丢失终止录制且不换麦克风，不出现 partial/final；不接受 driver 输出代验", "P27：挂载 SRT 只播放时立即按时钟显示，不请求屏幕或辅助功能权限；只有开启画面校准才请求屏幕录制并框选区域。字幕条宽 720、高 96–240、最高 320、同一时刻最多两行、退出点击区 ≥28px、宽度 360–1200、字号 0.85–1.6、不透明度 40–100%、四预设，全部写入 `desktop.speech_bar` 并重启保持",
+        "开启校准后命中把时钟拉到 cue 起点，`←`/`→` 微调 0.5 秒，静止 2 秒判暂停；连续 10 秒无命中标“仅按时间”，画面有字连续两条对不上标“字幕可能不对应”。导入 SRT 只解析进内存，不复制文件、不写库、不记路径", "未显式保存退出后 SQLite、历史、音频文件与正文日志均无录音内容；显式保存只转音频 Asset，不复制业务数据；停止释放 OCR 会话与帧缓冲"
       ],
       "design_refs": [
-        "docs/design/15-data-model.md#212-实时语音的内存模型",
+        "docs/design/15-data-model.md#212-语音录制的持久化模型",
         "docs/design/20-desktop-integration.md#4-捕获快捷键与常驻行为",
+        "docs/design/22-hardsub-ocr.md#6-字幕条一个时钟加可选识别校准",
         "docs/spec.md#验收"
       ],
       "parallel_group": "J1"
@@ -452,12 +453,49 @@
         "docs/design/16-model-manager.md#gpu-asr漫画与翻译切换"
       ],
       "parallel_group": "I"
+    },
+    {
+      "id": "T35",
+      "title": "交付离线画面烧录字幕识别与双路合并",
+      "milestone": "M4",
+      "depends_on": [
+        "T11",
+        "T13",
+        "T15",
+        "T19",
+        "T33"
+      ],
+      "scope": [
+        "engine/transly_engine/hardsub/",
+        "engine/tests/hardsub/",
+        "src-tauri/src/pipeline_handlers/hardsub.rs",
+        "engine/transly_engine/pipelines/registrations/hardsub.py",
+        "tools/driver/src/scenarios/hardsub.rs",
+        "tests/fixtures/hardsub/",
+        "verification/hardsub/"
+      ],
+      "change": "在 T19 的视频探测与 T13 的 OCR 之上实现离线画面字幕：用户框选区域是主路径，可选自动建议只抽样聚类候选且必须确认，绝不自动启用；按 PTS 以 2–3 帧/秒抽帧，32×8 差值哈希跳帧，连续 2 帧确认后归并 cue。实现图形字幕轨逐张识别与双路合并：语言判定、偏移估计、覆盖率诊断、相似度分流；模型不参与合并、不生成时间码。可选润色是独立阶段，默认关闭，只改单条译文。不新增 Pipeline；只新增画面字幕与合并 Stage 的 handler。",
+      "acceptance": [
+        "本地文件有文本轨时只走文本轨，无文本轨才试图形轨，无图形轨才由用户框选画面区域；三者都无有效 cue 才转写音频。链接路径没有画面字幕分支，也不下载视频画面；区域无效返回 VL_HARDSUB_REGION_INVALID",
+        "自动建议只在用户请求时出现，且必须确认；不自动启用区域。cue 时间取自 PTS，边界误差 ±0.5 秒内；2 帧/秒下 24 分钟片 OCR 次数与总耗时记录在报告里，不用帧级算法冒充精度",
+        "连续 2 帧相同才接受；淡入淡出、卡拉 OK 与快速对白不产生半截或重复 cue；损坏位图只跳过该条并计数。帧只在内存，单帧 ≤256 KiB、在途 ≤2，不写盘、不建 Asset",
+        "双路合并按语言、偏移、覆盖率和相似度规则执行；同一句合一条，不同句双行，source=both；相似度 0.6–0.9 标待核对。模型调用数为零，时间码不由模型生成；润色默认关闭，只改单条译文，不参与合并、不新建 cue、不改条数或来源标记，单条失败保留原译",
+        "字幕条只播放时不请求屏幕或辅助功能权限；只有开启画面校准才请求屏幕录制并框选区域。开启后命中把时钟拉到 cue 起点，±0.5 秒微调，静止 2 秒判暂停，连续 10 秒无命中标“仅按时间”，画面有字连续两条对不上标“字幕可能不对应”；导入 SRT 只解析进内存，不复制文件、不写库、不记路径",
+        "未显式保存的录音只写临时 WAV，不转持久资产；所有画面帧不写盘。任务结束、取消或退出后无帧、无临时录音、无正文日志。与本地 LLM 并发时无 GPU 租约争抢，CPU 模式下 OCR 不占 GPU 租约"
+      ],
+      "design_refs": [
+        "docs/design/22-hardsub-ocr.md#契约",
+        "docs/design/15-data-model.md#27-job-阶段状态机与幂等",
+        "docs/design/18-video-link.md#流程",
+        "docs/design/20-desktop-integration.md#3-权限矩阵"
+      ],
+      "parallel_group": "J2"
     }
   ]
 }
 ```
 
-### 3. P01–P26 验收归属
+### 3. P01–P29 验收归属
 
 本表继承 spec 的完整断言，不降低其门限。能力票负责真实处理及失败路径，T21/T22 的实际应用套件负责可见交互，T28 在 T29 冻结的安装包复验系统边界。表内场景名沿用下方命令及各票套件；场景、fixture 和注册描述均由承接票实现，不是额外隐含工作。
 
@@ -469,26 +507,29 @@
 | P04 | T11、T21 | subtitle 真实产出原文/译文/时间码并导出 srt/ass/vtt；launcher-document 对坏编码和时间码定位条目，不丢 cue 假成功 |
 | P05 | T15、T21 | audio 真实本地转写，静音零句且恢复不重复；launcher-document 缺 ASR 有安装动作，云 ASR 调用为零 |
 | P06 | T17、T21 | web 静态/SPA 提取保持正文顺序、排除导航推荐，缺图不撤销正文；launcher-document 双提取失败提供粘贴/截图/PDF 动作 |
-| P07 | T20、T33、T21 | speech 实际 App 开始前显示声源，采集中及从启动器/托盘恢复后能停止；拒绝/设备丢失终止且不自动开麦 |
-| P08 | T20、T33、T21 | speech 未保存 partial/final 无历史/音频/正文日志，保存仅 final；关闭/退出清空且达到缓冲上限显示积压，launcher-document 复验历史入口 |
+| P07 | T20、T33、T21 | speech 实际 App 开始录制前显示声源，录制中有计时与可执行停止入口；拒绝/设备丢失终止且不自动开麦；停止后入口变为任务卡片 |
+| P08 | T20、T33、T21 | speech 未保存录制无历史/音频/正文日志，保存只转音频 Asset；关闭/退出清理临时音频，launcher-document 复验历史入口 |
 | P09 | T12、T32 | visual-input 与 quick-result 实际 App 验选区→同意复制→显式 OCR，未授权零模拟复制，用户改剪贴板不覆盖，框选 Esc 无 Asset |
 | P10 | T13、T14、T16、T21 | ocr/comic/pdf 真实处理与人工顺序保持；launcher-document 显示低置信/溢出位置及失败原图对照，重 OCR 不覆盖人工排序 |
-| P11 | T11、T19、T21 | video 有效人工/原始自动字幕使 ASR 调用为零，无有效字幕才取纯音频；launcher-document 来源标签正确，网络记录无视频画面下载 |
-| P12 | T18、T19、T21 | video 拒播放列表/频道/直播/第二活跃任务且不迭代首项；实际视频视图逐个触发登录/地域/ABE/429，只有规定补救，无自动换浏览器/云端 |
+| P11 | T11、T19、T35、T21 | video 有文本轨时 ASR 调用为零；无文本轨才试图形轨，无图形轨且本地文件才试画面，三者都无有效 cue 才取纯音频；launcher-document 来源标签正确，网络记录无视频画面下载 |
+| P12 | T18、T19、T21 | video 拒播放列表/频道/直播且不迭代首项；第二个视频任务排队并显示位置，不返回 VL_BUSY；实际视频视图逐个触发登录/地域/ABE/429，只有规定补救，无自动换浏览器/云端 |
 | P13 | T06、T10、T19、T21 | job-recovery/video 验迟到结果和 cleanup；launcher-document 验进度/等待/失败/中断/取消中/完成的 spec 元素，取消不跳新成功、未清理不报成功 |
 | P14 | T21、T22、T23 | launcher-document 实际窗口检查器 296px 默认关闭且无占位，历史搜索且首屏最多六条无分页/批量；preferences-desktop 实测 720×520 五分类、无保存按钮 |
-| P15 | T12、T22、T33、T21 | visual-input 与 preferences-desktop 验两个默认全局键及冲突保留；launcher-document 验 ⌘J/Ctrl+J、⌘,/Ctrl+,、Esc、关窗托盘恢复与监听停止 |
+| P15 | T12、T22、T33、T21 | visual-input 与 preferences-desktop 验两个默认全局键及冲突保留；launcher-document 验 ⌘J/Ctrl+J、⌘,/Ctrl+,、Esc、关窗托盘恢复与录制停止 |
 | P16 | T21、T22 | launcher-document/preferences-desktop 实际 App 六主题切换保持结构、输入、活动 Job 和焦点顺序；系统 reduced-motion 生效，组件扫描无独立硬编码色值 |
 | P17 | T22、T24、T21 | preferences-desktop 验全部 Settings 默认值、外观即时生效及新配置不重启活动 Job；cloud-consent 与 launcher-document 验关闭云开关拒绝新云请求 |
 | P18 | T10、T23、T21 | text-roundtrip 与 glossary-history 验对应语对模型稿 stale、不自动推理、不覆盖人工稿；launcher-document 显式重译保留版本并强制术语一致 |
 | P19 | T23、T21 | glossary-history 对三种 JSON 验无凭据/来源路径、幂等导入、非法整份回滚、冲突保留本地、Settings 导入不启云；launcher-document 复验入口 |
-| P20 | T23、T21 | glossary-history 导入无 Document/Asset 的 final 快照仍可读，launcher-document 标只读无续跑；普通历史关闭提示不声称内容不落盘 |
+| P20 | T23、T21 | glossary-history 导入无 Document/Asset 的历史快照仍可读，launcher-document 标只读无续跑；普通历史关闭提示不声称内容不落盘 |
 | P21 | T18、T24、T28 | cookie-audit/cloud-consent 与 desktop-acceptance 注入 key/cookie/query/签名 URL/正文/路径，扫描可持久化字段、日志、诊断、历史与导出零禁止值；原 cookie 文件未复制/修改 |
 | P22 | T24、T21 | cloud-consent 与实际 Provider 视图验 key 保存后前端仅配置状态、库仅 secret reference、无凭据库不退明文；仅发已说明文本，所有本地失败云调用零 |
 | P23 | T10、T14、T32、T21 | text-roundtrip/comic 对命中处模型/擦除/回填计数为零，其余句继续；quick-result/launcher-document 显示原文、正确数量及全命中警告，不写全部已翻译 |
 | P24 | T06、T11、T14、T16、T21 | file-grants 与导出能力故障注入验原子提交；launcher-document 导出失败保留可读结果，未提交无成功，修复目录/空间后只重试导出且推理计数不增加 |
 | P25 | T21、T22 | launcher-document 在实际 App 逐域触发模型/权限/网络/字幕/OCR/导出及 spec 全部空状态；preferences-desktop 补模型/权限/设置空态。逐项检查原因、可执行动作、敏感值零暴露，阻断不只 toast |
 | P26 | T21、T25、T28、T29 | desktop-acceptance 从冻结安装包验启动/空闲零遥测更新；backup-restore 与包审计验手动替换后设置/术语/历史/Asset/模型保留，launcher-document 无商店/账号/敏感模式/批量入口 |
+| P27 | T35、T33、T21 | hardsub 产出带 PTS 的 SRT；launcher-document 挂载应用生成或用户自带的 SRT，只播放不请求屏幕权限；开启画面校准后模糊匹配容忍错字、丢标点与断行，命中把时钟校准到 cue 起点，歧义不跳；连续 10 秒未命中显示“仅按时间”，支持 ±0.5 秒微调与暂停判断 |
+| P28 | T35、T19、T21 | 双路合并只按时间轴并集与相似度规则执行，模型不生成时间码；每条 cue 保留来源标记，同一句合并、不同句双行；润色不参与合并 |
+| P29 | T19、T21 | 润色默认关闭，只有用户显式触发后才运行；完成后条数、行数、时间码和来源标记不变；单条失败保留原译文，可单条还原，不出现“全部已润色”的假成功 |
 
 ## 审查修订记录
 
@@ -497,11 +538,12 @@
 3. T04 审计脚本和多个 driver 场景没有本票写权限 → T04 创建 smoke audit，T29 顺序扩展；T01 冻结场景发现，T02/T03/T05/T06/T08/T09/T10/T12/T20/T23/T24/T25 等补齐测试/场景/fixture 独占 scope，T31 提供 E2E runner。
 4. T27 四 adapter 缺 ASR 依赖 → T27 新增 T15，间接纳入 T11，并依赖 T34 资源交接，不能在真实 ASR 就绪前报告四 adapter 通过。
 5. 新阶段映射没有票号所有者 → T10 独占共享 dispatcher/registry 并冻结发现协议，T11/T13/T14/T15/T16/T17/T19 各占同名 Rust/Python 注册文件及产品 Job 调用检查，删除无票号整合动作。
-6. M2/M4 界面到 M5 才实现 → 新增 T32 最小划词/截图结果与 T33 实时字幕/停止界面，分别进入 M2/M4；两份文档出口明确安装 App 可见结果，driver 输出不算界面可用。
+6. M2/M4 界面到 M5 才实现 → 新增 T32 最小划词/截图结果与 T33 录制结果/字幕条界面，分别进入 M2/M4；两份文档出口明确安装 App 可见结果，driver 输出不算界面可用。
 7. T28 和 T29 并行却需要最终包 → 改 T29 → T28 → T30，组 M/N/O 串行；T29 冻结 A/B 包与 frozen-packages.json，后继证据核对摘要，重建使旧证据失效。
-8. P01–P26 无归属且缺实际 UI 断言 → 新增完整映射，P02/P14/P16/P25 写入 T21/T22 的实际应用 acceptance 与 launcher-document/preferences-desktop 套件。
+8. P01–P29 无归属且缺实际 UI 断言 → 新增完整映射，P02/P14/P16/P25/P27/P29 写入 T21/T22/T33 的实际应用 acceptance 与 launcher-document/preferences-desktop 套件。
 9. T22/T24 并行消费未冻结 mount → T31 先冻结 feature/preference mount v1 与 fixture，两票显式依赖 T31、独占子目录和描述；T21 负责最终组合回归。
-10. 非实时偏好与 portable 数据被 T20 串行阻塞 → T22/T23 去掉 T20，改依赖实际安装/捕获/业务/UI 宿主；实时停止、未保存与 final 历史集成明确归 T33/T21。
+10. 独立设置与 portable 数据被 T20 串行阻塞 → T22/T23 去掉 T20，改依赖实际安装/捕获/业务/UI 宿主；录制停止、未保存与历史集成明确归 T33/T21。
+11. 实时字幕移出首版 → T20 改为录制临时 WAV 后入队，T33 改为录制视图与 SRT 字幕条，T35 改为离线画面字幕与双路合并；字幕条只播放不请求屏幕权限，开启画面校准才识别。spec v1.2 新增 P29 润色，默认关闭、按条改写、失败保留原译，归 T19/T21。
 
 ## 流程
 
@@ -510,8 +552,8 @@
 - T01–T04 先让真实桌面包和真实 engine 协议能运行。M0 不接空模型客户端冒充翻译。早期包只验证进程和资源，T29 沿同一构建链补发行验收，不新写第二套打包器。
 - T02 冻结生成契约，T05/T06 分离 SQL 与 Asset 提交，T07/T08 分离 catalog 与安装。T09 先验真实 LLM 与调度契约，T10 接通文本及编辑后端。T34 在 T14/T15 后保留真实跨能力 GPU 竞争验收，不将后继能力塞回 T09。
 - T31 在 M1 提供可运行 IPC、窗口和 mount v1，先于 T22/T23/T24 等实际 UI 消费方。T10 冻结调度注册发现协议，各能力票同时交付独占 Stage 注册和产品入口检查，不等待无票号的整合动作。
-- T11–T20 按提取、输出和输入资源分包。T32 在 M2 交付划词/截图最小结果，T33 在 M4 交付实时字幕/停止。T21 仅完成六入口、完整文档交互及跨功能回归，不再补早期里程碑缺失的界面。
-- T22/T23 去掉 T20 依赖，非实时偏好与 portable 数据在真实前提满足后可开工。T24 消费 T31 冻结的 provider slot，T21 验证最终挂载、实时历史与托盘停止，不让独立功能为音频排队。
+- T11–T20 按提取、输出和输入资源分包。T32 在 M2 交付划词/截图最小结果，T33 在 M4 交付录制结果/字幕条。T21 仅完成六入口、完整文档交互及跨功能回归，不再补早期里程碑缺失的界面。
+- T22/T23 去掉 T20 依赖，独立设置与 portable 数据在真实前提满足后可开工。T24 消费 T31 冻结的 provider slot，T21 验证最终挂载、录制历史与托盘停止，不让独立功能为音频排队。
 - T26 冻结语料与人工 golden，T27 依赖 T15 实现真实四 adapter。T29 先冻结包和摘要，T28 再从安装包取得平台证据，T30 最后绑定发行指纹。真人录音、人工评分和 OS 授权必须由真实操作者完成，不得伪造。
 
 每票的实现、fixture 和本票失败处理在同一 agent 会话内闭合。需要 OS 授权、真人录音或人工评分时，票的代码部分可在该会话完成，验收保持未通过直到真实输入齐备，不增设“先通过再补证据”的子票。T28 只接受既有功能，发现缺陷由原能力票修复后重跑，不把一张验收票变成重写六条管线的会话。
@@ -525,9 +567,10 @@
 | G0 | T31 | 业务闭环后先冻结可运行 UI 宿主、IPC 和挂载接口 |
 | G | T11、T12、T13、T18 | 字幕、原生输入、OCR、cookie 及各自注册文件独占 |
 | H | T14、T15、T32 | 图像、ASR、最小结果视图写不同目录，各自依赖完成后开工 |
-| I | T16、T17、T20、T34 | PDF、网页、实时音频、真实 GPU 竞争场景无共享实现写点 |
+| I | T16、T17、T20、T34 | PDF、网页、录制音频、真实 GPU 竞争场景无共享实现写点 |
 | J | T19、T22、T23、T24 | 视频、偏好外壳、portable 数据、provider 以独占描述接入宿主 |
-| J1 | T33 | T20 音频就绪后交付实际字幕与停止视图 |
+| J1 | T33 | T20 录制就绪后交付录制视图与 SRT 字幕条 |
+| J2 | T35 | 复用视频探测与 OCR，独占离线画面字幕与双路合并 |
 | K | T25、T27 | 备份与真实评测独立实现；二者不改共享注册表 |
 | L | T21 | 六入口与完整文档，统一验证已挂载功能，不重写宿主 |
 | M / N / O | T29 / T28 / T30 | 先冻结包，再安装真机验证，最后汇总同指纹证据 |
@@ -572,6 +615,7 @@
 | T32 | `pnpm --dir frontend test:e2e -- --suite quick-result --app <本机应用> --interactive` |
 | T33 | `pnpm --dir frontend test:e2e -- --suite speech --app <本机应用> --interactive` |
 | T34 | `cargo run -p transly-driver -- scenario gpu-contention --model-assets <目录> --faults all --evidence verification/runtime-contention/<设备>` |
+| T35 | `python -m pytest engine/tests/hardsub`；`cargo run -p transly-driver -- scenario hardsub --model-assets <目录> --fixture-server tests/fixtures/hardsub --faults all`；`cargo run -p transly-driver -- scenario hardsub-merge --faults all` |
 
 `<host-target>` 为实际本机架构的 `aarch64-apple-darwin`、`x86_64-apple-darwin` 或 `x86_64-pc-windows-msvc`。TCC、麦克风、系统声、cookie 授权和手动包替换必须在对应平台执行。`--interactive` 只展示本机用户所需 OS 动作与记录结果，不替用户发送消息、提权或修改系统隐私数据库。
 
@@ -581,10 +625,11 @@
 |---|---|---|
 | 根清单、workspace、锁文件 | T01 冻结含全部已定能力的依赖与锁文件；T29 核验发行锁定清单 | 能力票不改根清单；若真实依赖缺项则回 T01 修订并冻结新基线，再恢复消费者，不授予无票号写权限 |
 | core、Stage、Settings、SQL 与生成类型 | T02 冻结；T05 唯一落实 SQL | 管线不加私有 Stage、别名或 config.json；契约缺项回 T02，迁移回 T05，再生成消费者 |
-| IPC envelope 与 protocol | T02 定形，T03 控制面，T20 仅接已定音频面，T31 WebView adapter | 不在能力目录另发 stdout 协议 |
-| app bootstrap、构建与 command 注册 | T01 → T04 → T10 → T31 顺序交接 Rust main.rs/lib.rs；T04 resource bootstrap，T10 Stage 注册生成，T31 接手前端 main.ts/seed/package 脚本与 build.rs 并加入 UI 注册生成，T21 仅产品视图组装 | T08/T10/T12/T20/T22/T23/T24/T25/T32/T33 各写独占 command_specs 与实现；T31 的生成器自动纳入实际实现，拒绝缺实现，不需 T21 补命令；其他 feature 不改 main.rs/lib.rs 或构建入口 |
-| Rust/Python Stage 调度映射 | T10 独占 dispatcher/registry 与生成器；T11 subtitle、T13 ocr、T14 image、T15 asr、T16 pdf、T17 web、T19 video 各拥有同名独占注册文件 | Rust `pipeline_handlers/<能力>.rs` 与 Python `pipelines/registrations/<能力>.py` 在所属票完成前不得宣称可用；本票产品 Job 场景验证实际映射，不靠无票号整合者 |
+| IPC envelope 与 protocol | T02 定形，T03 控制面，T20 仅接已定录制音频面，T31 WebView adapter | 不在能力目录另发 stdout 协议 |
+| app bootstrap、构建与 command 注册 | T01 → T04 → T10 → T31 顺序交接 Rust main.rs/lib.rs；T04 resource bootstrap，T10 Stage 注册生成，T31 接手前端 main.ts/seed/package 脚本与 build.rs 并加入 UI 注册生成，T21 仅产品视图组装 | T08/T10/T12/T20/T22/T23/T24/T25/T32/T33/T35 各写独占 command_specs 与实现；T31 的生成器自动纳入实际实现，拒绝缺实现，不需 T21 补命令；其他 feature 不改 main.rs/lib.rs 或构建入口 |
+| Rust/Python Stage 调度映射 | T10 独占 dispatcher/registry 与生成器；T11 subtitle、T13 ocr、T14 image、T15 asr、T16 pdf、T17 web、T19 video、T35 hardsub 各拥有同名独占注册文件 | Rust `pipeline_handlers/<能力>.rs` 与 Python `pipelines/registrations/<能力>.py` 在所属票完成前不得宣称可用；本票产品 Job 场景验证实际映射，不靠无票号整合者 |
 | driver 与 E2E 场景注册 | T01 冻结 driver 描述符发现；T31 冻结实际应用 E2E runner | 场景票创建 scope 中的场景/fixture 与独占描述符，不改共享场景表；脚本 scope 与本票验证命令必须对应 |
+| speech feature 子目录 | T33 独占 `frontend/src/features/speech/` 与 `mount.json`；T35 只写 `engine/transly_engine/hardsub/` 与独占 handler/注册，不改前端 | T35 依赖 T33，按此顺序交接；T35 不预先创建前端子目录 |
 | 偏好视图与 provider slot | T31 冻结 mount v1 与 fixture；T22 写 shell/models/desktop 及 mount.json，T24 独占 providers/；T21 最终组合回归 | 两票依赖 T31，按同一接口在真实宿主独立验收；Settings 持久化命令由 T22 实现，T24 使用既有 canonical Job/Provider 命令，不等待 T22 的设置外壳 |
 | 打包、审计器、Tauri 配置、签名 | T04 实现 smoke 与 audit-package.py；T29 接手扩展 all、签名并冻结；T28 只消费包 | 不另写打包器；重新签名或重建使旧摘要/平台证据失效，按 T29 → T28 → T30 重跑 |
 | corpus、policy、baseline | T26 冻结 corpus，T27 固定 policy 实现，T30 仅对合格运行建 baseline | 不在质量失败后改配额、门限或静默换参考；任何版本变更必须更新指纹并重跑 |
@@ -593,7 +638,7 @@
 
 ## 验收
 
-1. 唯一 JSON 代码块可用 `json.loads` 解析，顶层只有 `tickets` 数组，共 34 张，ID 唯一，schema 不变，依赖引用存在且拓扑排序覆盖全部票。
+1. 唯一 JSON 代码块可用 `json.loads` 解析，顶层只有 `tickets` 数组，共 35 张，ID 唯一，schema 不变，依赖引用存在且拓扑排序覆盖全部票。
 2. 每张票有目标 scope、实现 change、至少两条可判 pass/fail 的 acceptance、design_refs 与 parallel_group。
 3. 同组无彼此依赖，按 §共享写点拆开并行修改路径。里程碑出口都是可启动、可翻译、可导出、可恢复或可安装的产物。
 4. 未来执行票的验证报告只记真正运行的命令、build、设备与结果。缺模型、真人录音、人工评分或目标 OS 证据时写缺项，不能报告通过。
@@ -619,12 +664,12 @@ assert len(blocks) == 1
 obj = json.loads(blocks[0])
 assert set(obj) == {"tickets"}
 tickets = obj["tickets"]
-assert isinstance(tickets, list) and len(tickets) == 34
+assert isinstance(tickets, list) and len(tickets) == 35
 fields = {"id", "title", "milestone", "depends_on", "scope", "change",
           "acceptance", "design_refs", "parallel_group"}
 by_id = {t["id"]: t for t in tickets}
 assert len(by_id) == len(tickets)
-assert set(by_id) == {f"T{i:02}" for i in range(1, 35)}
+assert set(by_id) == {f"T{i:02}" for i in range(1, 36)}
 for t in tickets:
     assert set(t) == fields, t["id"]
     assert t["milestone"] in {f"M{i}" for i in range(7)}
@@ -679,17 +724,18 @@ for ref in refs:
     path, anchor = ref.split("#", 1)
     target = root / path
     assert target.is_file() and anchor in anchors(target), ref
-mapping = text.split("### 3. P01–P26 验收归属\n", 1)[1].split("\n## ", 1)[0]
+mapping = text.split("### 3. P01–P29 验收归属\n", 1)[1].split("\n## ", 1)[0]
 rows = re.findall(r"^\| (P\d{2}) \| ([^|]+) \| ([^|]+) \|$", mapping, re.M)
-assert Counter(r[0] for r in rows) == Counter(f"P{i:02}" for i in range(1, 27))
+assert Counter(r[0] for r in rows) == Counter(f"P{i:02}" for i in range(1, 30))
 for pid, owners, assertion in rows:
     owner_ids = re.findall(r"T\d{2}", owners)
     assert owner_ids and set(owner_ids) <= set(by_id) and assertion.strip(), pid
 for pid, owners in {"P02": ["T21"], "P14": ["T21", "T22"],
-                    "P16": ["T21", "T22"], "P25": ["T21", "T22"]}.items():
+                    "P16": ["T21", "T22"], "P25": ["T21", "T22"],
+                    "P27": ["T33"], "P29": ["T19", "T21"]}.items():
     assert all(any(pid in a for a in by_id[tid]["acceptance"]) for tid in owners), pid
 revision = text.split("## 审查修订记录\n", 1)[1].split("\n## ", 1)[0]
-assert re.findall(r"^(\d+)\. ", revision, re.M) == [str(i) for i in range(1, 11)]
+assert re.findall(r"^(\d+)\. ", revision, re.M) == [str(i) for i in range(1, 12)]
 commands = re.findall(r"^\| (T\d{2}) \| `", text, re.M)
 assert Counter(commands) == Counter(by_id.keys())
 print(f"PASS json/schema/ids: {len(tickets)} tickets, 9 fields each")
@@ -697,26 +743,26 @@ print(f"PASS DAG: {len(order)}/{len(tickets)} topologically sorted")
 print("PASS same-group dependencies: 0 direct or transitive; scope conflicts: 0")
 print(f"PASS acceptance: min={min(len(t['acceptance']) for t in tickets)}")
 print(f"PASS design_refs: {len(refs)} file/heading anchors")
-print("PASS P01-P26: 26/26 exactly once; required actual-app assertions assigned")
-print("PASS review revisions: 10/10; verification command owners: 34/34")
+print("PASS P01-P29: 29/29 exactly once; required actual-app assertions assigned")
+print(f"PASS review revisions: 11/11; verification command owners: {len(commands)}/{len(by_id)}")
 PY
 ```
 
 2026-12-04 在仓库根实际执行上方 Python 命令，退出码 0。输出如下。
 
 ```text
-PASS json/schema/ids: 34 tickets, 9 fields each
-PASS DAG: 34/34 topologically sorted
+PASS json/schema/ids: 35 tickets, 9 fields each
+PASS DAG: 35/35 topologically sorted
 PASS same-group dependencies: 0 direct or transitive; scope conflicts: 0
 PASS acceptance: min=2
-PASS design_refs: 105 file/heading anchors
-PASS P01-P26: 26/26 exactly once; required actual-app assertions assigned
-PASS review revisions: 10/10; verification command owners: 34/34
+PASS design_refs: 111 file/heading anchors
+PASS P01-P29: 29/29 exactly once; required actual-app assertions assigned
+PASS review revisions: 11/11; verification command owners: 35/35
 ```
 
 ### 保留的取舍
 
-- T31 在文本闭环后冻结宿主；T32/T33 只交付既定的最小结果与实时字幕，不提前承诺 M5 的完整启动器、检查器和编辑交互。
+- T31 在文本闭环后冻结宿主；T32/T33 只交付既定的最小结果与录制/字幕条，不提前承诺 M5 的完整启动器、检查器和编辑交互。
 - 各票使用构建期固定白名单注册发现，避免并行修改共享总表。代价是 T01/T10/T31 必须先交付发现契约和拒绝测试；没有运行期插件或用户可写注册源。
 - T29 → T28 → T30 不再并行冻结包与真机验收。它保证权限、安装、评测与最终摘要来自同一产物；改包必须重取对应证据。
 - 模型、GPU、目标 OS、真人录音与人工评分仍是实施验收的真实前提。本次仅验证计划结构，不将缺硬件/人工输入当成通过。
@@ -726,9 +772,9 @@ PASS review revisions: 10/10; verification command owners: 34/34
 - [已定] 所有行为验收继承 `docs/design/15-data-model.md` §验收、`16-model-manager.md` §验收、`17-eval.md` §验收、`18-video-link.md` §验收、`20-desktop-integration.md` §验收。表内只按实现单元引用，不另造质量门限。
 - [已定] 只有 macOS 13+ 与 Windows 10 22H2+ 桌面双端，private 个人自用、默认全本地、无账号与遥测、BYOK 默认关闭、本地失败不转云。安装包与 cookie 边界不因排期而放松。
 - [已定] `Settings.theme` 六取值与默认 quiet 来自最终设计语言和 #15 的统一契约。五类偏好、模型区域与桌面入口引用 handoff 和 #16/#20，没有新外观模式。
-- [推断] 34 张票的路径、批次和产品命令是技术方案的实施组织，不是现有工程事实。driver 是长期内部工具，不替代实际 UI、真实模型或安装包证据。
+- [推断] 35 张票的路径、批次和产品命令是技术方案的实施组织，不是现有工程事实。driver 是长期内部工具，不替代实际 UI、真实模型或安装包证据。
 - [推断] 各票只拥有一个能力和对应 fixtures。真实操作者输入是已知验收前提，不以虚构输入缩成可自动完成的假闭环。
-- [待测] 模型后端、最低系统、许可证锁定、TCC、cookie 磁盘审计、布局、SPA、未签名安装和实时资源场景按 tech-proposal §风险与待测清单验证。这里没有声称它们已执行或通过。
+- [待测] 模型后端、最低系统、许可证锁定、TCC、cookie 磁盘审计、布局、SPA、未签名安装和录制/画面字幕资源场景按 tech-proposal §风险与待测清单验证。这里没有声称它们已执行或通过。
 
 ## GitHub issue 映射
 
@@ -770,3 +816,4 @@ PASS review revisions: 10/10; verification command owners: 34/34
 | T32 | #58 | M2 |
 | T33 | #59 | M4 |
 | T34 | #60 | M3 |
+| T35 | #62 | M4 |

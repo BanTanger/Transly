@@ -61,7 +61,7 @@ engine：
 	滚动 5min 最多自动重启 2 次，等待 1s / 2s
 	第三次失败 -> failed，不再循环；成功稳定 5min 后清空窗口
 	协议版本不兼容、资源校验失败 -> failed，不自动重试
-	任何进程代次变化 -> 受影响运行态 Job 变为 interrupted
+	任何进程代次变化 -> 受影响运行态 Job 变为 interrupted；bar session 结束并释放识别会话
 
 llama-server：
 	启动 deadline 90s，启动期每 1s GET /health；ready/busy 期每 5s 探测（细则以 #16 §运行时并发与回收为准），单次 deadline 2s
@@ -132,13 +132,16 @@ WebView -> Rust，禁止任意spawn、任意路径和socket访问：
 	list_text_blocks(segment_id, cursor?, limit<=100, document_revision?)
 	read_text_range(entity_kind, entity_id, field, version, offset, max_bytes)
 	resume_job(job_id)                       # canonical Job命令，不另建状态
+	retain_recording(asset_id)               # 显式保存录音，只转 Asset 保留类别
+	bar_session_start(source, region)         # 挂载 SRT；source 为 document 或一次性 SRT grant
+	bar_session_stop()                       # 释放识别会话与订阅
 ```
 
-`kind` 是 `region_image | selection | system_audio | microphone`。捕获 ID 是当前进程内标识，不持久化为新实体。大图、PDF、字幕文件与最终音频不用 base64 塞 JSON。Rust 发放仅本 Job 可用的 Asset / 暂存文件引用，engine 只可访问授权根内的 canonical 路径，拒绝符号链接越界和 `..`。cookie 的处理是例外边界，严格引用 [视频链接](18-video-link.md) 的内存读取契约，不经通用 Asset 暂存。
+`kind` 是 `region_image | selection | screen_region | system_audio | microphone`。捕获 ID 是当前进程内标识，不持久化为新实体。大图、PDF、字幕文件与最终音频不用 base64 塞 JSON。Rust 发放仅本 Job 可用的 Asset / 暂存文件引用，engine 只可访问授权根内的 canonical 路径，拒绝符号链接越界和 `..`。cookie 的处理是例外边界，严格引用 [视频链接](18-video-link.md) 的内存读取契约，不经通用 Asset 暂存。
 
 视频任务的常规start.params只包含url/browser，不携带profile_id。用户既有cookie文件走Rust原生picker发出的单Job grant_id，Rust不读取内容，私有engine通道只传受限只读路径，前端不接原路径。resume视频Job必须重新提供与input_fingerprint匹配的URL和显式会话授权，不能从日志或数据库恢复原URL。完整安全读取与临时SQLite内存snapshot按18执行。
 
-音频传输契约如下。
+音频录制与字幕条帧传输契约如下。
 
 ```text
 endpoint：
@@ -151,19 +154,20 @@ endpoint：
 
 binary header，little-endian：
 	payload_len:u32 | stream_id:u32 | frame_seq:u64 | pts_us:u64
-	payload_len <= 32768，缺帧按frame_seq识别
+	payload_len 上限按 stream_id：audio 32768；video_frame 262144（单帧 ≤256 KiB）。缺帧按frame_seq识别
 PCM：16kHz / mono / signed16LE；20ms一帧=640bytes
-Rust ring buffer：最多100帧，即2s；写socket非阻塞、有界队列
-engine输入队列：最多100帧；不把压力转成无界内存
-超过2s消费积压：停止该次监听，报AUDIO_OVERRUN，保留已确认结果
+录制：Rust 边收边写 job_temp WAV；写缓冲最多 100 帧，即 2s
+	写缓冲满或磁盘低于 128 MiB：停止录制，保留已写部分，报 AUDIO_OVERRUN
 	不丢帧后继续假装完整，不上传云端；用户可再次开始
+字幕条：video_frame 只在 bar session 存在时发送；在途 ≤2 帧
+	超限丢最旧帧并计数，不排队；识别 ≤5 次/秒，排队超过 2 秒降到 1 次/秒
 ```
 
-音频和控制使用独立通道。模型推理不得阻塞 engine 的控制读取与 ping。`cancel` 在 2s 内响应；不可中断的 native 调用超时后由 Rust 结束该进程，Job 留在 canonical 可恢复状态。
+音频和控制使用独立通道。模型推理不得阻塞 engine 的控制读取与 ping。`cancel` 在 2s 内响应；不可中断的 native 调用超时后由 Rust 结束该进程，Job 留在 canonical 可恢复状态。录制只在用户停止后入队；停止前不启动推理，也没有 partial 事件。
 
-进度不携带完整 Document、图片或不断增长的全文。engine 最多每 Job 10Hz 发进度与可覆盖 partial。Rust 转成 Tauri `Channel` 的 `job.progress | job.partial | job.state | desktop.state`。模型包进度用 `models://progress`，归模型文档，不混作正文流。
+进度不携带完整 Document、图片或不断增长的全文。engine 最多每 Job 10Hz 发进度，没有可覆盖 partial。Rust 转成 Tauri `Channel` 的 `job.progress | job.state | desktop.state | bar.state`。模型包进度用 `models://progress`，归模型文档，不混作正文流。
 
-每个前端订阅最多 64 个未 ack 事件、总计 256KiB。进度与同 Segment 的 partial 合并为最新值。最终状态先提交 SQLite 再通知，不能因队列满而丢失持久状态。队列满或超过 5s 无 ack 时关闭该订阅，标记 `EVENT_GAP`；WebView 重新订阅并读取 Job / Document 快照，不要求后台存无限事件。订阅建立时同时返回快照及对应 `event_seq`，只流出其后的变化，避免读快照与订阅间丢事件。
+每个前端订阅最多 64 个未 ack 事件、总计 256KiB。进度按 100ms 合并为最新值。最终状态先提交 SQLite 再通知，不能因队列满而丢失持久状态。队列满或超过 5s 无 ack 时关闭该订阅，标记 `EVENT_GAP`；WebView 重新订阅并读取 Job / Document 快照，不要求后台存无限事件。订阅建立时同时返回快照及对应 `event_seq`，只流出其后的变化，避免读快照与订阅间丢事件。
 
 分页返回 canonical 形状。
 
@@ -191,8 +195,8 @@ CAPTURE_CANCELLED            无Job、无Asset、无错误弹窗
 SELECTION_UNAVAILABLE        进入显式剪贴板/OCR选择
 CLIPBOARD_CHANGED            不恢复、不覆盖用户新剪贴板
 PROTECTED_CONTENT            不绕过，允许选择其他合法来源
-AUDIO_DEVICE_LOST            停止监听，允许重选设备
-AUDIO_OVERRUN                停止本次监听，保留final，不伪造连续音频
+AUDIO_DEVICE_LOST            停止录制，允许重选设备
+AUDIO_OVERRUN                停止本次录制，保留已写部分，不伪造连续音频
 ENGINE_NOT_READY             暂停依赖任务，可用的文本编辑仍可使用
 ENGINE_CRASHED / IPC_EOF      interrupted，按预算恢复引擎
 PROTOCOL_MISMATCH             停止自动恢复，提示重装完整同版程序
@@ -202,6 +206,21 @@ CURSOR_STALE                 重读Document revision与首屏
 PACKAGE_INCOMPATIBLE         不替换程序、不迁移数据
 DATABASE_TOO_NEW             拒绝写库，提示恢复配套备份
 ```
+
+上表是传输与桌面码，只在 IPC 与用户动作选择时使用，不写入 `Job.error`。需要结束 Job 时按下表映射，`message_key` 仍由传输码决定。
+
+| 传输码 | 结束 Job 时映射为 |
+|---|---|
+| PERMISSION_DENIED、PERMISSION_RESTART_REQUIRED | PERMISSION_DENIED |
+| HOTKEY_CONFLICT、IPC_FRAME_TOO_LARGE | INVALID_ARGUMENT |
+| CAPTURE_CANCELLED、AUDIO_OVERRUN | CANCELLED |
+| SELECTION_UNAVAILABLE、CLIPBOARD_CHANGED | INPUT_REQUIRED |
+| PROTECTED_CONTENT、AUDIO_DEVICE_LOST | SOURCE_UNAVAILABLE |
+| ENGINE_NOT_READY | MODEL_UNAVAILABLE |
+| ENGINE_CRASHED、IPC_EOF、PROTOCOL_MISMATCH | INTERNAL_ERROR |
+| PACKAGE_INCOMPATIBLE | CHECKPOINT_INCOMPATIBLE |
+| DATABASE_TOO_NEW | STORAGE_ERROR |
+| EVENT_GAP、CURSOR_STALE | 不结束 Job，重订阅或重读 |
 
 ### 3. 权限矩阵
 
@@ -232,14 +251,14 @@ DATABASE_TOO_NEW             拒绝写库，提示恢复配套备份
 | 区域截图 | 快捷键、托盘或悬浮球菜单中的“截图翻译” | Rust 记住当前前台窗口；macOS 捕获排除本应用，Windows先选捕获源；在各显示器覆盖独立原生透明浮层，框选后隐藏浮层并抓帧。macOS 14+ 用 `SCScreenshotManager`，13 用 `SCStream` 首帧 | `Esc` 撤销且不写资产；跨显示器拖动限制在起始显示器。显示器断开则取消；权限拒绝按矩阵降级。黑屏 / DRM 不伪装为OCR空结果 |
 | 划词 | 默认热键；可选“选中后显示”在鼠标选区结束后触发 | macOS AX focused element selected text；Windows UIA selection。只处理非密码控件的非空选区。自动模式仅AX/UIA，读不到时给按钮，不自动发送复制键 | 热键模式可询问一次允许剪贴板辅助，接着显式 OCR；AX未授权不能靠模拟复制绕过。高权限窗口和安全桌面不尝试跨权限注入 |
 | 剪贴板辅助 | 划词读不到，用户已选择本次“复制读取”；或显式“翻译剪贴板” | 原前台窗口仍在、权限允许时快照所有可恢复剪贴板格式，记录change count/sequence，再注入Cmd/Ctrl+C，最多等500ms获得新文本 | 快照任一格式不可恢复则不注入，提示用户手动复制。剪贴板被其他应用改动后不恢复。获取为空 / 未变化则进入显式OCR选项 |
-| 系统音频 | 用户按“开始监听”，可见停止入口 | macOS SCK audio stream，排除本App；14.2+的CoreAudio process tap为独立可选来源，不与SCK同开。Windows WASAPI共享模式loopback，输出统一PCM | 权限拒绝、设备丢失、积压报错均停止。设备变更不静默切到麦克风。文件源字幕优先，只有无字幕才ASR |
+| 系统音频 | 用户按“开始录制”，可见停止入口 | macOS SCK audio stream，排除本App；14.2+的CoreAudio process tap为独立可选来源，不与SCK同开。Windows WASAPI共享模式loopback，输出统一PCM，边收边写临时 WAV | 权限拒绝、设备丢失、写盘失败均停止并保留已写部分。设备变更不静默切到麦克风。文件源字幕优先，只有无字幕才 ASR |
 | 麦克风 | 用户主动选麦克风并开始 | Rust采集，显示输入设备与录制状态，推送相同PCM通道 | 禁止因系统音频失败自动开始麦克风；取消 / 退出释放设备 |
 
 剪贴板恢复必须比较本次复制后观察到的 sequence。只有 sequence 未再变化才恢复原内容。恢复失败给出非阻塞提示，不覆盖用户后来复制的内容。自动划词重复去抖用前台控件与选区指纹，间隔 300ms；指纹只在内存，不把选区正文写日志。剪贴板辅助获得的内容同样经过最小关键词拦截，不提供“敏感模式”或绕过开关。
 
 Windows“选中后显示”只订阅当前前台UIA元素的TextSelectionChanged事件，不安装全局键盘钩子；前台变更时移除旧订阅。控件不实现事件或UIPI拒绝就退回热键，不靠无限轮询补足。macOS tap只观察鼠标选区完成，不观察键盘。两端只在识别到受支持、非密码控件时允许自动读取；无法判断控件是否敏感则要求用户手动复制或明确框选，不把“无法识别”当成安全文本。
 
-截图浮层为瞬时工具，不新建常驻页面。框选坐标用每显示器物理像素，单独转换 DPI 与负坐标，最终 Asset 记录原图尺寸。OCR 结果形成 Document / Segment，图片与漫画的检测、右→左排序、整页上下文、取色回填 / LaMa 兜底引用相应流水线，不在桌面层另写算法。原始实时音频默认只在有界内存中，只有用户明确保存录音才形成持久 Asset。
+截图浮层为瞬时工具，不新建常驻页面。框选坐标用每显示器物理像素，单独转换 DPI 与负坐标，最终 Asset 记录原图尺寸。OCR 结果形成 Document / Segment，图片与漫画的检测、右→左排序、整页上下文、取色回填 / LaMa 兜底引用相应流水线，不在桌面层另写算法。录制音频边收边写 `job_temp` 临时 WAV；只有用户明确“保存录音”才转为持久 Asset。
 
 默认绑定刻意只保留两个全局入口，降低 OS 与输入法冲突。`CmdOrCtrl` 在 macOS 是 Cmd，在 Windows 是 Ctrl。
 
@@ -261,7 +280,11 @@ Windows“选中后显示”只订阅当前前台UIA元素的TextSelectionChange
 
 悬浮球是默认关闭、由 Settings 控制的单个原生 always-on-top 小窗口。它不是另一个主页或监听开关。单击显示启动器，拖动移动位置，右键复用托盘菜单；位置按显示器工作区归一化保存，显示器移除时回到主屏可见区域。关闭开关立即销毁该窗口，不停止Job、不撤销权限、不关闭托盘。悬浮球不读剪贴板、不安装tap、不捕获声音。截图时排除 / 隐藏悬浮球；全屏或无可见工作区时暂时隐藏，恢复后显示。
 
-关主窗口默认隐藏到托盘，后台Job继续；首次关闭说明一次。实时采集中在托盘保持录制指示，不能隐藏到毫无停止入口。托盘创建失败则关闭窗口不隐藏，改为展示明确退出动作，防止无入口常驻。默认不注册登录启动。
+字幕条是第二个 always-on-top 原生窗口，只在挂载会话存在时创建，结束即销毁。播放本身不请求屏幕捕获：导入的 SRT 点击“开始”后立即按一个单调时钟播放，应用生成的 SRT 也一样。只有用户显式打开“画面校准”时，才请求屏幕录制权限并框选区域，用低频 OCR 校准时钟。它默认鼠标穿透，只有两个命中区接收事件，右下角常驻“退出挂载”（点击区不小于 28px）与悬停时出现的 24×24 拖动手柄；同一时刻最多两行，没有 partial。右键这两处可切换「锁定 / 解锁」，解锁后显示八向缩放手柄。出现与文本更新不抢焦点，不激活 Dock 或任务栏项。宽度 360–1200、高度 96–240，缩放后最高 320，拖动与缩放后按显示器工作区归一化保存。字号 0.85–1.6 倍、不透明度 40–100%、文字色为四个命名预设（跟随主题 / 白 / 黑 / 暖黄），预设各自映射到 `tokens.css` 的语义变量，组件不写十六进制。全部值写入 canonical Settings 的 `desktop.speech_bar`，不另建窗口配置文件。截图与录屏时排除该窗口；显示器移除后回到主屏可见区，越界时夹回工作区。
+
+时钟规则如下。关闭画面校准时，SRT 当前时间没有 cue 就不显示，有 cue 就显示，不做任何猜测。开启校准后，时钟从 0 走，识别命中就把时钟拉回该条 cue 的起点；`←`/`→` 手动微调 0.5 秒；画面静止超过 2 秒判为暂停；连续 10 秒没有命中标“仅按时间”；画面有字却连续两条对不上，标“字幕可能不对应”，由用户选择继续按时间显示还是换文件。画面本来没有字时不做这个判断。导入的 SRT 只解析进内存，不复制、不落库、不记住路径。详细匹配算法见 `22-hardsub-ocr.md` §6。
+
+关主窗口默认隐藏到托盘，后台Job继续；首次关闭说明一次。录制中在托盘保持录制指示，不能隐藏到毫无停止入口。托盘创建失败则关闭窗口不隐藏，改为展示明确退出动作，防止无入口常驻。默认不注册登录启动。
 
 ### 5. 打包输入、配置与可照抄步骤
 
@@ -444,7 +467,7 @@ Windows cache只删除cache/，不对appCacheDir()根递归清空
 
 正常设置、热键、悬浮球开关和权限引导已读标记只由 canonical Settings 保存。系统权限的真实来源是 OS，数据库不能把旧 `granted` 视为永久授权。云端 BYOK 密钥不进通用备份、日志或 `ProviderProfile` 导出，使用系统凭据存储，引用数据文档中的 secret reference。
 
-日志字段限于 `timestamp, level, component, code, build_id, session_id, job_id, generation, duration_ms, byte_count, exit_code`。禁止标题、正文、选区、OCR / ASR partial、提示词、cookie、Authorization、URL、文件路径、原始命令行与原始第三方异常文本。stderr 只在受限内存窗口内用于匹配已知错误分类，落盘只写分类码；yt-dlp cookie读取阶段不保留原始stdout/stderr窗口。不能先写全日志再用正则删敏感字段。
+日志字段限于 `timestamp, level, component, code, build_id, session_id, job_id, generation, duration_ms, byte_count, exit_code`。禁止标题、正文、选区、OCR / ASR 中间结果、提示词、cookie、Authorization、URL、文件路径、原始命令行与原始第三方异常文本。stderr 只在受限内存窗口内用于匹配已知错误分类，落盘只写分类码；yt-dlp cookie读取阶段不保留原始stdout/stderr窗口。不能先写全日志再用正则删敏感字段。
 
 日志每份上限 2MiB，最多 5 份，最长保留 7 天，触发任一条件就轮转 / 清理。默认不注册上传与遥测。用户导出诊断包前显示文件清单，包只含清单、脱敏结构化日志与 stack-only 崩溃记录，不含数据库、Asset、模型、cookie或凭据。
 
@@ -468,21 +491,21 @@ Windows cache只删除cache/，不对appCacheDir()根递归清空
 4. 注册托盘、快捷键与本地 invoke 白名单。冲突保留可见入口，单个注册失败不让整个 App 启动失败。
 5. spawn engine，读 `hello`。15s 内未就绪就按预算恢复，UI 保留导入、设置、文档查看。
 6. 模型仅在确有本地任务与租约时拉起。`/health` 就绪后才提交推理。队列等待不得伪装成生成中。
-7. 子进程崩溃后Rust丢弃未提交partial，受影响Job变为 `interrupted`。引擎恢复不等于自动重放。用户点“继续”后校验checkpoint / input fingerprint，再增加attempt与Job generation；engine_generation按进程重启独立增加。相同idempotency_key返回原Job，不生成第二条历史。OOM在尚未输出partial时可按16的有界链调整当前attempt；已流出partial则中断，等显式resume，不隐式重放。
+7. 子进程崩溃后Rust丢弃未提交结果，受影响Job变为 `interrupted`。引擎恢复不等于自动重放。用户点“继续”后校验checkpoint / input fingerprint，再增加attempt与Job generation；engine_generation按进程重启独立增加。相同idempotency_key返回原Job，不生成第二条历史。OOM在尚未提交任何单元时可按16的有界链调整当前attempt；已提交单元则中断，等显式resume，不隐式重放。
 8. 用户退出时进入 `exiting`，先禁用热键 / tap / 新任务，停止屏幕与音频采集，再取消运行中的Job并提交已确认结果。
 9. 先给engine `release_gpu`，确认GPU session释放后停止llama-server与guard，再给engine `shutdown(3000)`。engine迟迟不确认时先终止engine，确认退出后才回收租约；退出期间不再启动任何模型。
 10. 3s 内未停的 engine、2s 内未停的 llama进程组发 TERM，再等2s后KILL；Windows终止对应Job object。总退出宽限不超过10s，资源清理失败不无限卡退出。
 11. 确认所有子进程退出后提交SQLite最后事务、关闭数据库，销毁悬浮球与托盘，释放锁。若进程被强杀，下次按checkpoint和PID身份恢复，不靠上次“正在退出”的标记推测完成。
 
-### 一次划词与一次音频监听
+### 一次划词与一次语音录制
 
 1. 热键回调先记前台窗口，再读取AX / UIA，不先显示启动器抢走选区。
 2. 成功后经最小关键词拦截创建Document与Job，结果按Segment展示。空选区不是整屏OCR指令。
 3. 失败时显示“手动复制”与“框选识别”。仅用户已许可且平台权限允许时执行剪贴板快照 / 复制 / 条件恢复。
 4. 用户选OCR后启动区域浮层；取消不创建空文档。拒绝屏幕权限则保留手动输入入口。
-5. 用户开始系统音频时选择源、检查对应权限并显示录制状态。Rust重采样、VAD、帧化后通过有界数据通道送engine。
-6. final结果由Rust提交；partial仅显示。设备丢失、权限撤销、engine崩溃或 `AUDIO_OVERRUN` 都停止采集，保留已提交内容并显示具体原因。
-7. 用户停止后释放SCK stream / CoreAudio tap / WASAPI client，关闭数据流。关闭悬浮球或主窗口不是停止录制，托盘仍显示停止入口。
+5. 用户开始系统音频或麦克风时选择源、检查对应权限并显示录制状态。Rust重采样后边收边写临时 WAV；录制中不启动推理，也不发布 partial。
+6. 用户停止后释放SCK stream / CoreAudio tap / WASAPI client，关闭数据流，登记 `job_temp` 音频 Asset 并入队。设备丢失、权限撤销、engine崩溃、空间不足或 `AUDIO_OVERRUN` 都停止录制，保留已写部分并显示具体原因。
+7. 转写与翻译按普通 Job 提交完整 Segment 与 Translation；没有“当前句”可被覆盖。关闭悬浮球或主窗口不是停止录制，托盘仍显示停止入口。用户显式“保存录音”才把音频转为持久 Asset，否则 cleanup 删除。
 
 ### 手动检查版本与替换程序
 
@@ -504,7 +527,7 @@ Windows cache只删除cache/，不对appCacheDir()根递归清空
 |---|---|---|
 | D01 | 连续启动两个App实例，第一实例正在翻译 | 仅一个数据库写者、一个托盘与一套热键。第二实例只显示第一实例，不新增engine或GPU租约 |
 | D02 | engine正常启动后连续制造三次崩溃，间隔小于5min | 仅自动重启两次，分别等待1s / 2s；第三次为failed，Job为interrupted，无上云请求；用户操作前不再spawn |
-| D03 | 阻断engine控制循环；另测音频消费者阻塞 | 三次2s探针失败能触发恢复；音频积压最多2s后停止并报AUDIO_OVERRUN，内存队列不随时长增长，ping不被音频流堵住 |
+| D03 | 阻断engine控制循环；另测录制写盘阻塞 | 三次2s探针失败能触发恢复；录制写缓冲达到2s或磁盘低于128 MiB时停止并报AUDIO_OVERRUN，保留已写部分，内存队列不随时长增长，ping不被音频流堵住 |
 | D04 | llama返回503、连接拒绝、模型损坏与OOM | 503在90s启动期限内仅loading；连续三次拒绝连接触发恢复；损坏不盲重试，OOM遵循16的预算；任何路径不转云端 |
 | D05 | 正常退出、强杀Rust、强杀supervisor分别测试 | 正常退出10s内无所属engine / llama残留。Windows父句柄关闭终止Job；macOS父管道EOF使正常supervisor清组。强杀supervisor后残留由下次启动按身份核验清理，不误杀同名进程 |
 | D06 | 发送超大JSON、旧generation事件、越界路径与错误nonce | 在Rust / engine边界拒绝，不进入业务模型，不让旧流覆盖新结果，不暴露任意文件或spawn能力 |
@@ -512,9 +535,9 @@ Windows cache只删除cache/，不对appCacheDir()根递归清空
 | D08 | 每项权限分别拒绝，再重启App | 每项均出现矩阵中的可执行降级入口，无重复弹窗、无静默麦克风替代、无自动提权或权限绕过 |
 | D09 | 两个应用注册同一快捷键；给现有动作改冲突键 | 显示HOTKEY_CONFLICT，旧绑定保留；首次默认键冲突仅禁用该键，托盘动作可用 |
 | D10 | 在普通文本、密码框、高权限窗口、无AX控件分别划词；用户在复制期间又复制别的内容 | 密码框不读不复制；跨权限不注入；AX失败才进入显式替代；不覆盖用户新剪贴板。自动选区模式不发送复制键 |
-| D11 | macOS 13与14.2+，Windows 10 22H2与11，测试系统音频和麦克风 | 每个源只在用户启动后打开。SCK / CoreAudio tap不同时捕获。WASAPI不请求不必要的入站权限；系统拒绝网络访问后不改绑公网地址 |
+| D11 | macOS 13与14.2+，Windows 10 22H2与11，测试系统音频和麦克风录制 | 每个源只在用户开始录制后打开。SCK / CoreAudio tap不同时捕获。WASAPI不请求不必要的入站权限；系统拒绝网络访问后不改绑公网地址 |
 | D12 | 双显示器负坐标、不同DPI、热插拔、按Esc取消截图 | Asset尺寸与所框物理区域一致，结果不包含浮层 / 悬浮球；取消和显示器断开不留下空Document |
-| D13 | 关闭悬浮球、隐藏窗口、托盘创建失败分别测试 | 关悬浮球不停止Job；监听状态始终有可见停止入口；托盘失败不留下不可见常驻App |
+| D13 | 关闭悬浮球、隐藏窗口、托盘创建失败；挂载 SRT 只播放与开启画面校准分别测试 | 关悬浮球不停止Job；录制中始终有可见停止入口；托盘失败不留下不可见常驻App。挂载 SRT 只播放时不请求屏幕或辅助功能权限，只有开启画面校准才请求屏幕录制并框选区域 |
 | D14 | 在无Python、无开发环境的干净OS用户安装 | engine onedir `_internal`完整，stdio握手成功，无Windows控制台闪窗，OCR→本地翻译可完成；只保留未联网下载模型的明确缺失状态 |
 | D15 | 签名后zip往返、重建App后替换；Windows同目录NSIS覆盖 | macOS固定DR且无runtime标记，所有资源Mach-O验证通过；Windows无证书要求。覆盖后数据根、Settings / GlossaryTerm / HistoryEntry / Asset与已有模型不丢失 |
 | D16 | 故障输入含选区正文、cookie、含token URL、文件路径与异常参数，导出诊断 | 日志与诊断包没有上述值、正文片段或原始stderr；没有heap/core/minidump。只出现白名单字段与stack地址 |

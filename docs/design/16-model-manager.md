@@ -160,6 +160,7 @@ Schema 之外的安装入口必须执行以下交叉校验，失败为 `MANIFEST
 | `sensevoice-small-int8` | asr；ONNX、tokens、配置、许可，依赖 catalog 中 Silero VAD | ONNX int8，权重约 239MB | 代码与权重 MIT | RAM 4GiB、可用 1GiB、CPU；GPU预算0 | none |
 | `whisper-turbo-ggml`、`whisper-turbo-ct2` | asr；whisper.cpp ggml 权重约 1.62GB，或 CT2 的 model.bin/config/tokenizer/vocabulary，全套许可与 VAD | whisper-ggml fp16，CT2 int8_float16；两种产物各自独立 manifest | MIT；turbo 只转写，不使用其 task=translate | RAM 8GiB、可用 3GiB；Metal/Vulkan/CPU 用 whisper.cpp；Windows NVIDIA 可选 CT2 CUDA，有效预算≥3GiB、batch=1 | none |
 | `manga-ocr-base` | ocr；safetensors、config、tokenizer、preprocessor、许可，约 400MB | transformers safetensors fp32，禁 remote code | Apache-2.0 | RAM 4GiB、可用 1.5GiB、CPU；GPU非必需 | none |
+| `rapidocr-ppocrv5-onnx` | ocr；PP-OCRv5 检测与识别 ONNX、字典、配置、许可，体积以构建产物为准 | ONNX；检测与识别各一份 | 代码 Apache-2.0，模型 PaddleOCR Apache-2.0；推理依赖逐项核验 | RAM 4GiB、可用 1GiB、CPU；GPU 预算≥1GiB 时可用 | none |
 | `comic-text-detector-onnx` | detect；导出 ONNX、配置、许可，权重约 100–300MB | ONNX fp32 | 代码 GPL-3.0，权重许可按固定来源单独记录；private 自用保留许可，不对外分发此集成 | RAM 4GiB、可用 1GiB、CPU；GPU模式预算≥1GiB | none |
 | `lama-onnx` | inpaint；受控导出 ONNX、配置、许可 | ONNX fp32，真实大小从构建产物取 | LaMa Apache-2.0；不用许可未核清的漫画微调权重 | RAM 8GiB、可用 3GiB；CPU可用，GPU模式有效预算≥3GiB，输入按 tile 限制 | none |
 

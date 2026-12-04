@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-Hans" data-theme="quiet">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>译界 Transly · 功能说明</title>
+<meta name="description" content="Transly 已确认功能、数据流与技术实现说明页。">
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="./explain.css?v=20261204f">
+<script>
+  try {
+    var savedTheme = localStorage.getItem('transly-explain-theme');
+    if (/^(quiet|liquid|paper|swiss|terminal|bento)$/.test(savedTheme || '')) {
+      document.documentElement.dataset.theme = savedTheme;
+    }
+  } catch (error) { /* 隐私模式下不保存主题 */ }
+</script>
+</head>
+<body>
+<a class="skip-link" href="#view">跳到正文</a>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand__name">译界</span>
+    <span class="brand__latin">Transly</span>
+  </div>
+  <p class="topbar__note">功能说明：从用户动作到本地译文</p>
+  <div class="theme-switch" role="group" aria-label="界面主题">
+    <button type="button" class="theme-switch__btn" data-theme-value="quiet" aria-pressed="true" title="静默中性">静默</button>
+    <button type="button" class="theme-switch__btn" data-theme-value="liquid" aria-pressed="false" title="液态玻璃">液态</button>
+    <button type="button" class="theme-switch__btn" data-theme-value="paper" aria-pressed="false" title="纸面">纸面</button>
+    <button type="button" class="theme-switch__btn" data-theme-value="swiss" aria-pressed="false" title="瑞士网格">瑞士</button>
+    <button type="button" class="theme-switch__btn" data-theme-value="terminal" aria-pressed="false" title="终端">终端</button>
+    <button type="button" class="theme-switch__btn" data-theme-value="bento" aria-pressed="false" title="便当">便当</button>
+  </div>
+  <a class="btn btn--ghost topbar__link" href="./index.html" target="_blank" rel="noopener">打开交互原型</a>
+</header>
+
+<div class="shell">
+  <nav class="rail" aria-label="功能目录">
+    <div class="rail__loading" id="rail-loading">正在读取目录…</div>
+  </nav>
+  <main class="view" id="view" tabindex="-1"></main>
+</div>
+
+<footer class="page-foot">
+  <p>说明页只描述已确认的产品规格与技术方案。动画是数据流示意，不调用模型、网络或文件。</p>
+  <p>依据 <code>docs/spec.md</code>、<code>docs/tech-proposal.md</code> 与功能目录 <code>catalog.js</code>。</p>
+</footer>
+
+<noscript>
+  <p class="noscript">这个说明页需要 JavaScript 才能展示功能目录与步骤动画。</p>
+</noscript>
+
+<script type="module" src="./explain.js?v=20261204f"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+1
+00:00:01,000 --> 00:00:04,200
+Welcome back to the harbor.
+
+2
+00:00:04,400 --> 00:00:08,900
+The ferry leaves at dawn, so we should rest early.
+
+3
+00:00:09,100 --> 00:00:12,800
+Do you think the weather will hold?
+
+4
+00:00:13,000 --> 00:00:17,500
+It always does, right before the storm season.
+
+5
+00:00:17,800 --> 00:00:21,200
+Then let's check the old lighthouse tomorrow.
+
+6
+00:00:21,500 --> 00:00:25,000
+I'll bring the camera. Someone should remember this place.

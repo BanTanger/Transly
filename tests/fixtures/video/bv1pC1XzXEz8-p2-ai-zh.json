@@ -1,0 +1,3864 @@
+{
+  "lan": "ai-zh",
+  "lan_doc": "中文",
+  "body": {
+    "font_size": 0.4,
+    "font_color": "#FFFFFF",
+    "background_alpha": 0.5,
+    "background_color": "#9C27B0",
+    "Stroke": "none",
+    "type": "AIsubtitle",
+    "lang": "zh",
+    "version": "v1.7.0.4",
+    "body": [
+      {
+        "from": 13.02,
+        "to": 13.88,
+        "sid": 1,
+        "location": 2,
+        "content": "大家好",
+        "music": 0
+      },
+      {
+        "from": 13.88,
+        "to": 15.2,
+        "sid": 2,
+        "location": 2,
+        "content": "很高兴来这里",
+        "music": 0
+      },
+      {
+        "from": 15.2,
+        "to": 17.46,
+        "sid": 3,
+        "location": 2,
+        "content": "我叫ZACHLOYD",
+        "music": 0
+      },
+      {
+        "from": 17.46,
+        "to": 19.28,
+        "sid": 4,
+        "location": 2,
+        "content": "今天我想跟大家聊三件事",
+        "music": 0
+      },
+      {
+        "from": 19.28,
+        "to": 21.759,
+        "sid": 5,
+        "location": 2,
+        "content": "第一是能自我改进的软件工厂",
+        "music": 0
+      },
+      {
+        "from": 21.759,
+        "to": 23.819,
+        "sid": 6,
+        "location": 2,
+        "content": "第二是一种新的开源模式",
+        "music": 0
+      },
+      {
+        "from": 23.819,
+        "to": 27.039,
+        "sid": 7,
+        "location": 2,
+        "content": "第三是我认为整个开发领域正在发生",
+        "music": 0
+      },
+      {
+        "from": 27.039,
+        "to": 27.739,
+        "sid": 8,
+        "location": 2,
+        "content": "什么样的变化",
+        "music": 0
+      },
+      {
+        "from": 27.739,
+        "to": 29.839,
+        "sid": 9,
+        "location": 2,
+        "content": "开头先简单介绍一下我自己",
+        "music": 0
+      },
+      {
+        "from": 29.839,
+        "to": 32.72,
+        "sid": 10,
+        "location": 2,
+        "content": "我以前在google说",
+        "music": 0
+      },
+      {
+        "from": 32.72,
+        "to": 36.93,
+        "sid": 11,
+        "location": 2,
+        "content": "price bengineer负责google docs套件的工程",
+        "music": 0
+      },
+      {
+        "from": 36.93,
+        "to": 39.89,
+        "sid": 12,
+        "location": 2,
+        "content": "我做工程师到现在已经20多年了",
+        "music": 0
+      },
+      {
+        "from": 39.89,
+        "to": 40.71,
+        "sid": 13,
+        "location": 2,
+        "content": "很久了",
+        "music": 0
+      },
+      {
+        "from": 40.71,
+        "to": 43.26,
+        "sid": 14,
+        "location": 2,
+        "content": "我到现在还在频繁的交付东西",
+        "music": 0
+      },
+      {
+        "from": 43.26,
+        "to": 44.96,
+        "sid": 15,
+        "location": 2,
+        "content": "但过去这六个月里",
+        "music": 0
+      },
+      {
+        "from": 44.96,
+        "to": 47.7,
+        "sid": 16,
+        "location": 2,
+        "content": "我没有亲手写过一行代码",
+        "music": 0
+      },
+      {
+        "from": 47.7,
+        "to": 49.68,
+        "sid": 17,
+        "location": 2,
+        "content": "我是warp的创始人",
+        "music": 0
+      },
+      {
+        "from": 49.68,
+        "to": 53.54,
+        "sid": 18,
+        "location": 2,
+        "content": "VERO是一个开源的EGENTIC开发环境",
+        "music": 0
+      },
+      {
+        "from": 54.92,
+        "to": 59.54,
+        "sid": 19,
+        "location": 2,
+        "content": "你们可能知道我们做的终端从终端起家",
+        "music": 0
+      },
+      {
+        "from": 59.54,
+        "to": 63.48,
+        "sid": 20,
+        "location": 2,
+        "content": "它本质上是一个内置了agent的终端",
+        "music": 0
+      },
+      {
+        "from": 63.48,
+        "to": 65.8,
+        "sid": 21,
+        "location": 2,
+        "content": "几个月前我们把它开源了",
+        "music": 0
+      },
+      {
+        "from": 65.8,
+        "to": 69.14,
+        "sid": 22,
+        "location": 2,
+        "content": "等会儿我会讲讲这段经历和背后的动机",
+        "music": 0
+      },
+      {
+        "from": 69.14,
+        "to": 70.3,
+        "sid": 23,
+        "location": 2,
+        "content": "他现在很火",
+        "music": 0
+      },
+      {
+        "from": 70.3,
+        "to": 74.95,
+        "sid": 24,
+        "location": 2,
+        "content": "6万多个github star贡献者也有几百人",
+        "music": 0
+      },
+      {
+        "from": 74.95,
+        "to": 79.62,
+        "sid": 25,
+        "location": 2,
+        "content": "还有超过80万的活跃开发者在用warp",
+        "music": 0
+      },
+      {
+        "from": 79.62,
+        "to": 81.44,
+        "sid": 26,
+        "location": 2,
+        "content": "我们的重心一直在变",
+        "music": 0
+      },
+      {
+        "from": 81.44,
+        "to": 84.36,
+        "sid": 27,
+        "location": 2,
+        "content": "不再只是终端和交互式的开发",
+        "music": 0
+      },
+      {
+        "from": 84.36,
+        "to": 86.48,
+        "sid": 28,
+        "location": 2,
+        "content": "而是越来越聚焦在一件事上",
+        "music": 0
+      },
+      {
+        "from": 86.48,
+        "to": 89.04,
+        "sid": 29,
+        "location": 2,
+        "content": "怎么把开发本身自动化",
+        "music": 0
+      },
+      {
+        "from": 90.07,
+        "to": 93.15,
+        "sid": 30,
+        "location": 2,
+        "content": "今天的分享主要就围绕这个来讲",
+        "music": 0
+      },
+      {
+        "from": 93.15,
+        "to": 94.67,
+        "sid": 31,
+        "location": 2,
+        "content": "所以我的核心论点是什么",
+        "music": 0
+      },
+      {
+        "from": 94.67,
+        "to": 97.61,
+        "sid": 32,
+        "location": 2,
+        "content": "我认为软件工程这门学科",
+        "music": 0
+      },
+      {
+        "from": 97.61,
+        "to": 99.83,
+        "sid": 33,
+        "location": 2,
+        "content": "接下来会一步一步变成一种",
+        "music": 0
+      },
+      {
+        "from": 99.83,
+        "to": 101.59,
+        "sid": 34,
+        "location": 2,
+        "content": "更接近工厂工程的东西",
+        "music": 0
+      },
+      {
+        "from": 101.59,
+        "to": 103.729,
+        "sid": 35,
+        "location": 2,
+        "content": "大家先把这句话放在心里",
+        "music": 0
+      },
+      {
+        "from": 103.729,
+        "to": 106.309,
+        "sid": 36,
+        "location": 2,
+        "content": "稍后我会解释这是什么意思",
+        "music": 0
+      },
+      {
+        "from": 106.309,
+        "to": 107.309,
+        "sid": 37,
+        "location": 2,
+        "content": "先记住这句话",
+        "music": 0
+      },
+      {
+        "from": 107.309,
+        "to": 110.409,
+        "sid": 38,
+        "location": 2,
+        "content": "我觉得这就是接下来会发生的事",
+        "music": 0
+      },
+      {
+        "from": 110.409,
+        "to": 113.66,
+        "sid": 39,
+        "location": 2,
+        "content": "如果你回头看过去这几年开发领域的变化",
+        "music": 0
+      },
+      {
+        "from": 113.66,
+        "to": 117.33,
+        "sid": 40,
+        "location": 2,
+        "content": "你会发现变化的速度真的有点疯狂",
+        "music": 0
+      },
+      {
+        "from": 117.61,
+        "to": 120.37,
+        "sid": 41,
+        "location": 2,
+        "content": "我们从聊天和AI自动补全的时代",
+        "music": 0
+      },
+      {
+        "from": 120.37,
+        "to": 123.85,
+        "sid": 42,
+        "location": 2,
+        "content": "也就是CURSIRKPLOT走到了现在这个阶段",
+        "music": 0
+      },
+      {
+        "from": 123.85,
+        "to": 125.81,
+        "sid": 43,
+        "location": 2,
+        "content": "现在主要是交互式agent",
+        "music": 0
+      },
+      {
+        "from": 125.81,
+        "to": 126.91,
+        "sid": 44,
+        "location": 2,
+        "content": "你坐在电脑前",
+        "music": 0
+      },
+      {
+        "from": 126.91,
+        "to": 128.59,
+        "sid": 45,
+        "location": 2,
+        "content": "让cut code干点活",
+        "music": 0
+      },
+      {
+        "from": 128.59,
+        "to": 131.45,
+        "sid": 46,
+        "location": 2,
+        "content": "让warp干点活",
+        "music": 0
+      },
+      {
+        "from": 136.2,
+        "to": 138.8,
+        "sid": 47,
+        "location": 2,
+        "content": "而我坚信接下来半年到一年",
+        "music": 0
+      },
+      {
+        "from": 138.8,
+        "to": 140.32,
+        "sid": 48,
+        "location": 2,
+        "content": "虽然节奏很难预测",
+        "music": 0
+      },
+      {
+        "from": 140.32,
+        "to": 144.4,
+        "sid": 49,
+        "location": 2,
+        "content": "但我们一定会更大步的走向一个自动化的世界",
+        "music": 0
+      },
+      {
+        "from": 145.68,
+        "to": 146.8,
+        "sid": 50,
+        "location": 2,
+        "content": "正式讲之前",
+        "music": 0
+      },
+      {
+        "from": 146.8,
+        "to": 148.02,
+        "sid": 51,
+        "location": 2,
+        "content": "先举个手",
+        "music": 0
+      },
+      {
+        "from": 148.02,
+        "to": 152.01,
+        "sid": 52,
+        "location": 2,
+        "content": "在座有多少人已经在用agent做开发了",
+        "music": 0
+      },
+      {
+        "from": 152.01,
+        "to": 154.33,
+        "sid": 53,
+        "location": 2,
+        "content": "百分之百完全在意料之中",
+        "music": 0
+      },
+      {
+        "from": 154.33,
+        "to": 155.37,
+        "sid": 54,
+        "location": 2,
+        "content": "那我再问",
+        "music": 0
+      },
+      {
+        "from": 155.37,
+        "to": 160.34,
+        "sid": 55,
+        "location": 2,
+        "content": "有多少人平时干活是同时开着好几个agent的",
+        "music": 0
+      },
+      {
+        "from": 160.46,
+        "to": 161.96,
+        "sid": 56,
+        "location": 2,
+        "content": "又是几乎全场",
+        "music": 0
+      },
+      {
+        "from": 161.96,
+        "to": 163.86,
+        "sid": 57,
+        "location": 2,
+        "content": "此刻有agents在跑吗",
+        "music": 0
+      },
+      {
+        "from": 163.86,
+        "to": 165.44,
+        "sid": 58,
+        "location": 2,
+        "content": "没事我不介意好吧",
+        "music": 0
+      },
+      {
+        "from": 165.44,
+        "to": 166.44,
+        "sid": 59,
+        "location": 2,
+        "content": "完全没问题",
+        "music": 0
+      },
+      {
+        "from": 166.44,
+        "to": 168.84,
+        "sid": 60,
+        "location": 2,
+        "content": "换我我也这么干",
+        "music": 0
+      },
+      {
+        "from": 168.84,
+        "to": 169.98,
+        "sid": 61,
+        "location": 2,
+        "content": "出于好奇",
+        "music": 0
+      },
+      {
+        "from": 169.98,
+        "to": 173.44,
+        "sid": 62,
+        "location": 2,
+        "content": "有多少人把A针跑在云端",
+        "music": 0
+      },
+      {
+        "from": 173.44,
+        "to": 176.14,
+        "sid": 63,
+        "location": 2,
+        "content": "我目测一下不到一半",
+        "music": 0
+      },
+      {
+        "from": 176.14,
+        "to": 178.68,
+        "sid": 64,
+        "location": 2,
+        "content": "但说实话也不算少了",
+        "music": 0
+      },
+      {
+        "from": 179.25,
+        "to": 182.86,
+        "sid": 65,
+        "location": 2,
+        "content": "那有多少人在公司内部打起了一套系统",
+        "music": 0
+      },
+      {
+        "from": 182.86,
+        "to": 186.14,
+        "sid": 66,
+        "location": 2,
+        "content": "把整个软件开发生命周期都自动化了",
+        "music": 0
+      },
+      {
+        "from": 186.14,
+        "to": 191.22,
+        "sid": 67,
+        "location": 2,
+        "content": "从分诊suspect到实现review全包的那种",
+        "music": 0
+      },
+      {
+        "from": 191.22,
+        "to": 193.56,
+        "sid": 68,
+        "location": 2,
+        "content": "我看看有几只手",
+        "music": 0
+      },
+      {
+        "from": 193.56,
+        "to": 195.6,
+        "sid": 69,
+        "location": 2,
+        "content": "确实有人再这么做了",
+        "music": 0
+      },
+      {
+        "from": 195.6,
+        "to": 198.32,
+        "sid": 70,
+        "location": 2,
+        "content": "而这就是接下来会发生的事",
+        "music": 0
+      },
+      {
+        "from": 198.32,
+        "to": 200.92,
+        "sid": 71,
+        "location": 2,
+        "content": "我相信每个有一定规模的项目",
+        "music": 0
+      },
+      {
+        "from": 200.92,
+        "to": 203.47,
+        "sid": 72,
+        "location": 2,
+        "content": "都会有一套这样的东西",
+        "music": 0
+      },
+      {
+        "from": 203.47,
+        "to": 206.03,
+        "sid": 73,
+        "location": 2,
+        "content": "它长出来就有点像这个大环",
+        "music": 0
+      },
+      {
+        "from": 206.03,
+        "to": 210.72,
+        "sid": 74,
+        "location": 2,
+        "content": "现在人人都在探炉路本身没那么玄乎",
+        "music": 0
+      },
+      {
+        "from": 210.72,
+        "to": 213.17,
+        "sid": 75,
+        "location": 2,
+        "content": "皇上写的是云端软件工厂",
+        "music": 0
+      },
+      {
+        "from": 213.17,
+        "to": 215.81,
+        "sid": 76,
+        "location": 2,
+        "content": "这个环完全可以直接叫软件开发",
+        "music": 0
+      },
+      {
+        "from": 215.81,
+        "to": 218.05,
+        "sid": 77,
+        "location": 2,
+        "content": "生命周期就是一回事",
+        "music": 0
+      },
+      {
+        "from": 218.05,
+        "to": 219.62,
+        "sid": 78,
+        "location": 2,
+        "content": "咱们沿着这个环走一圈",
+        "music": 0
+      },
+      {
+        "from": 219.62,
+        "to": 222.1,
+        "sid": 79,
+        "location": 2,
+        "content": "最上面想法不断的进来",
+        "music": 0
+      },
+      {
+        "from": 222.1,
+        "to": 225.2,
+        "sid": 80,
+        "location": 2,
+        "content": "进来之后由agent做第一道分诊",
+        "music": 0
+      },
+      {
+        "from": 225.2,
+        "to": 226.579,
+        "sid": 81,
+        "location": 2,
+        "content": "遇到复杂的问题",
+        "music": 0
+      },
+      {
+        "from": 226.579,
+        "to": 228.219,
+        "sid": 82,
+        "location": 2,
+        "content": "他们就写spec",
+        "music": 0
+      },
+      {
+        "from": 228.219,
+        "to": 230.759,
+        "sid": 83,
+        "location": 2,
+        "content": "这些小篮筐是人介入的地方",
+        "music": 0
+      },
+      {
+        "from": 230.759,
+        "to": 234.22,
+        "sid": 84,
+        "location": 2,
+        "content": "人来选spec agent做实现人",
+        "music": 0
+      },
+      {
+        "from": 234.22,
+        "to": 239.2,
+        "sid": 85,
+        "location": 2,
+        "content": "和agent一起review agent做验证人来审产品",
+        "music": 0
+      },
+      {
+        "from": 239.2,
+        "to": 240.64,
+        "sid": 86,
+        "location": 2,
+        "content": "发布监控",
+        "music": 0
+      },
+      {
+        "from": 240.64,
+        "to": 242.36,
+        "sid": 87,
+        "location": 2,
+        "content": "然后一圈一圈转下去",
+        "music": 0
+      },
+      {
+        "from": 242.36,
+        "to": 243.96,
+        "sid": 88,
+        "location": 2,
+        "content": "不管你喜欢还是不喜欢",
+        "music": 0
+      },
+      {
+        "from": 243.96,
+        "to": 247.769,
+        "sid": 89,
+        "location": 2,
+        "content": "我觉得软件开发最后就会长成这个样子",
+        "music": 0
+      },
+      {
+        "from": 247.769,
+        "to": 249.589,
+        "sid": 90,
+        "location": 2,
+        "content": "所以我把论点再重复一遍",
+        "music": 0
+      },
+      {
+        "from": 249.589,
+        "to": 252.189,
+        "sid": 91,
+        "location": 2,
+        "content": "如果软件工程真的变成这个样子",
+        "music": 0
+      },
+      {
+        "from": 252.189,
+        "to": 256.069,
+        "sid": 92,
+        "location": 2,
+        "content": "那我们这些工程师就会变成负责搭建这些工厂",
+        "music": 0
+      },
+      {
+        "from": 256.069,
+        "to": 258.969,
+        "sid": 93,
+        "location": 2,
+        "content": "然后管理这些工厂的人",
+        "music": 0
+      },
+      {
+        "from": 259.91,
+        "to": 261.99,
+        "sid": 94,
+        "location": 2,
+        "content": "另外我开头答应过",
+        "music": 0
+      },
+      {
+        "from": 261.99,
+        "to": 263.39,
+        "sid": 95,
+        "location": 2,
+        "content": "标题里也写了",
+        "music": 0
+      },
+      {
+        "from": 263.39,
+        "to": 265.89,
+        "sid": 96,
+        "location": 2,
+        "content": "要讲讲开源这个话题",
+        "music": 0
+      },
+      {
+        "from": 265.89,
+        "to": 267.09,
+        "sid": 97,
+        "location": 2,
+        "content": "先话几分钟说说呵",
+        "music": 0
+      },
+      {
+        "from": 267.09,
+        "to": 268.99,
+        "sid": 98,
+        "location": 2,
+        "content": "这里先稍微岔开一下",
+        "music": 0
+      },
+      {
+        "from": 268.99,
+        "to": 270.03,
+        "sid": 99,
+        "location": 2,
+        "content": "将来几分钟开源",
+        "music": 0
+      },
+      {
+        "from": 270.03,
+        "to": 271.19,
+        "sid": 100,
+        "location": 2,
+        "content": "之所以提开源",
+        "music": 0
+      },
+      {
+        "from": 271.19,
+        "to": 274.14,
+        "sid": 101,
+        "location": 2,
+        "content": "是因为warp开源的一个主要原因",
+        "music": 0
+      },
+      {
+        "from": 274.14,
+        "to": 276.22,
+        "sid": 102,
+        "location": 2,
+        "content": "就是想建一座公开的工厂",
+        "music": 0
+      },
+      {
+        "from": 277.74,
+        "to": 279.12,
+        "sid": 103,
+        "location": 2,
+        "content": "这是我们做的一个网站",
+        "music": 0
+      },
+      {
+        "from": 279.12,
+        "to": 281.01,
+        "sid": 104,
+        "location": 2,
+        "content": "Youd warp dv",
+        "music": 0
+      },
+      {
+        "from": 281.01,
+        "to": 283.69,
+        "sid": 105,
+        "location": 2,
+        "content": "上面能看到流经我们系统的所有艺术",
+        "music": 0
+      },
+      {
+        "from": 283.69,
+        "to": 285.13,
+        "sid": 106,
+        "location": 2,
+        "content": "各自处在什么状态",
+        "music": 0
+      },
+      {
+        "from": 285.13,
+        "to": 286.93,
+        "sid": 107,
+        "location": 2,
+        "content": "哪些agent在处理",
+        "music": 0
+      },
+      {
+        "from": 286.93,
+        "to": 288.91,
+        "sid": 108,
+        "location": 2,
+        "content": "哪些贡献者在处理",
+        "music": 0
+      },
+      {
+        "from": 293.98,
+        "to": 298.06,
+        "sid": 109,
+        "location": 2,
+        "content": "它有点像一座已经上了规模的真正的出行工厂",
+        "music": 0
+      },
+      {
+        "from": 298.06,
+        "to": 299.44,
+        "sid": 110,
+        "location": 2,
+        "content": "它运转的还不算完美",
+        "music": 0
+      },
+      {
+        "from": 299.44,
+        "to": 301.34,
+        "sid": 111,
+        "location": 2,
+        "content": "但它确实在专",
+        "music": 0
+      },
+      {
+        "from": 301.34,
+        "to": 303.86,
+        "sid": 112,
+        "location": 2,
+        "content": "而我们当初决定开源的原因之一",
+        "music": 0
+      },
+      {
+        "from": 303.86,
+        "to": 306.2,
+        "sid": 113,
+        "location": 2,
+        "content": "就是想把这座工厂建出来",
+        "music": 0
+      },
+      {
+        "from": 306.2,
+        "to": 307.2,
+        "sid": 114,
+        "location": 2,
+        "content": "总的来说",
+        "music": 0
+      },
+      {
+        "from": 307.2,
+        "to": 308.96,
+        "sid": 115,
+        "location": 2,
+        "content": "在AGENTITY开发的时代",
+        "music": 0
+      },
+      {
+        "from": 308.96,
+        "to": 312.38,
+        "sid": 116,
+        "location": 2,
+        "content": "谈开源本身挺值得聊聊",
+        "music": 0
+      },
+      {
+        "from": 312.54,
+        "to": 314.66,
+        "sid": 117,
+        "location": 2,
+        "content": "这张图画的非常糙",
+        "music": 0
+      },
+      {
+        "from": 314.66,
+        "to": 317.18,
+        "sid": 118,
+        "location": 2,
+        "content": "但你们能看懂我的意思吧",
+        "music": 0
+      },
+      {
+        "from": 317.18,
+        "to": 321.32,
+        "sid": 119,
+        "location": 2,
+        "content": "构建软件的成本正在以飞快的速度变低",
+        "music": 0
+      },
+      {
+        "from": 321.32,
+        "to": 323.539,
+        "sid": 120,
+        "location": 2,
+        "content": "由此带来的一个必然结果是",
+        "music": 0
+      },
+      {
+        "from": 323.539,
+        "to": 326.959,
+        "sid": 121,
+        "location": 2,
+        "content": "克隆软件变成了轻而易举的事",
+        "music": 0
+      },
+      {
+        "from": 326.959,
+        "to": 330.4,
+        "sid": 122,
+        "location": 2,
+        "content": "在座不知道有多少人是正经做软件生意的",
+        "music": 0
+      },
+      {
+        "from": 330.4,
+        "to": 332.92,
+        "sid": 123,
+        "location": 2,
+        "content": "当构建软件本身几乎变成免费的",
+        "music": 0
+      },
+      {
+        "from": 332.92,
+        "to": 334.26,
+        "sid": 124,
+        "location": 2,
+        "content": "是精品",
+        "music": 0
+      },
+      {
+        "from": 334.26,
+        "to": 336,
+        "sid": 125,
+        "location": 2,
+        "content": "随手就能克隆的时候",
+        "music": 0
+      },
+      {
+        "from": 336,
+        "to": 338.559,
+        "sid": 126,
+        "location": 2,
+        "content": "这门生意就很难做了",
+        "music": 0
+      },
+      {
+        "from": 338.559,
+        "to": 340.019,
+        "sid": 127,
+        "location": 2,
+        "content": "价值很难守住",
+        "music": 0
+      },
+      {
+        "from": 340.019,
+        "to": 343.139,
+        "sid": 128,
+        "location": 2,
+        "content": "尤其是对手能直接抄走的时候",
+        "music": 0
+      },
+      {
+        "from": 343.139,
+        "to": 347.01,
+        "sid": 129,
+        "location": 2,
+        "content": "所以我给各位的最大忠告是第一件事",
+        "music": 0
+      },
+      {
+        "from": 347.01,
+        "to": 348.41,
+        "sid": 130,
+        "location": 2,
+        "content": "献给你的代码",
+        "music": 0
+      },
+      {
+        "from": 348.41,
+        "to": 349.59,
+        "sid": 131,
+        "location": 2,
+        "content": "申请专利",
+        "music": 0
+      },
+      {
+        "from": 349.59,
+        "to": 350.71,
+        "sid": 132,
+        "location": 2,
+        "content": "开个玩笑",
+        "music": 0
+      },
+      {
+        "from": 350.71,
+        "to": 352.33,
+        "sid": 133,
+        "location": 2,
+        "content": "这完全就是个玩笑",
+        "music": 0
+      },
+      {
+        "from": 352.33,
+        "to": 355.47,
+        "sid": 134,
+        "location": 2,
+        "content": "大家千万别真的这么干",
+        "music": 0
+      },
+      {
+        "from": 355.47,
+        "to": 358.7,
+        "sid": 135,
+        "location": 2,
+        "content": "真正的第一条建议显然还是那句老话",
+        "music": 0
+      },
+      {
+        "from": 358.7,
+        "to": 360.67,
+        "sid": 136,
+        "location": 2,
+        "content": "你得做出一个好产品",
+        "music": 0
+      },
+      {
+        "from": 360.67,
+        "to": 363.29,
+        "sid": 137,
+        "location": 2,
+        "content": "这一条从来都是铁律",
+        "music": 0
+      },
+      {
+        "from": 363.29,
+        "to": 364.29,
+        "sid": 138,
+        "location": 2,
+        "content": "但我必须说",
+        "music": 0
+      },
+      {
+        "from": 364.29,
+        "to": 367.09,
+        "sid": 139,
+        "location": 2,
+        "content": "光有好产品可能从来就不够",
+        "music": 0
+      },
+      {
+        "from": 367.09,
+        "to": 369.47,
+        "sid": 140,
+        "location": 2,
+        "content": "如今这个时代更是如此",
+        "music": 0
+      },
+      {
+        "from": 369.47,
+        "to": 371.57,
+        "sid": 141,
+        "location": 2,
+        "content": "如果你指望做出一个好产品",
+        "music": 0
+      },
+      {
+        "from": 371.57,
+        "to": 373.39,
+        "sid": 142,
+        "location": 2,
+        "content": "就能撑起一门好生意",
+        "music": 0
+      },
+      {
+        "from": 373.39,
+        "to": 375.79,
+        "sid": 143,
+        "location": 2,
+        "content": "那多半是成不了的",
+        "music": 0
+      },
+      {
+        "from": 376.07,
+        "to": 378.85,
+        "sid": 144,
+        "location": 2,
+        "content": "你需要产品之外的护城河",
+        "music": 0
+      },
+      {
+        "from": 378.85,
+        "to": 381.36,
+        "sid": 145,
+        "location": 2,
+        "content": "这些优势可以是你手里的渠道",
+        "music": 0
+      },
+      {
+        "from": 381.36,
+        "to": 383.4,
+        "sid": 146,
+        "location": 2,
+        "content": "也可以是你周围的生态",
+        "music": 0
+      },
+      {
+        "from": 383.4,
+        "to": 386.35,
+        "sid": 147,
+        "location": 2,
+        "content": "可以是响亮的品牌或者数据壁垒",
+        "music": 0
+      },
+      {
+        "from": 386.35,
+        "to": 388.33,
+        "sid": 148,
+        "location": 2,
+        "content": "也可能你有钱",
+        "music": 0
+      },
+      {
+        "from": 388.33,
+        "to": 389.99,
+        "sid": 149,
+        "location": 2,
+        "content": "但如果你是创业公司",
+        "music": 0
+      },
+      {
+        "from": 389.99,
+        "to": 393.11,
+        "sid": 150,
+        "location": 2,
+        "content": "我自己就是创业圈的这些优势",
+        "music": 0
+      },
+      {
+        "from": 393.11,
+        "to": 394.41,
+        "sid": 151,
+        "location": 2,
+        "content": "你一样都没有",
+        "music": 0
+      },
+      {
+        "from": 394.41,
+        "to": 398.35,
+        "sid": 152,
+        "location": 2,
+        "content": "但你心里还是想做出点动静向突围出去",
+        "music": 0
+      },
+      {
+        "from": 398.35,
+        "to": 399.79,
+        "sid": 153,
+        "location": 2,
+        "content": "我建议的其中一条路",
+        "music": 0
+      },
+      {
+        "from": 399.79,
+        "to": 402.67,
+        "sid": 154,
+        "location": 2,
+        "content": "就是公开的把你的产品做出来",
+        "music": 0
+      },
+      {
+        "from": 402.67,
+        "to": 403.74,
+        "sid": 155,
+        "location": 2,
+        "content": "这里说清楚",
+        "music": 0
+      },
+      {
+        "from": 403.74,
+        "to": 406.42,
+        "sid": 156,
+        "location": 2,
+        "content": "沃尔普是闭门造了整整5年",
+        "music": 0
+      },
+      {
+        "from": 406.42,
+        "to": 409.58,
+        "sid": 157,
+        "location": 2,
+        "content": "才终于迈出公开开发这一步的",
+        "music": 0
+      },
+      {
+        "from": 409.58,
+        "to": 411.84,
+        "sid": 158,
+        "location": 2,
+        "content": "具体原因我后面会讲",
+        "music": 0
+      },
+      {
+        "from": 411.84,
+        "to": 413.56,
+        "sid": 159,
+        "location": 2,
+        "content": "但公开开发这件事",
+        "music": 0
+      },
+      {
+        "from": 413.56,
+        "to": 415.66,
+        "sid": 160,
+        "location": 2,
+        "content": "确实能帮你慢慢长出自己的生态",
+        "music": 0
+      },
+      {
+        "from": 415.66,
+        "to": 419.919,
+        "sid": 161,
+        "location": 2,
+        "content": "能让你在hacker news上从被骂变成被接受",
+        "music": 0
+      },
+      {
+        "from": 419.919,
+        "to": 421.399,
+        "sid": 162,
+        "location": 2,
+        "content": "能擦亮品牌",
+        "music": 0
+      },
+      {
+        "from": 421.399,
+        "to": 422.56,
+        "sid": 163,
+        "location": 2,
+        "content": "能占其社区",
+        "music": 0
+      },
+      {
+        "from": 422.56,
+        "to": 425.92,
+        "sid": 164,
+        "location": 2,
+        "content": "所以公开开发的好处是实打实的",
+        "music": 0
+      },
+      {
+        "from": 425.92,
+        "to": 429.88,
+        "sid": 165,
+        "location": 2,
+        "content": "而且那些传统上让人头疼的老大难问题",
+        "music": 0
+      },
+      {
+        "from": 429.88,
+        "to": 431.76,
+        "sid": 166,
+        "location": 2,
+        "content": "现在也都能管得住了",
+        "music": 0
+      },
+      {
+        "from": 431.76,
+        "to": 433.7,
+        "sid": 167,
+        "location": 2,
+        "content": "传统开源的痛苦是什么样呢",
+        "music": 0
+      },
+      {
+        "from": 433.7,
+        "to": 436.16,
+        "sid": 168,
+        "location": 2,
+        "content": "比如issue来了一大堆",
+        "music": 0
+      },
+      {
+        "from": 436.16,
+        "to": 437.46,
+        "sid": 169,
+        "location": 2,
+        "content": "又吵又乱",
+        "music": 0
+      },
+      {
+        "from": 437.46,
+        "to": 438.92,
+        "sid": 170,
+        "location": 2,
+        "content": "根本看不过来",
+        "music": 0
+      },
+      {
+        "from": 438.92,
+        "to": 439.72,
+        "sid": 171,
+        "location": 2,
+        "content": "片儿",
+        "music": 0
+      },
+      {
+        "from": 439.72,
+        "to": 440.82,
+        "sid": 172,
+        "location": 2,
+        "content": "粗制滥造",
+        "music": 0
+      },
+      {
+        "from": 440.82,
+        "to": 443.46,
+        "sid": 173,
+        "location": 2,
+        "content": "review地狱等着你",
+        "music": 0
+      },
+      {
+        "from": 443.46,
+        "to": 446.36,
+        "sid": 174,
+        "location": 2,
+        "content": "甚至要花掉大把的时间去验证",
+        "music": 0
+      },
+      {
+        "from": 446.36,
+        "to": 448.57,
+        "sid": 175,
+        "location": 2,
+        "content": "每一份外来的改动",
+        "music": 0
+      },
+      {
+        "from": 448.57,
+        "to": 450.47,
+        "sid": 176,
+        "location": 2,
+        "content": "所以绕了这么大一个圈子",
+        "music": 0
+      },
+      {
+        "from": 450.47,
+        "to": 452.37,
+        "sid": 177,
+        "location": 2,
+        "content": "才终于说到正题",
+        "music": 0
+      },
+      {
+        "from": 452.37,
+        "to": 455.09,
+        "sid": 178,
+        "location": 2,
+        "content": "真正让我们下定决心开源的是",
+        "music": 0
+      },
+      {
+        "from": 455.09,
+        "to": 458.83,
+        "sid": 179,
+        "location": 2,
+        "content": "我们围绕这个开源项目建起了一整套的自动化",
+        "music": 0
+      },
+      {
+        "from": 458.83,
+        "to": 463.46,
+        "sid": 180,
+        "location": 2,
+        "content": "说到底就是一座真正的软件工厂嗯",
+        "music": 0
+      },
+      {
+        "from": 466.08,
+        "to": 467.3,
+        "sid": 181,
+        "location": 2,
+        "content": "刚才说了",
+        "music": 0
+      },
+      {
+        "from": 467.3,
+        "to": 469.96,
+        "sid": 182,
+        "location": 2,
+        "content": "我认为未来就是这个样子",
+        "music": 0
+      },
+      {
+        "from": 469.96,
+        "to": 472.08,
+        "sid": 183,
+        "location": 2,
+        "content": "下面我往生里钻一点",
+        "music": 0
+      },
+      {
+        "from": 472.08,
+        "to": 473.56,
+        "sid": 184,
+        "location": 2,
+        "content": "讲的稍微基础一些",
+        "music": 0
+      },
+      {
+        "from": 473.56,
+        "to": 477.56,
+        "sid": 185,
+        "location": 2,
+        "content": "特别是给那些想给自己的项目也搭一套",
+        "music": 0
+      },
+      {
+        "from": 477.56,
+        "to": 478.82,
+        "sid": 186,
+        "location": 2,
+        "content": "这样的东西的听众",
+        "music": 0
+      },
+      {
+        "from": 478.82,
+        "to": 482.43,
+        "sid": 187,
+        "location": 2,
+        "content": "那么一座有效的软件工厂由什么组成起步",
+        "music": 0
+      },
+      {
+        "from": 482.43,
+        "to": 483.83,
+        "sid": 188,
+        "location": 2,
+        "content": "这件事并不复杂",
+        "music": 0
+      },
+      {
+        "from": 483.83,
+        "to": 485.73,
+        "sid": 189,
+        "location": 2,
+        "content": "至少从宏观层面看是这样",
+        "music": 0
+      },
+      {
+        "from": 485.73,
+        "to": 488.37,
+        "sid": 190,
+        "location": 2,
+        "content": "首先你需要一组自动化",
+        "music": 0
+      },
+      {
+        "from": 488.37,
+        "to": 492.51,
+        "sid": 191,
+        "location": 2,
+        "content": "还有能给agent提供上下文和skill",
+        "music": 0
+      },
+      {
+        "from": 492.51,
+        "to": 495.73,
+        "sid": 192,
+        "location": 2,
+        "content": "你需要一种机制在正确的时机把人拉进来",
+        "music": 0
+      },
+      {
+        "from": 495.73,
+        "to": 498.449,
+        "sid": 193,
+        "location": 2,
+        "content": "比如说工厂的某一步卡住了",
+        "music": 0
+      },
+      {
+        "from": 498.449,
+        "to": 499.849,
+        "sid": 194,
+        "location": 2,
+        "content": "需要人来判断的时候",
+        "music": 0
+      },
+      {
+        "from": 499.849,
+        "to": 501.269,
+        "sid": 195,
+        "location": 2,
+        "content": "还有一件特别重要的",
+        "music": 0
+      },
+      {
+        "from": 501.269,
+        "to": 503.12,
+        "sid": 196,
+        "location": 2,
+        "content": "它得能自我改进",
+        "music": 0
+      },
+      {
+        "from": 503.4,
+        "to": 508.93,
+        "sid": 197,
+        "location": 2,
+        "content": "可以把这些想成鹿在开源世界把这整套做对",
+        "music": 0
+      },
+      {
+        "from": 508.93,
+        "to": 512.73,
+        "sid": 198,
+        "location": 2,
+        "content": "你就能看到agent帮贡献者做贡献",
+        "music": 0
+      },
+      {
+        "from": 513.58,
+        "to": 517.06,
+        "sid": 199,
+        "location": 2,
+        "content": "也在帮着维护者把维护这件事做好",
+        "music": 0
+      },
+      {
+        "from": 517.06,
+        "to": 517.9,
+        "sid": 200,
+        "location": 2,
+        "content": "我要强调",
+        "music": 0
+      },
+      {
+        "from": 517.9,
+        "to": 519.74,
+        "sid": 201,
+        "location": 2,
+        "content": "这些不是开源独有",
+        "music": 0
+      },
+      {
+        "from": 519.74,
+        "to": 523.75,
+        "sid": 202,
+        "location": 2,
+        "content": "任何有规模的项目都能从这套做法里受益",
+        "music": 0
+      },
+      {
+        "from": 523.75,
+        "to": 525.36,
+        "sid": 203,
+        "location": 2,
+        "content": "我在这里做个预言",
+        "music": 0
+      },
+      {
+        "from": 525.36,
+        "to": 527.06,
+        "sid": 204,
+        "location": 2,
+        "content": "未来每一家公司",
+        "music": 0
+      },
+      {
+        "from": 527.06,
+        "to": 530.51,
+        "sid": 205,
+        "location": 2,
+        "content": "每一个开源项目核心都会跑着一座软件工厂",
+        "music": 0
+      },
+      {
+        "from": 530.51,
+        "to": 533.71,
+        "sid": 206,
+        "location": 2,
+        "content": "就像当年CD那样慢慢的变成一句",
+        "music": 0
+      },
+      {
+        "from": 533.71,
+        "to": 535.83,
+        "sid": 207,
+        "location": 2,
+        "content": "你肯定有八的标配",
+        "music": 0
+      },
+      {
+        "from": 537.38,
+        "to": 539.71,
+        "sid": 208,
+        "location": 2,
+        "content": "G7CD什么时候成标配的",
+        "music": 0
+      },
+      {
+        "from": 539.71,
+        "to": 540.51,
+        "sid": 209,
+        "location": 2,
+        "content": "10年前",
+        "music": 0
+      },
+      {
+        "from": 540.51,
+        "to": 543.05,
+        "sid": 210,
+        "location": 2,
+        "content": "下面带大家逛一下车间",
+        "music": 0
+      },
+      {
+        "from": 543.05,
+        "to": 545.11,
+        "sid": 211,
+        "location": 2,
+        "content": "这一夜你们不用细看",
+        "music": 0
+      },
+      {
+        "from": 545.11,
+        "to": 546.96,
+        "sid": 212,
+        "location": 2,
+        "content": "信息量实在太大",
+        "music": 0
+      },
+      {
+        "from": 546.96,
+        "to": 549.94,
+        "sid": 213,
+        "location": 2,
+        "content": "这一页的意义不是让你把流程读下来",
+        "music": 0
+      },
+      {
+        "from": 549.94,
+        "to": 550.86,
+        "sid": 214,
+        "location": 2,
+        "content": "而是想说",
+        "music": 0
+      },
+      {
+        "from": 550.86,
+        "to": 554.89,
+        "sid": 215,
+        "location": 2,
+        "content": "工厂的车间本质上就是一张由步骤组成的图",
+        "music": 0
+      },
+      {
+        "from": 554.89,
+        "to": 557.87,
+        "sid": 216,
+        "location": 2,
+        "content": "而你要定义的就是对于我的产品来说",
+        "music": 0
+      },
+      {
+        "from": 557.87,
+        "to": 560.85,
+        "sid": 217,
+        "location": 2,
+        "content": "软件到底是怎么一步步被造出来的",
+        "music": 0
+      },
+      {
+        "from": 560.97,
+        "to": 563.37,
+        "sid": 218,
+        "location": 2,
+        "content": "每个产品画出来的图都长得差不多",
+        "music": 0
+      },
+      {
+        "from": 563.37,
+        "to": 564.45,
+        "sid": 219,
+        "location": 2,
+        "content": "人物不断进来",
+        "music": 0
+      },
+      {
+        "from": 564.45,
+        "to": 565.77,
+        "sid": 220,
+        "location": 2,
+        "content": "沿着图往前流",
+        "music": 0
+      },
+      {
+        "from": 565.77,
+        "to": 567.63,
+        "sid": 221,
+        "location": 2,
+        "content": "走到某些节点会卡住",
+        "music": 0
+      },
+      {
+        "from": 567.63,
+        "to": 569.04,
+        "sid": 222,
+        "location": 2,
+        "content": "等待处理",
+        "music": 0
+      },
+      {
+        "from": 569.04,
+        "to": 570.8,
+        "sid": 223,
+        "location": 2,
+        "content": "我们先把镜头拉远一点",
+        "music": 0
+      },
+      {
+        "from": 570.8,
+        "to": 572.14,
+        "sid": 224,
+        "location": 2,
+        "content": "从整体上看",
+        "music": 0
+      },
+      {
+        "from": 572.14,
+        "to": 574.2,
+        "sid": 225,
+        "location": 2,
+        "content": "先说输入从哪儿来",
+        "music": 0
+      },
+      {
+        "from": 574.2,
+        "to": 576.8,
+        "sid": 226,
+        "location": 2,
+        "content": "输入的本质其实就是想法",
+        "music": 0
+      },
+      {
+        "from": 576.8,
+        "to": 579.52,
+        "sid": 227,
+        "location": 2,
+        "content": "这些想法可以来自你自己的团队",
+        "music": 0
+      },
+      {
+        "from": 579.52,
+        "to": 581.76,
+        "sid": 228,
+        "location": 2,
+        "content": "也可以来自你的用户",
+        "music": 0
+      },
+      {
+        "from": 582.38,
+        "to": 585.9,
+        "sid": 229,
+        "location": 2,
+        "content": "而这些输入本身会通过一些固定的通道流进来",
+        "music": 0
+      },
+      {
+        "from": 585.9,
+        "to": 588.36,
+        "sid": 230,
+        "location": 2,
+        "content": "最明显的是你的任务追踪器",
+        "music": 0
+      },
+      {
+        "from": 588.36,
+        "to": 592.54,
+        "sid": 231,
+        "location": 2,
+        "content": "或者是slack这类团队内部的沟通渠道",
+        "music": 0
+      },
+      {
+        "from": 592.54,
+        "to": 597.48,
+        "sid": 232,
+        "location": 2,
+        "content": "谢也可以直接从终端或id进来",
+        "music": 0
+      },
+      {
+        "from": 597.48,
+        "to": 599.08,
+        "sid": 233,
+        "location": 2,
+        "content": "还可以来自监控系统",
+        "music": 0
+      },
+      {
+        "from": 599.08,
+        "to": 601,
+        "sid": 234,
+        "location": 2,
+        "content": "总之有这么一组输入",
+        "music": 0
+      },
+      {
+        "from": 601,
+        "to": 603,
+        "sid": 235,
+        "location": 2,
+        "content": "把活带进工厂",
+        "music": 0
+      },
+      {
+        "from": 603.41,
+        "to": 604.59,
+        "sid": 236,
+        "location": 2,
+        "content": "然后是分诊",
+        "music": 0
+      },
+      {
+        "from": 604.59,
+        "to": 606.15,
+        "sid": 237,
+        "location": 2,
+        "content": "这一步非常关键",
+        "music": 0
+      },
+      {
+        "from": 606.15,
+        "to": 608.24,
+        "sid": 238,
+        "location": 2,
+        "content": "我把它简化成很简单的规则",
+        "music": 0
+      },
+      {
+        "from": 608.24,
+        "to": 610.4,
+        "sid": 239,
+        "location": 2,
+        "content": "agent看着近来的艺术判断",
+        "music": 0
+      },
+      {
+        "from": 610.4,
+        "to": 612.28,
+        "sid": 240,
+        "location": 2,
+        "content": "如果这事简单且没有歧义",
+        "music": 0
+      },
+      {
+        "from": 612.28,
+        "to": 613.26,
+        "sid": 241,
+        "location": 2,
+        "content": "那就直接实现",
+        "music": 0
+      },
+      {
+        "from": 613.26,
+        "to": 614.34,
+        "sid": 242,
+        "location": 2,
+        "content": "从这里起步",
+        "music": 0
+      },
+      {
+        "from": 614.34,
+        "to": 616.76,
+        "sid": 243,
+        "location": 2,
+        "content": "你就把工厂转起来了",
+        "music": 0
+      },
+      {
+        "from": 622.24,
+        "to": 623.84,
+        "sid": 244,
+        "location": 2,
+        "content": "如果艺术比较难",
+        "music": 0
+      },
+      {
+        "from": 623.84,
+        "to": 627.95,
+        "sid": 245,
+        "location": 2,
+        "content": "我建议让agent先产出spec",
+        "music": 0
+      },
+      {
+        "from": 628.71,
+        "to": 631.53,
+        "sid": 246,
+        "location": 2,
+        "content": "用spectrum and development的",
+        "music": 0
+      },
+      {
+        "from": 631.53,
+        "to": 633.37,
+        "sid": 247,
+        "location": 2,
+        "content": "举个手好",
+        "music": 0
+      },
+      {
+        "from": 633.37,
+        "to": 634.57,
+        "sid": 248,
+        "location": 2,
+        "content": "具体做法有很多",
+        "music": 0
+      },
+      {
+        "from": 634.57,
+        "to": 636.65,
+        "sid": 249,
+        "location": 2,
+        "content": "但我认为这条路非常有效",
+        "music": 0
+      },
+      {
+        "from": 636.65,
+        "to": 638.89,
+        "sid": 250,
+        "location": 2,
+        "content": "verb的做法也是我推荐的",
+        "music": 0
+      },
+      {
+        "from": 638.89,
+        "to": 640.949,
+        "sid": 251,
+        "location": 2,
+        "content": "让agent写两份东西",
+        "music": 0
+      },
+      {
+        "from": 640.949,
+        "to": 642.529,
+        "sid": 252,
+        "location": 2,
+        "content": "一份products back",
+        "music": 0
+      },
+      {
+        "from": 642.529,
+        "to": 644.4,
+        "sid": 253,
+        "location": 2,
+        "content": "一份text back",
+        "music": 0
+      },
+      {
+        "from": 644.4,
+        "to": 648.6,
+        "sid": 254,
+        "location": 2,
+        "content": "product spec描述你要做出的产品不变量",
+        "music": 0
+      },
+      {
+        "from": 648.6,
+        "to": 654.09,
+        "sid": 255,
+        "location": 2,
+        "content": "而text back描述的是架构以及代码大概长什么形态",
+        "music": 0
+      },
+      {
+        "from": 654.09,
+        "to": 656.25,
+        "sid": 256,
+        "location": 2,
+        "content": "下一步是实现agent登场",
+        "music": 0
+      },
+      {
+        "from": 656.25,
+        "to": 658.89,
+        "sid": 257,
+        "location": 2,
+        "content": "它就是一个跑在云端的coding agent",
+        "music": 0
+      },
+      {
+        "from": 658.89,
+        "to": 662.85,
+        "sid": 258,
+        "location": 2,
+        "content": "产出DEFI用什么牌子的都行",
+        "music": 0
+      },
+      {
+        "from": 663.49,
+        "to": 664.77,
+        "sid": 259,
+        "location": 2,
+        "content": "然后是review",
+        "music": 0
+      },
+      {
+        "from": 664.77,
+        "to": 668.19,
+        "sid": 260,
+        "location": 2,
+        "content": "这在很多时候是最痛的一环",
+        "music": 0
+      },
+      {
+        "from": 668.19,
+        "to": 671.05,
+        "sid": 261,
+        "location": 2,
+        "content": "我猜大家已经有点神力了",
+        "music": 0
+      },
+      {
+        "from": 671.05,
+        "to": 673.97,
+        "sid": 262,
+        "location": 2,
+        "content": "agent吐出来的哪些垃圾",
+        "music": 0
+      },
+      {
+        "from": 673.97,
+        "to": 676.74,
+        "sid": 263,
+        "location": 2,
+        "content": "我会让agent先做一轮CORREVIEW之后",
+        "music": 0
+      },
+      {
+        "from": 676.74,
+        "to": 678.74,
+        "sid": 264,
+        "location": 2,
+        "content": "这件事慢慢变成风险管理",
+        "music": 0
+      },
+      {
+        "from": 678.74,
+        "to": 680.3,
+        "sid": 265,
+        "location": 2,
+        "content": "什么时候引入人来审",
+        "music": 0
+      },
+      {
+        "from": 680.3,
+        "to": 681.8,
+        "sid": 266,
+        "location": 2,
+        "content": "但这个环节要留着",
+        "music": 0
+      },
+      {
+        "from": 681.8,
+        "to": 684.06,
+        "sid": 267,
+        "location": 2,
+        "content": "让人随时能上",
+        "music": 0
+      },
+      {
+        "from": 687.88,
+        "to": 689.48,
+        "sid": 268,
+        "location": 2,
+        "content": "对某些类应用来说",
+        "music": 0
+      },
+      {
+        "from": 689.48,
+        "to": 692.88,
+        "sid": 269,
+        "location": 2,
+        "content": "还有一步非常关键的验证",
+        "music": 0
+      },
+      {
+        "from": 692.88,
+        "to": 696.02,
+        "sid": 270,
+        "location": 2,
+        "content": "比如让电脑自己会用界面的computer use",
+        "music": 0
+      },
+      {
+        "from": 696.02,
+        "to": 697.74,
+        "sid": 271,
+        "location": 2,
+        "content": "如果你做的是UI",
+        "music": 0
+      },
+      {
+        "from": 697.74,
+        "to": 700.9,
+        "sid": 272,
+        "location": 2,
+        "content": "就让电脑实际去用agent产出的代码",
+        "music": 0
+      },
+      {
+        "from": 700.9,
+        "to": 703,
+        "sid": 273,
+        "location": 2,
+        "content": "录下视频和截图",
+        "music": 0
+      },
+      {
+        "from": 703.36,
+        "to": 705.78,
+        "sid": 274,
+        "location": 2,
+        "content": "CDSCD当然还是照常在用",
+        "music": 0
+      },
+      {
+        "from": 705.78,
+        "to": 709.38,
+        "sid": 275,
+        "location": 2,
+        "content": "再往后就是监控代码发布之后",
+        "music": 0
+      },
+      {
+        "from": 709.38,
+        "to": 712.099,
+        "sid": 276,
+        "location": 2,
+        "content": "工厂里的agent不下班",
+        "music": 0
+      },
+      {
+        "from": 712.099,
+        "to": 715.019,
+        "sid": 277,
+        "location": 2,
+        "content": "他们应该盯着发不出去的东西",
+        "music": 0
+      },
+      {
+        "from": 715.019,
+        "to": 715.899,
+        "sid": 278,
+        "location": 2,
+        "content": "崩没崩",
+        "music": 0
+      },
+      {
+        "from": 715.899,
+        "to": 717.38,
+        "sid": 279,
+        "location": 2,
+        "content": "有没有人用",
+        "music": 0
+      },
+      {
+        "from": 717.62,
+        "to": 719.34,
+        "sid": 280,
+        "location": 2,
+        "content": "然后这个环又转起来了",
+        "music": 0
+      },
+      {
+        "from": 719.34,
+        "to": 723.16,
+        "sid": 281,
+        "location": 2,
+        "content": "把监控这一步的产出重新回灌到工厂的顶部",
+        "music": 0
+      },
+      {
+        "from": 723.16,
+        "to": 724.6,
+        "sid": 282,
+        "location": 2,
+        "content": "变成新的输入",
+        "music": 0
+      },
+      {
+        "from": 724.6,
+        "to": 726.23,
+        "sid": 283,
+        "location": 2,
+        "content": "你可以试着自己搭",
+        "music": 0
+      },
+      {
+        "from": 726.23,
+        "to": 728.93,
+        "sid": 284,
+        "location": 2,
+        "content": "之前我听了朋友阿蛋的一场分享",
+        "music": 0
+      },
+      {
+        "from": 728.93,
+        "to": 731.69,
+        "sid": 285,
+        "location": 2,
+        "content": "UBER内部就搭了一套这样的东西",
+        "music": 0
+      },
+      {
+        "from": 731.69,
+        "to": 733.67,
+        "sid": 286,
+        "location": 2,
+        "content": "挺酷的",
+        "music": 0
+      },
+      {
+        "from": 734.24,
+        "to": 738.86,
+        "sid": 287,
+        "location": 2,
+        "content": "不过对大多数对大多数组织来说",
+        "music": 0
+      },
+      {
+        "from": 738.86,
+        "to": 740.4,
+        "sid": 288,
+        "location": 2,
+        "content": "看你的处境",
+        "music": 0
+      },
+      {
+        "from": 740.4,
+        "to": 741.91,
+        "sid": 289,
+        "location": 2,
+        "content": "简单版谁都能搭",
+        "music": 0
+      },
+      {
+        "from": 741.91,
+        "to": 744.09,
+        "sid": 290,
+        "location": 2,
+        "content": "但要搭一个真正能抗规模的",
+        "music": 0
+      },
+      {
+        "from": 744.09,
+        "to": 746.41,
+        "sid": 291,
+        "location": 2,
+        "content": "你多半还是该聚焦自己的产品",
+        "music": 0
+      },
+      {
+        "from": 746.41,
+        "to": 748.33,
+        "sid": 292,
+        "location": 2,
+        "content": "别自己造这套基础设施",
+        "music": 0
+      },
+      {
+        "from": 748.33,
+        "to": 751.19,
+        "sid": 293,
+        "location": 2,
+        "content": "因为要补的东西太多",
+        "music": 0
+      },
+      {
+        "from": 753.36,
+        "to": 754.22,
+        "sid": 294,
+        "location": 2,
+        "content": "再说一次",
+        "music": 0
+      },
+      {
+        "from": 754.22,
+        "to": 755.28,
+        "sid": 295,
+        "location": 2,
+        "content": "这页也不用读",
+        "music": 0
+      },
+      {
+        "from": 755.28,
+        "to": 756.68,
+        "sid": 296,
+        "location": 2,
+        "content": "就是要的东西太多",
+        "music": 0
+      },
+      {
+        "from": 756.68,
+        "to": 759.34,
+        "sid": 297,
+        "location": 2,
+        "content": "不管你是自己搭建还是直接采购",
+        "music": 0
+      },
+      {
+        "from": 759.34,
+        "to": 763.16,
+        "sid": 298,
+        "location": 2,
+        "content": "最后拿到手的东西大概都长这个样子",
+        "music": 0
+      },
+      {
+        "from": 763.16,
+        "to": 768.11,
+        "sid": 299,
+        "location": 2,
+        "content": "最上面是一对把活源源不断送进工厂的通道",
+        "music": 0
+      },
+      {
+        "from": 768.11,
+        "to": 769.27,
+        "sid": 300,
+        "location": 2,
+        "content": "就是这些",
+        "music": 0
+      },
+      {
+        "from": 769.27,
+        "to": 771.17,
+        "sid": 301,
+        "location": 2,
+        "content": "最上面那些你会有一个控制面",
+        "music": 0
+      },
+      {
+        "from": 771.17,
+        "to": 775.569,
+        "sid": 302,
+        "location": 2,
+        "content": "来决定这些活怎么分配到车间的各个工位上",
+        "music": 0
+      },
+      {
+        "from": 775.569,
+        "to": 779.389,
+        "sid": 303,
+        "location": 2,
+        "content": "接下来就是真正开始干活的地方",
+        "music": 0
+      },
+      {
+        "from": 779.389,
+        "to": 782.369,
+        "sid": 304,
+        "location": 2,
+        "content": "也就是跑在云端的沙箱环境",
+        "music": 0
+      },
+      {
+        "from": 782.369,
+        "to": 785.12,
+        "sid": 305,
+        "location": 2,
+        "content": "还有DUP那个agent用什么harness",
+        "music": 0
+      },
+      {
+        "from": 785.12,
+        "to": 787.06,
+        "sid": 306,
+        "location": 2,
+        "content": "用什么模型",
+        "music": 0
+      },
+      {
+        "from": 788.48,
+        "to": 790.92,
+        "sid": 307,
+        "location": 2,
+        "content": "最后还有一块我觉得特别重要",
+        "music": 0
+      },
+      {
+        "from": 790.92,
+        "to": 795.56,
+        "sid": 308,
+        "location": 2,
+        "content": "你会想在整座工厂的底下铺上这么一层数据面",
+        "music": 0
+      },
+      {
+        "from": 795.56,
+        "to": 799.28,
+        "sid": 309,
+        "location": 2,
+        "content": "它的作用是让agents记得自己都干过些什么",
+        "music": 0
+      },
+      {
+        "from": 799.28,
+        "to": 800.88,
+        "sid": 310,
+        "location": 2,
+        "content": "能够从里面学习",
+        "music": 0
+      },
+      {
+        "from": 800.88,
+        "to": 804.4,
+        "sid": 311,
+        "location": 2,
+        "content": "并且随着时间一点一点变好",
+        "music": 0
+      },
+      {
+        "from": 804.4,
+        "to": 806.41,
+        "sid": 312,
+        "location": 2,
+        "content": "工厂不只是个产品",
+        "music": 0
+      },
+      {
+        "from": 806.41,
+        "to": 808.53,
+        "sid": 313,
+        "location": 2,
+        "content": "它也是一种心态",
+        "music": 0
+      },
+      {
+        "from": 808.53,
+        "to": 811.49,
+        "sid": 314,
+        "location": 2,
+        "content": "讲到这里又绕回了我在开头提出的那个论点",
+        "music": 0
+      },
+      {
+        "from": 811.49,
+        "to": 814.31,
+        "sid": 315,
+        "location": 2,
+        "content": "你要做的是持续的度量",
+        "music": 0
+      },
+      {
+        "from": 814.31,
+        "to": 816.27,
+        "sid": 316,
+        "location": 2,
+        "content": "然后持续的改建工厂",
+        "music": 0
+      },
+      {
+        "from": 816.27,
+        "to": 817.07,
+        "sid": 317,
+        "location": 2,
+        "content": "这个比喻",
+        "music": 0
+      },
+      {
+        "from": 817.07,
+        "to": 819.07,
+        "sid": 318,
+        "location": 2,
+        "content": "你想往下沉多远都可以",
+        "music": 0
+      },
+      {
+        "from": 819.07,
+        "to": 821.89,
+        "sid": 319,
+        "location": 2,
+        "content": "但有一件事你应该开始认真去想",
+        "music": 0
+      },
+      {
+        "from": 821.89,
+        "to": 823.94,
+        "sid": 320,
+        "location": 2,
+        "content": "就是效率",
+        "music": 0
+      },
+      {
+        "from": 824.22,
+        "to": 828.04,
+        "sid": 321,
+        "location": 2,
+        "content": "具体来说就是这段时间里你交付了多少软件",
+        "music": 0
+      },
+      {
+        "from": 828.04,
+        "to": 832.54,
+        "sid": 322,
+        "location": 2,
+        "content": "为这些产出又花掉了多少人力和token的成本",
+        "music": 0
+      },
+      {
+        "from": 832.54,
+        "to": 835.18,
+        "sid": 323,
+        "location": 2,
+        "content": "这些指标你要持续的度量",
+        "music": 0
+      },
+      {
+        "from": 835.18,
+        "to": 837.92,
+        "sid": 324,
+        "location": 2,
+        "content": "一轮一轮的把它优化上去",
+        "music": 0
+      },
+      {
+        "from": 837.92,
+        "to": 840.06,
+        "sid": 325,
+        "location": 2,
+        "content": "其中关键的一环是造loop",
+        "music": 0
+      },
+      {
+        "from": 840.06,
+        "to": 841.86,
+        "sid": 326,
+        "location": 2,
+        "content": "loop听起来又很玄乎",
+        "music": 0
+      },
+      {
+        "from": 841.86,
+        "to": 843.64,
+        "sid": 327,
+        "location": 2,
+        "content": "loop听上去复杂",
+        "music": 0
+      },
+      {
+        "from": 843.64,
+        "to": 845.64,
+        "sid": 328,
+        "location": 2,
+        "content": "其实这没那么复杂",
+        "music": 0
+      },
+      {
+        "from": 845.64,
+        "to": 846.77,
+        "sid": 329,
+        "location": 2,
+        "content": "所谓路铺",
+        "music": 0
+      },
+      {
+        "from": 846.77,
+        "to": 850.53,
+        "sid": 330,
+        "location": 2,
+        "content": "说白了就是让agent通过观察自己正在做的事",
+        "music": 0
+      },
+      {
+        "from": 850.53,
+        "to": 852.15,
+        "sid": 331,
+        "location": 2,
+        "content": "在哪些地方失败了",
+        "music": 0
+      },
+      {
+        "from": 852.15,
+        "to": 854.26,
+        "sid": 332,
+        "location": 2,
+        "content": "来让自己不断改进",
+        "music": 0
+      },
+      {
+        "from": 854.58,
+        "to": 858.06,
+        "sid": 333,
+        "location": 2,
+        "content": "你会想往工厂里装的一种常见鹿叫skill",
+        "music": 0
+      },
+      {
+        "from": 858.06,
+        "to": 858.73,
+        "sid": 334,
+        "location": 2,
+        "content": "Loop",
+        "music": 0
+      },
+      {
+        "from": 858.73,
+        "to": 862.53,
+        "sid": 335,
+        "location": 2,
+        "content": "一边是负责跑skill的执行agent",
+        "music": 0
+      },
+      {
+        "from": 862.53,
+        "to": 866.15,
+        "sid": 336,
+        "location": 2,
+        "content": "还有观察者agent盯着skill用的怎么样",
+        "music": 0
+      },
+      {
+        "from": 866.15,
+        "to": 867.41,
+        "sid": 337,
+        "location": 2,
+        "content": "哪里会出问题",
+        "music": 0
+      },
+      {
+        "from": 867.41,
+        "to": 869.31,
+        "sid": 338,
+        "location": 2,
+        "content": "然后去改进",
+        "music": 0
+      },
+      {
+        "from": 869.31,
+        "to": 870.66,
+        "sid": 339,
+        "location": 2,
+        "content": "举个例子",
+        "music": 0
+      },
+      {
+        "from": 870.66,
+        "to": 874.18,
+        "sid": 340,
+        "location": 2,
+        "content": "code review agent留了评论团队的资深工程师",
+        "music": 0
+      },
+      {
+        "from": 874.18,
+        "to": 875.4,
+        "sid": 341,
+        "location": 2,
+        "content": "去修正这些评论",
+        "music": 0
+      },
+      {
+        "from": 875.4,
+        "to": 878.34,
+        "sid": 342,
+        "location": 2,
+        "content": "你就该有个观察者agent盯着这个过程",
+        "music": 0
+      },
+      {
+        "from": 878.34,
+        "to": 883.1,
+        "sid": 343,
+        "location": 2,
+        "content": "把code review agent下一轮调的更好",
+        "music": 0
+      },
+      {
+        "from": 887.98,
+        "to": 889.68,
+        "sid": 344,
+        "location": 2,
+        "content": "最后留一个问题给大家",
+        "music": 0
+      },
+      {
+        "from": 889.68,
+        "to": 893.79,
+        "sid": 345,
+        "location": 2,
+        "content": "这一切到底把我们工程师放在了什么位置",
+        "music": 0
+      },
+      {
+        "from": 893.79,
+        "to": 896.329,
+        "sid": 346,
+        "location": 2,
+        "content": "我觉得你得进入这样一种心态",
+        "music": 0
+      },
+      {
+        "from": 896.329,
+        "to": 899.329,
+        "sid": 347,
+        "location": 2,
+        "content": "我自己也在非常努力地把整个团队带进去",
+        "music": 0
+      },
+      {
+        "from": 899.329,
+        "to": 900.909,
+        "sid": 348,
+        "location": 2,
+        "content": "说实话并不容易",
+        "music": 0
+      },
+      {
+        "from": 900.909,
+        "to": 902.869,
+        "sid": 349,
+        "location": 2,
+        "content": "你不只是在做产品本身",
+        "music": 0
+      },
+      {
+        "from": 902.869,
+        "to": 905.04,
+        "sid": 350,
+        "location": 2,
+        "content": "你是在做那个造产品的东西",
+        "music": 0
+      },
+      {
+        "from": 905.04,
+        "to": 906.38,
+        "sid": 351,
+        "location": 2,
+        "content": "这真的不一样",
+        "music": 0
+      },
+      {
+        "from": 906.38,
+        "to": 908.28,
+        "sid": 352,
+        "location": 2,
+        "content": "它更像是一种工艺",
+        "music": 0
+      },
+      {
+        "from": 908.28,
+        "to": 912.2,
+        "sid": 353,
+        "location": 2,
+        "content": "工程或者制造业那一类的工作",
+        "music": 0
+      },
+      {
+        "from": 915.02,
+        "to": 916.26,
+        "sid": 354,
+        "location": 2,
+        "content": "你可能会想",
+        "music": 0
+      },
+      {
+        "from": 916.26,
+        "to": 918.86,
+        "sid": 355,
+        "location": 2,
+        "content": "这听起来多少有点扫兴",
+        "music": 0
+      },
+      {
+        "from": 918.86,
+        "to": 921.1,
+        "sid": 356,
+        "location": 2,
+        "content": "这真的算是一件扫兴的事吗",
+        "music": 0
+      },
+      {
+        "from": 921.1,
+        "to": 923.35,
+        "sid": 357,
+        "location": 2,
+        "content": "还真要看情况",
+        "music": 0
+      },
+      {
+        "from": 923.59,
+        "to": 926.45,
+        "sid": 358,
+        "location": 2,
+        "content": "取决于你的乐趣在哪",
+        "music": 0
+      },
+      {
+        "from": 926.45,
+        "to": 928.05,
+        "sid": 359,
+        "location": 2,
+        "content": "如果你的乐趣在写代码",
+        "music": 0
+      },
+      {
+        "from": 928.05,
+        "to": 932.635,
+        "sid": 360,
+        "location": 2,
+        "content": "那在座做工程师的各位代码量都会变少",
+        "music": 0
+      },
+      {
+        "from": 933.18,
+        "to": 936.28,
+        "sid": 361,
+        "location": 2,
+        "content": "那如果你的乐趣再把产品发出去",
+        "music": 0
+      },
+      {
+        "from": 936.28,
+        "to": 938.14,
+        "sid": 362,
+        "location": 2,
+        "content": "现在是最好的时代",
+        "music": 0
+      },
+      {
+        "from": 938.14,
+        "to": 940.16,
+        "sid": 363,
+        "location": 2,
+        "content": "我的乐趣恰好就在这儿",
+        "music": 0
+      },
+      {
+        "from": 940.16,
+        "to": 943.14,
+        "sid": 364,
+        "location": 2,
+        "content": "我就是喜欢把东西做出来发出去",
+        "music": 0
+      },
+      {
+        "from": 943.14,
+        "to": 945.6,
+        "sid": 365,
+        "location": 2,
+        "content": "所以在座各位会写更少的代码",
+        "music": 0
+      },
+      {
+        "from": 945.6,
+        "to": 946.94,
+        "sid": 366,
+        "location": 2,
+        "content": "交付更多的东西",
+        "music": 0
+      },
+      {
+        "from": 946.94,
+        "to": 949.27,
+        "sid": 367,
+        "location": 2,
+        "content": "这说到底是一种取舍",
+        "music": 0
+      },
+      {
+        "from": 949.27,
+        "to": 950.61,
+        "sid": 368,
+        "location": 2,
+        "content": "但如果你换一个角度",
+        "music": 0
+      },
+      {
+        "from": 950.61,
+        "to": 952.83,
+        "sid": 369,
+        "location": 2,
+        "content": "把自己当成一名工厂工程师来看",
+        "music": 0
+      },
+      {
+        "from": 952.83,
+        "to": 953.79,
+        "sid": 370,
+        "location": 2,
+        "content": "你会发现",
+        "music": 0
+      },
+      {
+        "from": 953.79,
+        "to": 956.62,
+        "sid": 371,
+        "location": 2,
+        "content": "前面依然有一大堆非常酷的工程难题",
+        "music": 0
+      },
+      {
+        "from": 956.62,
+        "to": 958.58,
+        "sid": 372,
+        "location": 2,
+        "content": "在等着你去解",
+        "music": 0
+      },
+      {
+        "from": 960.54,
+        "to": 962.7,
+        "sid": 373,
+        "location": 2,
+        "content": "几乎可以叫它原工程",
+        "music": 0
+      },
+      {
+        "from": 962.7,
+        "to": 965.69,
+        "sid": 374,
+        "location": 2,
+        "content": "怎么把你的agent系统本身调教成",
+        "music": 0
+      },
+      {
+        "from": 965.69,
+        "to": 967.23,
+        "sid": 375,
+        "location": 2,
+        "content": "最会做工程的系统",
+        "music": 0
+      },
+      {
+        "from": 967.23,
+        "to": 969.87,
+        "sid": 376,
+        "location": 2,
+        "content": "我觉得这一套问题非常迷人",
+        "music": 0
+      },
+      {
+        "from": 969.87,
+        "to": 972.15,
+        "sid": 377,
+        "location": 2,
+        "content": "也非常值得去解决",
+        "music": 0
+      },
+      {
+        "from": 972.15,
+        "to": 974.57,
+        "sid": 378,
+        "location": 2,
+        "content": "我要讲的就是这些内容",
+        "music": 0
+      },
+      {
+        "from": 974.57,
+        "to": 977.17,
+        "sid": 379,
+        "location": 2,
+        "content": "感兴趣的朋友可以扫一下这个二维码",
+        "music": 0
+      },
+      {
+        "from": 977.17,
+        "to": 980.18,
+        "sid": 380,
+        "location": 2,
+        "content": "我专门放了一个开源的GITHUB仓库",
+        "music": 0
+      },
+      {
+        "from": 980.18,
+        "to": 983.4,
+        "sid": 381,
+        "location": 2,
+        "content": "任何人只要想试着搭建自己的工厂A证",
+        "music": 0
+      },
+      {
+        "from": 983.4,
+        "to": 985.5,
+        "sid": 382,
+        "location": 2,
+        "content": "都可以直接上手去玩",
+        "music": 0
+      },
+      {
+        "from": 987.96,
+        "to": 991.74,
+        "sid": 383,
+        "location": 2,
+        "content": "他用到了warp的agent平台",
+        "music": 0
+      },
+      {
+        "from": 992.02,
+        "to": 993.82,
+        "sid": 384,
+        "location": 2,
+        "content": "但说实话不是必须用",
+        "music": 0
+      },
+      {
+        "from": 993.82,
+        "to": 995.74,
+        "sid": 385,
+        "location": 2,
+        "content": "我不是来推销产品的",
+        "music": 0
+      },
+      {
+        "from": 995.74,
+        "to": 996.86,
+        "sid": 386,
+        "location": 2,
+        "content": "才能让你看明白",
+        "music": 0
+      },
+      {
+        "from": 996.86,
+        "to": 998.88,
+        "sid": 387,
+        "location": 2,
+        "content": "想搭一个做分诊的agent",
+        "music": 0
+      },
+      {
+        "from": 998.88,
+        "to": 1002.89,
+        "sid": 388,
+        "location": 2,
+        "content": "一个写spec的agent具体怎么落地",
+        "music": 0
+      },
+      {
+        "from": 1006.3,
+        "to": 1008.32,
+        "sid": 389,
+        "location": 2,
+        "content": "怎么从画在纸上的工厂理论",
+        "music": 0
+      },
+      {
+        "from": 1008.32,
+        "to": 1010.48,
+        "sid": 390,
+        "location": 2,
+        "content": "真正走到落地的那一步",
+        "music": 0
+      },
+      {
+        "from": 1010.48,
+        "to": 1013.46,
+        "sid": 391,
+        "location": 2,
+        "content": "亲自动手把它搭起来",
+        "music": 0
+      },
+      {
+        "from": 1014.04,
+        "to": 1016.74,
+        "sid": 392,
+        "location": 2,
+        "content": "不知道这个场地能不能提问",
+        "music": 0
+      },
+      {
+        "from": 1016.74,
+        "to": 1017.68,
+        "sid": 393,
+        "location": 2,
+        "content": "我留了几分钟",
+        "music": 0
+      },
+      {
+        "from": 1017.68,
+        "to": 1019.38,
+        "sid": 394,
+        "location": 2,
+        "content": "有问题的话可以问",
+        "music": 0
+      },
+      {
+        "from": 1019.38,
+        "to": 1020.68,
+        "sid": 395,
+        "location": 2,
+        "content": "没有的话我就收尾了",
+        "music": 0
+      },
+      {
+        "from": 1020.68,
+        "to": 1022.35,
+        "sid": 396,
+        "location": 2,
+        "content": "有好好",
+        "music": 0
+      },
+      {
+        "from": 1022.35,
+        "to": 1023.17,
+        "sid": 397,
+        "location": 2,
+        "content": "我有个问题",
+        "music": 0
+      },
+      {
+        "from": 1027.65,
+        "to": 1028.93,
+        "sid": 398,
+        "location": 2,
+        "content": "Yes",
+        "music": 0
+      },
+      {
+        "from": 1030.489,
+        "to": 1031.609,
+        "sid": 399,
+        "location": 2,
+        "content": "It's a great question",
+        "music": 0
+      },
+      {
+        "from": 1031.609,
+        "to": 1034.389,
+        "sid": 400,
+        "location": 2,
+        "content": "我刚才说的确实有点矛盾",
+        "music": 0
+      },
+      {
+        "from": 1034.389,
+        "to": 1035.54,
+        "sid": 401,
+        "location": 2,
+        "content": "应该这么来理解",
+        "music": 0
+      },
+      {
+        "from": 1035.54,
+        "to": 1038.86,
+        "sid": 402,
+        "location": 2,
+        "content": "每家公司到最后都会部署某种工厂",
+        "music": 0
+      },
+      {
+        "from": 1038.86,
+        "to": 1040.36,
+        "sid": 403,
+        "location": 2,
+        "content": "但工厂本身的调校",
+        "music": 0
+      },
+      {
+        "from": 1040.36,
+        "to": 1042.53,
+        "sid": 404,
+        "location": 2,
+        "content": "比如说我用的这些skill",
+        "music": 0
+      },
+      {
+        "from": 1042.53,
+        "to": 1044.97,
+        "sid": 405,
+        "location": 2,
+        "content": "到底适不适合我所在的领域",
+        "music": 0
+      },
+      {
+        "from": 1044.97,
+        "to": 1050.04,
+        "sid": 406,
+        "location": 2,
+        "content": "嗯他造我产品的方式到底对不对",
+        "music": 0
+      },
+      {
+        "from": 1050.04,
+        "to": 1053.5,
+        "sid": 407,
+        "location": 2,
+        "content": "这些依然是很有意思的工程问题",
+        "music": 0
+      },
+      {
+        "from": 1053.5,
+        "to": 1055.63,
+        "sid": 408,
+        "location": 2,
+        "content": "有些公司确实可以自建",
+        "music": 0
+      },
+      {
+        "from": 1055.63,
+        "to": 1057.21,
+        "sid": 409,
+        "location": 2,
+        "content": "但再说一次",
+        "music": 0
+      },
+      {
+        "from": 1057.21,
+        "to": 1058.37,
+        "sid": 410,
+        "location": 2,
+        "content": "大多数时候",
+        "music": 0
+      },
+      {
+        "from": 1058.37,
+        "to": 1062.57,
+        "sid": 411,
+        "location": 2,
+        "content": "你还是该聚焦在公司核心产品的构建上",
+        "music": 0
+      },
+      {
+        "from": 1062.57,
+        "to": 1066.16,
+        "sid": 412,
+        "location": 2,
+        "content": "但让这座工厂真正适配你产品的那一堆",
+        "music": 0
+      },
+      {
+        "from": 1066.16,
+        "to": 1069.01,
+        "sid": 413,
+        "location": 2,
+        "content": "调校功夫是永远绕不开的",
+        "music": 0
+      },
+      {
+        "from": 1069.01,
+        "to": 1070.05,
+        "sid": 414,
+        "location": 2,
+        "content": "好问题请讲",
+        "music": 0
+      },
+      {
+        "from": 1070.05,
+        "to": 1071.49,
+        "sid": 415,
+        "location": 2,
+        "content": "谢谢我有个问题",
+        "music": 0
+      },
+      {
+        "from": 1071.49,
+        "to": 1072.17,
+        "sid": 416,
+        "location": 2,
+        "content": "So much",
+        "music": 0
+      },
+      {
+        "from": 1072.17,
+        "to": 1075.27,
+        "sid": 417,
+        "location": 2,
+        "content": "I had so if you were right",
+        "music": 0
+      },
+      {
+        "from": 1075.27,
+        "to": 1075.909,
+        "sid": 418,
+        "location": 2,
+        "content": "Yes",
+        "music": 0
+      },
+      {
+        "from": 1075.909,
+        "to": 1079.72,
+        "sid": 419,
+        "location": 2,
+        "content": "Graduating and entering the workforce where would we spending",
+        "music": 0
+      },
+      {
+        "from": 1079.874,
+        "to": 1080.74,
+        "sid": 420,
+        "location": 2,
+        "content": "好",
+        "music": 0
+      },
+      {
+        "from": 1080.74,
+        "to": 1081.92,
+        "sid": 421,
+        "location": 2,
+        "content": "我复述一下问题",
+        "music": 0
+      },
+      {
+        "from": 1081.92,
+        "to": 1083.3,
+        "sid": 422,
+        "location": 2,
+        "content": "怕后排听不清",
+        "music": 0
+      },
+      {
+        "from": 1083.3,
+        "to": 1087.13,
+        "sid": 423,
+        "location": 2,
+        "content": "如果我现在是个即将毕业进入职场的大学生",
+        "music": 0
+      },
+      {
+        "from": 1087.13,
+        "to": 1088.51,
+        "sid": 424,
+        "location": 2,
+        "content": "在这个新的时代里",
+        "music": 0
+      },
+      {
+        "from": 1088.51,
+        "to": 1089.73,
+        "sid": 425,
+        "location": 2,
+        "content": "最重要的能力",
+        "music": 0
+      },
+      {
+        "from": 1089.73,
+        "to": 1092.53,
+        "sid": 426,
+        "location": 2,
+        "content": "第一个我认为是适应力",
+        "music": 0
+      },
+      {
+        "from": 1092.53,
+        "to": 1095.07,
+        "sid": 427,
+        "location": 2,
+        "content": "第二个是批判性思维",
+        "music": 0
+      },
+      {
+        "from": 1095.07,
+        "to": 1097.95,
+        "sid": 428,
+        "location": 2,
+        "content": "还有就是你学习新东西的速度",
+        "music": 0
+      },
+      {
+        "from": 1097.95,
+        "to": 1100.24,
+        "sid": 429,
+        "location": 2,
+        "content": "我不知道你是不是计算机专业的学生",
+        "music": 0
+      },
+      {
+        "from": 1100.24,
+        "to": 1101.58,
+        "sid": 430,
+        "location": 2,
+        "content": "但我依然这么认为",
+        "music": 0
+      },
+      {
+        "from": 1101.58,
+        "to": 1103.44,
+        "sid": 431,
+        "location": 2,
+        "content": "去理解底层的系统和架构",
+        "music": 0
+      },
+      {
+        "from": 1103.44,
+        "to": 1104.5,
+        "sid": 432,
+        "location": 2,
+        "content": "能够做推理",
+        "music": 0
+      },
+      {
+        "from": 1104.5,
+        "to": 1105.68,
+        "sid": 433,
+        "location": 2,
+        "content": "能够读懂代码",
+        "music": 0
+      },
+      {
+        "from": 1105.68,
+        "to": 1108.24,
+        "sid": 434,
+        "location": 2,
+        "content": "能够看懂agent写出来的spec",
+        "music": 0
+      },
+      {
+        "from": 1108.24,
+        "to": 1110.56,
+        "sid": 435,
+        "location": 2,
+        "content": "这些能力的价值依然巨大",
+        "music": 0
+      },
+      {
+        "from": 1110.56,
+        "to": 1111.72,
+        "sid": 436,
+        "location": 2,
+        "content": "谢谢",
+        "music": 0
+      },
+      {
+        "from": 1114.1,
+        "to": 1115.82,
+        "sid": 437,
+        "location": 2,
+        "content": "我会专注在这些能力上",
+        "music": 0
+      },
+      {
+        "from": 1115.82,
+        "to": 1116.92,
+        "sid": 438,
+        "location": 2,
+        "content": "另外说一句",
+        "music": 0
+      },
+      {
+        "from": 1116.92,
+        "to": 1121.1,
+        "sid": 439,
+        "location": 2,
+        "content": "我们现在的招聘规模比以往任何时候都大",
+        "music": 0
+      },
+      {
+        "from": 1122.66,
+        "to": 1124.48,
+        "sid": 440,
+        "location": 2,
+        "content": "外面有很多各种各样的说法",
+        "music": 0
+      },
+      {
+        "from": 1124.48,
+        "to": 1126.96,
+        "sid": 441,
+        "location": 2,
+        "content": "说AI导致大家都不招人了",
+        "music": 0
+      },
+      {
+        "from": 1126.96,
+        "to": 1130.3,
+        "sid": 442,
+        "location": 2,
+        "content": "但至少我们自己经历的情况不是这样的",
+        "music": 0
+      },
+      {
+        "from": 1130.3,
+        "to": 1134.98,
+        "sid": 443,
+        "location": 2,
+        "content": "我在招聘时真正想找的是那种适应力非常强",
+        "music": 0
+      },
+      {
+        "from": 1134.98,
+        "to": 1137.28,
+        "sid": 444,
+        "location": 2,
+        "content": "一切以产品为轴心的思考者",
+        "music": 0
+      },
+      {
+        "from": 1137.28,
+        "to": 1139.4,
+        "sid": 445,
+        "location": 2,
+        "content": "哪怕底层的技术在不停的变",
+        "music": 0
+      },
+      {
+        "from": 1139.4,
+        "to": 1143.1,
+        "sid": 446,
+        "location": 2,
+        "content": "他们也能把问题漂漂亮亮的解决掉",
+        "music": 0
+      },
+      {
+        "from": 1143.37,
+        "to": 1146.99,
+        "sid": 447,
+        "location": 2,
+        "content": "好我看了一下时间应该还够再回答一个问题",
+        "music": 0
+      },
+      {
+        "from": 1146.99,
+        "to": 1148.21,
+        "sid": 448,
+        "location": 2,
+        "content": "还有谁想问吗",
+        "music": 0
+      },
+      {
+        "from": 1148.21,
+        "to": 1150.25,
+        "sid": 449,
+        "location": 2,
+        "content": "来请讲",
+        "music": 0
+      },
+      {
+        "from": 1152.3,
+        "to": 1153.78,
+        "sid": 450,
+        "location": 2,
+        "content": "我复述一下这个问题",
+        "music": 0
+      },
+      {
+        "from": 1153.78,
+        "to": 1154.96,
+        "sid": 451,
+        "location": 2,
+        "content": "怕后排听不清",
+        "music": 0
+      },
+      {
+        "from": 1154.96,
+        "to": 1157.66,
+        "sid": 452,
+        "location": 2,
+        "content": "问题大概是产品品位放在哪里",
+        "music": 0
+      },
+      {
+        "from": 1157.66,
+        "to": 1159.679,
+        "sid": 453,
+        "location": 2,
+        "content": "怎么真正做出有用的东西",
+        "music": 0
+      },
+      {
+        "from": 1159.679,
+        "to": 1163.28,
+        "sid": 454,
+        "location": 2,
+        "content": "还有想法到底从哪儿来",
+        "music": 0
+      },
+      {
+        "from": 1164.16,
+        "to": 1165.96,
+        "sid": 455,
+        "location": 2,
+        "content": "工厂这个比喻有一个毛病",
+        "music": 0
+      },
+      {
+        "from": 1165.96,
+        "to": 1168.29,
+        "sid": 456,
+        "location": 2,
+        "content": "虽然我一路上一直在顺着他讲",
+        "music": 0
+      },
+      {
+        "from": 1168.29,
+        "to": 1170.23,
+        "sid": 457,
+        "location": 2,
+        "content": "也确实觉得他有几分道理",
+        "music": 0
+      },
+      {
+        "from": 1170.23,
+        "to": 1172.89,
+        "sid": 458,
+        "location": 2,
+        "content": "就是他听上去有点太机械化",
+        "music": 0
+      },
+      {
+        "from": 1172.89,
+        "to": 1175.42,
+        "sid": 459,
+        "location": 2,
+        "content": "太去人化了",
+        "music": 0
+      },
+      {
+        "from": 1177.38,
+        "to": 1181,
+        "sid": 460,
+        "location": 2,
+        "content": "但这一切底下唯一要紧的还是",
+        "music": 0
+      },
+      {
+        "from": 1181,
+        "to": 1182.8,
+        "sid": 461,
+        "location": 2,
+        "content": "你做的东西有用吗",
+        "music": 0
+      },
+      {
+        "from": 1182.8,
+        "to": 1185.86,
+        "sid": 462,
+        "location": 2,
+        "content": "如果你守着一座工厂天天都在量产",
+        "music": 0
+      },
+      {
+        "from": 1185.86,
+        "to": 1187.28,
+        "sid": 463,
+        "location": 2,
+        "content": "根本没人要的垃圾",
+        "music": 0
+      },
+      {
+        "from": 1187.28,
+        "to": 1189.52,
+        "sid": 464,
+        "location": 2,
+        "content": "那这一切又是图什么呢",
+        "music": 0
+      },
+      {
+        "from": 1189.52,
+        "to": 1190.44,
+        "sid": 465,
+        "location": 2,
+        "content": "而人的品味",
+        "music": 0
+      },
+      {
+        "from": 1190.44,
+        "to": 1191.34,
+        "sid": 466,
+        "location": 2,
+        "content": "人的输入",
+        "music": 0
+      },
+      {
+        "from": 1191.34,
+        "to": 1192.62,
+        "sid": 467,
+        "location": 2,
+        "content": "人的产品知觉",
+        "music": 0
+      },
+      {
+        "from": 1192.62,
+        "to": 1194.56,
+        "sid": 468,
+        "location": 2,
+        "content": "人在那些机器替代不了",
+        "music": 0
+      },
+      {
+        "from": 1194.56,
+        "to": 1195.9,
+        "sid": 469,
+        "location": 2,
+        "content": "自动化不了的节点上",
+        "music": 0
+      },
+      {
+        "from": 1195.9,
+        "to": 1196.73,
+        "sid": 470,
+        "location": 2,
+        "content": "亲自把关",
+        "music": 0
+      },
+      {
+        "from": 1196.73,
+        "to": 1198.89,
+        "sid": 471,
+        "location": 2,
+        "content": "这一部分是绝对不可或缺的",
+        "music": 0
+      },
+      {
+        "from": 1198.89,
+        "to": 1202.64,
+        "sid": 472,
+        "location": 2,
+        "content": "谢谢我自己干的",
+        "music": 0
+      },
+      {
+        "from": 1202.64,
+        "to": 1203.94,
+        "sid": 473,
+        "location": 2,
+        "content": "其实就是这个",
+        "music": 0
+      },
+      {
+        "from": 1203.94,
+        "to": 1205.98,
+        "sid": 474,
+        "location": 2,
+        "content": "我天天琢磨的就是用户要什么",
+        "music": 0
+      },
+      {
+        "from": 1205.98,
+        "to": 1208.6,
+        "sid": 475,
+        "location": 2,
+        "content": "大家要什么什么对他们有价值",
+        "music": 0
+      },
+      {
+        "from": 1208.6,
+        "to": 1211.109,
+        "sid": 476,
+        "location": 2,
+        "content": "所以这一点绝对是关键",
+        "music": 0
+      },
+      {
+        "from": 1211.109,
+        "to": 1212.509,
+        "sid": 477,
+        "location": 2,
+        "content": "我看时间到了",
+        "music": 0
+      },
+      {
+        "from": 1212.509,
+        "to": 1214.11,
+        "sid": 478,
+        "location": 2,
+        "content": "必须得走了",
+        "music": 0
+      },
+      {
+        "from": 1214.11,
+        "to": 1216.45,
+        "sid": 479,
+        "location": 2,
+        "content": "希望大家今天听得还算开心",
+        "music": 0
+      },
+      {
+        "from": 1216.45,
+        "to": 1218.23,
+        "sid": 480,
+        "location": 2,
+        "content": "非常感谢邀请我来讲",
+        "music": 0
+      },
+      {
+        "from": 1218.23,
+        "to": 1219.48,
+        "sid": 481,
+        "location": 2,
+        "content": "谢谢大家",
+        "music": 0
+      }
+    ]
+  }
+}
