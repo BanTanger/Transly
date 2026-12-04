@@ -36,6 +36,7 @@ pub use local::{
     LIVENESS_MISS_LIMIT, LIVENESS_PROBE_INTERVAL,
 };
 pub use provider::{ensure_route, translate, Backend, ProviderCredential, ProviderGate};
+pub use prompt::{template_sha256 as prompt_template_sha256, TEMPLATE_VERSION};
 pub use request::{
     ActualProvenance, CancelToken, ContextSegment, Endpoint, GlossaryEntry, NoObserver,
     TranslatedSegment, TranslationBatch, TranslationObserver, TranslationRequest,

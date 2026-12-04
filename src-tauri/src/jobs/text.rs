@@ -9,19 +9,20 @@
 use std::collections::BTreeMap;
 
 use transly_core::{
-    Asset, AssetMetadata, AttemptReason, CaptureMethod, CaptureSourceRef, ContextMode, Digest,
+    Asset, AssetMetadata, AttemptReason, CaptureMethod, ContextMode, Digest,
     Document, DocumentFlags, DocumentKind, DocumentMetadata, DocumentSummary, ErrorCode, Id,
     InputRef, Job, JobAttempt, JobAttemptParameters, JobCheckpoint, JobExecution, JobOptions,
-    JobStageFields, JobState, JobSummary, Lang, OutputFormat, Pipeline, Progress, ProgressUnit,
+    JobState, JobSummary, Lang, OutputFormat, Pipeline, Progress, ProgressUnit,
     ProviderDefaults, ProviderKind, ProviderProfile, Quality, ReadingDirection, Segment,
     SourceAssetTag, SourceCaptureTag, SourceRef, Stage, Time, TranslationOrigin,
 };
-use transly_runtime::llm::provider::ProviderGate;
-use transly_runtime::llm::{ensure_route, prompt::TEMPLATE_VERSION};
+use transly_runtime::llm::ProviderGate;
+use transly_core::Validate;
+use transly_runtime::llm::{ensure_route, TEMPLATE_VERSION};
 use transly_store::{execution_fingerprint, execution_parameters};
 
 use crate::jobs::error::JobFailure;
-use crate::jobs::host::{Host, JobHost};
+use crate::jobs::host::Host;
 use crate::jobs::keywords::{keyword_rules_version, RULE_TABLE_VERSION};
 use crate::jobs::store_ext;
 use crate::jobs::types::{
@@ -29,7 +30,7 @@ use crate::jobs::types::{
     RetranslateArgs,
 };
 use crate::jobs::util::{
-    canonical_digest, label, new_id, now, origin_key, sha256, sha256_str,
+    canonical_digest, label, new_id, now, sha256, sha256_str,
 };
 
 /// Largest accepted text capture input. Matches the frozen `SegmentUnit` bound
@@ -506,7 +507,12 @@ pub(crate) fn create_text_job(
         width_px: None,
         height_px: None,
         duration_ms: None,
-        metadata: AssetMetadata::default(),
+        metadata: AssetMetadata {
+            coordinate_space: None,
+            derivation: None,
+            translation_ids: Vec::new(),
+            model: None,
+        },
         created_at: created_at.clone(),
     };
 
@@ -525,7 +531,7 @@ pub(crate) fn create_text_job(
         })
         .map_err(JobFailure::from)?;
     if let Some(existing) = outcome {
-        let _ = std::fs::remove_file(&published.path);
+        let _ = std::fs::remove_file(published.absolute());
         return existing_or_conflict(existing, &idempotency_key);
     }
     host.enqueue(job.id.clone());
@@ -557,7 +563,7 @@ impl ResolvedOptionsCopy {
         ResolvedOptions {
             options: JobOptions {
                 quality: Quality::Standard,
-                target_lang: label("und"),
+                target_lang: Lang::try_from("und").expect("unknown language tag"),
                 provider_profile_id: None,
                 output_format: OutputFormat::None,
                 bilingual: false,
@@ -599,7 +605,7 @@ fn existing_or_conflict(existing: Job, idempotency_key: &Digest) -> Result<JobSu
     if &existing.idempotency_key != idempotency_key {
         return Err(JobFailure::conflict("job.idempotency_conflict"));
     }
-    Ok(transly_core::job_summary_of(&existing))
+    Ok(super::job_summary_of(&existing))
 }
 
 pub(crate) fn create_job(host: &Host, args: CreateJobArgs) -> Result<JobSummary, JobFailure> {
@@ -887,4 +893,4 @@ fn unused_segment_probe(segment: &Segment) -> Option<&str> {
 }
 
 #[allow(dead_code)]
-fn unused_marker(_: TranslationOrigin, _: CaptureMethod, _: SourceCaptureTag, _: JobStageFields, _: DocumentSummary) {}
+fn unused_marker(_: TranslationOrigin, _: CaptureMethod, _: SourceCaptureTag, _: DocumentSummary) {}

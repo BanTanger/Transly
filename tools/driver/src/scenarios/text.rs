@@ -1,10 +1,10 @@
-//! Real text Job round trip from `docs/implementation.md` T10.
-//!
-//! One real DeepSeek route, one real Python engine over IPC, and the product
-//! commands themselves: idempotent create, stable Segment ids, translation
-//! versions, restart, source edit, manual version, reorder, version selection,
-//! explicit retranslate, keyword screening, and a cancel that lands while the
-//! provider call is in flight.
+// Real text Job round trip from `docs/implementation.md` T10.
+//
+// One real DeepSeek route, one real Python engine over IPC, and the product
+// commands themselves: idempotent create, stable Segment ids, translation
+// versions, restart, source edit, manual version, reorder, version selection,
+// explicit retranslate, keyword screening, and a cancel that lands while the
+// provider call is in flight.
 
 use std::collections::{BTreeMap, BTreeSet};
 

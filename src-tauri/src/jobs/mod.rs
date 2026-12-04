@@ -20,18 +20,18 @@
 //! The dispatcher only routes a stage to its fixed handler and returns a typed
 //! `UnitOutput`; no business state lives there.
 
-mod dispatch;
-mod edit;
-mod error;
-mod export;
-mod host;
-mod keywords;
-mod recover;
-mod store_ext;
-mod text;
-mod types;
-mod util;
-mod worker;
+pub(crate) mod dispatch;
+pub(crate) mod edit;
+pub(crate) mod error;
+pub(crate) mod export;
+pub(crate) mod host;
+pub(crate) mod keywords;
+pub(crate) mod recover;
+pub(crate) mod store_ext;
+pub(crate) mod text;
+pub(crate) mod types;
+pub(crate) mod util;
+pub(crate) mod worker;
 
 pub use dispatch::{
     InputSubtype, ModelCallOutcome, StageCall, StageDispatch, StageFailure, StageObserver,
@@ -48,3 +48,23 @@ pub use keywords::{
     KeywordScreen, RULE_TABLE_VERSION,
 };
 pub use types::{AssetSummary, JobListPage};
+
+use transly_core::{Job, JobSummary};
+
+/// The frozen IPC projection of one Job entity.
+pub(crate) fn job_summary_of(job: &Job) -> JobSummary {
+    JobSummary {
+        id: job.id.clone(),
+        document_id: job.document_id.clone(),
+        pipeline: job.pipeline,
+        state: job.state,
+        stage: job.stage,
+        attempt: job.attempt,
+        generation: job.generation,
+        progress: job.progress.clone(),
+        warnings_count: u32::try_from(job.warnings.len()).unwrap_or(u32::MAX),
+        error: job.error.clone(),
+        event_seq: job.event_seq,
+        updated_at: job.updated_at.clone(),
+    }
+}

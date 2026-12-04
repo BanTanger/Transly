@@ -129,9 +129,9 @@ mod tests {
     #[test]
     fn compatibility_and_case_variants_hit_the_same_rule() {
         let wide = "\u{FF23}\u{FF28}\u{FF29}\u{FF2C}\u{FF24} PORNOGRAPHY";
-        let screen = screen(wide);
-        assert!(screen.blocked);
-        assert!(screen.rule_ids.iter().any(|id| id.as_str() == "csam.en.porn"));
+        let result = screen(wide);
+        assert!(result.blocked);
+        assert!(result.rule_ids.iter().any(|id| id.as_str() == "csam.en.porn"));
         let sharp = screen("CHILD PORNOGRAPHY");
         assert!(sharp.blocked);
         assert!(screen("ordinary weather report").rule_ids.is_empty());

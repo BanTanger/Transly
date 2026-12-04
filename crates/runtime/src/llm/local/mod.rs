@@ -13,7 +13,7 @@ pub(crate) mod sys;
 mod client;
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{ChildStdout, Command, Stdio};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -169,7 +169,6 @@ impl std::fmt::Debug for LocalRuntimeSpec {
 }
 
 pub struct LocalLlmRuntime {
-    child: Child,
     containment: ChildContainment,
     /// The guard's life pipe. Dropping it is the parent-death signal.
     life_pipe: Option<std::process::ChildStdin>,
@@ -210,7 +209,7 @@ impl LocalLlmRuntime {
     }
 
     pub fn pid(&self) -> u32 {
-        self.child.id()
+        self.containment.identity().pid
     }
 
     pub fn model_alias(&self) -> &str {
@@ -234,7 +233,7 @@ impl LocalLlmRuntime {
         if self.lifecycle != Lifecycle::Running {
             return Liveness::Crashed;
         }
-        if let Ok(Some(status)) = self.child.try_wait() {
+        if let Some(status) = self.containment.try_wait() {
             self.diagnostics
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner())
@@ -370,16 +369,13 @@ impl LocalLlmRuntime {
         drop(self.life_pipe.take());
         if cfg!(unix) {
             // Give the guard its documented TERM / 2 s / KILL window.
-            let _ = wait_for_exit(&mut self.child, STOP_GRACE);
+            let _ = wait_for_containment(&mut self.containment, STOP_GRACE);
         }
         // Reclaim the contained group even when the guard already exited: a dead
         // guard is not proof that its llama child released the device.
-        self.containment.terminate();
-        if !wait_for_exit(&mut self.child, Duration::from_secs(2)) {
-            let _ = self.child.kill();
-            let _ = wait_for_exit(&mut self.child, Duration::from_secs(2));
-        }
-        let exit = self.child.try_wait().ok().flatten();
+        self.containment.terminate(Duration::from_secs(2));
+        let _ = wait_for_containment(&mut self.containment, Duration::from_secs(2));
+        let exit = self.containment.try_wait();
         if let Some(status) = &exit {
             self.diagnostics
                 .lock()
@@ -398,7 +394,7 @@ impl LocalLlmRuntime {
             let _ = reader.join();
         }
         self.lifecycle = Lifecycle::Stopped;
-        let reaped = exit.is_some() || self.child.try_wait().ok().flatten().is_some();
+        let reaped = exit.is_some() || self.containment.try_wait().is_some();
         if !reaped || still_answering {
             return Err(LlmError::Local(LocalFailure::EndpointStillLive));
         }
@@ -409,7 +405,7 @@ impl LocalLlmRuntime {
         let started = Instant::now();
         let base = client::base_url(&self.endpoint);
         loop {
-            if let Ok(Some(status)) = self.child.try_wait() {
+            if let Some(status) = self.containment.try_wait() {
                 let diagnostics = diagnostics::snapshot(&self.diagnostics);
                 let exit = status.code().or(diagnostics.exit_code);
                 self.diagnostics
@@ -486,13 +482,11 @@ impl Drop for LocalLlmRuntime {
     }
 }
 
-fn wait_for_exit(child: &mut Child, budget: Duration) -> bool {
+fn wait_for_containment(guard: &mut ChildContainment, budget: Duration) -> bool {
     let deadline = Instant::now() + budget;
     loop {
-        match child.try_wait() {
-            Ok(Some(_)) => return true,
-            Ok(None) => {}
-            Err(_) => return false,
+        if guard.try_wait().is_some() {
+            return true;
         }
         if Instant::now() >= deadline {
             return false;
@@ -566,6 +560,7 @@ fn platform_spawn(spec: &LocalRuntimeSpec) -> Result<LocalLlmRuntime, LlmError> 
             return Err(error);
         }
     };
+    let prepared = containment::prepare().map_err(|_| LlmError::Local(LocalFailure::Spawn))?;
     let mut command = Command::new(&spec.supervisor_exe);
     command.arg(crate::llm::guard::GUARD_FLAG);
     command
@@ -577,26 +572,28 @@ fn platform_spawn(spec: &LocalRuntimeSpec) -> Result<LocalLlmRuntime, LlmError> 
         .spawn()
         .map_err(|_| LlmError::Local(LocalFailure::Spawn))?;
     let session = format!("llama-{nonce}");
-    let mut containment = match ChildContainment::adopt(&mut child, &session) {
-        Ok(containment) => containment,
-        Err(_) => {
+    let mut life_pipe = match child.stdin.take() {
+        Some(pipe) => pipe,
+        None => {
             let _ = child.kill();
             let _ = child.wait();
             let _ = std::fs::remove_dir_all(&dir);
             return Err(LlmError::Local(LocalFailure::Spawn));
         }
     };
-    let Some(mut life_pipe) = child.stdin.take() else {
-        containment.terminate();
-        let _ = wait_for_exit(&mut child, Duration::from_secs(2));
-        let _ = std::fs::remove_dir_all(&dir);
-        return Err(LlmError::Local(LocalFailure::Spawn));
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let mut containment = match prepared.adopt(child, &session) {
+        Ok(containment) => containment,
+        Err(_) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(LlmError::Local(LocalFailure::Spawn));
+        }
     };
     let line = match serde_json::to_string(&descriptor) {
         Ok(line) => line,
         Err(_) => {
-            containment.terminate();
-            let _ = wait_for_exit(&mut child, Duration::from_secs(2));
+            containment.terminate(Duration::from_secs(2));
             let _ = std::fs::remove_dir_all(&dir);
             return Err(LlmError::Runtime("descriptor encoding"));
         }
@@ -605,14 +602,12 @@ fn platform_spawn(spec: &LocalRuntimeSpec) -> Result<LocalLlmRuntime, LlmError> 
         .and_then(|()| life_pipe.flush())
         .is_err()
     {
-        containment.terminate();
-        let _ = wait_for_exit(&mut child, Duration::from_secs(2));
+        containment.terminate(Duration::from_secs(2));
         let _ = std::fs::remove_dir_all(&dir);
         return Err(LlmError::Local(LocalFailure::Spawn));
     }
 
     let diagnostics = diagnostics::handle();
-    let stdout = child.stdout.take();
     let started = match stdout {
         Some(stdout) => await_guard_started(stdout),
         None => Err(LlmError::Local(LocalFailure::Spawn)),
@@ -620,19 +615,17 @@ fn platform_spawn(spec: &LocalRuntimeSpec) -> Result<LocalLlmRuntime, LlmError> 
     let reader = match started {
         Ok(reader) => reader,
         Err(error) => {
-            containment.terminate();
-            let _ = wait_for_exit(&mut child, Duration::from_secs(2));
+            containment.terminate(Duration::from_secs(2));
             let _ = std::fs::remove_dir_all(&dir);
             return Err(error);
         }
     };
     let mut readers = vec![reader];
-    if let Some(stderr) = child.stderr.take() {
+    if let Some(stderr) = stderr {
         readers.push(diagnostics::spawn_guard_metadata(stderr, diagnostics.clone()));
     }
     let client = client::build_client(&launch.endpoint, MAX_REQUEST_TIMEOUT)?;
     Ok(LocalLlmRuntime {
-        child,
         containment,
         life_pipe: Some(life_pipe),
         endpoint: launch.endpoint,
@@ -717,21 +710,22 @@ fn platform_spawn(spec: &LocalRuntimeSpec) -> Result<LocalLlmRuntime, LlmError> 
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    let prepared = containment::prepare().map_err(|_| LlmError::Local(LocalFailure::Spawn))?;
     containment::configure(&mut command);
     let mut child = command
         .spawn()
         .map_err(|_| LlmError::Local(LocalFailure::Spawn))?;
-    let containment = match ChildContainment::adopt(&mut child, &session_nonce(&spec.session_nonce)) {
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let containment = match prepared.adopt(child, &session_nonce(&spec.session_nonce)) {
         Ok(containment) => containment,
         Err(_) => {
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(LlmError::Local(LocalFailure::Spawn));
         }
     };
     let diagnostics = diagnostics::handle();
     let mut readers = Vec::new();
-    let port = match child.stdout.take() {
+    let port = match stdout {
         Some(stdout) => {
             let (port, reader) = discover_port(stdout)?;
             readers.push(reader);
@@ -739,13 +733,12 @@ fn platform_spawn(spec: &LocalRuntimeSpec) -> Result<LocalLlmRuntime, LlmError> 
         }
         None => return Err(LlmError::Local(LocalFailure::Spawn)),
     };
-    if let Some(stderr) = child.stderr.take() {
+    if let Some(stderr) = stderr {
         readers.push(diagnostics::spawn_llama_stderr(stderr, diagnostics.clone()));
     }
     let endpoint = LocalEndpoint::Loopback { port };
     let client = client::build_client(&endpoint, MAX_REQUEST_TIMEOUT)?;
     Ok(LocalLlmRuntime {
-        child,
         containment,
         life_pipe: None,
         endpoint,

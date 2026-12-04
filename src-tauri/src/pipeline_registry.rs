@@ -36,12 +36,9 @@ use crate::jobs::StageObserver;
 #[path = "pipeline_registry_generated.rs"]
 mod generated;
 
-/// Capability-owned handler modules. Each module is declared here by fixed path
-/// and exposes `ROUTES`; the generated table below lists the same modules.
-pub(crate) mod handlers {
-    #[path = "pipeline_handlers/text.rs"]
-    pub(crate) mod text;
-}
+/// Capability-owned handler modules. Each module exposes `ROUTES`; the
+/// generated table below lists the same modules.
+pub(crate) use crate::pipeline_handlers as handlers;
 
 /// Closed input-subtype whitelist. `Text` is the `capture` pipeline's text input
 /// (selected text or clipboard); image, page and cue inputs arrive with their own

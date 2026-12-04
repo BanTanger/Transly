@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use transly_core::{
-    AssetKind, Digest, DocumentSummary, Id, InputRef, JobOptions, JobSummary, Lang, OutputFormat,
+    AssetKind, Digest, DocumentSummary, Id, InputRef, JobSummary, Lang, OutputFormat,
     Pipeline, Quality, SegmentPage, SegmentSummary, SelectedTranslationSummary, TextEntityKind,
     TextRange, Time,
 };
@@ -55,6 +55,8 @@ pub struct CreateJobArgs {
     pub client_request_id: Id,
     #[serde(default)]
     pub document_id: Option<Id>,
+    #[serde(default)]
+    pub source_lang: Option<Lang>,
     pub pipeline: Pipeline,
     pub input_ref: InputRef,
     #[serde(default)]

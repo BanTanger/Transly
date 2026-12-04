@@ -1,9 +1,9 @@
-//! Shared apparatus for the T10 text drivers.
-//!
-//! `tools/driver/build.rs` discovers this file like any other scenario module,
-//! so it registers no scenario of its own. The text-roundtrip and job-recovery
-//! drivers use it to open the real app Job service, send the same command
-//! payloads the frozen WebView boundary uses, and read canonical projections.
+// Shared apparatus for the T10 text drivers.
+//
+// `tools/driver/build.rs` discovers this file like any other scenario module,
+// so it registers no scenario of its own. The text-roundtrip and job-recovery
+// drivers use it to open the real app Job service, send the same command
+// payloads the frozen WebView boundary uses, and read canonical projections.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -271,8 +271,10 @@ impl Host {
             provider_profile: Some(profile.clone()),
             provider_credential: Some(credential),
             cloud_enabled: true,
+            dispatcher: None,
+            local_runtime: None,
         };
-        let inner = JobHost::open(config).map_err(|error| format!("open job host: {error}"))?;
+        let inner = JobHost::open(config).map_err(|error| format!("open job host: {error:?}"))?;
         let events = inner.subscribe();
         Ok(Self {
             inner,

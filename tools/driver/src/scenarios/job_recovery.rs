@@ -1,8 +1,8 @@
-//! Fault coverage for a real text Job from `docs/implementation.md` T10.
-//!
-//! Every case goes through the product commands and the canonical store. The
-//! late unit commits are injected through `Database::commit_unit` so the
-//! transaction itself rejects them; nothing here fabricates success state.
+// Fault coverage for a real text Job from `docs/implementation.md` T10.
+//
+// Every case goes through the product commands and the canonical store. The
+// late unit commits are injected through `Database::commit_unit` so the
+// transaction itself rejects them; nothing here fabricates success state.
 
 use serde_json::json;
 use transly_app::jobs::keyword_rules_version;

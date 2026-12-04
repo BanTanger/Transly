@@ -54,7 +54,7 @@ pub(crate) fn build(request: &TranslationRequest) -> Prompt {
 }
 
 /// SHA-256 of the instruction skeleton, as a core digest.
-pub(crate) fn template_sha256() -> Digest {
+pub fn template_sha256() -> Digest {
     let mut hasher = Sha256::new();
     hasher.update(SYSTEM_PROMPT.as_bytes());
     hasher.update(b"\n");

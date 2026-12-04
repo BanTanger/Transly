@@ -1,0 +1,623 @@
+//! The single Job worker.
+//!
+//! One thread owns stage execution for the process. It reads the canonical Job,
+//! runs the delivered `capture` text stages through the fixed dispatcher, and
+//! persists every result under a generation/cancel precondition. A missing
+//! capability fails the Job with its typed error; it never fabricates a
+//! successful unit.
+
+use std::sync::Arc;
+
+use transly_core::{
+    ContextMode, ErrorCode, Id, Job, JobError, JobErrorDetails, JobOptions, JobState, Segment,
+    SegmentFlags, SegmentKind, SegmentUnit, Stage, TerminalOutcome, Time, TranslateInputSegment,
+    TranslateOutput, TranslateUnit, Translation, TranslationContext, TranslationOrigin,
+    TranslationProvenance, TranslationQa, TranslationUsage, UnitOutput, UnitPayload, UnitSpec,
+};
+use transly_runtime::llm::{ProviderGate, TranslationRequest, TranslationSegment};
+use transly_store::{execution_parameters, Database, StoreError};
+
+use crate::jobs::dispatch::{
+    InputSubtype, ModelCallOutcome, StageCall, StageObserver,
+};
+use crate::jobs::error::JobFailure;
+use crate::jobs::host::{Host, JobHostEvent, ModelCallObservation};
+use crate::jobs::keywords::{keyword_rules_version, screen};
+use crate::jobs::store_ext;
+use crate::jobs::text::{source_asset_id, TEXT_CONTEXT_MODE};
+use crate::jobs::util::{deterministic_id, label, now, origin_key, sha256_str};
+
+/// Run until the host is stopped. Each Job id is executed once; a retry means a
+/// new generation and a new queue entry.
+pub(crate) fn run(host: &Arc<Host>) {
+    while let Some(job_id) = host.next_job() {
+        let mut job = match host.db.get_job_entity(&job_id) {
+            Ok(job) => job,
+            Err(_) => continue,
+        };
+        if job.state != JobState::Queued {
+            continue;
+        }
+        if job.cancel_requested {
+            finish(host, &mut job, JobState::Cancelled, None);
+            continue;
+        }
+        job.state = JobState::Running;
+        job.event_seq = job.event_seq.saturating_add(1);
+        job.updated_at = now();
+        if persist(host, &job).is_err() {
+            continue;
+        }
+        let outcome = match job.stage {
+            Stage::Segment => run_segment(host, &mut job),
+            Stage::ScreenKeywords => Ok(()),
+            Stage::Translate => Ok(()),
+            Stage::Export => Err(JobFailure::new(
+                ErrorCode::InternalError,
+                "pipeline.not_implemented",
+                false,
+            )
+            .at_stage(Stage::Export)),
+            _ => Err(JobFailure::invalid("job.stage").at_stage(job.stage)),
+        };
+        match outcome {
+            Ok(()) => {
+                if job.cancel_requested {
+                    finish(host, &mut job, JobState::Cancelled, None);
+                } else if let Err(error) = translate_if_needed(host, &mut job) {
+                    if error.code == ErrorCode::Cancelled || job.cancel_requested {
+                        finish(host, &mut job, JobState::Cancelled, None);
+                    } else {
+                        finish(host, &mut job, JobState::Failed, Some(error));
+                    }
+                } else {
+                    finish(host, &mut job, JobState::Succeeded, None);
+                }
+            }
+            Err(error) => finish(host, &mut job, JobState::Failed, Some(error)),
+        }
+    }
+}
+
+fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+    let document_id = job
+        .document_id
+        .clone()
+        .ok_or_else(|| JobFailure::invalid("job.document"))?;
+    let document = host
+        .db
+        .get_document_entity(&document_id)
+        .map_err(JobFailure::from)?;
+    let asset_id =
+        source_asset_id(&document).ok_or_else(|| JobFailure::invalid("job.source"))?;
+    let asset = host.db.get_asset(&asset_id).map_err(JobFailure::from)?;
+    let path = host
+        .assets
+        .absolute(&asset.relative_path)
+        .map_err(JobFailure::from)?;
+    let bytes = std::fs::read(&path).map_err(|_| {
+        JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.source_unavailable",
+            false,
+        )
+    })?;
+    let text = String::from_utf8(bytes).map_err(|_| JobFailure::invalid("text.encoding"))?;
+
+    let unit = UnitSpec {
+        stage: Stage::Segment,
+        unit_key: sha256_str(&format!("segment.v1:{}", document.id)),
+        input_fingerprint: job.input_fingerprint.clone(),
+        execution_fingerprint: job.execution_fingerprint.clone(),
+        payload: UnitPayload::Segment(SegmentUnit {
+            source_text: text,
+            source_lang: document.source_lang.clone(),
+        }),
+    };
+    let mut observer = HostObserver {
+        host: Arc::clone(host),
+        job_id: job.id.clone(),
+        generation: job.generation,
+    };
+    let call = StageCall {
+        pipeline: job.pipeline,
+        input_subtype: InputSubtype::Text,
+        stage: Stage::Segment,
+        job_id: &job.id,
+        generation: job.generation,
+        unit: &unit,
+        options: &job.options,
+        input_refs: &[],
+        supervisor: host.supervisor.as_ref(),
+        translation: None,
+        observer: &mut observer,
+    };
+    let output = match host.dispatcher.dispatch(call) {
+        Ok(UnitOutput::Segment(output)) => output,
+        Ok(_) => {
+            return Err(JobFailure::new(
+                ErrorCode::InternalError,
+                "stage.invalid_output",
+                false,
+            )
+            .at_stage(Stage::Segment))
+        }
+        Err(failure) => {
+            return Err(JobFailure::new(failure.code, failure.message_key, failure.retryable)
+                .at_stage(Stage::Segment))
+        }
+    };
+
+    let at = now();
+    let document_id = document.id.clone();
+    let source_lang = document.source_lang.clone();
+    let segments: Vec<Segment> = output
+        .segments
+        .iter()
+        .enumerate()
+        .map(|(index, candidate)| {
+            let blocked = screen(&candidate.source_text);
+            Segment {
+                id: deterministic_id(
+                    "transly.segment.v1",
+                    &[document_id.as_str(), &candidate.origin_locator],
+                ),
+                document_id: document_id.clone(),
+                ordinal: u32::try_from(index).unwrap_or(u32::MAX),
+                kind: SegmentKind::Sentence,
+                source_text: candidate.source_text.clone(),
+                source_lang: source_lang.clone(),
+                source_revision: 1,
+                origin_key: origin_key("text.v1", &candidate.origin_locator),
+                translatable: !blocked.blocked,
+                flags: SegmentFlags {
+                    keyword_blocked: blocked.blocked,
+                    matched_rule_ids: blocked.rule_ids,
+                    keyword_rules_version: keyword_rules_version(),
+                    needs_review: false,
+                },
+                created_at: at.clone(),
+                updated_at: at.clone(),
+            }
+        })
+        .collect();
+    let count = u64::try_from(segments.len()).unwrap_or(0);
+    host.db
+        .write(move |mut tx| {
+            for segment in &segments {
+                tx.insert_segment(segment)?;
+            }
+            Ok(())
+        })
+        .map_err(JobFailure::from)?;
+
+    let document = host
+        .db
+        .get_document_entity(&document_id)
+        .map_err(JobFailure::from)?;
+    job.stage = Stage::ScreenKeywords;
+    job.checkpoint.document_revision = Some(document.revision);
+    job.checkpoint.stage = Stage::ScreenKeywords;
+    job.progress.completed = count;
+    job.progress.total = Some(count);
+    job.updated_at = now();
+    job.event_seq = job.event_seq.saturating_add(1);
+    persist(host, job)
+}
+
+/// Run the translate stage when the Job has translatable segments left. A Job
+/// with every segment keyword-blocked finishes after screening.
+fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+    if job.cancel_requested {
+        return Err(JobFailure::new(ErrorCode::Cancelled, "stage.cancelled", false));
+    }
+    let document_id = job
+        .document_id
+        .clone()
+        .ok_or_else(|| JobFailure::invalid("job.document"))?;
+    let document = host
+        .db
+        .get_document_entity(&document_id)
+        .map_err(JobFailure::from)?;
+    let segments = store_ext::segment_entities(host.db.as_ref(), &document_id)
+        .map_err(JobFailure::from)?;
+    let pending: Vec<Segment> = segments.into_iter().filter(|segment| segment.translatable).collect();
+    if pending.is_empty() {
+        job.stage = Stage::Translate;
+        job.progress.completed = job.progress.total.unwrap_or(0);
+        job.updated_at = now();
+        job.event_seq = job.event_seq.saturating_add(1);
+        return persist(host, job);
+    }
+
+    let profile_id = job
+        .provider_profile_id
+        .clone()
+        .or_else(|| host.profile.as_ref().map(|profile| profile.id.clone()))
+        .ok_or_else(|| {
+            JobFailure::new(ErrorCode::ProviderDisabled, "error.provider_disabled", false)
+        })?;
+    let profile = match host.profile.as_ref() {
+        Some(profile) if profile.id == profile_id => profile.clone(),
+        _ => host
+            .db
+            .get_provider_profile(&profile_id)
+            .map_err(JobFailure::from)?,
+    };
+    let gate = ProviderGate {
+        cloud_enabled: host.cloud_enabled,
+        selected_profile_id: profile.id.clone(),
+    };
+    let request = TranslationRequest {
+        job_id: job.id.clone(),
+        generation: job.generation,
+        source_lang: document.source_lang.clone(),
+        target_lang: job.options.target_lang.clone(),
+        quality: job.options.quality,
+        context_mode: TEXT_CONTEXT_MODE,
+        segments: pending
+            .iter()
+            .map(|segment| TranslationSegment {
+                segment_id: segment.id.clone(),
+                source_text: segment.source_text.clone(),
+                source_revision: segment.source_revision,
+                context: Vec::new(),
+            })
+            .collect(),
+        glossary: Vec::new(),
+    };
+    request
+        .check()
+        .map_err(|error| JobFailure::from(error).at_stage(Stage::Translate))?;
+
+    let mut local_runtime = match profile.kind {
+        transly_core::ProviderKind::Local => {
+            let factory = host
+                .local_runtime
+                .as_ref()
+                .ok_or_else(|| {
+                    JobFailure::new(
+                        ErrorCode::LocalInferenceFailed,
+                        "stage.local_runtime_missing",
+                        false,
+                    )
+                })?;
+            let model_asset_id = profile
+                .model_ref
+                .clone()
+                .ok_or_else(|| {
+                    JobFailure::new(ErrorCode::ModelUnavailable, "error.model_unavailable", false)
+                })?;
+            let asset = host
+                .db
+                .get_asset(&model_asset_id)
+                .map_err(JobFailure::from)?;
+            Some(factory(&profile, &asset).map_err(|error| {
+                JobFailure::from(error).at_stage(Stage::Translate)
+            })?)
+        }
+        transly_core::ProviderKind::Cloud => None,
+    };
+    let token = host.token(&job.id);
+    let unit = UnitSpec {
+        stage: Stage::Translate,
+        unit_key: sha256_str(&format!("translate.v1:{}", job.id)),
+        input_fingerprint: job.input_fingerprint.clone(),
+        execution_fingerprint: job.execution_fingerprint.clone(),
+        payload: UnitPayload::Translate(TranslateUnit {
+            segments: pending
+                .iter()
+                .map(|segment| TranslateInputSegment {
+                    segment_id: segment.id.clone(),
+                    source_text: segment.source_text.clone(),
+                    source_lang: segment.source_lang.clone(),
+                    source_revision: segment.source_revision,
+                })
+                .collect(),
+        }),
+    };
+    let empty_glossary: Vec<transly_runtime::llm::GlossaryEntry> = Vec::new();
+    let run = crate::jobs::dispatch::TranslationRun {
+        profile: &profile,
+        gate: &gate,
+        credential: host.credential.as_ref(),
+        local: local_runtime.as_ref(),
+        glossary: &empty_glossary,
+        request: &request,
+        cancel: &token,
+    };
+    let mut observer = HostObserver {
+        host: Arc::clone(host),
+        job_id: job.id.clone(),
+        generation: job.generation,
+    };
+    let call = StageCall {
+        pipeline: job.pipeline,
+        input_subtype: InputSubtype::Text,
+        stage: Stage::Translate,
+        job_id: &job.id,
+        generation: job.generation,
+        unit: &unit,
+        options: &job.options,
+        input_refs: &[],
+        supervisor: host.supervisor.as_ref(),
+        translation: Some(&run),
+        observer: &mut observer,
+    };
+    let output = match host.dispatcher.dispatch(call) {
+        Ok(UnitOutput::Translate(output)) => output,
+        Ok(_) => {
+            return Err(JobFailure::new(
+                ErrorCode::InternalError,
+                "stage.invalid_output",
+                false,
+            )
+            .at_stage(Stage::Translate))
+        }
+        Err(failure) => {
+            return Err(JobFailure::new(failure.code, failure.message_key, failure.retryable)
+                .at_stage(Stage::Translate))
+        }
+    };
+    if let Some(runtime) = local_runtime.as_mut() {
+        let _ = runtime.stop();
+    }
+    persist_translations(host, job, &profile, &document, &pending, output)?;
+    job.stage = Stage::Translate;
+    job.progress.completed = job.progress.total.unwrap_or(0);
+    job.updated_at = now();
+    job.event_seq = job.event_seq.saturating_add(1);
+    persist(host, job)
+}
+
+fn persist_translations(
+    host: &Arc<Host>,
+    job: &Job,
+    profile: &transly_core::ProviderProfile,
+    document: &transly_core::Document,
+    sources: &[Segment],
+    output: TranslateOutput,
+) -> Result<(), JobFailure> {
+    let at = now();
+    let parameters = execution_parameters(&profile.defaults);
+    let template = transly_runtime::llm::TEMPLATE_VERSION;
+    let glossary_fingerprint = host
+        .db
+        .glossary_fingerprint(&document.source_lang, &document.target_lang)
+        .map_err(JobFailure::from)?;
+    let job_id = job.id.clone();
+    let generation = job.generation;
+    let requested = job.execution_fingerprint.clone();
+    let target_lang = job.options.target_lang.clone();
+    let quality = job.options.quality;
+    let template_version = label(template);
+    let template_hash = transly_runtime::llm::prompt_template_sha256();
+    let source_lang = document.source_lang.clone();
+    let source_map: std::collections::BTreeMap<String, Segment> = sources
+        .iter()
+        .map(|segment| (segment.id.as_str().to_owned(), segment.clone()))
+        .collect();
+    let items: Vec<(Id, String, Segment)> = output
+        .segments
+        .iter()
+        .filter_map(|translated| {
+            source_map
+                .get(translated.segment_id.as_str())
+                .map(|source| (translated.segment_id.clone(), translated.text.clone(), source.clone()))
+        })
+        .collect();
+    if items.len() != output.segments.len() {
+        return Err(JobFailure::new(
+            ErrorCode::InternalError,
+            "stage.invalid_output",
+            false,
+        ));
+    }
+
+    host.db
+        .write(move |tx| {
+            let current = tx.job(&job_id)?.ok_or(StoreError::NotFound("job"))?;
+            if current.generation != generation || current.cancel_requested {
+                return Err(StoreError::RevisionConflict);
+            }
+            for (translation_id, text, source) in items {
+                let version = max_version_in(&tx, &source.id, &target_lang)? + 1;
+                let translation = Translation {
+                    id: translation_id,
+                    segment_id: source.id.clone(),
+                    target_lang: target_lang.clone(),
+                    version,
+                    text: text.clone(),
+                    origin: TranslationOrigin::Model,
+                    quality,
+                    provider_profile_id: current.provider_profile_id.clone(),
+                    provider_profile_revision: current.provider_profile_revision,
+                    job_id: Some(job_id.clone()),
+                    source_revision: source.source_revision,
+                    input_fingerprint: job_input_for(&source.source_text, &source_lang, &target_lang),
+                    execution_fingerprint: requested.clone(),
+                    glossary_fingerprint: glossary_fingerprint.clone(),
+                    context: TranslationContext {
+                        mode: ContextMode::SentenceWindow,
+                        segment_ids: Vec::new(),
+                        source_revisions: Vec::new(),
+                        context_hash: sha256_str(&format!("context.v1:{}", source.id)),
+                        prompt_template_version: template_version.clone(),
+                    },
+                    provenance: TranslationProvenance {
+                        model_label: label(&current
+                            .execution
+                            .attempts
+                            .last()
+                            .map(|attempt| attempt.effective_fingerprint.as_str().to_owned())
+                            .unwrap_or_else(|| "model".to_owned())),
+                        model_sha256: None,
+                        runtime_version: None,
+                        model_files: Vec::new(),
+                        template_hash: Some(template_hash.clone()),
+                        requested_execution_fingerprint: requested.clone(),
+                        parameters: parameters.clone(),
+                        usage: TranslationUsage {
+                            input_tokens: None,
+                            output_tokens: None,
+                        },
+                        provider_kind: transly_core::ProvenanceKind::Cloud,
+                        source_text_hash: sha256_str(&source.source_text),
+                    },
+                    qa: TranslationQa {
+                        back_translation: None,
+                        flags: Vec::new(),
+                        reviewed: false,
+                    },
+                    is_selected: false,
+                    created_at: at.clone(),
+                };
+                tx.insert_translation(&translation)?;
+                tx.select_translation(
+                    &source.id,
+                    &translation.id,
+                    source.source_revision,
+                )?;
+            }
+            Ok(())
+        })
+        .map_err(JobFailure::from)
+}
+
+fn max_version_in(
+    tx: &transly_store::WriterTx<'_>,
+    segment_id: &Id,
+    target_lang: &transly_core::Lang,
+) -> Result<u32, StoreError> {
+    let value: Option<i64> = tx.connection().query_row(
+        "SELECT MAX(version) FROM translation WHERE segment_id = ?1 AND target_lang = ?2",
+        [segment_id.as_str(), target_lang.as_str()],
+        |row| row.get(0),
+    )?;
+    Ok(value
+        .and_then(|value| u32::try_from(value).ok())
+        .unwrap_or(0))
+}
+
+fn job_input_for(source_text: &str, source_lang: &transly_core::Lang, target_lang: &transly_core::Lang) -> transly_core::Digest {
+    sha256_str(&format!(
+        "input.v1:{}:{}:{}",
+        source_lang.as_str(),
+        target_lang.as_str(),
+        source_text
+    ))
+}
+
+fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>) {
+    let at = now();
+    job.state = state;
+    job.finished_at = Some(at.clone());
+    job.updated_at = at;
+    job.event_seq = job.event_seq.saturating_add(1);
+    job.terminal_outcome = match state {
+        JobState::Succeeded => Some(TerminalOutcome::Succeeded),
+        JobState::Failed => Some(TerminalOutcome::Failed),
+        JobState::Cancelled => Some(TerminalOutcome::Cancelled),
+        _ => None,
+    };
+    job.error = error.as_ref().map(job_error);
+    let _ = persist(host, job);
+    host.forget_token(&job.id);
+    let _ = host.publish(JobHostEvent::Job(public_event(job)));
+}
+
+fn job_error(failure: &JobFailure) -> JobError {
+    JobError {
+        code: failure.code,
+        domain: None,
+        domain_code: None,
+        stage: failure.stage.unwrap_or(Stage::Segment),
+        retryable: failure.retryable,
+        message_key: label(failure.message_key),
+        details: JobErrorDetails {
+            segment_id: None,
+            asset_id: None,
+        },
+    }
+}
+
+fn public_event(job: &Job) -> transly_core::JobEvent {
+    transly_core::JobEvent {
+        schema_version: 1,
+        event: transly_core::JobEventKind::State,
+        job_id: job.id.clone(),
+        document_id: job.document_id.clone(),
+        generation: job.generation,
+        event_seq: job.event_seq,
+        state: job.state,
+        stage: job.stage,
+        progress: job.progress.clone(),
+        warnings: job.warnings.iter().take(10).cloned().collect(),
+        warnings_count: u32::try_from(job.warnings.len()).unwrap_or(u32::MAX),
+        error: job.error.clone(),
+        updated_at: job.updated_at.clone(),
+    }
+}
+
+fn persist(host: &Host, job: &Job) -> Result<(), JobFailure> {
+    host.db
+        .update_job(job.clone(), job.generation)
+        .map_err(JobFailure::from)
+}
+
+struct HostObserver {
+    host: Arc<Host>,
+    job_id: Id,
+    generation: u32,
+}
+
+impl StageObserver for HostObserver {
+    fn model_request_started(&mut self, stage: Stage, segment_ids: &[Id], profile_id: &Id) {
+        self.host.record_observation(ModelCallObservation {
+            job_id: self.job_id.clone(),
+            generation: self.generation,
+            stage,
+            segment_ids: segment_ids.to_vec(),
+            context_segment_ids: Vec::new(),
+            redacted_context_segment_ids: Vec::new(),
+            provider_profile_id: profile_id.clone(),
+            model_label: String::new(),
+            outcome: ModelCallOutcome::Started,
+        });
+        let _ = self.host.publish(JobHostEvent::ModelRequestStarted {
+            job_id: self.job_id.clone(),
+            generation: self.generation,
+            stage,
+            segment_ids: segment_ids.to_vec(),
+        });
+    }
+
+    fn model_request_finished(
+        &mut self,
+        stage: Stage,
+        outcome: ModelCallOutcome,
+        model_label: Option<&str>,
+    ) {
+        self.host.record_observation(ModelCallObservation {
+            job_id: self.job_id.clone(),
+            generation: self.generation,
+            stage,
+            segment_ids: Vec::new(),
+            context_segment_ids: Vec::new(),
+            redacted_context_segment_ids: Vec::new(),
+            provider_profile_id: Id::try_from("00000000-0000-4000-8000-000000000000")
+                .expect("static id"),
+            model_label: model_label.unwrap_or_default().to_owned(),
+            outcome,
+        });
+        let _ = self.host.publish(JobHostEvent::ModelRequestFinished {
+            job_id: self.job_id.clone(),
+            generation: self.generation,
+            stage,
+            outcome,
+        });
+    }
+}
+
+#[allow(dead_code)]
+fn unused_marker(_: Time, _: JobOptions, _: Database) {}
