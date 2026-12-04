@@ -90,6 +90,11 @@ pub(crate) fn resolve_options(
     if target_lang.is_unknown() {
         return Err(JobFailure::invalid("options.target_lang"));
     }
+    if let Some(version) = args.pipeline_schema_version {
+        if version != 1 {
+            return Err(JobFailure::invalid("options.pipeline_schema_version"));
+        }
+    }
     let keyword_version = match &args.keyword_rules_version {
         Some(version) if version.as_str() != RULE_TABLE_VERSION => {
             return Err(JobFailure::invalid("options.keyword_rules_version"));

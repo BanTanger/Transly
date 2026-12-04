@@ -37,6 +37,8 @@ pub struct OptionsArgs {
     pub selected_segment_ids: Option<Vec<Id>>,
     #[serde(default)]
     pub keyword_rules_version: Option<transly_core::Label>,
+    #[serde(default)]
+    pub pipeline_schema_version: Option<u32>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

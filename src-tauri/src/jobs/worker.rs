@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use transly_core::{
-    ContextMode, ErrorCode, Id, Job, JobError, JobErrorDetails, JobOptions, JobState, Segment,
+    ContextMode, ErrorCode, Id, InputAssetRef, InputAssetTag, InputRef, Job, JobError, JobErrorDetails, JobOptions, JobState, Segment,
     SegmentFlags, SegmentKind, SegmentUnit, Stage, TerminalOutcome, Time, TranslateInputSegment,
     TranslateOutput, TranslateUnit, Translation, TranslationContext, TranslationOrigin,
     TranslationProvenance, TranslationQa, TranslationUsage, UnitOutput, UnitPayload, UnitSpec,
@@ -114,6 +114,10 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
             source_lang: document.source_lang.clone(),
         }),
     };
+    let input_refs = vec![InputRef::Asset(InputAssetRef {
+        kind: InputAssetTag::Asset,
+        asset_id: asset_id.clone(),
+    })];
     let mut observer = HostObserver {
         host: Arc::clone(host),
         job_id: job.id.clone(),
@@ -127,7 +131,7 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         generation: job.generation,
         unit: &unit,
         options: &job.options,
-        input_refs: &[],
+        input_refs: &input_refs,
         supervisor: host.supervisor.as_ref(),
         translation: None,
         observer: &mut observer,
@@ -298,6 +302,13 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         }
         transly_core::ProviderKind::Cloud => None,
     };
+    let input_refs = match source_asset_id(&document) {
+        Some(asset_id) => vec![InputRef::Asset(InputAssetRef {
+            kind: InputAssetTag::Asset,
+            asset_id,
+        })],
+        None => Vec::new(),
+    };
     let token = host.token(&job.id);
     let unit = UnitSpec {
         stage: Stage::Translate,
@@ -339,7 +350,7 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         generation: job.generation,
         unit: &unit,
         options: &job.options,
-        input_refs: &[],
+        input_refs: &input_refs,
         supervisor: host.supervisor.as_ref(),
         translation: Some(&run),
         observer: &mut observer,
@@ -511,6 +522,10 @@ fn job_input_for(source_text: &str, source_lang: &transly_core::Lang, target_lan
 fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>) {
     let at = now();
     job.state = state;
+    job.stage = Stage::Cleanup;
+    if state != JobState::Cancelled {
+        job.cancel_requested = false;
+    }
     job.finished_at = Some(at.clone());
     job.updated_at = at;
     job.event_seq = job.event_seq.saturating_add(1);
@@ -521,7 +536,15 @@ fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>
         _ => None,
     };
     job.error = error.as_ref().map(job_error);
-    let _ = persist(host, job);
+    if let Err(error) = persist(host, job) {
+        eprintln!(
+            "transly-worker: persist terminal {} failed: {} ({} at {})",
+            job.id.as_str(),
+            error.message_key,
+            error.code.as_str(),
+            error.stage.map(|stage| stage.as_str()).unwrap_or("-")
+        );
+    }
     host.forget_token(&job.id);
     let _ = host.publish(JobHostEvent::Job(public_event(job)));
 }
