@@ -99,7 +99,7 @@ Job.stage 路径 =
   resolve_link -> select_subtitle -> download_subtitle -> parse_subtitle
     -> segment -> screen_keywords -> translate -> reflow_subtitles -> export -> cleanup
   或
-  resolve_link -> select_subtitle -> download_audio -> transcribe
+  resolve_link -> select_subtitle -> download_audio -> vad -> transcribe
     -> segment -> screen_keywords -> translate -> reflow_subtitles -> export -> cleanup
 
 任意非终态 -> 取消请求 -> stage=cleanup -> state=cancelled
@@ -361,7 +361,7 @@ audio_options = {
 | `VL_COOKIE_FILE_NO_MATCH` | 无目标站点有效 cookie | “文件中没有该站点可用的登录态，或登录态已过期。” | 登录目标站点后重新选择文件，或选择 Firefox |
 | `VL_BROWSER_NOT_FOUND` / `VL_BROWSER_UNSUPPORTED` | 未找到允许的本机 profile，或矩阵禁用组合 | “所选浏览器不可读取，请选择受支持的会话来源。” | 选择已安装 Firefox、匿名解析或一次性文件导入 |
 | `VL_NOT_SINGLE_MEDIA` | 输入多链接、合集、频道、多媒体集合或直播 | “这里只接受一个已结束的视频链接，不支持合集、频道或直播。” | 返回单链接输入框，保留非敏感的校验提示，不开始下载 |
-| `VL_NO_AUDIO_FORMAT` | 无可用字幕且无纯音频格式 | “没有可用字幕或独立音频，无法继续转写。” | 导入本地音频、视频或字幕 |
+| `VL_NO_AUDIO_FORMAT` | 无可用字幕且无纯音频格式 | “没有可用字幕或独立音频，无法继续转写。” | 导入本地音频或字幕文件；不接受视频文件，不新增本地视频入口 |
 | `VL_MEDIA_TOO_LARGE` | 时长超过 4 小时或音频超过 2 GiB | “该媒体超过单条处理上限，请导入裁剪后的本地文件。” | 返回本地文件导入入口，不自动分集或分批 |
 | `VL_RATE_LIMITED` | HTTP 429 或 extractor 明确限流 | “站点暂时限制请求，请至少等待 60 秒后再试。” | 冷却结束后启用手动“重试”，不轮换浏览器、账号或代理 |
 | `VL_TIMEOUT` / `VL_NETWORK` | 上述阶段超时、DNS 或 TLS 错误 | “连接未完成，当前任务已停止。” | 检查网络和显式代理设置后手动重试，不切换云端或会话来源 |

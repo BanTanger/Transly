@@ -64,7 +64,7 @@ engine：
 	任何进程代次变化 -> 受影响运行态 Job 变为 interrupted
 
 llama-server：
-	启动 deadline 90s；每 5s GET /health，单次 deadline 2s
+	启动 deadline 90s，启动期每 1s GET /health；ready/busy 期每 5s 探测（细则以 #16 §运行时并发与回收为准），单次 deadline 2s
 	200 -> ready；503 -> loading，不计探针失败，但不延长启动 deadline
 	连续 3 次超时/拒绝连接 -> 恢复
 	同模型滚动 5min 最多重启 2 次，退避 1s / 2s

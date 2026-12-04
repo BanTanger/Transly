@@ -355,7 +355,9 @@ Asset.metadata = {
 	derivation:null|{tool:string,version:string,input_hash:Hash,options_hash:Hash},
 	translation_ids:[Id],                             # clean_plate 不含译文，rendered/export 列出引用
 	model:null|{
-		catalog_id:string,format:"gguf"|"onnx"|"bin",role:"mt"|"asr"|"ocr"|"inpaint",verified:bool,
+		catalog_id:string,
+		format:"gguf"|"whisper-ggml"|"onnx"|"ctranslate2"|"safetensors"|"torchscript",
+		role:"translate"|"asr"|"ocr"|"detect"|"inpaint",verified:bool,
 		manifest_hash:Hash,files:[{path:string,sha256:Hash,byte_size:int}]
 	}
 }
@@ -389,7 +391,7 @@ ProviderProfile.transport = {timeout_ms:int,max_retries:int,proxy_ref:string|nul
 ProviderProfile.headers = {"HTTP-Referer"?:string,"X-Title"?:string}
 ProviderProfile.runtime = null|{
 	backend:"auto"|"metal"|"cuda"|"vulkan"|"rocm"|"cpu",
-	ctx_size:int,kv_type_k:"q8_0",kv_type_v:"q8_0",gpu_layers:int,
+	ctx_size:int,kv_type_k:"f16"|"q8_0",kv_type_v:"f16"|"q8_0",gpu_layers:int,
 	parallel:1,runtime_version:string
 }
 
@@ -415,7 +417,7 @@ SubtitleCue.settings = {
 
 #16 使用 `Asset(kind=model).id` 作为安装后模型引用。`catalog_id` 仅是模型目录中的技术键，不是新领域实体。`Settings.default_provider_profile_id` 和三档覆盖值均指向 ProviderProfile，不直接指模型文件。Profile 的 local `base_url` 为 null，由 Rust supervisor 注入回环地址；临时端口、PID、GPU 租约和 llama-server 内部 token 不入库。删除正在使用的模型先失败为 `MODEL_IN_USE`，不能悬空引用。
 
-模型分片不是多个业务实体。一个完整安装 variant 对应一个 Asset，其 relative_path 指向模型目录中的技术 manifest，byte_size 为成员文件总量，sha256 为按相对路径排序后 `{path,sha256}` 数组的 aggregate digest。单文件仍保留 files[0].sha256。任何分片缺失都不能令 verified=true；Translation.provenance 的 model_sha256 使用 aggregate digest，模板 hash、各文件 hash 与 runtime build 都参与执行指纹。
+模型分片不是多个业务实体。一个完整安装 variant 对应一个 Asset，其 relative_path 指向模型目录中的技术 manifest，byte_size 为成员文件总量，sha256 为 `#16` §manifest 交叉校验第 3 条定义的 `aggregate_sha256`（按 path 字节序排序后逐文件拼接 `path + NUL + 十进制 size_bytes + NUL + sha256 + LF` 再取 SHA-256），本文件不另立编码。单文件仍保留 files[0].sha256。任何分片缺失都不能令 verified=true；Translation.provenance 的 model_sha256 使用 aggregate digest，模板 hash、各文件 hash 与 runtime build 都参与执行指纹。
 
 #18 视频链接使用 Job 的 `generation`、`event_seq`、`checkpoint`，cookie 和签名 URL 只在内存。#20 桌面集成复用相同任务状态与分页，不另建 config.json。打包和资源定位不能把 `relative_path` 改成安装目录下的绝对路径。资源根为 Rust 的 `appLocalDataDir(com.transly.app)`，以下路径均相对此根。
 
@@ -509,9 +511,13 @@ Job.checkpoint = {
 	volatile_input_required:bool
 }
 Job.error = null|{
-	code:ErrorCode,stage:Stage,retryable:bool,message_key:string,
+	code:ErrorCode,domain:null|"video_link",domain_code:string|null,
+	stage:Stage,retryable:bool,message_key:string,
 	details:{segment_id:Id|null,asset_id:Id|null}
 }
+# domain=null 时 domain_code 必须为 null。domain="video_link" 时 domain_code 取 #18 的封闭枚举
+# VideoLinkError（VL_*），由 core 生成同一份 Rust/Python/前端校验；未知组合拒绝，不落自由文本。
+# 用户可见文案由 domain_code 映射，code 仍表达通用类别，二者都要保留。
 ErrorCode = INVALID_ARGUMENT | INVALID_GEOMETRY | NOT_FOUND | CURSOR_STALE |
 	INPUT_REQUIRED | PERMISSION_DENIED | SOURCE_UNAVAILABLE | MODEL_UNAVAILABLE |
 	MODEL_IN_USE | PROVIDER_DISABLED | LOCAL_INFERENCE_FAILED | CLOUD_REQUEST_FAILED |
@@ -671,7 +677,7 @@ max_bytes 是未转义文本的 UTF-8 上限，响应还必须满足 JSON 编码
 ```json
 {
 	"schema_version": 1,
-	"event": "jobs://progress",
+	"event": "job.progress",
 	"job_id": "019ba100-0000-7000-8000-000000000003",
 	"document_id": "019ba100-0000-7000-8000-000000000001",
 	"storage": "persisted",
@@ -706,11 +712,11 @@ event_seq 是同一 Job 跨 attempt 单调递增序号，Rust 在状态提交后
 
 ### 2.10 Settings、GlossaryTerm、HistoryEntry 的导入导出
 
-仅做本地 JSON 文件。三个 kind 共用以下 JSON Schema 2020-12，文件一次只导出一种 kind，schema_version 与数据库 user_version 分开演进。Settings 的本地运行值在导出字段之外还包含 `quality_overrides:{fast:Id|null,standard:Id|null,refined:Id|null}`、`cloud_enabled:bool`、`history_enabled:bool`。默认 cloud_enabled=false、history_enabled=true；实时语音始终要显式保存，不受普通历史自动保存开关影响。
+仅做本地 JSON 文件。三个 kind 共用以下 JSON Schema 2020-12，文件一次只导出一种 kind，schema_version 与数据库 user_version 分开演进。Settings 的本地运行值在导出字段之外还包含 `quality_overrides`、`cloud_enabled`、`history_enabled`、`video_link`、`desktop`。默认 cloud_enabled=false、history_enabled=true；实时语音始终要显式保存，不受普通历史自动保存开关影响。
 
-Profile、模型路径、API key、api_key_ref、cookie、热键授权、TCC 状态、默认 Provider 引用不跨机器导出。设置导入不启用云，不改本机 Provider 选择。OS 热键与设备选择由 #20 本机配置负责，不混入可移植设置；这些本机值仍存 Settings.value，不另建第二份配置文件。
+导出文件只含上表的可移植子集（ui_language、target_lang、quality、bilingual、theme）；`video_link`、`desktop`（快捷键、悬浮球、自动划词、设备、登录启动）、quality_overrides、cloud_enabled、history_enabled 是本机运行值，写进 Settings.value 但不进导出。Profile、模型路径、API key、api_key_ref、cookie、热键授权、TCC 状态、默认 Provider 引用不跨机器导出。设置导入不启用云，不改本机 Provider 选择。OS 热键与设备选择由 #20 本机配置负责，不混入可移植设置；这些本机值仍存 Settings.value，不另建第二份配置文件。
 
-Settings.value 的完整结构为 `{ui_language:Lang,target_lang:Lang,quality:Quality,bilingual:bool,theme:system|light|dark,quality_overrides:{fast:Id|null,standard:Id|null,refined:Id|null},cloud_enabled:bool,history_enabled:bool,desktop:{shortcuts:{capture:string,selection:string,speech:string},audio_device_id:string|null,start_at_login:bool}}`。默认 Provider 在 SQL 独立列中。三档覆盖引用必须存在且启用；删 Profile 时同事务将覆盖引用置 null。desktop 的快捷键规范与设备枚举由 #20 校验，OS 权限本身不写作已授权布尔值。
+Settings.value 的完整结构为 `{ui_language:Lang,target_lang:Lang,quality:Quality,bilingual:bool,theme:Theme,quality_overrides:{fast:Id|null,standard:Id|null,refined:Id|null},cloud_enabled:bool,history_enabled:bool,video_link:{browser_preference:Browser,declaration_version:uint32},desktop:{shortcuts:{launcher:string|null,selection:string|null,screenshot:string|null,speech:string|null},auto_selection_enabled:bool,floating_ball:{enabled:bool,x:float|null,y:float|null},audio_device_id:string|null,start_at_login:bool}}`。默认 Provider 在 SQL 独立列中。三档覆盖引用必须存在且启用；删 Profile 时同事务将覆盖引用置 null。`Theme = quiet|liquid|paper|swiss|terminal|bento`，默认 `quiet`，取值与 UI `data-theme` 一致；六套主题只换 token，不换结构，不提供 light/dark 或跟随系统开关。热键每动作一个绑定，`null` 表示未绑定/禁用，默认值见 `#20` §4；`floating_ball` 默认关闭，`x/y` 为工作区归一化坐标，关闭时为 null；`auto_selection_enabled` 默认 false；`start_at_login` 默认 false。Browser 取 `#18` 的 `none|firefox|chrome|edge|safari`，默认 `firefox`。desktop 的快捷键规范与设备枚举由 #20 校验，OS 权限本身不写作已授权布尔值。
 
 ```json
 {
@@ -733,7 +739,7 @@ Settings.value 的完整结构为 `{ui_language:Lang,target_lang:Lang,quality:Qu
 				"target_lang": {"$ref": "#/$defs/lang"},
 				"quality": {"enum": ["fast", "standard", "refined"]},
 				"bilingual": {"type": "boolean"},
-				"theme": {"enum": ["system", "light", "dark"]}
+				"theme": {"enum": ["quiet", "liquid", "paper", "swiss", "terminal", "bento"]}
 			}
 		},
 		"term": {
