@@ -625,6 +625,12 @@
       "value": "sha256:abc"
     },
     {
+      "name": "invalid.digest.trailing_newline",
+      "type": "Digest",
+      "valid": false,
+      "value": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+    },
+    {
       "name": "invalid.document.revision_zero",
       "type": "Document",
       "valid": false,
@@ -887,6 +893,12 @@
       "type": "ErrorCode",
       "valid": false,
       "value": "VL_TIMEOUT"
+    },
+    {
+      "name": "invalid.id.trailing_newline",
+      "type": "Id",
+      "valid": false,
+      "value": "019ba100-0000-7000-8000-000000000001\n"
     },
     {
       "name": "invalid.id.uppercase",
@@ -1552,6 +1564,12 @@
       "value": "j"
     },
     {
+      "name": "invalid.lang.trailing_newline",
+      "type": "Lang",
+      "valid": false,
+      "value": "en\n"
+    },
+    {
       "name": "invalid.point.out_of_range",
       "type": "Point",
       "valid": false,
@@ -1628,6 +1646,246 @@
         "source_text": "今日は晴れです。",
         "translatable": true,
         "updated_at": "2026-12-04T00:00:01.000Z"
+      }
+    },
+    {
+      "name": "invalid.settings.accelerator.consecutive_plus",
+      "type": "Settings",
+      "valid": false,
+      "value": {
+        "bilingual": false,
+        "cloud_enabled": false,
+        "desktop": {
+          "audio_device_id": null,
+          "auto_selection_enabled": false,
+          "floating_ball": {
+            "enabled": false,
+            "x": null,
+            "y": null
+          },
+          "shortcuts": {
+            "launcher": "x++y",
+            "screenshot": null,
+            "selection": "CmdOrCtrl+Shift+Y",
+            "speech": null
+          },
+          "speech_bar": {
+            "calibration_enabled": false,
+            "font_scale": 1.0,
+            "locked": true,
+            "opacity": 92,
+            "position": null,
+            "text_color": "follow_theme",
+            "width_px": 720
+          },
+          "start_at_login": false
+        },
+        "history_enabled": true,
+        "quality": "standard",
+        "quality_overrides": {
+          "fast": null,
+          "refined": null,
+          "standard": null
+        },
+        "target_lang": "zh-Hans",
+        "theme": "quiet",
+        "ui_language": "zh-Hans",
+        "video_link": {
+          "browser_preference": "firefox",
+          "declaration_version": 0
+        }
+      }
+    },
+    {
+      "name": "invalid.settings.accelerator.leading_plus",
+      "type": "Settings",
+      "valid": false,
+      "value": {
+        "bilingual": false,
+        "cloud_enabled": false,
+        "desktop": {
+          "audio_device_id": null,
+          "auto_selection_enabled": false,
+          "floating_ball": {
+            "enabled": false,
+            "x": null,
+            "y": null
+          },
+          "shortcuts": {
+            "launcher": "+x",
+            "screenshot": null,
+            "selection": "CmdOrCtrl+Shift+Y",
+            "speech": null
+          },
+          "speech_bar": {
+            "calibration_enabled": false,
+            "font_scale": 1.0,
+            "locked": true,
+            "opacity": 92,
+            "position": null,
+            "text_color": "follow_theme",
+            "width_px": 720
+          },
+          "start_at_login": false
+        },
+        "history_enabled": true,
+        "quality": "standard",
+        "quality_overrides": {
+          "fast": null,
+          "refined": null,
+          "standard": null
+        },
+        "target_lang": "zh-Hans",
+        "theme": "quiet",
+        "ui_language": "zh-Hans",
+        "video_link": {
+          "browser_preference": "firefox",
+          "declaration_version": 0
+        }
+      }
+    },
+    {
+      "name": "invalid.settings.accelerator.plus",
+      "type": "Settings",
+      "valid": false,
+      "value": {
+        "bilingual": false,
+        "cloud_enabled": false,
+        "desktop": {
+          "audio_device_id": null,
+          "auto_selection_enabled": false,
+          "floating_ball": {
+            "enabled": false,
+            "x": null,
+            "y": null
+          },
+          "shortcuts": {
+            "launcher": "+",
+            "screenshot": null,
+            "selection": "CmdOrCtrl+Shift+Y",
+            "speech": null
+          },
+          "speech_bar": {
+            "calibration_enabled": false,
+            "font_scale": 1.0,
+            "locked": true,
+            "opacity": 92,
+            "position": null,
+            "text_color": "follow_theme",
+            "width_px": 720
+          },
+          "start_at_login": false
+        },
+        "history_enabled": true,
+        "quality": "standard",
+        "quality_overrides": {
+          "fast": null,
+          "refined": null,
+          "standard": null
+        },
+        "target_lang": "zh-Hans",
+        "theme": "quiet",
+        "ui_language": "zh-Hans",
+        "video_link": {
+          "browser_preference": "firefox",
+          "declaration_version": 0
+        }
+      }
+    },
+    {
+      "name": "invalid.settings.accelerator.trailing_newline",
+      "type": "Settings",
+      "valid": false,
+      "value": {
+        "bilingual": false,
+        "cloud_enabled": false,
+        "desktop": {
+          "audio_device_id": null,
+          "auto_selection_enabled": false,
+          "floating_ball": {
+            "enabled": false,
+            "x": null,
+            "y": null
+          },
+          "shortcuts": {
+            "launcher": "x\n",
+            "screenshot": null,
+            "selection": "CmdOrCtrl+Shift+Y",
+            "speech": null
+          },
+          "speech_bar": {
+            "calibration_enabled": false,
+            "font_scale": 1.0,
+            "locked": true,
+            "opacity": 92,
+            "position": null,
+            "text_color": "follow_theme",
+            "width_px": 720
+          },
+          "start_at_login": false
+        },
+        "history_enabled": true,
+        "quality": "standard",
+        "quality_overrides": {
+          "fast": null,
+          "refined": null,
+          "standard": null
+        },
+        "target_lang": "zh-Hans",
+        "theme": "quiet",
+        "ui_language": "zh-Hans",
+        "video_link": {
+          "browser_preference": "firefox",
+          "declaration_version": 0
+        }
+      }
+    },
+    {
+      "name": "invalid.settings.accelerator.trailing_plus",
+      "type": "Settings",
+      "valid": false,
+      "value": {
+        "bilingual": false,
+        "cloud_enabled": false,
+        "desktop": {
+          "audio_device_id": null,
+          "auto_selection_enabled": false,
+          "floating_ball": {
+            "enabled": false,
+            "x": null,
+            "y": null
+          },
+          "shortcuts": {
+            "launcher": "x+",
+            "screenshot": null,
+            "selection": "CmdOrCtrl+Shift+Y",
+            "speech": null
+          },
+          "speech_bar": {
+            "calibration_enabled": false,
+            "font_scale": 1.0,
+            "locked": true,
+            "opacity": 92,
+            "position": null,
+            "text_color": "follow_theme",
+            "width_px": 720
+          },
+          "start_at_login": false
+        },
+        "history_enabled": true,
+        "quality": "standard",
+        "quality_overrides": {
+          "fast": null,
+          "refined": null,
+          "standard": null
+        },
+        "target_lang": "zh-Hans",
+        "theme": "quiet",
+        "ui_language": "zh-Hans",
+        "video_link": {
+          "browser_preference": "firefox",
+          "declaration_version": 0
+        }
       }
     },
     {
@@ -2272,6 +2530,80 @@
       }
     },
     {
+      "name": "invalid.text_block.empty_link",
+      "type": "TextBlock",
+      "valid": false,
+      "value": {
+        "asset_id": "019ba100-0000-7000-8000-000000000009",
+        "bbox": {
+          "x0": 0.1,
+          "x1": 0.9,
+          "y0": 0.1,
+          "y1": 0.9
+        },
+        "confidence": 0.98,
+        "container_path": [
+          0,
+          0,
+          0
+        ],
+        "id": "019ba100-0000-7000-8000-000000000008",
+        "order_source": "extractor",
+        "ordinal": 0,
+        "page_index": 0,
+        "polygon": [
+          [
+            0.1,
+            0.1
+          ],
+          [
+            0.9,
+            0.1
+          ],
+          [
+            0.5,
+            0.9
+          ]
+        ],
+        "segment_id": "019ba100-0000-7000-8000-000000000002",
+        "source_end": 9,
+        "source_start": 0,
+        "structure": {
+          "alt": null,
+          "block_type": "text",
+          "column": null,
+          "heading_level": null,
+          "language": "ja",
+          "links": [
+            {
+              "href": "",
+              "range": {
+                "end": 1,
+                "start": 0
+              }
+            }
+          ],
+          "list_index": null,
+          "list_ordered": null,
+          "row": null,
+          "title": null
+        },
+        "style": {
+          "align": "start",
+          "background": null,
+          "bubble_polygon": null,
+          "font_family": null,
+          "font_size_norm": 0.05,
+          "foreground": "#000000",
+          "mask_asset_id": null,
+          "rotation_deg": 0.0,
+          "stroke_color": null,
+          "stroke_width_norm": null
+        },
+        "writing_mode": "horizontal_ltr"
+      }
+    },
+    {
       "name": "invalid.theme.dark",
       "type": "Theme",
       "valid": false,
@@ -2288,6 +2620,12 @@
       "type": "Time",
       "valid": false,
       "value": "2026-12-04T00:00:00Z"
+    },
+    {
+      "name": "invalid.time.trailing_newline",
+      "type": "Time",
+      "valid": false,
+      "value": "2026-12-04T00:00:00.000Z\n"
     },
     {
       "name": "invalid.translate_output.empty",
@@ -3033,6 +3371,54 @@
           },
           "shortcuts": {
             "launcher": "CmdOrCtrl+Shift+Space",
+            "screenshot": null,
+            "selection": "CmdOrCtrl+Shift+Y",
+            "speech": null
+          },
+          "speech_bar": {
+            "calibration_enabled": false,
+            "font_scale": 1.0,
+            "locked": true,
+            "opacity": 92,
+            "position": null,
+            "text_color": "follow_theme",
+            "width_px": 720
+          },
+          "start_at_login": false
+        },
+        "history_enabled": true,
+        "quality": "standard",
+        "quality_overrides": {
+          "fast": null,
+          "refined": null,
+          "standard": null
+        },
+        "target_lang": "zh-Hans",
+        "theme": "quiet",
+        "ui_language": "zh-Hans",
+        "video_link": {
+          "browser_preference": "firefox",
+          "declaration_version": 0
+        }
+      }
+    },
+    {
+      "name": "settings.single_key_accelerator",
+      "type": "Settings",
+      "valid": true,
+      "value": {
+        "bilingual": false,
+        "cloud_enabled": false,
+        "desktop": {
+          "audio_device_id": null,
+          "auto_selection_enabled": false,
+          "floating_ball": {
+            "enabled": false,
+            "x": null,
+            "y": null
+          },
+          "shortcuts": {
+            "launcher": "x",
             "screenshot": null,
             "selection": "CmdOrCtrl+Shift+Y",
             "speech": null

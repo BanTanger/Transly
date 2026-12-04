@@ -151,7 +151,7 @@ macro_rules! sized_string {
 pub struct Id(String);
 pattern_string!(
     Id,
-    "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+    "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])",
     |s: &str| {
         s.len() == 36
             && s.bytes()
@@ -168,7 +168,7 @@ pattern_string!(
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Digest(String);
-pattern_string!(Digest, "^sha256:[0-9a-f]{64}$", |s: &str| {
+pattern_string!(Digest, "^sha256:[0-9a-f]{64}(?![\\s\\S])", |s: &str| {
     s.len() == 71
         && s.starts_with("sha256:")
         && s[7..]
@@ -188,7 +188,7 @@ impl Digest {
 pub struct Time(String);
 pattern_string!(
     Time,
-    "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+    "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z(?![\\s\\S])",
     |s: &str| is_timestamp(s),
     Some("date-time")
 );
@@ -197,7 +197,7 @@ pattern_string!(
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Lang(String);
-pattern_string!(Lang, "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$", |s: &str| {
+pattern_string!(Lang, "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*(?![\\s\\S])", |s: &str| {
     if !(2..=35).contains(&s.len()) {
         return false;
     }
@@ -226,7 +226,7 @@ sized_string!(Label, 1, 1024, |s: &str| !s.is_empty() && s.len() <= 1024);
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Accelerator(String);
-sized_string!(Accelerator, 1, 64, |s: &str| {
+pattern_string!(Accelerator, "^(?!\\+)(?!.*\\+\\+)[A-Za-z0-9+, -]*[A-Za-z0-9, -](?![\\s\\S])", |s: &str| {
     !s.is_empty()
         && s.len() <= 64
         && s.bytes().all(|b| {
