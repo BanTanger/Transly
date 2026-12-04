@@ -479,7 +479,7 @@ impl ImportSessions {
 
         let (manifest, license, stage, warnings) = match candidate {
             Some(candidate) => {
-                let (mode, template_id, template_digest, mut warnings) = resolve_template(
+                let (mode, template_id, template_digest, warnings) = resolve_template(
                     Some(&candidate.chat_template),
                     first.chat_template_sha256.clone(),
                     options,

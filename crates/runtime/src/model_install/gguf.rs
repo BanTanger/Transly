@@ -185,13 +185,14 @@ pub fn inspect_reader(reader: impl Read, file_size: u64) -> Result<GgufInfo, Ggu
     if version != GGUF_VERSION {
         return Err(GgufError::UnsupportedVersion(version));
     }
-    let metadata_count = cursor.u64()?;
-    if metadata_count > MAX_METADATA_ENTRIES {
-        return Err(GgufError::MetadataCount(metadata_count));
-    }
+    // GGUF v3 header order is version, tensor_count, metadata_kv_count.
     let tensor_count = cursor.u64()?;
     if tensor_count > MAX_TENSORS {
         return Err(GgufError::TensorCount(tensor_count));
+    }
+    let metadata_count = cursor.u64()?;
+    if metadata_count > MAX_METADATA_ENTRIES {
+        return Err(GgufError::MetadataCount(metadata_count));
     }
 
     let mut seen_keys: HashSet<String> = HashSet::new();

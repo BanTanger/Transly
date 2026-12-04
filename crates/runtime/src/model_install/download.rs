@@ -454,7 +454,7 @@ impl HttpClient {
                         .and_then(parse_content_range);
                     let valid = matches!(
                         content_range,
-                        Some(ContentRange::Range { start, total })
+                        Some(ContentRange::Range { start, total, .. })
                             if start == received && total == expected
                     );
                     if !valid {

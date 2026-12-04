@@ -302,6 +302,31 @@ impl FileGrants {
         Ok(grant)
     }
 
+    /// Re-open a granted directory after re-verifying the path and the opened
+    /// directory's identity. Callers receive only the canonical root.
+    pub fn open_directory(
+        &self,
+        scope: &Id,
+        grant: &GrantId,
+    ) -> Result<AuthorizedDirectory, GrantError> {
+        let record = self.lookup(scope, grant)?;
+        let (canonical_root, identity) = match record {
+            GrantRecord::Directory {
+                canonical_root,
+                identity,
+            } => (canonical_root, identity),
+            GrantRecord::File { .. } => return Err(GrantError::NotDirectory),
+        };
+        let metadata = fs::metadata(&canonical_root).map_err(source_error)?;
+        if !metadata.is_dir() {
+            return Err(GrantError::NotDirectory);
+        }
+        if !identity.matches(&metadata) {
+            return Err(GrantError::RootChanged);
+        }
+        Ok(AuthorizedDirectory { canonical_root })
+    }
+
     /// Re-open the granted file after re-verifying the path, the opened handle's
     /// identity and the recorded size. The digest is checked while the bytes are
     /// copied, so a rewritten source still fails before it is persisted.
@@ -523,6 +548,19 @@ fn hash_reader(reader: &mut impl Read) -> Result<(Digest, u64), GrantError> {
     }
     let sha256 = finish_digest(hasher).map_err(|error| GrantError::Storage(error.to_string()))?;
     Ok((sha256, total))
+}
+
+/// A granted directory re-verified at open time. Consumers receive the
+/// canonical root only and must not derive sibling paths from it.
+#[derive(Clone, Debug)]
+pub struct AuthorizedDirectory {
+    canonical_root: PathBuf,
+}
+
+impl AuthorizedDirectory {
+    pub fn path(&self) -> &Path {
+        &self.canonical_root
+    }
 }
 
 /// An open handle with verified identity and size. Consumers must compare the

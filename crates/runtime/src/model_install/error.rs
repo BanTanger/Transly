@@ -27,6 +27,7 @@ pub const INCOMPLETE_SHARDS: &str = "INCOMPLETE_SHARDS";
 pub const SOURCE_CHANGED: &str = "SOURCE_CHANGED";
 pub const TEMPLATE_UNSUPPORTED: &str = "TEMPLATE_UNSUPPORTED";
 pub const MODEL_IN_USE: &str = "MODEL_IN_USE";
+pub const ROOT_MIGRATION_FAILED: &str = "ROOT_MIGRATION_FAILED";
 
 /// A failure that may stop an install operation.
 #[derive(Debug, Error)]
@@ -97,6 +98,13 @@ pub enum ModelError {
     #[error("model {0} is in use")]
     ModelInUse(String),
 
+    /// Root migration stopped at `stage`; the old root is still authoritative.
+    #[error("root migration failed at {stage}: {message}")]
+    RootMigrationFailed {
+        stage: &'static str,
+        message: String,
+    },
+
     #[error("operation {0} was not found")]
     OperationNotFound(uuid::Uuid),
 
@@ -160,6 +168,7 @@ impl ModelError {
             ModelError::IncompleteShards(_) => INCOMPLETE_SHARDS,
             ModelError::TemplateUnsupported(_) => TEMPLATE_UNSUPPORTED,
             ModelError::ModelInUse(_) => MODEL_IN_USE,
+            ModelError::RootMigrationFailed { .. } => ROOT_MIGRATION_FAILED,
             ModelError::OperationNotFound(_)
             | ModelError::OperationConflict(..)
             | ModelError::MissingModel(_) => MANIFEST_INVALID,
@@ -178,6 +187,7 @@ impl ModelError {
             ModelError::NetworkOffline(_)
             | ModelError::NetworkRetryExhausted { .. }
             | ModelError::DiskFull { .. }
+            | ModelError::RootMigrationFailed { .. }
             | ModelError::Io { .. } => true,
             ModelError::Admission(AdmissionError::LicenseAcceptanceMismatch { .. })
             | ModelError::Admission(AdmissionError::LicenseTextChanged { .. })
@@ -209,6 +219,7 @@ impl ModelError {
             LICENSE_REQUIRED => vec!["model.accept_license", "model.choose_model"],
             LICENSE_RESTRICTED => vec!["model.choose_model"],
             MODEL_IN_USE => vec!["model.stop_jobs", "model.unbind_provider"],
+            ROOT_MIGRATION_FAILED => vec!["model.choose_root", "model.retry"],
             MANIFEST_INVALID | UNSUPPORTED_MODEL | INCOMPLETE_SHARDS => {
                 vec!["model.choose_model", "model.upgrade"]
             }

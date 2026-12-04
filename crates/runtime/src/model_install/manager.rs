@@ -8,15 +8,16 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use fs2::FileExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
@@ -30,8 +31,8 @@ use super::download::{
 };
 use super::error::ModelError;
 use super::receipt::{
-    digest_bytes, file_key, installed_dir, staging_dir, sync_dir, sync_file, write_resume_at,
-    CompletedInstall, InstallWorkspace, InstalledModel, LicenseAcceptanceRecord,
+    digest_bytes, file_key, installed_dir, sha256_file, staging_dir, sync_dir, sync_file,
+    write_resume_at, CompletedInstall, InstallWorkspace, InstalledModel, LicenseAcceptanceRecord,
     MemberVerification, Receipt, ResumeFile, ResumeIntent, ResumeMember, StagedFile, StagedInstall,
     StructureVerifier,
 };
@@ -135,7 +136,7 @@ pub struct RemovalOutcome {
     pub removed_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CleanupScope {
     Partials,
@@ -166,6 +167,20 @@ pub struct StartupScan {
     pub unreadable: Vec<String>,
 }
 
+/// `models_migrate_root` outcome. `from` is the old root, which stays on disk
+/// until the user deletes it deliberately; `to` is the root now in effect.
+#[derive(Debug, Clone, Serialize)]
+pub struct RootMigration {
+    pub operation_id: Uuid,
+    pub from: String,
+    pub to: String,
+    /// Asset ids whose `installed/<asset_id>` tree was copied and verified.
+    pub models: Vec<String>,
+    /// Paused operations whose staging partial was carried over.
+    pub staging_operations: Vec<Uuid>,
+    pub bytes: u64,
+}
+
 /// A reservation held while the import module copies files into staging.
 pub struct ImportReservation {
     inner: Arc<ManagerInner>,
@@ -193,7 +208,6 @@ struct DownloadJob {
     manifest: Manifest,
     source_id: Option<String>,
     acceptance: Option<LicenseAcceptanceRecord>,
-    intent_key: String,
 }
 
 enum WorkerOutcome {
@@ -202,7 +216,9 @@ enum WorkerOutcome {
 }
 
 struct ManagerInner {
-    models_root: PathBuf,
+    /// The models root. It moves only through `migrate_root`, after every
+    /// managed tree has been copied and verified under the target.
+    models_root: RwLock<PathBuf>,
     catalog: Arc<Catalog>,
     verifier: Arc<dyn StructureVerifier>,
     registry: Arc<Registry>,
@@ -220,10 +236,23 @@ struct ManagerInner {
 }
 
 impl ManagerInner {
+    fn root(&self) -> PathBuf {
+        self.models_root
+            .read()
+            .map(|root| root.clone())
+            .unwrap_or_else(|poisoned| poisoned.into_inner().clone())
+    }
+
+    fn set_root(&self, root: PathBuf) {
+        if let Ok(mut current) = self.models_root.write() {
+            *current = root;
+        }
+    }
+
     /// Exclusive per-operation and per-asset lock file. The `File` must stay
     /// alive for the whole operation; dropping it releases the lock.
     fn acquire_lock(&self, key: &str) -> Result<File, ModelError> {
-        let directory = self.models_root.join("locks");
+        let directory = self.root().join("locks");
         fs::create_dir_all(&directory).map_err(|source| ModelError::io(&directory, source))?;
         let path = directory.join(format!("{key}.lock"));
         let file = OpenOptions::new()
@@ -263,7 +292,7 @@ impl ModelManager {
             fs::canonicalize(&models_root).map_err(|source| ModelError::denied(&models_root, source))?;
         let registry = Arc::new(Registry::new(config.sink));
         let inner = Arc::new(ManagerInner {
-            models_root: models_root.clone(),
+            models_root: RwLock::new(models_root.clone()),
             catalog,
             verifier: config.verifier,
             registry,
@@ -288,8 +317,8 @@ impl ModelManager {
         &self.inner.catalog
     }
 
-    pub fn models_root(&self) -> &Path {
-        &self.inner.models_root
+    pub fn models_root(&self) -> PathBuf {
+        self.inner.root()
     }
 
     pub fn plan(&self, catalog_id: &str) -> Result<SpacePlan, ModelError> {
@@ -351,7 +380,7 @@ impl ModelManager {
             }
         };
         if let Err(error) =
-            InstallWorkspace::create(&self.inner.models_root, operation_id, manifest.clone())
+            InstallWorkspace::create(&self.inner.root(), operation_id, manifest.clone())
         {
             self.inner.space.release(operation_id);
             return Err(error);
@@ -393,7 +422,6 @@ impl ModelManager {
                     manifest,
                     source_id: request.source_id,
                     acceptance: request.acceptance,
-                    intent_key: request.intent_key,
                 },
             );
         }
@@ -475,7 +503,7 @@ impl ModelManager {
         self.wait_thread_exit(operation_id, Duration::from_secs(10));
         let job = self.take_or_rebuild_job(operation_id, acceptance)?;
         if !self.inner.space.is_reserved(operation_id) {
-            let already_present = InstallWorkspace::open(&self.inner.models_root, operation_id)
+            let already_present = InstallWorkspace::open(&self.inner.root(), operation_id)
                 .ok()
                 .and_then(|workspace| workspace.read_resume().ok().flatten())
                 .map(|resume| resume.received_total())
@@ -669,7 +697,7 @@ impl ModelManager {
                 return Ok(job);
             }
         }
-        let workspace = InstallWorkspace::open(&self.inner.models_root, operation_id)?;
+        let workspace = InstallWorkspace::open(&self.inner.root(), operation_id)?;
         let manifest = workspace.manifest().clone();
         let acceptance = acceptance.or_else(|| {
             self.inner
@@ -687,7 +715,6 @@ impl ModelManager {
             manifest,
             source_id: None,
             acceptance,
-            intent_key: String::new(),
         })
     }
 
@@ -772,7 +799,7 @@ impl ModelManager {
     fn scan_installed(&self) -> (Vec<InstalledModel>, Vec<String>) {
         let mut models = Vec::new();
         let mut unreadable = Vec::new();
-        let installed = self.inner.models_root.join("installed");
+        let installed = self.inner.root().join("installed");
         let Ok(entries) = fs::read_dir(&installed) else {
             return (models, unreadable);
         };
@@ -791,7 +818,7 @@ impl ModelManager {
     /// Registers every staging operation as paused, rewrites `intent=paused`
     /// and never starts a network request. Idempotent.
     fn recover_staging(&self) -> Result<(), ModelError> {
-        let staging = self.inner.models_root.join("staging");
+        let staging = self.inner.root().join("staging");
         let entries = match fs::read_dir(&staging) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -814,7 +841,7 @@ impl ModelManager {
                 },
                 Err(_) => continue,
             };
-            let manifest = match InstallWorkspace::open(&self.inner.models_root, operation_id) {
+            let manifest = match InstallWorkspace::open(&self.inner.root(), operation_id) {
                 Ok(workspace) => workspace.manifest().clone(),
                 Err(_) => continue,
             };
@@ -925,19 +952,16 @@ impl ModelManager {
         if removal_digest(&asset_id, bytes, &refs, &model.receipt) != plan.digest {
             return Err(ModelError::ConfirmationStale);
         }
-        let source = installed_dir(&self.inner.models_root, asset_id);
-        ensure_managed(&self.inner.models_root, &source)?;
+        let root = self.inner.root();
+        let source = installed_dir(&root, asset_id);
+        ensure_managed(&root, &source)?;
         let _asset_lock = self.inner.acquire_lock(&format!("asset-{asset_id}"))?;
         let operation_id = Uuid::now_v7();
-        let destination = self
-            .inner
-            .models_root
-            .join("trash")
-            .join(operation_id.to_string());
-        fs::create_dir_all(destination.parent().unwrap_or(&self.inner.models_root))
+        let destination = root.join("trash").join(operation_id.to_string());
+        fs::create_dir_all(destination.parent().unwrap_or(&root))
             .map_err(|source| ModelError::io(&destination, source))?;
         fs::rename(&source, &destination).map_err(|error| ModelError::io(&source, error))?;
-        sync_dir(&self.inner.models_root)?;
+        sync_dir(&root)?;
         Ok(RemovalOutcome {
             operation_id,
             asset_id,
@@ -952,10 +976,11 @@ impl ModelManager {
     pub fn cleanup_plan(&self, scope: CleanupScope) -> Result<CleanupPlan, ModelError> {
         let mut files = Vec::new();
         let mut bytes = 0u64;
+        let root = self.inner.root();
         let base = match scope {
-            CleanupScope::Partials => self.inner.models_root.join("staging"),
-            CleanupScope::Quarantine => self.inner.models_root.join("quarantine"),
-            CleanupScope::Trash => self.inner.models_root.join("trash"),
+            CleanupScope::Partials => root.join("staging"),
+            CleanupScope::Quarantine => root.join("quarantine"),
+            CleanupScope::Trash => root.join("trash"),
         };
         if scope == CleanupScope::Partials {
             if let Ok(entries) = fs::read_dir(&base) {
@@ -1031,7 +1056,7 @@ impl ModelManager {
         let mut bytes_removed = 0u64;
         for raw in paths {
             let path = PathBuf::from(raw);
-            if ensure_managed(&self.inner.models_root, &path).is_err() {
+            if ensure_managed(&self.inner.root(), &path).is_err() {
                 continue;
             }
             if !path.exists() {
@@ -1060,6 +1085,270 @@ impl ModelManager {
             files_removed,
             bytes_removed,
         })
+    }
+
+    /// `models_migrate_root` (`design/16` §4).
+    ///
+    /// Pauses every active download and waits for its worker, refuses to run
+    /// while an import is still copying, copies `installed`, `staging` and
+    /// `quarantine` to `target`, re-verifies every installed receipt against the
+    /// copied bytes, and only then switches the root pointer. A failure before
+    /// the switch leaves the old root authoritative and removes the target
+    /// trees this call created. `Asset.id`, receipts and digests never change.
+    ///
+    /// Unit-level `Asset` ids live in the receipt, so the app must move any
+    /// root-dependent setting in the same transaction as this call returns.
+    pub fn migrate_root(&self, target: &Path) -> Result<RootMigration, ModelError> {
+        if self.inner.closed.load(Ordering::SeqCst) {
+            return Err(ModelError::Worker("manager is shutting down".to_string()));
+        }
+        let from = self.inner.root();
+        let target = fs::canonicalize(target)
+            .map_err(|source| ModelError::denied(target, source))?;
+        if !target.is_dir() {
+            return Err(ModelError::RootMigrationFailed {
+                stage: "target",
+                message: "target is not a directory".to_string(),
+            });
+        }
+        if target == from || target.starts_with(&from) || from.starts_with(&target) {
+            return Err(ModelError::RootMigrationFailed {
+                stage: "target",
+                message: "target overlaps the current models root".to_string(),
+            });
+        }
+        // Pause downloads; an import that is already copying cannot be drained
+        // without corrupting its staging tree, so it blocks the migration.
+        for snapshot in self.inner.registry.list() {
+            if !snapshot.phase.is_active() {
+                continue;
+            }
+            if snapshot.kind != OperationKind::Download {
+                return Err(ModelError::OperationConflict(
+                    snapshot.operation_id,
+                    snapshot.phase.as_str(),
+                ));
+            }
+            self.pause(snapshot.operation_id)?;
+        }
+        if let Some(active) = self
+            .inner
+            .registry
+            .list()
+            .into_iter()
+            .find(|snapshot| snapshot.phase.is_active())
+        {
+            return Err(ModelError::OperationConflict(
+                active.operation_id,
+                active.phase.as_str(),
+            ));
+        }
+        // Only an empty target is accepted: two model roots must never be
+        // mixed, and this call may delete what it created.
+        for directory in MIGRATED_TREES {
+            let path = target.join(directory);
+            if !path.exists() {
+                continue;
+            }
+            let mut entries = fs::read_dir(&path).map_err(|source| ModelError::RootMigrationFailed {
+                stage: "target",
+                message: source.to_string(),
+            })?;
+            if entries.next().is_some() {
+                return Err(ModelError::RootMigrationFailed {
+                    stage: "target",
+                    message: format!("{directory} is not empty"),
+                });
+            }
+        }
+        for directory in ["installed", "staging", "quarantine", "trash", "locks"] {
+            fs::create_dir_all(target.join(directory)).map_err(|source| {
+                ModelError::RootMigrationFailed {
+                    stage: "layout",
+                    message: source.to_string(),
+                }
+            })?;
+        }
+        let copied = match copy_managed_trees(&from, &target) {
+            Ok(copied) => copied,
+            Err(error) => {
+                remove_migrated_trees(&target);
+                return Err(error);
+            }
+        };
+        self.inner.set_root(target.clone());
+        self.inner.space.set_root(target.clone());
+        Ok(RootMigration {
+            operation_id: Uuid::now_v7(),
+            from: from.display().to_string(),
+            to: target.display().to_string(),
+            models: copied.models,
+            staging_operations: copied.staging_operations,
+            bytes: copied.bytes,
+        })
+    }
+}
+
+/// Trees moved by `models_migrate_root`; `trash` stays behind for the user to
+/// delete with the old root, and `locks` are recreated empty.
+const MIGRATED_TREES: [&str; 3] = ["installed", "staging", "quarantine"];
+
+fn copy_managed_trees(from: &Path, to: &Path) -> Result<CopiedTrees, ModelError> {
+    let mut copied = CopiedTrees::default();
+    let installed = from.join("installed");
+    if let Ok(entries) = fs::read_dir(&installed) {
+        for entry in entries.flatten() {
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let destination = to.join("installed").join(&name);
+            copied.bytes += copy_tree(&entry.path(), &destination)?;
+            verify_copied_receipt(&destination)?;
+            copied.models.push(name.to_string_lossy().to_string());
+            sync_dir(&to.join("installed"))?;
+        }
+    }
+    let staging = from.join("staging");
+    if let Ok(entries) = fs::read_dir(&staging) {
+        for entry in entries.flatten() {
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let destination = to.join("staging").join(&name);
+            copied.bytes += copy_tree(&entry.path(), &destination)?;
+            if let Ok(operation_id) = name.to_string_lossy().parse::<Uuid>() {
+                copied.staging_operations.push(operation_id);
+            }
+            sync_dir(&to.join("staging"))?;
+        }
+    }
+    let quarantine = from.join("quarantine");
+    if let Ok(entries) = fs::read_dir(&quarantine) {
+        for entry in entries.flatten() {
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let destination = to.join("quarantine").join(entry.file_name());
+            copied.bytes += copy_tree(&entry.path(), &destination)?;
+            sync_dir(&to.join("quarantine"))?;
+        }
+    }
+    Ok(copied)
+}
+
+#[derive(Default)]
+struct CopiedTrees {
+    models: Vec<String>,
+    staging_operations: Vec<Uuid>,
+    bytes: u64,
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<u64, ModelError> {
+    fs::create_dir_all(to).map_err(|source| ModelError::RootMigrationFailed {
+        stage: "copy",
+        message: source.to_string(),
+    })?;
+    let mut bytes = 0u64;
+    let entries = fs::read_dir(from).map_err(|source| ModelError::RootMigrationFailed {
+        stage: "copy",
+        message: source.to_string(),
+    })?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let metadata = entry.metadata().map_err(|source| ModelError::RootMigrationFailed {
+            stage: "copy",
+            message: source.to_string(),
+        })?;
+        let destination = to.join(entry.file_name());
+        if metadata.is_dir() {
+            bytes += copy_tree(&path, &destination)?;
+        } else if metadata.is_file() {
+            bytes += copy_file(&path, &destination)?;
+        } else {
+            return Err(ModelError::RootMigrationFailed {
+                stage: "copy",
+                message: "managed tree contains a non-regular entry".to_string(),
+            });
+        }
+    }
+    Ok(bytes)
+}
+
+fn copy_file(from: &Path, to: &Path) -> Result<u64, ModelError> {
+    let mut source = File::open(from).map_err(|error| ModelError::io(from, error))?;
+    let mut destination =
+        File::create(to).map_err(|source| ModelError::io(to, source))?;
+    let mut buffer = vec![0u8; 1024 * 1024];
+    let mut total = 0u64;
+    loop {
+        let read = source
+            .read(&mut buffer)
+            .map_err(|error| ModelError::io(from, error))?;
+        if read == 0 {
+            break;
+        }
+        destination
+            .write_all(&buffer[..read])
+            .map_err(|error| ModelError::io(to, error))?;
+        total += read as u64;
+    }
+    destination
+        .sync_all()
+        .map_err(|error| ModelError::io(to, error))?;
+    Ok(total)
+}
+
+/// Re-checks a copied receipt: manifest validity, aggregate, every recorded
+/// file hash and size. A migration that cannot prove the copy is refused.
+fn verify_copied_receipt(directory: &Path) -> Result<(), ModelError> {
+    let manifest_path = directory.join("manifest.json");
+    let manifest: Manifest = serde_json::from_slice(
+        &fs::read(&manifest_path).map_err(|source| ModelError::io(&manifest_path, source))?,
+    )?;
+    manifest.validate()?;
+    let receipt_path = directory.join("receipt.json");
+    let receipt: Receipt = serde_json::from_slice(
+        &fs::read(&receipt_path).map_err(|source| ModelError::io(&receipt_path, source))?,
+    )?;
+    let fail = |message: String| ModelError::RootMigrationFailed {
+        stage: "verify",
+        message,
+    };
+    if receipt.aggregate_sha256 != manifest.aggregate_sha256 {
+        return Err(fail(format!(
+            "receipt aggregate does not match manifest for {}",
+            directory.display()
+        )));
+    }
+    for member in &manifest.files {
+        let path = directory.join("files").join(&member.path);
+        let digest = sha256_file(&path)?;
+        if digest != member.sha256 {
+            return Err(fail(format!(
+                "copied file {} does not match the manifest digest",
+                member.path
+            )));
+        }
+        let recorded = receipt
+            .file_hashes
+            .iter()
+            .find(|hash| hash.path == member.path)
+            .ok_or_else(|| fail(format!("receipt does not list {}", member.path)))?;
+        if recorded.sha256 != digest || recorded.size_bytes != member.size_bytes {
+            return Err(fail(format!(
+                "receipt entry for {} does not match the copied file",
+                member.path
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn remove_migrated_trees(target: &Path) {
+    for directory in ["installed", "staging", "quarantine", "trash", "locks"] {
+        let _ = fs::remove_dir_all(target.join(directory));
     }
 }
 
@@ -1116,7 +1405,7 @@ impl ImportReservation {
             ));
         }
         verify_staged_files(manifest, &staged.files)?;
-        let expected = staging_dir(&self.inner.models_root, self.operation_id);
+        let expected = staging_dir(&self.inner.root(), self.operation_id);
         let expected_canonical = fs::canonicalize(&expected)
             .map_err(|source| ModelError::denied(&expected, source))?;
         let provided = fs::canonicalize(&staged.staging_dir)
@@ -1126,7 +1415,7 @@ impl ImportReservation {
                 staged.staging_dir.display().to_string(),
             ));
         }
-        let workspace = InstallWorkspace::open(&self.inner.models_root, self.operation_id)?;
+        let workspace = InstallWorkspace::open(&self.inner.root(), self.operation_id)?;
         if workspace.manifest() != manifest {
             return Err(ModelError::Manifest(
                 crate::catalog::ManifestError::InvalidMember {
@@ -1329,7 +1618,7 @@ fn download_worker(
                     return Err(ModelError::ChecksumMismatch { member });
                 }
                 alternate_used = true;
-                quarantine_member(&inner.models_root, operation_id, &workspace, &member)?;
+                quarantine_member(&inner.root(), operation_id, &workspace, &member)?;
                 let mut resume = workspace
                     .read_resume()?
                     .ok_or(ModelError::OperationNotFound(operation_id))?;
@@ -1955,16 +2244,17 @@ fn open_workspace(
     operation_id: Uuid,
     job: &DownloadJob,
 ) -> Result<InstallWorkspace, ModelError> {
-    let staging = staging_dir(&inner.models_root, operation_id);
+    let root = inner.root();
+    let staging = staging_dir(&root, operation_id);
     if staging.is_dir() {
-        match InstallWorkspace::open(&inner.models_root, operation_id) {
+        match InstallWorkspace::open(&root, operation_id) {
             Ok(workspace) if workspace.manifest() == &job.manifest => return Ok(workspace),
             _ => {
                 fs::remove_dir_all(&staging).map_err(|source| ModelError::io(&staging, source))?;
             }
         }
     }
-    InstallWorkspace::create(&inner.models_root, operation_id, job.manifest.clone())
+    InstallWorkspace::create(&root, operation_id, job.manifest.clone())
 }
 
 fn quarantine_member(

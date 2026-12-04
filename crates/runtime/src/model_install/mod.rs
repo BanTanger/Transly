@@ -43,7 +43,7 @@ pub use error::{
 pub use manager::{
     AssetReferences, CleanupOutcome, CleanupPlan, CleanupScope, DownloadRequest, ImportReservation,
     InstallOutcome, ManagerConfig, ModelManager, ReferenceProbe, RemovalOutcome, RemovalPlan,
-    StartupScan,
+    RootMigration, StartupScan,
 };
 pub use receipt::{
     check_license, digest_bytes, file_key, installed_dir, sha256_file, safe_join, staging_dir,

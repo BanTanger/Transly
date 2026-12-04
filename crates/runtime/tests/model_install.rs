@@ -11,6 +11,7 @@
 //! download, verification, state projection and cleanup.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::fs;
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
@@ -171,6 +172,10 @@ impl Server {
             while !loop_stop.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        // macOS/BSD accepted sockets inherit O_NONBLOCK from
+                        // the listener; a body larger than the socket buffer
+                        // then fails with EAGAIN mid-write.
+                        let _ = stream.set_nonblocking(false);
                         let connection_inner = loop_inner.clone();
                         std::thread::spawn(move || handle_connection(stream, connection_inner));
                     }
@@ -1352,19 +1357,19 @@ fn shutdown_pauses_and_the_next_launch_does_not_auto_resume() {
     );
     server.route(&license_path(), Action::serve(license.clone()));
     let root = TempDir::new().expect("root");
-    let manager = manager(
+    let running = manager(
         root.path(),
         &manifest,
         &server,
         Arc::new(CollectSink(Arc::new(Mutex::new(Vec::new())))),
         u64::MAX / 2,
     );
-    let started = start(&manager, &manifest, "exit-pause");
+    let started = start(&running, &manifest, "exit-pause");
     std::thread::sleep(Duration::from_millis(60));
-    manager.shutdown();
-    let paused = manager.operation(started.operation_id).expect("snapshot");
+    running.shutdown();
+    let paused = running.operation(started.operation_id).expect("snapshot");
     assert_eq!(paused.phase, OperationPhase::Paused);
-    drop(manager);
+    drop(running);
 
     let requests_before = server.request_count();
     let restarted = manager(
@@ -1558,4 +1563,198 @@ fn removal_requires_a_plan_and_moves_owned_files_to_trash() {
         .cleanup(&cleanup.confirmation_token)
         .expect("cleanup trash");
     assert!(!trash.exists());
+}
+
+// ---------------------------------------------------------------------------
+// Root migration (`models_migrate_root`, design §4).
+// ---------------------------------------------------------------------------
+
+fn install_one(manager: &ModelManager, manifest: &Manifest, intent: &str) -> OperationSnapshot {
+    let started = start(manager, manifest, intent);
+    wait_for(
+        manager,
+        started.operation_id,
+        |snapshot| snapshot.phase == OperationPhase::Installed,
+        Duration::from_secs(20),
+    )
+}
+
+#[test]
+fn migration_copies_verified_installs_and_switches_the_root() {
+    let weights = body_of(120_000, 11);
+    let license = b"Apache License 2.0".to_vec();
+    let manifest = manifest_for(&weights, &license, false, "Apache-2.0");
+    let server = Server::start(Action::serve(weights.clone()));
+    routes(
+        &server,
+        &[
+            (weights_path(), weights.clone()),
+            (license_path(), license.clone()),
+        ],
+    );
+    let root = TempDir::new().expect("root");
+    let target = TempDir::new().expect("target");
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let manager = manager(
+        root.path(),
+        &manifest,
+        &server,
+        Arc::new(CollectSink(events)),
+        u64::MAX / 2,
+    );
+    let installed = install_one(&manager, &manifest, "install");
+    let asset_id = installed.completed.expect("completed install").asset_id;
+    let old_root = manager.models_root();
+    let relative = format!("installed/{asset_id}");
+
+    let migration = manager.migrate_root(target.path()).expect("migrate root");
+    let new_root = fs::canonicalize(target.path()).expect("canonical target");
+    assert_eq!(manager.models_root(), new_root);
+    assert_eq!(migration.from, old_root.display().to_string());
+    assert_eq!(migration.to, new_root.display().to_string());
+    assert_eq!(migration.models, vec![asset_id.to_string()]);
+    assert!(migration.bytes >= manifest.size_bytes);
+
+    let model = manager
+        .installed()
+        .into_iter()
+        .find(|model| model.asset_id == asset_id)
+        .expect("model still installed under the new root");
+    assert!(model.complete);
+    assert_eq!(model.aggregate_sha256, manifest.aggregate_sha256);
+    assert_eq!(model.receipt.asset_id, asset_id);
+
+    // The receipt is byte-identical after the move: ids and digests never change.
+    let old_receipt = fs::read(old_root.join(&relative).join("receipt.json")).expect("old receipt");
+    let new_receipt = fs::read(new_root.join(&relative).join("receipt.json")).expect("new receipt");
+    assert_eq!(old_receipt, new_receipt);
+
+    // The old root is untouched until the user deletes it.
+    assert!(old_root.join(&relative).is_dir());
+
+    // A repeat download resolves against the new root, not the old one.
+    let again = start(&manager, &manifest, "after-migration");
+    assert_eq!(again.phase, OperationPhase::Installed);
+    assert_eq!(again.completed.expect("completed").asset_id, asset_id);
+}
+
+#[test]
+fn migration_pauses_a_download_and_carries_the_partial_to_the_new_root() {
+    // 1 MiB in 8 KiB chunks with a 5 ms pause per chunk keeps the transfer
+    // running for ~0.6 s, so migration always starts mid-flight.
+    let weights = body_of(1024 * 1024, 13);
+    let license = b"Apache License 2.0".to_vec();
+    let manifest = manifest_for(&weights, &license, false, "Apache-2.0");
+    let server = Server::start(Action::serve(weights.clone()));
+    routes(
+        &server,
+        &[
+            (weights_path(), weights.clone()),
+            (license_path(), license.clone()),
+        ],
+    );
+    server.route(
+        &weights_path(),
+        Action::serve(weights.clone()).delay(Duration::from_millis(5)),
+    );
+    let root = TempDir::new().expect("root");
+    let target = TempDir::new().expect("target");
+    let manager = manager(
+        root.path(),
+        &manifest,
+        &server,
+        Arc::new(CollectSink(Arc::new(Mutex::new(Vec::new())))),
+        u64::MAX / 2,
+    );
+    let started = start(&manager, &manifest, "slow");
+    wait_for(
+        &manager,
+        started.operation_id,
+        |snapshot| snapshot.phase == OperationPhase::Downloading && snapshot.bytes_done > 0,
+        Duration::from_secs(5),
+    );
+
+    let migration = manager.migrate_root(target.path()).expect("migrate root");
+    assert_eq!(migration.staging_operations, vec![started.operation_id]);
+    let paused = manager
+        .operation(started.operation_id)
+        .expect("operation survives the migration");
+    assert_eq!(paused.phase, OperationPhase::Paused);
+    assert!(paused.partial_retained);
+    let staging = manager
+        .models_root()
+        .join("staging")
+        .join(started.operation_id.to_string());
+    assert!(staging.join("resume.json").is_file());
+
+    let resumed = manager
+        .resume(started.operation_id, None)
+        .expect("resume under the new root");
+    let finished = wait_for(
+        &manager,
+        resumed.operation_id,
+        |snapshot| {
+            snapshot.phase == OperationPhase::Installed || snapshot.phase == OperationPhase::Failed
+        },
+        Duration::from_secs(60),
+    );
+    assert_eq!(
+        finished.phase,
+        OperationPhase::Installed,
+        "resume after migration failed: {:?}",
+        finished.error
+    );
+    let asset_id = finished.completed.expect("completed").asset_id;
+    assert!(manager
+        .models_root()
+        .join("installed")
+        .join(asset_id.to_string())
+        .is_dir());
+    assert!(!root
+        .path()
+        .join("installed")
+        .join(asset_id.to_string())
+        .exists());
+}
+
+#[test]
+fn migration_refuses_a_non_empty_or_overlapping_target_and_keeps_the_old_root() {
+    let weights = body_of(64_000, 17);
+    let license = b"Apache License 2.0".to_vec();
+    let manifest = manifest_for(&weights, &license, false, "Apache-2.0");
+    let server = Server::start(Action::serve(weights.clone()));
+    routes(
+        &server,
+        &[
+            (weights_path(), weights.clone()),
+            (license_path(), license.clone()),
+        ],
+    );
+    let root = TempDir::new().expect("root");
+    let manager = manager(
+        root.path(),
+        &manifest,
+        &server,
+        Arc::new(CollectSink(Arc::new(Mutex::new(Vec::new())))),
+        u64::MAX / 2,
+    );
+    install_one(&manager, &manifest, "install");
+    let old_root = manager.models_root();
+
+    let occupied = TempDir::new().expect("occupied");
+    fs::create_dir_all(occupied.path().join("installed").join("existing")).expect("tree");
+    let error = manager.migrate_root(occupied.path()).expect_err("refused");
+    assert_eq!(error.code(), "ROOT_MIGRATION_FAILED");
+    assert_eq!(manager.models_root(), old_root);
+
+    let nested = old_root.join("nested");
+    fs::create_dir_all(&nested).expect("nested");
+    let error = manager.migrate_root(&nested).expect_err("refused");
+    assert_eq!(error.code(), "ROOT_MIGRATION_FAILED");
+    assert_eq!(manager.models_root(), old_root);
+
+    let missing = root.path().join("does-not-exist");
+    let error = manager.migrate_root(&missing).expect_err("refused");
+    assert_eq!(error.code(), "PATH_DENIED");
+    assert_eq!(manager.models_root(), old_root);
 }

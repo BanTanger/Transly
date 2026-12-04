@@ -59,9 +59,10 @@ struct Reservation {
     required: u64,
 }
 
-/// Reservation ledger shared by every operation in this process.
+/// Reservation ledger shared by every operation in this process. The root can
+/// move after a verified `models_migrate_root`.
 pub struct SpaceLedger {
-    root: PathBuf,
+    root: Mutex<PathBuf>,
     probe: Arc<dyn FreeSpaceProbe>,
     reservations: Mutex<BTreeMap<Uuid, Reservation>>,
 }
@@ -69,14 +70,23 @@ pub struct SpaceLedger {
 impl SpaceLedger {
     pub fn new(root: PathBuf, probe: Arc<dyn FreeSpaceProbe>) -> Self {
         Self {
-            root,
+            root: Mutex::new(root),
             probe,
             reservations: Mutex::new(BTreeMap::new()),
         }
     }
 
-    pub fn root(&self) -> &Path {
-        &self.root
+    pub fn root(&self) -> PathBuf {
+        self.root
+            .lock()
+            .map(|root| root.clone())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn set_root(&self, root: PathBuf) {
+        if let Ok(mut current) = self.root.lock() {
+            *current = root;
+        }
     }
 
     /// Sum of every other operation's current reservation.
@@ -102,7 +112,7 @@ impl SpaceLedger {
     ) -> Result<SpacePlan, ModelError> {
         let remaining = total_bytes.saturating_sub(already_present_bytes);
         let required = required_free(remaining, total_bytes);
-        let available = self.probe.available(&self.root)?;
+        let available = self.probe.available(&self.root())?;
         let others = self.outstanding_except(None);
         Ok(SpacePlan {
             total_bytes,
@@ -123,7 +133,7 @@ impl SpaceLedger {
         let remaining = total_bytes.saturating_sub(already_present_bytes);
         let required = required_free(remaining, total_bytes);
         let others = self.outstanding_except(Some(operation_id));
-        let available = self.probe.available(&self.root)?;
+        let available = self.probe.available(&self.root())?;
         if available < required.saturating_add(others) {
             return Err(ModelError::DiskFull {
                 required: required.saturating_add(others),
@@ -169,7 +179,7 @@ impl SpaceLedger {
         }
         let remaining = total_bytes.saturating_sub(already_present_bytes);
         let required = required_free(remaining, total_bytes);
-        let available = self.probe.available(&self.root)?;
+        let available = self.probe.available(&self.root())?;
         let mut reservations = self
             .reservations
             .lock()

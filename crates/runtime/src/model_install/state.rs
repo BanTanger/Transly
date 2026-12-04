@@ -274,7 +274,7 @@ pub fn project_ui(
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct ProgressUpdate {
     pub bytes_done: u64,
     pub bytes_total: u64,

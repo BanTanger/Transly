@@ -1,6 +1,7 @@
-//! Tauri command implementations for model import (`docs/design/16-model-manager.md`
-//! §5 and §9). T31 owns command registration and `lib.rs`; this module only
-//! exposes real functions plus their argument/result types.
+//! Tauri command implementations for the model manager
+//! (`docs/design/16-model-manager.md` §5, §9 and §10). T31 owns command
+//! registration and `lib.rs`; this module only exposes real functions plus
+//! their argument/result types.
 //!
 //! # Prerequisite: the T06 file-grant surface
 //!
@@ -10,17 +11,15 @@
 //!
 //! ```text
 //! FileGrants::issue_file(scope: &Id, picked: impl AsRef<Path>) -> Result<GrantId, GrantError>
+//! FileGrants::issue_directory(scope: &Id, picked: impl AsRef<Path>) -> Result<GrantId, GrantError>
 //! FileGrants::open_file(scope: &Id, grant: &GrantId) -> Result<AuthorizedFile, GrantError>
+//! FileGrants::open_directory(scope: &Id, grant: &GrantId) -> Result<AuthorizedDirectory, GrantError>
 //! AuthorizedFile::file_name(&self) -> &str          // display name for the member
 //! AuthorizedFile::byte_size(&self) -> u64
 //! AuthorizedFile::read_chunk(&mut self, buf: &mut [u8]) -> io::Result<usize>
 //! ```
 //!
-//! `read_chunk` is `pub(crate)` in the T06 branch this worktree is based on, so
-//! `lib.rs` must not declare this module until the parent merges T06 with the
-//! accessor exposed. That is deliberate: the alternative is a second grant
-//! implementation in the app, which would duplicate identity/size/hash
-//! verification. No path string ever crosses back to the WebView.
+//! No path string ever crosses back to the WebView; grant handles are opaque.
 //!
 //! # Runtime vs app
 //!
@@ -44,7 +43,10 @@ use transly_core::{
     Asset, AssetKind, AssetMetadata, Digest, Id, Label, ModelFile, ModelFormat, ModelMetadata,
     ModelRole, Retention, Time,
 };
-use transly_runtime::catalog::{LicenseDeclaration, Manifest};
+use transly_runtime::catalog::{
+    Arch, Backend, CpuFeature, HardwareSnapshot, LicenseDeclaration, Manifest, Os,
+};
+use transly_runtime::model_install::check_license;
 use transly_runtime::model_install::error::ModelError;
 use transly_runtime::model_install::import::{
     AuthorizedSources, ImportError, ImportSessions, InspectionSummary, InspectOptions,
@@ -53,8 +55,14 @@ use transly_runtime::model_install::import::{
 use transly_runtime::model_install::manager::ModelManager;
 use transly_runtime::model_install::offline;
 use transly_runtime::model_install::receipt::CompletedInstall;
+use transly_runtime::model_install::{
+    AssetReferences, CleanupOutcome, CleanupPlan, CleanupScope, DownloadRequest,
+    LicenseAcceptanceRecord, OperationSnapshot, ReferenceProbe, RemovalOutcome, RemovalPlan,
+    RootMigration,
+};
 use transly_store::assets::{AuthorizedFile, FileGrants, GrantError, GrantId};
-use transly_store::Database;
+use transly_store::model_license::ModelLicenseAcceptance;
+use transly_store::{Database, LicenseDeclaration as StoredDeclaration};
 
 /// The WebView-facing phase-one request. `handles` are opaque grant tokens from
 /// the native picker; `scope_id` is the opaque grant scope the picker issued
@@ -93,9 +101,102 @@ pub struct ImportCommitResult {
     pub bundle_relative_path: String,
 }
 
+/// Hardware facts as the probe hands them to `models_download`. The catalog
+/// admission gate needs the same shape the probe produces (T09 owns the probe).
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct HardwareRequest {
+    pub os: Os,
+    pub arch: Arch,
+    pub physical_ram_bytes: u64,
+    pub available_ram_bytes: u64,
+    pub cpu_features: Vec<CpuFeature>,
+    pub device_budget_bytes: BTreeMap<Backend, u64>,
+}
+
+impl From<HardwareRequest> for HardwareSnapshot {
+    fn from(request: HardwareRequest) -> Self {
+        Self {
+            os: request.os,
+            arch: request.arch,
+            physical_ram_bytes: request.physical_ram_bytes,
+            available_ram_bytes: request.available_ram_bytes,
+            cpu_features: request.cpu_features,
+            device_budget_bytes: request.device_budget_bytes,
+        }
+    }
+}
+
+/// `models_accept_license`. `license_text_sha256` is the hex digest the UI was
+/// shown; it must equal the bundled manifest's license text digest.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct AcceptLicenseRequest {
+    pub catalog_id: String,
+    pub license_text_sha256: String,
+    pub declaration: LicenseDeclaration,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct LicenseAcceptanceReceipt {
+    pub catalog_id: String,
+    pub license_text_sha256: String,
+    pub declaration: LicenseDeclaration,
+    pub accepted_at: String,
+}
+
+/// `models_download`. The optional license pair is required only for a gated
+/// entry; it is verified, persisted and then carried into the install receipt.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct DownloadArgs {
+    pub catalog_id: String,
+    pub source_id: Option<String>,
+    pub intent_key: String,
+    pub hardware: HardwareRequest,
+    pub license_text_sha256: Option<String>,
+    pub declaration: Option<LicenseDeclaration>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct OperationArgs {
+    pub operation_id: String,
+}
+
+/// `models_resume`. Without a fresh acceptance pair the persisted one for the
+/// current license text is used; a changed text yields `LICENSE_REQUIRED`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ResumeArgs {
+    pub operation_id: String,
+    pub license_text_sha256: Option<String>,
+    pub declaration: Option<LicenseDeclaration>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct AssetArgs {
+    pub asset_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct TokenArgs {
+    pub confirmation_token: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct CleanupPlanArgs {
+    pub scope: CleanupScope,
+}
+
+/// `models_migrate_root`. The target is a directory grant from the native
+/// picker, never a WebView path; `intent_key` makes a repeat click return the
+/// same outcome.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct MigrateRootArgs {
+    pub scope_id: String,
+    pub handle: String,
+    pub intent_key: String,
+}
+
 struct InspectionGrants {
     scope: Id,
-    handles: Vec<GrantId>,
+    handles: BTreeMap<String, GrantId>,
     files: Vec<SourceFileInfo>,
     license_text_sha256: Option<Digest>,
     manifest: Manifest,
@@ -107,6 +208,7 @@ pub struct ModelOperations {
     grants: Arc<FileGrants>,
     sessions: Mutex<ImportSessions>,
     inspections: Mutex<BTreeMap<String, InspectionGrants>>,
+    migrations: Mutex<BTreeMap<String, RootMigration>>,
 }
 
 impl ModelOperations {
@@ -116,6 +218,7 @@ impl ModelOperations {
             grants,
             sessions: Mutex::new(ImportSessions::new()),
             inspections: Mutex::new(BTreeMap::new()),
+            migrations: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -195,11 +298,12 @@ pub fn models_import_offline_inspect(
     let scope = Id::try_from(request.scope_id).map_err(|_| ModelError::UnsafePath("scope".to_owned()))?;
     let sources = grant_sources(&operations.grants, &scope, &request.handles)?;
     let catalog = operations.manager.catalog();
+    let mut sessions = operations
+        .sessions
+        .lock()
+        .map_err(|_| ModelError::Worker("import sessions poisoned".to_owned()))?;
     let inspection = offline::inspect_offline(
-        &mut operations
-            .sessions
-            .lock()
-            .map_err(|_| ModelError::Worker("import sessions poisoned".to_owned()))?,
+        &mut sessions,
         catalog,
         &request.catalog_id,
         &sources,
@@ -248,7 +352,7 @@ pub fn models_import_commit(
         grants: operations.grants.clone(),
         scope: inspection.scope.clone(),
         files: inspection.files.clone(),
-        handles: inspection.handles.iter().cloned().collect(),
+        handles: inspection.handles.clone(),
     };
     let confirmation = match request.license_declaration {
         Some(declaration) => {
@@ -299,7 +403,7 @@ pub fn models_import_commit(
     let outcome = ModelManager::install_staged(reservation, staged.into_staged_install())?;
     let asset_id = register_model_asset(
         database,
-        operations.manager.models_root(),
+        &operations.manager.models_root(),
         &outcome.completed,
         current_time(),
     )?;
@@ -354,6 +458,305 @@ pub fn register_model_asset(
         })
         .map_err(|error| ModelError::Worker(format!("model asset insert: {error}")))?;
     Ok(asset_id)
+}
+
+// ---------------------------------------------------------------------------
+// Download, license, removal, cleanup and root migration commands
+// ---------------------------------------------------------------------------
+
+fn parse_operation_id(value: &str) -> Result<Uuid, ModelError> {
+    Uuid::parse_str(value).map_err(|_| ModelError::UnsafePath("operation_id".to_owned()))
+}
+
+fn parse_asset_id(value: &str) -> Result<Uuid, ModelError> {
+    Uuid::parse_str(value).map_err(|_| ModelError::UnsafePath("asset_id".to_owned()))
+}
+
+/// Accepts the hex digest the UI was shown, or the tagged `sha256:` form.
+fn parse_digest(value: &str) -> Result<Digest, ModelError> {
+    if value.starts_with("sha256:") {
+        Digest::try_from(value.to_owned()).map_err(|_| ModelError::UnsafePath("digest".to_owned()))
+    } else {
+        Digest::of_hex(value).map_err(|_| ModelError::UnsafePath("digest".to_owned()))
+    }
+}
+
+fn stored_declaration(declaration: LicenseDeclaration) -> StoredDeclaration {
+    match declaration {
+        LicenseDeclaration::RegionApplicable => StoredDeclaration::RegionApplicable,
+        LicenseDeclaration::RegionRestricted => StoredDeclaration::RegionRestricted,
+        LicenseDeclaration::PrivateUse => StoredDeclaration::PrivateUse,
+    }
+}
+
+fn catalog_declaration(declaration: StoredDeclaration) -> LicenseDeclaration {
+    match declaration {
+        StoredDeclaration::RegionApplicable => LicenseDeclaration::RegionApplicable,
+        StoredDeclaration::RegionRestricted => LicenseDeclaration::RegionRestricted,
+        StoredDeclaration::PrivateUse => LicenseDeclaration::PrivateUse,
+    }
+}
+
+/// Verifies the shown text digest against the bundled manifest and applies the
+/// same region/private-use gate the install boundary uses.
+fn acceptance_record(
+    manifest: &Manifest,
+    license_text_sha256: &str,
+    declaration: LicenseDeclaration,
+) -> Result<LicenseAcceptanceRecord, ModelError> {
+    let digest = parse_digest(license_text_sha256)?;
+    if digest != manifest.license.text_sha256 {
+        return Err(ModelError::LicenseTextChanged(manifest.id.clone()));
+    }
+    let record = LicenseAcceptanceRecord {
+        catalog_id: manifest.id.clone(),
+        license_text_sha256: digest,
+        accepted_at: Utc::now(),
+        declaration,
+    };
+    check_license(manifest, Some(&record))?;
+    Ok(record)
+}
+
+fn persist_acceptance(
+    database: &Database,
+    record: &LicenseAcceptanceRecord,
+) -> Result<(), ModelError> {
+    let stored = ModelLicenseAcceptance {
+        catalog_id: record.catalog_id.clone(),
+        license_text_sha256: record.license_text_sha256.clone(),
+        declaration: stored_declaration(record.declaration),
+        accepted_at: Time::try_from(
+            record
+                .accepted_at
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        )
+        .map_err(|_| ModelError::Worker("acceptance timestamp".to_owned()))?,
+    };
+    database
+        .write(move |tx| tx.record_license_acceptance(&stored))
+        .map_err(|error| ModelError::Worker(format!("license acceptance: {error}")))
+}
+
+fn persisted_acceptance(
+    database: &Database,
+    manifest: &Manifest,
+) -> Result<LicenseAcceptanceRecord, ModelError> {
+    let stored = database
+        .license_acceptance(&manifest.id, &manifest.license.text_sha256)
+        .map_err(|error| ModelError::Worker(format!("license acceptance: {error}")))?
+        .ok_or_else(|| ModelError::LicenseRequired(manifest.id.clone()))?;
+    let accepted_at = chrono::DateTime::parse_from_rfc3339(stored.accepted_at.as_str())
+        .map(|value| value.with_timezone(&Utc))
+        .map_err(|_| ModelError::Worker("acceptance timestamp".to_owned()))?;
+    Ok(LicenseAcceptanceRecord {
+        catalog_id: manifest.id.clone(),
+        license_text_sha256: stored.license_text_sha256,
+        accepted_at,
+        declaration: catalog_declaration(stored.declaration),
+    })
+}
+
+/// `models_accept_license`. Records the acceptance for the exact bundled text.
+pub fn models_accept_license(
+    operations: &ModelOperations,
+    database: &Database,
+    request: AcceptLicenseRequest,
+) -> Result<LicenseAcceptanceReceipt, ModelError> {
+    let manifest = operations
+        .manager
+        .catalog()
+        .require(&request.catalog_id)?
+        .clone();
+    let record = acceptance_record(
+        &manifest,
+        &request.license_text_sha256,
+        request.declaration,
+    )?;
+    persist_acceptance(database, &record)?;
+    Ok(LicenseAcceptanceReceipt {
+        catalog_id: record.catalog_id,
+        license_text_sha256: record.license_text_sha256.to_string(),
+        declaration: record.declaration,
+        accepted_at: record.accepted_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    })
+}
+
+/// `models_download`. A repeated `intent_key` returns the same active
+/// operation. A gated entry persists the acceptance before the first request.
+pub fn models_download(
+    operations: &ModelOperations,
+    database: &Database,
+    request: DownloadArgs,
+) -> Result<OperationSnapshot, ModelError> {
+    let manifest = operations
+        .manager
+        .catalog()
+        .require(&request.catalog_id)?
+        .clone();
+    let acceptance = match (request.license_text_sha256.as_deref(), request.declaration) {
+        (Some(text), Some(declaration)) => {
+            let record = acceptance_record(&manifest, text, declaration)?;
+            persist_acceptance(database, &record)?;
+            Some(record)
+        }
+        _ => None,
+    };
+    operations.manager.start_download(DownloadRequest {
+        catalog_id: request.catalog_id,
+        source_id: request.source_id,
+        intent_key: request.intent_key,
+        hardware: request.hardware.into(),
+        acceptance,
+    })
+}
+
+/// `models_pause`. Keeps the partial and `resume.json`; nothing else pauses a
+/// download, so closing the settings surface cannot cancel one.
+pub fn models_pause(
+    operations: &ModelOperations,
+    request: OperationArgs,
+) -> Result<OperationSnapshot, ModelError> {
+    operations
+        .manager
+        .pause(parse_operation_id(&request.operation_id)?)
+}
+
+/// `models_cancel`. Retains the partial like pause; only explicit cleanup
+/// deletes bytes.
+pub fn models_cancel(
+    operations: &ModelOperations,
+    request: OperationArgs,
+) -> Result<OperationSnapshot, ModelError> {
+    operations
+        .manager
+        .cancel(parse_operation_id(&request.operation_id)?)
+}
+
+/// `models_resume`. Re-uses the persisted acceptance for the current license
+/// text when the caller did not just accept a new one.
+pub fn models_resume(
+    operations: &ModelOperations,
+    database: &Database,
+    request: ResumeArgs,
+) -> Result<OperationSnapshot, ModelError> {
+    let operation_id = parse_operation_id(&request.operation_id)?;
+    let snapshot = operations
+        .manager
+        .operation(operation_id)
+        .ok_or(ModelError::OperationNotFound(operation_id))?;
+    let catalog_id = snapshot
+        .catalog_id
+        .clone()
+        .ok_or(ModelError::OperationNotFound(operation_id))?;
+    let manifest = operations.manager.catalog().require(&catalog_id)?.clone();
+    let acceptance = if let (Some(text), Some(declaration)) =
+        (request.license_text_sha256.as_deref(), request.declaration)
+    {
+        let record = acceptance_record(&manifest, text, declaration)?;
+        persist_acceptance(database, &record)?;
+        Some(record)
+    } else if manifest.license.requires_acceptance {
+        Some(persisted_acceptance(database, &manifest)?)
+    } else {
+        None
+    };
+    operations.manager.resume(operation_id, acceptance)
+}
+
+struct DatabaseReferences<'a> {
+    database: &'a Database,
+}
+
+impl ReferenceProbe for DatabaseReferences<'_> {
+    fn references(&self, asset_id: &Uuid) -> Result<AssetReferences, ModelError> {
+        let asset_id = Id::try_from(asset_id.to_string())
+            .map_err(|_| ModelError::Worker("asset id is not UUIDv7".to_owned()))?;
+        let references = self
+            .database
+            .model_references(&asset_id)
+            .map_err(|error| ModelError::Worker(format!("model references: {error}")))?;
+        Ok(AssetReferences {
+            provider_profiles: references
+                .provider_profiles
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect(),
+            job_ids: references.jobs.iter().map(|id| id.as_str().to_owned()).collect(),
+            active_jobs: references
+                .active_jobs
+                .iter()
+                .map(|id| id.as_str().to_owned())
+                .collect(),
+        })
+    }
+}
+
+/// `models_remove_plan`. Active jobs block with `MODEL_IN_USE`; bound Profiles
+/// are listed and must be unbound before `models_remove`.
+pub fn models_remove_plan(
+    operations: &ModelOperations,
+    database: &Database,
+    request: AssetArgs,
+) -> Result<RemovalPlan, ModelError> {
+    let asset_id = parse_asset_id(&request.asset_id)?;
+    operations
+        .manager
+        .remove_plan(&asset_id, &DatabaseReferences { database })
+}
+
+/// `models_remove`. Moves the managed installation to trash; the user's
+/// imported source files are outside the managed root and are never touched.
+pub fn models_remove(
+    operations: &ModelOperations,
+    database: &Database,
+    request: TokenArgs,
+) -> Result<RemovalOutcome, ModelError> {
+    operations
+        .manager
+        .remove(&request.confirmation_token, &DatabaseReferences { database })
+}
+
+pub fn models_cleanup_plan(
+    operations: &ModelOperations,
+    request: CleanupPlanArgs,
+) -> Result<CleanupPlan, ModelError> {
+    operations.manager.cleanup_plan(request.scope)
+}
+
+pub fn models_cleanup(
+    operations: &ModelOperations,
+    request: TokenArgs,
+) -> Result<CleanupOutcome, ModelError> {
+    operations.manager.cleanup(&request.confirmation_token)
+}
+
+/// `models_migrate_root`. The target comes from a directory grant; a repeat
+/// `intent_key` returns the stored outcome instead of migrating twice.
+pub fn models_migrate_root(
+    operations: &ModelOperations,
+    request: MigrateRootArgs,
+) -> Result<RootMigration, ModelError> {
+    if let Ok(migrations) = operations.migrations.lock() {
+        if let Some(outcome) = migrations.get(&request.intent_key) {
+            return Ok(outcome.clone());
+        }
+    }
+    let scope =
+        Id::try_from(request.scope_id).map_err(|_| ModelError::UnsafePath("scope".to_owned()))?;
+    let grant = GrantId::parse(&request.handle)
+        .map_err(|_| ModelError::UnsafePath("grant handle".to_owned()))?;
+    let directory = operations
+        .grants
+        .open_directory(&scope, &grant)
+        .map_err(|error| permission_error(Path::new("model root"), error))?;
+    let outcome = operations.manager.migrate_root(directory.path())?;
+    operations
+        .migrations
+        .lock()
+        .map_err(|_| ModelError::Worker("migration map poisoned".to_owned()))?
+        .insert(request.intent_key, outcome.clone());
+    Ok(outcome)
 }
 
 fn model_asset(

@@ -13,10 +13,12 @@ use std::collections::BTreeMap;
 
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use transly_core::{
-    Asset, Document, GlossaryTerm, HistoryEntry, Id, Job, JobState, ProviderProfile, Segment,
-    SelectedTranslationSummary, Settings, SubtitleCue, SubtitleCueSegment, TextBlock, Time,
-    Translation, Validate,
+    Asset, Digest, Document, GlossaryTerm, HistoryEntry, Id, Job, JobState, ProviderProfile,
+    Segment, SelectedTranslationSummary, Settings, SubtitleCue, SubtitleCueSegment, TextBlock,
+    Time, Translation, Validate,
 };
+
+use crate::model_license::{LicenseDeclaration, ModelLicenseAcceptance};
 
 use super::rows::{
     row_to_asset, row_to_document, row_to_glossary_term, row_to_history_entry, row_to_job,
@@ -69,6 +71,48 @@ fn validate(entity: &impl Validate, name: &'static str) -> Result<(), StoreError
 
 fn to_i64(value: u64, field: &'static str) -> Result<i64, StoreError> {
     i64::try_from(value).map_err(|_| StoreError::InvalidArgument(field))
+}
+
+/// The bare 64-hex form; the persisted column is named `license_text_sha256`
+/// and matches the catalog manifest's `text_sha256` without the `sha256:` tag.
+fn digest_hex(digest: &Digest) -> &str {
+    digest
+        .as_str()
+        .strip_prefix("sha256:")
+        .unwrap_or(digest.as_str())
+}
+
+pub(super) fn read_license_acceptance(
+    connection: &Connection,
+    catalog_id: &str,
+    license_text_sha256: &Digest,
+) -> Result<Option<ModelLicenseAcceptance>, StoreError> {
+    let row = connection
+        .query_row(
+            "SELECT catalog_id, license_text_sha256, declaration, accepted_at
+             FROM model_license_acceptance
+             WHERE catalog_id = ?1 AND license_text_sha256 = ?2",
+            params![catalog_id, digest_hex(license_text_sha256)],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((catalog_id, text_sha256, declaration, accepted_at)) = row else {
+        return Ok(None);
+    };
+    Ok(Some(ModelLicenseAcceptance {
+        catalog_id,
+        license_text_sha256: Digest::of_hex(&text_sha256).map_err(StoreError::Corrupt)?,
+        declaration: LicenseDeclaration::parse(&declaration)
+            .ok_or_else(|| StoreError::Corrupt("license declaration".into()))?,
+        accepted_at: Time::try_from(accepted_at).map_err(StoreError::Corrupt)?,
+    }))
 }
 
 /// Advance one document revision once for a whole structural transaction.
@@ -864,6 +908,50 @@ impl<'a> WriterTx<'a> {
     }
 
     // -----------------------------------------------------------------------
+    // Model license acceptances
+    // -----------------------------------------------------------------------
+
+    /// Records an acceptance bound to the exact license text digest.
+    ///
+    /// Every older acceptance for the same catalog entry is deleted in the same
+    /// transaction: a license text change therefore invalidates the previous
+    /// declaration, and reintroducing the old text cannot resurrect it.
+    pub fn record_license_acceptance(
+        &self,
+        acceptance: &ModelLicenseAcceptance,
+    ) -> Result<(), StoreError> {
+        acceptance
+            .validate()
+            .map_err(StoreError::InvalidArgument)?;
+        self.transaction.execute(
+            "DELETE FROM model_license_acceptance WHERE catalog_id = ?1",
+            params![acceptance.catalog_id.as_str()],
+        )?;
+        self.transaction.execute(
+            "INSERT INTO model_license_acceptance
+                (catalog_id, license_text_sha256, declaration, accepted_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                acceptance.catalog_id.as_str(),
+                digest_hex(&acceptance.license_text_sha256),
+                acceptance.declaration.as_str(),
+                acceptance.accepted_at.as_str(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// The acceptance for exactly this license text, if the user ever accepted
+    /// that text. A changed digest returns `None` by construction.
+    pub fn license_acceptance(
+        &self,
+        catalog_id: &str,
+        license_text_sha256: &Digest,
+    ) -> Result<Option<ModelLicenseAcceptance>, StoreError> {
+        read_license_acceptance(&self.transaction, catalog_id, license_text_sha256)
+    }
+
+    // -----------------------------------------------------------------------
     // Revisions, ordering and selection
     // -----------------------------------------------------------------------
 
@@ -1338,6 +1426,79 @@ impl Database {
                 &settings,
                 &updated_at,
             )
+        })
+    }
+
+    pub fn record_license_acceptance(
+        &self,
+        acceptance: ModelLicenseAcceptance,
+    ) -> Result<(), StoreError> {
+        self.write(move |tx| tx.record_license_acceptance(&acceptance))
+    }
+
+    /// The stored acceptance for exactly this license text, if any.
+    pub fn license_acceptance(
+        &self,
+        catalog_id: &str,
+        license_text_sha256: &Digest,
+    ) -> Result<Option<ModelLicenseAcceptance>, StoreError> {
+        self.read(|connection| {
+            read_license_acceptance(connection, catalog_id, license_text_sha256)
+        })
+    }
+
+    /// Profiles bound to this model and jobs using one of those profiles.
+    /// `active_jobs` is the subset that still holds or waits for a runtime.
+    pub fn model_references(
+        &self,
+        asset_id: &Id,
+    ) -> Result<crate::model_license::ModelReferences, StoreError> {
+        self.read(|connection| {
+            let mut profiles = connection.prepare(
+                "SELECT id FROM provider_profile WHERE model_ref = ?1 ORDER BY id",
+            )?;
+            let provider_profiles: Vec<Id> = profiles
+                .query_map(params![asset_id.as_str()], |row| row.get::<_, String>(0))?
+                .map(|value| {
+                    value
+                        .and_then(|id| Id::try_from(id).map_err(|error| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                0,
+                                rusqlite::types::Type::Text,
+                                Box::new(std::io::Error::new(
+                                    std::io::ErrorKind::InvalidData,
+                                    error,
+                                )),
+                            )
+                        }))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut jobs = connection.prepare(
+                "SELECT id, state FROM job
+                 WHERE provider_profile_id IN (
+                     SELECT id FROM provider_profile WHERE model_ref = ?1
+                 )
+                 ORDER BY id",
+            )?;
+            let rows = jobs
+                .query_map(params![asset_id.as_str()], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut job_ids = Vec::with_capacity(rows.len());
+            let mut active_jobs = Vec::new();
+            for (id, state) in rows {
+                let id = Id::try_from(id).map_err(StoreError::Corrupt)?;
+                if !matches!(state.as_str(), "succeeded" | "failed" | "cancelled") {
+                    active_jobs.push(id.clone());
+                }
+                job_ids.push(id);
+            }
+            Ok(crate::model_license::ModelReferences {
+                provider_profiles,
+                jobs: job_ids,
+                active_jobs,
+            })
         })
     }
 }

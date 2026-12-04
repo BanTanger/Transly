@@ -1,10 +1,10 @@
-//! Real model-import scenario: inspect, two-phase copy, receipt, failure gates
-//! and managed deletion (`docs/design/16-model-manager.md` §4, §5, §11).
-//!
-//! Everything runs against temporary directories and the checked-in synthetic
-//! GGUF fixtures under `tests/fixtures/gguf/`. No test downloads a weight, no
-//! test enables Hunyuan, and the fixture tensors are fixed F32 values chosen to
-//! prove the parser, not to translate anything.
+// Real model-import scenario: inspect, two-phase copy, receipt, failure gates
+// and managed deletion (`docs/design/16-model-manager.md` §4, §5, §11).
+//
+// Everything runs against temporary directories and the checked-in synthetic
+// GGUF fixtures under `tests/fixtures/gguf/`. No test downloads a weight, no
+// test enables Hunyuan, and the fixture tensors are fixed F32 values chosen to
+// prove the parser, not to translate anything.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -12,7 +12,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use sha2::{Digest as _, Sha256};
+use transly_runtime::model_install::sha256_file as runtime_sha256_file;
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -188,15 +188,7 @@ fn confirmation(summary: &InspectionSummary) -> Result<LicenseConfirmation, Stri
 }
 
 fn sha256_file(path: &Path) -> Result<Digest, String> {
-    let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let mut hasher = Sha256::new();
-    hasher.update(&bytes);
-    let hex: String = hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    Digest::of_hex(&hex).map_err(|error| error.to_string())
+    runtime_sha256_file(path).map_err(|error| error.to_string())
 }
 
 fn assert_installed(
@@ -206,7 +198,7 @@ fn assert_installed(
 ) -> Result<(), String> {
     let completed = &outcome.completed;
     let installed = transly_runtime::model_install::installed_dir(
-        manager.models_root(),
+        &manager.models_root(),
         completed.asset_id,
     );
     if !installed.is_dir() {
@@ -285,6 +277,7 @@ fn gguf_import_writes_a_receipt_and_deletes_only_the_managed_copy() -> Result<()
             &inspection.summary.inspection_id,
             &inspection.summary.aggregate_sha256,
             Some(confirmation(&inspection.summary)?),
+            &source,
             &temp.path().join("models").join("staging"),
             now(),
         )
@@ -362,6 +355,7 @@ fn catalog_offline_package_installs_and_deletes() -> Result<(), String> {
             &inspection.summary.inspection_id,
             &inspection.summary.aggregate_sha256,
             Some(confirmation(&inspection.summary)?),
+            &package,
             &temp.path().join("models").join("staging"),
             now(),
         )
@@ -480,6 +474,7 @@ fn a_source_changed_after_inspection_is_refused() -> Result<(), String> {
             &inspection.summary.inspection_id,
             &inspection.summary.aggregate_sha256,
             Some(confirmation(&inspection.summary)?),
+            &source,
             &temp.path().join("models").join("staging"),
             now(),
         )
@@ -533,6 +528,7 @@ fn a_tampered_staging_file_is_refused() -> Result<(), String> {
             &inspection.summary.inspection_id,
             &inspection.summary.aggregate_sha256,
             Some(confirmation(&inspection.summary)?),
+            &source,
             &temp.path().join("models").join("staging"),
             now(),
         )
@@ -643,12 +639,5 @@ fn file_member(
 }
 
 fn digest_bytes(bytes: &[u8]) -> Digest {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    let hex: String = hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    Digest::of_hex(&hex).expect("sha256")
+    transly_runtime::model_install::digest_bytes(bytes)
 }

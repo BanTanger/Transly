@@ -17,7 +17,7 @@ mod source;
 pub(crate) mod stage;
 
 pub use cleanup::OrphanReport;
-pub use grants::{AuthorizedFile, ExportFile, FileGrants, GrantError, GrantId};
+pub use grants::{AuthorizedDirectory, AuthorizedFile, ExportFile, FileGrants, GrantError, GrantId};
 pub use layout::Assets;
 pub use source::InputAssetSpec;
 pub use stage::{
