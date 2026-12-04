@@ -854,6 +854,10 @@ Rust supervisor 与 Python 控制循环通过冻结的 JSONL 信封完成 hello�
 
 本机已运行 `cargo test -p transly-runtime --test engine_protocol` 的 12 项和 Python protocol 的 50 项；实际 `engine-lifecycle --faults all` 通过，覆盖帧上限、旧代次、两次重启预算、阻塞 worker、取消、父死与 EOF 退出。macOS 使用已核验身份的独立进程组；Windows 的 suspended/Job object 代码仍需目标机运行证据。
 
+后续边界复验发现无 LF 的 EOF 帧、阻塞释放阻止会话关闭、缺释放回调仍确认成功、stdout 隔离失败回退，以及进程清理所有权与重复 Job 代次覆盖问题。T03 前向修补要求完整帧、实际 release 回调确认、单次关闭 claim 和有期限退出；Rust 持有未回收 Child，活进程须匹配创建时间、canonical 可执行路径与 group，已退出但未回收的子进程用于锚定其后代组。Windows 先建立 kill-on-close Job，再以 suspended/no-window 创建子进程、加入 Job 后恢复。未知身份不发送信号，不把尝试清理当成已观察到退出。
+
+修补在 macOS/Python 3.12.13 上实际通过 runtime 单测 6 项、engine_protocol 14 项、Python protocol 61 项、`engine-lifecycle --faults all`、合入已验收 T05 修补后的 workspace 65 项及依赖闸门。未确认的 release 会立即标记进程失败、停止对外报告 ready/PID 并终止所属 engine；协程返回值不算完成 release。原先 `FrameReader(BytesIO(b'{}'))` 会接受 EOF 截断帧，修补后返回 `PROTOCOL_MISMATCH`。这些结果不包含 Windows 实机、真实模型或打包 App 验收。
+
 ### T05 canonical store
 
 SQLite 完整 schema v1 由单写线程提交，读连接启用外键。迁移前备份并校验，future schema 在 SQLite 打开前只读拒绝。分页游标绑定 revision 与父实体，大正文通过 Unicode scalar 范围重建，不截断伪装完整。

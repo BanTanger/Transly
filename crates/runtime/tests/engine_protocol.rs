@@ -226,6 +226,21 @@ fn real_engine_handshake_ping_and_bounded_shutdown() {
 }
 
 #[test]
+fn missing_release_capability_never_confirms_and_stops_the_owned_process() {
+    let supervisor = EngineSupervisor::with_defaults(real_launch()).expect("engine handshake");
+    let pid = supervisor.pid().expect("engine pid");
+    let result = supervisor.release_gpu(id());
+    assert!(matches!(result, Err(EngineError::Transport {
+        code: transly_core::TransportCode::EngineCrashed, retryable: true,
+    })), "missing release must be classified, got {result:?}");
+    assert!(!supervisor.is_ready(), "unconfirmed release must not leave a ready engine");
+    assert_eq!(supervisor.pid(), None, "failed process must not remain publicly available");
+    assert!(wait_until(Duration::from_secs(3), || !process_alive(pid)),
+        "an unconfirmed release must terminate the owned engine");
+    supervisor.shutdown(Duration::from_secs(2)).expect("shutdown");
+}
+
+#[test]
 fn no_started_job_is_replayed_and_a_generation_change_interrupts_it() {
     let directory = worktree();
     let script = harness(directory.path(), "crash.py", BLOCKING_DISPATCHER);
@@ -327,6 +342,68 @@ fn blocked_worker_keeps_ping_and_cancel_responsive_and_shutdown_bounded() {
     supervisor
         .shutdown(Duration::from_secs(1))
         .expect("bounded shutdown with a blocked worker");
+    assert!(wait_until(Duration::from_secs(3), || !process_alive(pid)));
+}
+
+#[test]
+fn concurrent_run_for_the_same_job_never_overwrites_the_running_generation() {
+    let directory = worktree();
+    let script = harness(directory.path(), "duplicate.py", BLOCKING_DISPATCHER);
+    let log = directory.path().join("runs.log");
+    let launch = launch_for(&script)
+        .env("TRANSLY_TEST_LOG", &log)
+        .env("TRANSLY_TEST_MODE", "block");
+    let supervisor = EngineSupervisor::start(launch, EngineSettings::default())
+        .expect("harness handshake");
+    let job_id = id();
+
+    let outcome = std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            supervisor.run(
+                run_params(job_id.clone(), 1, "https://example.com".to_owned()),
+                Duration::from_secs(60),
+            )
+        });
+        assert!(
+            wait_until(Duration::from_secs(10), || !read_lines(&log).is_empty()),
+            "the first run must reach the dispatcher"
+        );
+
+        let same_generation = supervisor.run(
+            run_params(job_id.clone(), 1, "https://example.com".to_owned()),
+            Duration::from_secs(2),
+        );
+        assert!(
+            matches!(same_generation, Err(EngineError::InvalidRequest(_))),
+            "a duplicate generation must be rejected, got {same_generation:?}"
+        );
+
+        let next_generation = supervisor.run(
+            run_params(job_id.clone(), 2, "https://example.com".to_owned()),
+            Duration::from_secs(2),
+        );
+        assert!(
+            matches!(next_generation, Err(EngineError::InvalidRequest(_))),
+            "a newer generation must not overwrite the running one, got {next_generation:?}"
+        );
+
+        assert_eq!(read_lines(&log).len(), 1, "engine.run must not be replayed");
+        let active = supervisor.active_jobs();
+        assert_eq!(active.len(), 1, "the running generation must survive");
+        assert_eq!(active[0].generation, 1);
+        assert_eq!(active[0].job_id, job_id);
+
+        supervisor
+            .cancel(job_id.clone(), 1)
+            .expect("cancel the running generation");
+        first.join().expect("first run thread")
+    });
+    assert!(matches!(outcome, Err(EngineError::Cancelled)));
+
+    let pid = supervisor.pid().expect("engine pid");
+    supervisor
+        .shutdown(Duration::from_secs(1))
+        .expect("shutdown");
     assert!(wait_until(Duration::from_secs(3), || !process_alive(pid)));
 }
 

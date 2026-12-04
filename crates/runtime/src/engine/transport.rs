@@ -6,7 +6,7 @@ use crate::engine::frame::{decode_frame, read_frame, FrameError, IncomingFrame};
 use crate::engine::{EngineError, EngineFailure, EngineLaunch};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
@@ -84,11 +84,9 @@ pub(crate) fn classify(stderr_line: &str) -> Option<String> {
 }
 
 pub(crate) struct Transport {
-    child: Child,
     stdin: Option<ChildStdin>,
-    guard: Option<ChildContainment>,
+    guard: ChildContainment,
     diagnostics: Arc<DiagnosticsSink>,
-    exit: Option<ExitStatus>,
 }
 
 impl Transport {
@@ -108,27 +106,25 @@ impl Transport {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        // The Windows Job object must exist before CreateProcess; Unix only
+        // needs the process-group flag applied to the command.
+        let prepared = containment::prepare()
+            .map_err(|error| EngineError::Containment(error.to_string()))?;
         containment::configure(&mut command);
 
         let mut child = command.spawn().map_err(EngineError::Spawn)?;
-        let guard = match ChildContainment::adopt(&mut child, session) {
-            Ok(guard) => guard,
-            Err(error) => {
+        let (stdin, stdout, stderr) = match (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        {
+            (stdin, Some(stdout), Some(stderr)) => (stdin, stdout, stderr),
+            _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(EngineError::Containment(error.to_string()));
+                return Err(EngineError::InvalidFrame("engine stdio is missing"));
             }
         };
-
-        let stdin = child.stdin.take();
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| EngineError::InvalidFrame("engine stdout is missing"))?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| EngineError::InvalidFrame("engine stderr is missing"))?;
+        let guard = prepared
+            .adopt(child, session)
+            .map_err(|error| EngineError::Containment(error.to_string()))?;
 
         let diagnostics = Arc::new(DiagnosticsSink::default());
         let (events_tx, events_rx) = mpsc::channel();
@@ -147,11 +143,9 @@ impl Transport {
 
         Ok((
             Transport {
-                child,
                 stdin,
-                guard: Some(guard),
+                guard,
                 diagnostics,
-                exit: None,
             },
             events_rx,
         ))
@@ -172,26 +166,11 @@ impl Transport {
     }
 
     pub(crate) fn pid(&self) -> u32 {
-        self.guard
-            .as_ref()
-            .map(|guard| guard.identity().pid)
-            .unwrap_or(self.child.id())
+        self.guard.identity().pid
     }
 
     pub(crate) fn try_wait(&mut self) -> Option<ExitStatus> {
-        if let Some(status) = self.exit {
-            return Some(status);
-        }
-        #[cfg(unix)]
-        if let Some(guard) = self.guard.as_mut() { guard.release_if_exited(); }
-        match self.child.try_wait() {
-            Ok(Some(status)) => {
-                self.exit = Some(status);
-                self.release_group();
-                Some(status)
-            }
-            _ => None,
-        }
+        self.guard.try_wait()
     }
 
     /// Wait up to `grace` for an expected exit, then force the whole group down.
@@ -211,42 +190,13 @@ impl Transport {
     }
 
     pub(crate) fn terminate(&mut self, grace: Duration) {
-        if let Some(guard) = self.guard.as_mut() {
-            guard.terminate();
-        }
-        let deadline = Instant::now() + grace;
-        loop {
-            match self.child.try_wait() {
-                Ok(Some(status)) => {
-                    self.exit = Some(status);
-                    break;
-                }
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        let _ = self.child.kill();
-                        if let Ok(status) = self.child.wait() {
-                            self.exit = Some(status);
-                        }
-                        break;
-                    }
-                    thread::sleep(Duration::from_millis(20));
-                }
-                Err(_) => break,
-            }
-        }
-        self.release_group();
-    }
-
-    fn release_group(&mut self) {
-        if let Some(guard) = self.guard.as_mut() {
-            guard.release();
-        }
+        self.guard.terminate(grace);
     }
 }
 
 impl Drop for Transport {
     fn drop(&mut self) {
-        if self.exit.is_none() {
+        if self.guard.try_wait().is_none() {
             self.terminate(Duration::from_millis(500));
         }
     }

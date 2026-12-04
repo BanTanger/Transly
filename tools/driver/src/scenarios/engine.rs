@@ -262,12 +262,15 @@ fn real_engine_lifecycle() -> Result<(), String> {
         EngineSupervisor::with_defaults(real_launch()).map_err(|error| format!("handshake: {error}"))?;
     expect_ready(&supervisor)?;
     supervisor
-        .release_gpu(id())
-        .map_err(|error| format!("release_gpu: {error}"))?;
-    supervisor
         .cancel(id(), 1)
         .map_err(|error| format!("cancel: {error}"))?;
     let pid = supervisor.pid().ok_or("missing engine pid")?;
+    if supervisor.release_gpu(id()).is_ok() {
+        return Err("unavailable dispatcher falsely confirmed GPU release".to_owned());
+    }
+    if !wait_until(Duration::from_secs(3), || !process_alive(pid)) {
+        return Err(format!("engine pid {pid} survived unconfirmed release"));
+    }
     supervisor
         .shutdown(Duration::from_secs(2))
         .map_err(|error| format!("shutdown: {error}"))?;

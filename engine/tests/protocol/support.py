@@ -270,6 +270,10 @@ class Harness:
     def send_raw(self, payload: bytes) -> None:
         self._client_sock.sendall(payload + b"\n")
 
+    def send_partial(self, payload: bytes) -> None:
+        """Write bytes without the framing LF, as a peer that dies mid-frame."""
+        self._client_sock.sendall(payload)
+
     def read(self, timeout: float = 2.0) -> dict[str, Any]:
         ready, _, _ = select.select([self._client_sock], [], [], timeout)
         if not ready:
