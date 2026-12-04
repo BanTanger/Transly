@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "surface": "preferences",
+  "commands": [
+    {
+      "name": "models_import_inspect",
+      "implementation": "transly_app::model_operations::models_import_inspect",
+      "args": "transly_app::model_operations::ImportInspectRequest",
+      "data": "transly_runtime::model_install::import::InspectionSummary",
+      "event": "models://progress"
+    },
+    {
+      "name": "models_import_commit",
+      "implementation": "transly_app::model_operations::models_import_commit",
+      "args": "transly_app::model_operations::ImportCommitRequest",
+      "data": "transly_app::model_operations::ImportCommitResult",
+      "event": "models://progress"
+    },
+    {
+      "name": "models_import_offline_inspect",
+      "implementation": "transly_app::model_operations::models_import_offline_inspect",
+      "args": "transly_app::model_operations::OfflineInspectRequest",
+      "data": "transly_runtime::model_install::import::InspectionSummary",
+      "event": "models://progress"
+    }
+  ]
+}

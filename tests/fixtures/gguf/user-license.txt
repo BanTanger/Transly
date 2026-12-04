@@ -1,0 +1,3 @@
+Transly test fixture license.
+This text exists only so the import tests can exercise a user-provided
+license gate. It grants nothing.
