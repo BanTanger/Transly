@@ -151,8 +151,6 @@ fn build_schema() -> Result<Value, String> {
         definition.insert("maxUtf8Bytes".into(), json!(budget));
         definition.insert("maxLength".into(), json!(budget));
     }
-    map.get_mut("Accelerator").and_then(Value::as_object_mut).ok_or("accelerator")?
-        .insert("pattern".into(), json!("^[A-Za-z0-9+, -]+$"));
     for (name, field, budget) in [("TextLink", "href", 2048),
         ("Asset", "relative_path", 1024), ("ModelFile", "path", 1024)] {
         map.get_mut(name).and_then(|value| value.get_mut("properties"))
@@ -416,6 +414,15 @@ fn build_fixtures() -> Result<Value, String> {
     fixtures.invalid("invalid.time.bad_day", "Time", json!("2026-02-30T00:00:00.000Z"))?;
     fixtures.invalid("invalid.digest.short", "Digest", json!("sha256:abc"))?;
     fixtures.invalid("invalid.lang.too_short", "Lang", json!("j"))?;
+    for (type_name, value) in [
+        ("Id", graph.id(1)), ("Lang", "en".to_string()),
+        ("Time", graph.now()), ("Digest", graph.digest('a')),
+    ] {
+        fixtures.invalid(
+            &format!("invalid.{}.trailing_newline", type_name.to_lowercase()),
+            type_name, json!(format!("{value}\n")),
+        )?;
+    }
     fixtures.invalid("invalid.point.out_of_range", "Point", json!([1.5, 0.2]))?;
     fixtures.invalid(
         "invalid.polygon.two_points",
@@ -752,6 +759,23 @@ fn build_fixtures() -> Result<Value, String> {
         "Settings",
         missing_device,
     )?;
+    for (name, accelerator) in [("plus", "+"), ("leading_plus", "+x"), ("trailing_plus", "x+"), ("consecutive_plus", "x++y"), ("trailing_newline", "x\n")] {
+        let mut invalid_shortcut = value_of(&Settings::default())?;
+        invalid_shortcut["desktop"]["shortcuts"]["launcher"] = json!(accelerator);
+        fixtures.invalid(
+            &format!("invalid.settings.accelerator.{name}"),
+            "Settings",
+            invalid_shortcut,
+        )?;
+    }
+    let mut single_key = value_of(&Settings::default())?;
+    single_key["desktop"]["shortcuts"]["launcher"] = json!("x");
+    fixtures.valid("settings.single_key_accelerator", "Settings", single_key)?;
+    let mut empty_link = value_of(&graph.text_block())?;
+    empty_link["structure"]["links"] = json!([{
+        "range": {"start": 0, "end": 1}, "href": ""
+    }]);
+    fixtures.invalid("invalid.text_block.empty_link", "TextBlock", empty_link)?;
     let mut invalid_bar = value_of(&SpeechBar::default())?;
     invalid_bar["font_scale"] = json!(2.0);
     fixtures.invalid(

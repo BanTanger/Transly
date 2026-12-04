@@ -105,8 +105,10 @@ class FrameReader:
         """Return the next frame, or ``None`` at EOF.
 
         Raises :class:`ProtocolFault` with ``PROTOCOL_MISMATCH`` for malformed
-        lines and ``IPC_FRAME_TOO_LARGE`` for oversized ones. Neither is fatal:
-        the control loop discards the frame and keeps serving.
+        lines and for a line truncated by EOF without its LF, and
+        ``IPC_FRAME_TOO_LARGE`` for oversized ones. The faults are not fatal:
+        the control loop discards the frame and keeps serving. Only EOF at a
+        frame boundary returns ``None``.
         """
         payload = self._read_payload()
         if payload is None:
@@ -127,7 +129,11 @@ class FrameReader:
                 return bytes(buffer)
             chunk = self._stream.readline(remaining)
             if not chunk:
-                return bytes(buffer) if buffer else None
+                if not buffer:
+                    return None
+                # The peer closed before the framing LF: never decode a
+                # truncated line as a frame.
+                raise ProtocolFault(TransportCode.PROTOCOL_MISMATCH)
             buffer.extend(chunk)
             if chunk.endswith(b"\n"):
                 return bytes(buffer[:-1])

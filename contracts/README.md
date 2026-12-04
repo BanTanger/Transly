@@ -38,3 +38,12 @@ files, never the Rust source.
 all three contract files, then compares generated consumer bytes and runs shared
 fixture verdicts. It does not rewrite stale files.
 
+Accelerator syntax is projected from the Rust value type, including rejection of
+leading, trailing, or consecutive `+`. Text links require a nonempty `href` in
+every consumer. Shared fixtures cover those invalid values and a valid single-key
+binding; the exporter does not replace the value type's accelerator pattern.
+
+The `Id`, `Lang`, `Time`, `Digest` and `Accelerator` patterns use an absolute input
+end instead of `$`, whose Python regex semantics also accept a match before a
+final newline. Shared invalid fixtures cover newline-suffixed values of these types.
+

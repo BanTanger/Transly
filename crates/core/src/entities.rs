@@ -811,6 +811,7 @@ impl Validate for TextBlockStructure {
 #[serde(deny_unknown_fields)]
 pub struct TextLink {
     pub range: Range,
+    #[schemars(length(min = 1))]
     pub href: String,
 }
 
