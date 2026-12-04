@@ -869,6 +869,13 @@ SQLite 完整 schema v1 由单写线程提交，读连接启用外键。迁移�
 
 独立公共 API 复验补齐编码后 TextBlock 预算、每事务一次结构 revision、warning event_seq、Settings compare-and-swap 与按 quality override 选择的 requested execution fingerprint。人工译文不因运行配置变化被覆盖，Provider 删除后的历史快照仍可读。
 
+### T06 原子提交
+
+文件授权按 Job 保存打开身份、大小与摘要，源复制复验；输出先同目录 part/fsync/rename，Asset、译文、cue 与 checkpoint 在同一单写事务复验 generation/cancel_requested 后提交。发布路径持有独占文件锁直到事务完成，已提交 Asset 的不同字节不能被冲突单元覆盖。
+
+已运行 atomicity 的 8 项与实际 `file-grants --faults all`，三个崩溃边界、取消/旧代次、授权越界与同内容重入均验证。结构 revision 从数据库读取，不假定 1；checkpoint 和 Job event_seq 同事务更新。尚无 Windows 实机文件授权证据。
+
+
 ### T07 受验证 catalog
 
 14 个完整 manifest 使用固定 revision、真实成员摘要、许可全文与硬件门槛。manga-ocr safetensors、原版 LaMa ONNX 由受控转换生成，配方、源/输出 hash、工具链与实际离线加载对照记录入库，权重文件不进入 Git 或 App。`build-model-catalog.py --verify --offline` 完整覆盖通过，Rust catalog 25 项通过，实际产物逐文件 receipt 校验通过。

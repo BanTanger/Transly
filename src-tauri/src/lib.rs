@@ -1,15 +1,13 @@
 #![forbid(unsafe_code)]
 
 mod bootstrap;
+pub mod file_grants;
 
 pub use bootstrap::{
     BootstrapError, BootstrapStatus, BuildManifest, DesktopRuntime, PackageLayout,
 };
 
 use tauri::Manager;
-
-/// Run the desktop shell. The setup hook installs the packaged engine owner;
-/// both exit hooks stop it with a bounded deadline.
 pub fn run() {
     let app = tauri::Builder::default()
         .setup(|app| {
