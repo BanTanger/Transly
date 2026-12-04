@@ -868,3 +868,9 @@ SQLite 完整 schema v1 由单写线程提交，读连接启用外键。迁移�
 
 独立公共 API 复验补齐编码后 TextBlock 预算、每事务一次结构 revision、warning event_seq、Settings compare-and-swap 与按 quality override 选择的 requested execution fingerprint。人工译文不因运行配置变化被覆盖，Provider 删除后的历史快照仍可读。
 
+### T06 原子提交
+
+文件授权按 Job 保存打开身份、大小与摘要，源复制复验；导出写入只经授权的目录句柄（`openat`/`renameat`），替换目录路径不能把写入引到授权根之外。路径授权拒绝符号链接/reparse 祖先；已存在的 Asset 符号链接被拒绝而不是跟随。输出先同目录 part/fsync/rename 并 fsync 到数据根，Asset、译文、cue 与 checkpoint 在同一单写事务复验 generation/cancel_requested 后提交。发布与清理通过数据根共享/排他门互斥，发布持共享门与每路径锁直到事务完成，清理持排他门，不能删除活动 `.part` 或 rename 后未提交的目录；已提交 Asset 的不同字节不能被冲突单元覆盖。`AssetContent::None` 只提交真实存在且摘要匹配的文件。
+
+已运行 atomicity 的 14 项与实际 `file-grants --faults all`，覆盖三个崩溃边界、取消/旧代次、授权越界、符号链接祖先、导出目录替换、`AssetContent::None` 缺文件，以及清理与发布互斥的两个并发探针。结构 revision 从数据库读取，不假定 1；checkpoint 和 Job event_seq 同事务更新。尚无 Windows 实机文件授权证据。
+
