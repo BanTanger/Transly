@@ -134,11 +134,6 @@ class WorkerExecutor:
     def thread(self) -> threading.Thread:
         return self._thread
 
-    @property
-    def dispatcher(self) -> PipelineDispatcher | None:
-        """The dispatcher resolved so far, if any. Never triggers a lazy import."""
-        return self._dispatcher
-
     def start(self) -> None:
         self._thread.start()
 
@@ -180,6 +175,11 @@ class WorkerExecutor:
                 return
             handle.started_at = started
             dispatcher = self._resolve_dispatcher()
+            # Lazy resolution can outlive a shutdown that arrived mid-import;
+            # the cancelled job must not start new compute or race close().
+            if handle.context.cancel.is_set() or self._stopping.is_set():
+                response = self._cancelled(handle)
+                return
             output = dispatcher.dispatch(handle.context)
             if handle.context.cancel.is_set() or self._stopping.is_set():
                 response = self._cancelled(handle)

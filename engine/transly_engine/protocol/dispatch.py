@@ -78,8 +78,14 @@ class DispatchContext:
 class PipelineDispatcher(Protocol):
     """Structural contract for the lazily discovered pipeline registry.
 
-    ``dispatch`` is required. Optional session hooks run only after active work
-    drains; Rust terminates an engine that cannot confirm release within its deadline.
+    ``dispatch`` is required. ``release_gpu`` is optional and confirms that a
+    GPU session is gone; a dispatcher without it gets a classified release
+    failure, never an accepted acknowledgment. ``close`` is optional and runs
+    once at shutdown. It can overlap a ``dispatch`` call
+    that the OS will not interrupt, or a release that shutdown raced, so it
+    must be safe to call from another thread and must not assume compute has
+    drained. Rust terminates an engine that cannot confirm release within its
+    deadline.
     """
 
     def dispatch(self, context: DispatchContext) -> Mapping[str, Any]:
@@ -93,8 +99,6 @@ class UnavailableDispatcher:
     def dispatch(self, context: DispatchContext) -> Mapping[str, Any]:
         raise CapabilityUnavailable("no pipeline capability is registered")
 
-    def release_gpu(self, lease_id: str) -> None:
-        return None
 
     def close(self) -> None:
         return None

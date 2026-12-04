@@ -127,17 +127,26 @@ fn build_schema() -> Result<Value, String> {
         .and_then(|value| value.get_mut("effort_levels"))
         .and_then(Value::as_object_mut).ok_or("effort levels")?
         .insert("uniqueItems".into(), json!(true));
-    for (name, field, translated) in [
-        ("UnitRequest", "payload", "TranslateUnit"),
-        ("UnitSpec", "payload", "TranslateUnit"),
-        ("UnitResult", "result", "TranslateOutput"),
+    for (name, field, translated, segmented) in [
+        ("UnitRequest", "payload", "TranslateUnit", "SegmentUnit"),
+        ("UnitSpec", "payload", "TranslateUnit", "SegmentUnit"),
+        ("UnitResult", "result", "TranslateOutput", "SegmentOutput"),
     ] {
         map.get_mut(name).and_then(Value::as_object_mut).ok_or("unit definition")?
-            .insert("allOf".into(), json!([{
-                "if":{"properties":{"stage":{"const":"translate"}},"required":["stage"]},
-                "then":{"properties":{field:{"$ref":format!("#/$defs/{translated}")}}},
-                "else":{"properties":{field:{"$ref":"#/$defs/EmptyPayload"}}}
-            }]));
+            .insert("allOf".into(), json!([
+                {
+                    "if":{"properties":{"stage":{"const":"translate"}},"required":["stage"]},
+                    "then":{"properties":{field:{"$ref":format!("#/$defs/{translated}")}}}
+                },
+                {
+                    "if":{"properties":{"stage":{"const":"segment"}},"required":["stage"]},
+                    "then":{"properties":{field:{"$ref":format!("#/$defs/{segmented}")}}}
+                },
+                {
+                    "if":{"properties":{"stage":{"not":{"enum":["translate","segment"]}}},"required":["stage"]},
+                    "then":{"properties":{field:{"$ref":"#/$defs/EmptyPayload"}}}
+                }
+            ]));
     }
     for definition in map.values_mut() {
         if let Some(target) = definition.get_mut("properties").and_then(Value::as_object_mut)
@@ -157,13 +166,27 @@ fn build_schema() -> Result<Value, String> {
             .and_then(|value| value.get_mut(field)).and_then(Value::as_object_mut)
             .ok_or("budgeted string")?.insert("maxUtf8Bytes".into(), json!(budget));
     }
+    for (name, field, budget) in [
+        ("SegmentUnit", "source_text", MAX_SEGMENT_SOURCE_BYTES),
+        ("SegmentCandidate", "source_text", MAX_SEGMENT_SOURCE_BYTES),
+        ("SegmentCandidate", "origin_locator", MAX_SEGMENT_LOCATOR_BYTES),
+    ] {
+        let definition = map.get_mut(name).and_then(|value| value.get_mut("properties"))
+            .and_then(|value| value.get_mut(field)).and_then(Value::as_object_mut)
+            .ok_or("segment string budget")?;
+        definition.insert("maxUtf8Bytes".into(), json!(budget));
+        definition.insert("maxLength".into(), json!(budget));
+    }
     for name in ["Settings", "PortableSettings"] {
         map.get_mut(name).and_then(|value| value.get_mut("properties"))
             .and_then(|value| value.get_mut("ui_language")).and_then(Value::as_object_mut)
             .ok_or("UI language")?.insert("not".into(), json!({"type":"string","pattern":"^[uU][nN][dD]$"}));
     }
     for (name, field, min) in [("EngineHelloParams","data_endpoint",1),
-        ("TranslateOutputSegment","text",1)] {
+        ("TranslateOutputSegment","text",1),
+        ("SegmentUnit","source_text",1),
+        ("SegmentCandidate","source_text",1),
+        ("SegmentCandidate","origin_locator",1)] {
         map.get_mut(name).and_then(|value| value.get_mut("properties"))
             .and_then(|value| value.get_mut(field)).and_then(Value::as_object_mut)
             .ok_or("nonempty string")?.insert("minLength".into(), json!(min));
@@ -829,6 +852,21 @@ fn build_fixtures() -> Result<Value, String> {
         "TranslateOutput",
         value_of(&graph.translate_output())?,
     )?;
+    fixtures.valid("segment_unit", "SegmentUnit", value_of(&graph.segment_unit())?)?;
+    fixtures.valid(
+        "segment_candidate",
+        "SegmentCandidate",
+        value_of(&graph.segment_candidate())?,
+    )?;
+    fixtures.valid("segment_output", "SegmentOutput", value_of(&graph.segment_output())?)?;
+    fixtures.valid("unit_request.segment", "UnitRequest", value_of(&graph.segment_request())?)?;
+    fixtures.valid("unit_spec.segment", "UnitSpec", value_of(&graph.segment_spec())?)?;
+    fixtures.valid("unit_result.segment", "UnitResult", value_of(&graph.segment_result())?)?;
+    fixtures.valid(
+        "unit_exchange.segment",
+        "UnitExchange",
+        value_of(&graph.segment_exchange())?,
+    )?;
     fixtures.valid("unit_result", "UnitResult", value_of(&graph.unit_result())?)?;
     fixtures.valid("unit_exchange", "UnitExchange", value_of(&graph.unit_exchange())?)?;
     let mut foreign = value_of(&graph.unit_exchange())?;
@@ -873,6 +911,90 @@ fn build_fixtures() -> Result<Value, String> {
         empty_output,
     )?;
 
+    let mut segment_field = value_of(&graph.segment_unit())?;
+    segment_field["text"] = json!("not part of a segment request");
+    fixtures.invalid(
+        "invalid.segment_unit.unknown_field",
+        "SegmentUnit",
+        segment_field,
+    )?;
+    let mut empty_segment = value_of(&graph.segment_unit())?;
+    empty_segment["source_text"] = json!("");
+    fixtures.invalid(
+        "invalid.segment_unit.empty_text",
+        "SegmentUnit",
+        empty_segment,
+    )?;
+    let mut candidate_field = value_of(&graph.segment_candidate())?;
+    candidate_field["segment_id"] = json!(graph.id(2));
+    fixtures.invalid(
+        "invalid.segment_candidate.segment_id",
+        "SegmentCandidate",
+        candidate_field,
+    )?;
+    let mut empty_candidates = value_of(&graph.segment_output())?;
+    empty_candidates["segments"] = json!([]);
+    fixtures.invalid(
+        "invalid.segment_output.empty",
+        "SegmentOutput",
+        empty_candidates,
+    )?;
+    let mut duplicate_locator = value_of(&graph.segment_output())?;
+    let locator = duplicate_locator["segments"][0]["origin_locator"].clone();
+    duplicate_locator["segments"][1]["origin_locator"] = locator;
+    fixtures.invalid(
+        "invalid.segment_output.duplicate_locator",
+        "SegmentOutput",
+        duplicate_locator,
+    )?;
+    let mut overlap = value_of(&graph.segment_output())?;
+    overlap["segments"][1]["source_start"] = json!(7);
+    fixtures.invalid("invalid.segment_output.overlap", "SegmentOutput", overlap)?;
+    let mut bad_range = value_of(&graph.segment_output())?;
+    bad_range["segments"][1]["source_start"] = json!(10);
+    bad_range["segments"][1]["source_end"] = json!(10);
+    fixtures.invalid(
+        "invalid.segment_output.bad_range",
+        "SegmentOutput",
+        bad_range,
+    )?;
+    let mut translate_payload = value_of(&graph.segment_request())?;
+    translate_payload["payload"] = value_of(&graph.translate_unit())?;
+    fixtures.invalid(
+        "invalid.unit_request.segment_translate_payload",
+        "UnitRequest",
+        translate_payload,
+    )?;
+    let mut translate_output = value_of(&graph.segment_result())?;
+    translate_output["result"] = value_of(&graph.translate_output())?;
+    fixtures.invalid(
+        "invalid.unit_result.segment_translate_output",
+        "UnitResult",
+        translate_output,
+    )?;
+    let mut out_of_bounds = value_of(&graph.segment_exchange())?;
+    out_of_bounds["result"]["result"]["segments"][1]["source_end"] = json!(18);
+    fixtures.invalid(
+        "invalid.unit_exchange.segment_out_of_bounds",
+        "UnitExchange",
+        out_of_bounds,
+    )?;
+    let mut exchange_duplicate = value_of(&graph.segment_exchange())?;
+    let locator = exchange_duplicate["result"]["result"]["segments"][0]["origin_locator"].clone();
+    exchange_duplicate["result"]["result"]["segments"][1]["origin_locator"] = locator;
+    fixtures.invalid(
+        "invalid.unit_exchange.segment_duplicate_locator",
+        "UnitExchange",
+        exchange_duplicate,
+    )?;
+    let mut stage_mismatch = value_of(&graph.segment_exchange())?;
+    stage_mismatch["request"]["stage"] = json!("translate");
+    fixtures.invalid(
+        "invalid.unit_exchange.segment_stage_mismatch",
+        "UnitExchange",
+        stage_mismatch,
+    )?;
+
     // Engine envelopes.
     fixtures.valid(
         "engine_run_request",
@@ -893,6 +1015,14 @@ fn build_fixtures() -> Result<Value, String> {
     unit_response.result = EngineResult::Unit(graph.unit_result());
     unit_response.request_id = graph.unit_result().request_id;
     fixtures.valid("engine_response.unit_result", "EngineResponse", value_of(&unit_response)?)?;
+    let mut segment_response = graph.engine_response();
+    segment_response.result = EngineResult::Unit(graph.segment_result());
+    segment_response.request_id = graph.segment_result().request_id;
+    fixtures.valid(
+        "engine_response.segment_result",
+        "EngineResponse",
+        value_of(&segment_response)?,
+    )?;
     fixtures.valid(
         "engine_error_frame",
         "EngineErrorFrame",
@@ -1655,6 +1785,82 @@ impl Sample {
                 segment_id: self.ids(2),
                 text: "今天天气晴朗。".to_string(),
             }],
+        }
+    }
+
+    fn segment_unit(&self) -> SegmentUnit {
+        SegmentUnit {
+            source_text: "今日は晴れです。\n今日は晴れです。".to_string(),
+            source_lang: self.lang("ja"),
+        }
+    }
+
+    fn segment_candidate(&self) -> SegmentCandidate {
+        SegmentCandidate {
+            source_text: "今日は晴れです。".to_string(),
+            origin_locator: "capture:selection:0:8".to_string(),
+            source_start: 0,
+            source_end: 8,
+        }
+    }
+
+    fn segment_candidate_second(&self) -> SegmentCandidate {
+        SegmentCandidate {
+            source_text: "今日は晴れです。".to_string(),
+            origin_locator: "capture:selection:9:17".to_string(),
+            source_start: 9,
+            source_end: 17,
+        }
+    }
+
+    fn segment_output(&self) -> SegmentOutput {
+        SegmentOutput {
+            segments: vec![self.segment_candidate(), self.segment_candidate_second()],
+        }
+    }
+
+    fn segment_spec(&self) -> UnitSpec {
+        UnitSpec {
+            stage: Stage::Segment,
+            unit_key: self.hash('d'),
+            input_fingerprint: self.hash('1'),
+            execution_fingerprint: self.hash('2'),
+            payload: UnitPayload::Segment(self.segment_unit()),
+        }
+    }
+
+    fn segment_request(&self) -> UnitRequest {
+        UnitRequest {
+            schema_version: 1,
+            kind: UnitRequestKind::UnitRequest,
+            request_id: self.ids(4),
+            job_id: self.ids(3),
+            generation: 1,
+            unit_key: self.hash('d'),
+            stage: Stage::Segment,
+            input_fingerprint: self.hash('1'),
+            execution_fingerprint: self.hash('2'),
+            payload: UnitPayload::Segment(self.segment_unit()),
+        }
+    }
+
+    fn segment_result(&self) -> UnitResult {
+        UnitResult {
+            schema_version: 1,
+            kind: UnitResultKind::UnitResult,
+            request_id: self.ids(4),
+            job_id: self.ids(3),
+            generation: 1,
+            unit_key: self.hash('d'),
+            stage: Stage::Segment,
+            result: UnitOutput::Segment(self.segment_output()),
+        }
+    }
+
+    fn segment_exchange(&self) -> UnitExchange {
+        UnitExchange {
+            request: self.segment_request(),
+            result: self.segment_result(),
         }
     }
 

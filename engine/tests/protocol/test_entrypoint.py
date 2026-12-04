@@ -12,6 +12,9 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+import transly_engine.protocol.server as server_module
 from support import MAX_FRAME_BYTES, hello_frame, ping_frame, shutdown_frame
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -162,3 +165,18 @@ def test_entrypoint_shutdown_replies_then_exits() -> None:
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=2.0)
+
+
+def test_stream_isolation_failure_exits_without_serving(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def _deny_dup(_fd: int) -> int:
+        raise OSError("stdout duplicate denied")
+
+    monkeypatch.setattr(os, "dup", _deny_dup)
+    code = server_module.main(stdin=None, stdout=None)
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.out == ""
+    assert _STDERR.fullmatch(captured.err.rstrip("\n")), captured.err

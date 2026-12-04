@@ -30,11 +30,35 @@ def test_reader_returns_each_frame_then_eof() -> None:
     assert reader.read() is None
 
 
-def test_reader_accepts_crlf_and_partial_final_frame() -> None:
-    reader = _reader(b'{"a":1}\r\n{"b":2}')
+def test_reader_accepts_crlf_framing() -> None:
+    reader = _reader(b'{"a":1}\r\n{"b":2}\r\n')
     assert reader.read() == {"a": 1}
     assert reader.read() == {"b": 2}
     assert reader.read() is None
+
+
+def test_reader_returns_none_only_at_a_frame_boundary() -> None:
+    assert _reader(b"").read() is None
+    reader = _reader(b'{"a":1}\n')
+    assert reader.read() == {"a": 1}
+    assert reader.read() is None
+
+
+def test_reader_rejects_frame_truncated_by_eof_without_lf() -> None:
+    reader = _reader(b'{"a":1}')
+    with pytest.raises(ProtocolFault) as fault:
+        reader.read()
+    assert fault.value.code is TransportCode.PROTOCOL_MISMATCH
+    assert fault.value.fatal is False
+    assert reader.read() is None
+
+
+def test_reader_rejects_truncated_last_frame_after_a_complete_one() -> None:
+    reader = _reader(b'{"a":1}\n{"b":2}')
+    assert reader.read() == {"a": 1}
+    with pytest.raises(ProtocolFault) as fault:
+        reader.read()
+    assert fault.value.code is TransportCode.PROTOCOL_MISMATCH
 
 
 def test_reader_rejects_blank_line() -> None:
