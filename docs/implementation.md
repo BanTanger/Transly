@@ -854,3 +854,11 @@ Rust supervisor 与 Python 控制循环通过冻结的 JSONL 信封完成 hello�
 
 本机已运行 `cargo test -p transly-runtime --test engine_protocol` 的 12 项和 Python protocol 的 50 项；实际 `engine-lifecycle --faults all` 通过，覆盖帧上限、旧代次、两次重启预算、阻塞 worker、取消、父死与 EOF 退出。macOS 使用已核验身份的独立进程组；Windows 的 suspended/Job object 代码仍需目标机运行证据。
 
+### T05 canonical store
+
+SQLite 完整 schema v1 由单写线程提交，读连接启用外键。迁移前备份并校验，future schema 在 SQLite 打开前只读拒绝。分页游标绑定 revision 与父实体，大正文通过 Unicode scalar 范围重建，不截断伪装完整。
+
+已运行 `cargo test -p transly-store --test database`，15 项通过，另有 3 项迁移单测及 4 项执行失效回归通过；实际 `pagination --segments 100000` 写入并读取十万 Segment，输出 1000 页、最大页 36505 字节，101 个 text_ref 经 202 个范围块重建，Document revision 从 101 更新到 102 后旧游标拒绝。单页同时受 100 条与 768KiB 编码预算约束。
+
+独立公共 API 复验补齐编码后 TextBlock 预算、每事务一次结构 revision、warning event_seq、Settings compare-and-swap 与按 quality override 选择的 requested execution fingerprint。人工译文不因运行配置变化被覆盖，Provider 删除后的历史快照仍可读。
+
