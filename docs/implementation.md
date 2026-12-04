@@ -837,3 +837,11 @@ PASS review revisions: 11/11; verification command owners: 35/35
 修正后的源码快照 `8f6f731965cb1751df5e2b6126fe7964ce121187` 经 `git archive` 导出，在没有 `frontend/dist` 的目录运行 `cargo test --workspace --locked`，8 个 driver 测试通过。Python 3.12.13 下运行 `uv run --project engine --python 3.12 --frozen --extra test python -m pytest engine/tests`，2 项通过；前端 4 项通过且生产构建成功；依赖正常检查与含传递同层互引、Tauri plugin 的自检通过。临时场景实际被 driver 自动发现并执行，重复 ID 的第二个场景被拒绝，未将探针提交为产品能力。修正后的原生 App 在开发服务器配合下已启动；原生截图捕获被系统拒绝，未绕过权限，浏览器的 seed 截图不作为原生截图。Windows 实机仍未验证。
 
 补充修正：core 的禁止依赖包含 `windows-sys`；driver 构建脚本监听整个 `src`，既覆盖描述符生成器改动，也覆盖原本不存在的 `scenarios/` 首次创建，不依赖旧的构建缓存。
+
+### T02 契约
+
+Rust core 定义 canonical 实体、六类 Pipeline、Stage 路径、Job 迁移、Settings 与嵌套 engine 协议信封。`cargo run -p transly-core --bin export-contracts` 生成 Schema、默认设置和跨语言 fixture；`scripts/generate-contracts/generate.py` 生成 Python 与 TypeScript 消费者。`check.py` 从 Rust 临时重导出，拒绝契约及消费者漂移，不写回文件。
+
+可空字段要求键存在，未知字段与枚举拒绝。`Job.error` 分离 ErrorCode、VideoLinkError 与传输码。请求/结果按稳定 Segment ID 对齐，拒绝重复、缺失、外来 ID 和 generation 变化。speech_bar 的宽度、字号和透明度边界与六主题共享验证，不保存 cookie 或永久权限授权。
+
+验收入口仍为本文件 T02 命令；本票不宣称 engine、数据库、模型或文本 Job 已接通。
