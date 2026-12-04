@@ -433,6 +433,7 @@ fn creates_the_canonical_schema() {
             "glossary_term",
             "history_entry",
             "job",
+            "model_license_acceptance",
             "provider_profile",
             "segment",
             "settings",
@@ -454,6 +455,7 @@ fn creates_the_canonical_schema() {
             "history_recent",
             "job_document",
             "job_recovery",
+            "model_license_acceptance_catalog",
             "text_block_asset",
             "translation_job",
             "translation_selected",
@@ -474,7 +476,7 @@ fn creates_the_canonical_schema() {
                 .map_err(Into::into)
         })
         .expect("strict table count");
-    assert_eq!(strict_tables, 12);
+    assert_eq!(strict_tables, 13);
 }
 
 #[test]
@@ -645,8 +647,9 @@ fn a_failed_migration_rolls_back_and_keeps_a_readable_backup() {
     let builtin = builtin_migrations();
     let migrations = [
         builtin[0],
+        builtin[1],
         Migration::new(
-            2,
+            3,
             "broken",
             "CREATE TABLE interrupted (id INTEGER PRIMARY KEY);\n\
              INSERT INTO missing_table VALUES (1);",
@@ -666,7 +669,7 @@ fn a_failed_migration_rolls_back_and_keeps_a_readable_backup() {
 
     let database = Database::open_file(&path).expect("old database still opens");
     let version = database.schema_version().expect("version");
-    assert_eq!(version, 1);
+    assert_eq!(version, 2);
     let document_count: i64 = database
         .read(|connection| {
             connection

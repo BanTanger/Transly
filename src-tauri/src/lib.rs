@@ -7,6 +7,7 @@ pub use bootstrap::{
 };
 
 pub mod file_grants;
+pub mod model_operations;
 
 use tauri::Manager;
 

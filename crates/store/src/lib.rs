@@ -16,6 +16,7 @@
 
 pub mod assets;
 pub mod database;
+pub mod model_license;
 pub mod queries;
 pub mod units;
 
@@ -24,10 +25,12 @@ pub use database::{
     StoreError, WriterTx, CURRENT_SCHEMA_VERSION,
 };
 pub use assets::{
-    AssetError, Assets, AuthorizedFile, ExportFile, FaultHook, FaultPoint, FileGrants, GrantError,
+    AssetError, Assets, AuthorizedDirectory, AuthorizedFile, ExportFile, FaultHook, FaultPoint,
+    FileGrants, GrantError,
     GrantId, InputAssetSpec, OrphanReport, PreparedFile, StagedFile,
 };
 pub use units::{AssetContent, CommitOutcome, UnitAsset, UnitCommit};
+pub use model_license::{LicenseDeclaration, ModelLicenseAcceptance};
 
 /// Convenience aliases used by the app and pipeline layers.
 pub type Db = Database;
