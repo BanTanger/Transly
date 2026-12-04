@@ -11,7 +11,8 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 use transly_core::contracts::{check_case, CONTRACTS, TYPES};
 use transly_core::ipc::{
-    check_translation_bijection, TranslateInputSegment, TranslateOutputSegment,
+    check_segment_exchange, check_translation_bijection, SegmentCandidate, SegmentOutput,
+    SegmentUnit, TranslateInputSegment, TranslateOutputSegment,
 };
 use transly_core::*;
 
@@ -38,6 +39,10 @@ fn id(n: u32) -> Id {
 
 fn lang(tag: &str) -> Lang {
     Lang::try_from(tag).expect("lang")
+}
+
+fn digest(c: char) -> Digest {
+    Digest::of_hex(&c.to_string().repeat(64)).expect("digest")
 }
 
 fn collect_refs(value: &Value, out: &mut Vec<String>) {
@@ -326,6 +331,101 @@ fn segment_bijection_rejects_duplicate_missing_and_foreign_ids() {
         Ok(()),
         "order does not matter, identity does"
     );
+}
+
+#[test]
+fn segment_exchange_requires_unique_locators_and_in_bounds_ranges() {
+    let requested = SegmentUnit {
+        source_text: "今日は晴れです。\n今日は晴れです。".to_string(),
+        source_lang: lang("ja"),
+    };
+    let candidate = |locator: &str, start: u32, end: u32| SegmentCandidate {
+        source_text: "今日は晴れです。".to_string(),
+        origin_locator: locator.to_string(),
+        source_start: start,
+        source_end: end,
+    };
+    let output = |segments: Vec<SegmentCandidate>| SegmentOutput { segments };
+
+    assert!(check_segment_exchange(
+        &requested,
+        &output(vec![candidate("line:1", 0, 8), candidate("line:2", 9, 17)])
+    )
+    .is_ok());
+    assert_eq!(
+        check_segment_exchange(
+            &requested,
+            &output(vec![candidate("line:1", 0, 8), candidate("line:1", 9, 17)])
+        ),
+        Err("DUPLICATE_ORIGIN_LOCATOR")
+    );
+    assert_eq!(
+        check_segment_exchange(
+            &requested,
+            &output(vec![candidate("line:1", 0, 8), candidate("line:2", 9, 18)])
+        ),
+        Err("INVALID_ARGUMENT")
+    );
+    assert_eq!(
+        check_segment_exchange(
+            &requested,
+            &output(vec![candidate("line:1", 0, 8), candidate("line:2", 7, 12)])
+        ),
+        Err("INVALID_ARGUMENT")
+    );
+    assert_eq!(
+        check_segment_exchange(
+            &requested,
+            &output(vec![candidate("line:1", 0, 8), candidate("line:2", 10, 10)])
+        ),
+        Err("INVALID_ARGUMENT")
+    );
+}
+
+#[test]
+fn unit_stage_payload_and_output_coupling_is_exclusive() {
+    let spec = UnitSpec {
+        stage: Stage::Segment,
+        unit_key: digest('d'),
+        input_fingerprint: digest('1'),
+        execution_fingerprint: digest('2'),
+        payload: UnitPayload::Segment(SegmentUnit {
+            source_text: "今日は晴れです。".to_string(),
+            source_lang: lang("ja"),
+        }),
+    };
+    assert!(spec.validate().is_ok());
+    let mut wrong_stage = spec.clone();
+    wrong_stage.stage = Stage::Translate;
+    assert_eq!(wrong_stage.validate(), Err("INVALID_ARGUMENT"));
+    let mut wrong_payload = spec.clone();
+    wrong_payload.payload = UnitPayload::Empty(EmptyPayload::default());
+    assert_eq!(wrong_payload.validate(), Err("INVALID_ARGUMENT"));
+
+    let result = UnitResult {
+        schema_version: 1,
+        kind: UnitResultKind::UnitResult,
+        request_id: id(4),
+        job_id: id(3),
+        generation: 1,
+        unit_key: digest('d'),
+        stage: Stage::Segment,
+        result: UnitOutput::Segment(SegmentOutput {
+            segments: vec![SegmentCandidate {
+                source_text: "今日は晴れです。".to_string(),
+                origin_locator: "line:1".to_string(),
+                source_start: 0,
+                source_end: 8,
+            }],
+        }),
+    };
+    assert!(result.validate().is_ok());
+    let mut wrong_output = result.clone();
+    wrong_output.result = UnitOutput::Empty(EmptyPayload::default());
+    assert_eq!(wrong_output.validate(), Err("INVALID_ARGUMENT"));
+    let mut wrong_stage = result;
+    wrong_stage.stage = Stage::Translate;
+    assert_eq!(wrong_stage.validate(), Err("INVALID_ARGUMENT"));
 }
 
 #[test]

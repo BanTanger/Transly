@@ -98,8 +98,11 @@ pub(crate) fn read_committed_user_version(path: &Path) -> Result<Option<i64>, St
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
+    if metadata.len() == 0 {
+        return Ok(Some(0));
+    }
     if metadata.len() < 100 {
-        return Ok(None);
+        return Err(StoreError::Corrupt(format!("{} is truncated", path.display())));
     }
     let mut file = File::open(path)?;
     let mut header = [0u8; 100];
@@ -320,6 +323,7 @@ pub(crate) fn migrate(
     target: i64,
     migrations: &[Migration],
     database_path: &Path,
+    existed_before_open: bool,
 ) -> Result<Option<PathBuf>, StoreError> {
     if current >= target {
         return Ok(None);
@@ -349,7 +353,7 @@ pub(crate) fn migrate(
         ));
     }
 
-    let backup = if current > 0 {
+    let backup = if existed_before_open {
         Some(backup_database(connection, database_path, current, target)?)
     } else {
         None

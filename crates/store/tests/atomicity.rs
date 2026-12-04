@@ -699,8 +699,9 @@ fn unit_commit_records_the_current_document_revision() {
 #[test]
 fn grants_reject_traversal_links_replacement_and_foreign_jobs() {
     let (_directory, database, assets, grants) = open();
-    let pick = tempfile::tempdir().expect("pick directory");
-    let source = pick.path().join("notes.txt");
+    let pick_directory = tempfile::tempdir().expect("pick directory");
+    let pick = fs::canonicalize(pick_directory.path()).expect("canonical pick directory");
+    let source = pick.join("notes.txt");
     fs::write(&source, b"authorized bytes").expect("source");
     let job_id = id();
     let other_job = id();
@@ -710,11 +711,11 @@ fn grants_reject_traversal_links_replacement_and_foreign_jobs() {
         Err(GrantError::NotAbsolute)
     ));
     assert!(matches!(
-        grants.issue_file(&job_id, pick.path().join("..").join("notes.txt")),
+        grants.issue_file(&job_id, pick.join("..").join("notes.txt")),
         Err(GrantError::Traversal)
     ));
 
-    let subdirectory = pick.path().join("nested");
+    let subdirectory = pick.join("nested");
     fs::create_dir_all(&subdirectory).expect("nested");
     assert!(matches!(
         grants.issue_file_in_root(&job_id, Some(subdirectory.as_path()), &source),
@@ -729,6 +730,7 @@ fn grants_reject_traversal_links_replacement_and_foreign_jobs() {
     let mut handle = grants.open_file(&job_id, &grant).expect("authorized handle");
     let asset = assets
         .persist_input(
+            &database,
             &mut handle,
             InputAssetSpec {
                 id: id(),
@@ -749,7 +751,6 @@ fn grants_reject_traversal_links_replacement_and_foreign_jobs() {
         )
         .expect("persisted input");
     assert_eq!(asset.byte_size, b"authorized bytes".len() as u64);
-    database.insert_asset(asset.clone()).expect("asset row");
     let stored = assets
         .absolute(&asset.relative_path)
         .expect("stored path");
@@ -763,7 +764,7 @@ fn grants_reject_traversal_links_replacement_and_foreign_jobs() {
         Err(GrantError::NotAuthorized)
     ));
 
-    let replaced = pick.path().join("replaced.txt");
+    let replaced = pick.join("replaced.txt");
     fs::write(&replaced, b"original-bytes").expect("write");
     let replaced_grant = grants.issue_file(&job_id, &replaced).expect("grant");
     fs::write(&replaced, b"a-much-longer-replacement").expect("replace");
@@ -772,10 +773,10 @@ fn grants_reject_traversal_links_replacement_and_foreign_jobs() {
         Err(GrantError::SourceChanged)
     ));
 
-    let renamed = pick.path().join("renamed.txt");
+    let renamed = pick.join("renamed.txt");
     fs::write(&renamed, b"original-bytes").expect("write");
     let renamed_grant = grants.issue_file(&job_id, &renamed).expect("grant");
-    let replacement = pick.path().join("replacement.tmp");
+    let replacement = pick.join("replacement.tmp");
     fs::write(&replacement, b"tampered-bytes").expect("replacement");
     fs::rename(&replacement, &renamed).expect("swap source");
     assert!(matches!(
@@ -783,7 +784,7 @@ fn grants_reject_traversal_links_replacement_and_foreign_jobs() {
         Err(GrantError::SourceChanged)
     ));
 
-    let rewritten = pick.path().join("rewritten.txt");
+    let rewritten = pick.join("rewritten.txt");
     fs::write(&rewritten, b"original-bytes").expect("write");
     let rewritten_grant = grants.issue_file(&job_id, &rewritten).expect("grant");
     fs::write(&rewritten, b"tampered-bytes").expect("rewrite");
@@ -792,6 +793,7 @@ fn grants_reject_traversal_links_replacement_and_foreign_jobs() {
         .expect("same identity and size");
     let error = assets
         .persist_input(
+            &database,
             &mut rewritten_handle,
             InputAssetSpec {
                 id: id(),
@@ -817,7 +819,7 @@ fn grants_reject_traversal_links_replacement_and_foreign_jobs() {
     ));
     assert_eq!(error.code(), ErrorCode::SourceUnavailable);
 
-    let export_directory = pick.path().join("exports");
+    let export_directory = pick.join("exports");
     fs::create_dir_all(&export_directory).expect("export dir");
     let export_grant = grants
         .issue_directory(&job_id, &export_directory)
@@ -844,7 +846,7 @@ fn grants_reject_traversal_links_replacement_and_foreign_jobs() {
         let outside = tempfile::tempdir().expect("outside");
         let outside_file = outside.path().join("secret.txt");
         fs::write(&outside_file, b"secret").expect("outside file");
-        let link = pick.path().join("link.txt");
+        let link = pick.join("link.txt");
         std::os::unix::fs::symlink(&outside_file, &link).expect("symlink");
         assert!(matches!(
             grants.issue_file(&job_id, &link),
@@ -960,4 +962,263 @@ fn a_conflicting_unit_cannot_overwrite_committed_asset_bytes() {
     assert_eq!(fs::read(assets.absolute(&original.relative_path).expect("path")).expect("committed bytes"),
         b"immutable first bytes");
     assert_eq!(total(&database, "translation"), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn pre_existing_symlink_at_asset_path_is_rejected() {
+    let (_directory, database, assets, _grants) = open();
+    let document = document();
+    database.insert_document(document.clone()).expect("document");
+    let segment = segment(&document.id, 0, "今日は晴れです。");
+    database.insert_segment(segment.clone()).expect("segment");
+    let document = database.get_document_entity(&document.id).expect("current document");
+    let job = job(&document.id);
+    database.insert_job(job.clone()).expect("job");
+
+    let parts = unit(&job, &document, &segment, 1, 0, b"matching bytes");
+    let relative_path = parts.unit.assets[0].asset.relative_path.clone();
+    let final_path = assets.absolute(&relative_path).expect("final path");
+    fs::create_dir_all(final_path.parent().expect("parent")).expect("asset dir");
+    let outside = tempfile::tempdir().expect("outside");
+    let outside_file = outside.path().join("outside.txt");
+    fs::write(&outside_file, b"matching bytes").expect("outside bytes");
+    std::os::unix::fs::symlink(&outside_file, &final_path).expect("symlink target");
+
+    let error = database
+        .commit_unit(&assets, parts.unit, None)
+        .expect_err("a symlink target must be rejected, not followed");
+    assert_eq!(error.code(), ErrorCode::InvalidArgument);
+    assert_eq!(total(&database, "asset"), 0);
+    assert_eq!(
+        fs::read(&outside_file).expect("outside bytes"),
+        b"matching bytes".as_slice(),
+        "the target outside the data root must not be written"
+    );
+    assert!(fs::symlink_metadata(&final_path)
+        .expect("link still present")
+        .file_type()
+        .is_symlink());
+}
+
+#[test]
+fn asset_content_none_requires_a_real_matching_file() {
+    let (_directory, database, assets, _grants) = open();
+    let document = document();
+    database.insert_document(document.clone()).expect("document");
+    let segment = segment(&document.id, 0, "今日は晴れです。");
+    database.insert_segment(segment.clone()).expect("segment");
+    let document = database.get_document_entity(&document.id).expect("current document");
+    let job = job(&document.id);
+    database.insert_job(job.clone()).expect("job");
+
+    let mut parts = unit(&job, &document, &segment, 1, 0, b"");
+    parts.unit.assets[0].content = AssetContent::None;
+    let relative_path = parts.unit.assets[0].asset.relative_path.clone();
+    let error = database
+        .commit_unit(&assets, parts.unit.clone(), None)
+        .expect_err("a missing file must not be referenced by a row");
+    assert_eq!(error.code(), ErrorCode::InvalidArgument);
+    assert_eq!(total(&database, "asset"), 0);
+
+    let final_path = assets.absolute(&relative_path).expect("final path");
+    fs::create_dir_all(final_path.parent().expect("parent")).expect("asset dir");
+    fs::write(&final_path, b"existing bytes").expect("existing bytes");
+    let outcome = database
+        .commit_unit(&assets, parts.unit, None)
+        .expect("commit against the existing file");
+    assert_eq!(outcome, CommitOutcome::Committed);
+    let stored = database
+        .read(|connection| {
+            Ok(connection.query_row(
+                "SELECT byte_size, sha256 FROM asset WHERE id = ?1",
+                [parts.asset_id.as_str()],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )?)
+        })
+        .expect("asset row");
+    assert_eq!(stored.0, b"existing bytes".len() as i64);
+    assert_eq!(
+        stored.1,
+        format!("sha256:{}", {
+            let mut hasher = sha2::Sha256::new();
+            use sha2::Digest as _;
+            hasher.update(b"existing bytes");
+            hasher
+                .finalize()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        })
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn export_directory_replacement_cannot_redirect_a_write() {
+    let (_directory, _database, _assets, grants) = open();
+    let pick_directory = tempfile::tempdir().expect("pick directory");
+    let pick = fs::canonicalize(pick_directory.path()).expect("canonical pick");
+    let export_directory = pick.join("exports");
+    fs::create_dir_all(&export_directory).expect("export dir");
+    let job_id = id();
+    let grant = grants
+        .issue_directory(&job_id, &export_directory)
+        .expect("directory grant");
+
+    let moved = pick.join("moved-exports");
+    fs::rename(&export_directory, &moved).expect("move authorized directory");
+    let outside_directory = tempfile::tempdir().expect("outside");
+    std::os::unix::fs::symlink(outside_directory.path(), &export_directory)
+        .expect("replace directory with symlink");
+
+    let error = grants
+        .write_export(&job_id, &grant, "result.srt", b"must not escape")
+        .expect_err("a replaced directory must not receive the export");
+    assert!(matches!(
+        error,
+        GrantError::LinkEscape | GrantError::RootChanged
+    ));
+    assert!(!outside_directory.path().join("result.srt").exists());
+    assert!(!moved.join("result.srt").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn grants_reject_symlinked_ancestor_directories() {
+    let (_directory, _database, _assets, grants) = open();
+    let pick_directory = tempfile::tempdir().expect("pick directory");
+    let pick = fs::canonicalize(pick_directory.path()).expect("canonical pick");
+    let outside = tempfile::tempdir().expect("outside");
+    let secret = outside.path().join("secret.txt");
+    fs::write(&secret, b"secret").expect("outside file");
+    let link_directory = pick.join("linkdir");
+    std::os::unix::fs::symlink(outside.path(), &link_directory).expect("symlink dir");
+
+    let job_id = id();
+    assert!(matches!(
+        grants.issue_file(&job_id, link_directory.join("secret.txt")),
+        Err(GrantError::LinkEscape)
+    ));
+    assert!(matches!(
+        grants.issue_directory(&job_id, &link_directory),
+        Err(GrantError::LinkEscape)
+    ));
+}
+
+#[test]
+fn cleanup_waits_for_an_active_publish_before_rename() {
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
+
+    let (_directory, database, assets, _grants) = open();
+    let document = document();
+    database.insert_document(document.clone()).expect("document");
+    let segment = segment(&document.id, 0, "今日は晴れです。");
+    database.insert_segment(segment.clone()).expect("segment");
+    let document = database.get_document_entity(&document.id).expect("current document");
+    let job = job(&document.id);
+    database.insert_job(job.clone()).expect("job");
+
+    let parts = unit(&job, &document, &segment, 1, 0, b"concurrent bytes");
+    let relative_path = parts.unit.assets[0].asset.relative_path.clone();
+    let final_path = assets.absolute(&relative_path).expect("final path");
+
+    let database = Arc::new(database);
+    let (entered, entered_rx) = mpsc::channel::<()>();
+    let (release, release_rx) = mpsc::channel::<()>();
+    let publisher_database = Arc::clone(&database);
+    let publisher_assets = assets.clone();
+    let publisher = std::thread::spawn(move || {
+        let mut hook = |point: FaultPoint| {
+            if point == FaultPoint::BeforeRename {
+                entered.send(()).expect("entered");
+                release_rx.recv().expect("release");
+            }
+            Ok(())
+        };
+        publisher_database.commit_unit(&publisher_assets, parts.unit, Some(&mut hook))
+    });
+    entered_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("publisher reached the seam");
+
+    let cleanup_database = Arc::clone(&database);
+    let cleanup_assets = assets.clone();
+    let cleanup =
+        std::thread::spawn(move || cleanup_database.cleanup_orphans(&cleanup_assets));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !cleanup.is_finished(),
+        "cleanup must block while a .part is being published"
+    );
+
+    release.send(()).expect("release publisher");
+    assert_eq!(
+        publisher.join().expect("publisher").expect("commit"),
+        CommitOutcome::Committed
+    );
+    let report = cleanup.join().expect("cleanup").expect("sweep");
+    assert!(final_path.is_file(), "the live .part was renamed, not removed");
+    assert_eq!(total(&database, "asset"), 1);
+    assert_eq!(report.asset_dirs_removed, 0);
+}
+
+#[test]
+fn cleanup_waits_between_rename_and_the_commit_transaction() {
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
+
+    let (_directory, database, assets, _grants) = open();
+    let document = document();
+    database.insert_document(document.clone()).expect("document");
+    let segment = segment(&document.id, 0, "今日は晴れです。");
+    database.insert_segment(segment.clone()).expect("segment");
+    let document = database.get_document_entity(&document.id).expect("current document");
+    let job = job(&document.id);
+    database.insert_job(job.clone()).expect("job");
+
+    let parts = unit(&job, &document, &segment, 1, 0, b"rename window bytes");
+    let relative_path = parts.unit.assets[0].asset.relative_path.clone();
+    let final_path = assets.absolute(&relative_path).expect("final path");
+
+    let database = Arc::new(database);
+    let (entered, entered_rx) = mpsc::channel::<()>();
+    let (release, release_rx) = mpsc::channel::<()>();
+    let publisher_database = Arc::clone(&database);
+    let publisher_assets = assets.clone();
+    let publisher = std::thread::spawn(move || {
+        let mut hook = |point: FaultPoint| {
+            if point == FaultPoint::AfterRenameBeforeTxn {
+                entered.send(()).expect("entered");
+                release_rx.recv().expect("release");
+            }
+            Ok(())
+        };
+        publisher_database.commit_unit(&publisher_assets, parts.unit, Some(&mut hook))
+    });
+    entered_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("publisher reached the seam");
+    assert!(final_path.is_file());
+
+    let cleanup_database = Arc::clone(&database);
+    let cleanup_assets = assets.clone();
+    let cleanup =
+        std::thread::spawn(move || cleanup_database.cleanup_orphans(&cleanup_assets));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !cleanup.is_finished(),
+        "cleanup must block between rename and the commit transaction"
+    );
+
+    release.send(()).expect("release publisher");
+    assert_eq!(
+        publisher.join().expect("publisher").expect("commit"),
+        CommitOutcome::Committed
+    );
+    let report = cleanup.join().expect("cleanup").expect("sweep");
+    assert!(final_path.is_file(), "the committed directory must survive cleanup");
+    assert_eq!(total(&database, "asset"), 1);
+    assert_eq!(report.asset_dirs_removed, 0);
 }

@@ -65,32 +65,69 @@ impl std::fmt::Display for ContainmentError {
 
 impl std::error::Error for ContainmentError {}
 
-/// Apply the containment spawn flags to a command. Call before `spawn`.
+/// Apply the containment spawn flags to a command. Call after [`prepare`] and
+/// before `spawn`.
 pub fn configure(command: &mut Command) {
     platform::configure(command);
 }
 
-/// Ownership guard for a running child.
+/// Containment that must exist before the child is spawned.
+///
+/// On Windows the Job object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` is
+/// created here, before `CreateProcess`; Unix needs no pre-spawn kernel object.
+pub struct Prepared {
+    platform: platform::Prepared,
+}
+
+pub fn prepare() -> Result<Prepared, ContainmentError> {
+    Ok(Prepared {
+        platform: platform::prepare()?,
+    })
+}
+
+impl Prepared {
+    /// Adopt a child spawned from a command prepared with [`configure`].
+    ///
+    /// The adopted child is placed in its private group or Job. Adoption fails
+    /// if the platform cannot prove ownership; the child is then terminated and
+    /// reaped here so no unowned process is left behind.
+    pub fn adopt(
+        self,
+        mut child: std::process::Child,
+        session: &str,
+    ) -> Result<ChildContainment, ContainmentError> {
+        match self.platform.adopt(&child, session) {
+            Ok((identity, platform)) => Ok(ChildContainment {
+                identity,
+                platform,
+                child: Some(child),
+                exit: None,
+                released: false,
+                finished: false,
+            }),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(error)
+            }
+        }
+    }
+}
+
+/// Ownership guard for a running child. It owns the unreaped `Child` so the
+/// identity anchor cannot be reaped by another owner while cleanup decides.
 pub struct ChildContainment {
     identity: ProcessIdentity,
     platform: platform::PlatformGuard,
+    child: Option<std::process::Child>,
+    exit: Option<std::process::ExitStatus>,
+    /// The platform ownership action was requested; this never proves exit.
+    released: bool,
+    /// The child exited and its status was reaped by this guard.
     finished: bool,
 }
 
 impl ChildContainment {
-    /// Adopt a child spawned from a command prepared with [`configure`].
-    ///
-    /// The adopted child is placed in its private group or Job. Adoption fails
-    /// if the platform cannot prove ownership; the caller must then terminate the
-    /// child directly instead of leaving an unowned process behind.
-    pub fn adopt(child: &mut std::process::Child, session: &str) -> Result<Self, ContainmentError> {
-        let (identity, guard) = platform::adopt(child, session)?;
-        Ok(Self {
-            identity,
-            platform: guard,
-            finished: false,
-        })
-    }
 
     pub fn identity(&self) -> &ProcessIdentity {
         &self.identity
@@ -100,42 +137,66 @@ impl ChildContainment {
         self.identity.is_alive_verified()
     }
 
-    #[cfg(unix)]
-    pub fn release_if_exited(&mut self) {
-        if platform::exited_unreaped(self.identity.pid) { self.release(); }
+    /// Reap the child if it exited, after cleaning this app's own descendants
+    /// while the unreaped leader still anchors the group. Never signals an
+    /// unverified identity, and only reports `finished` once the exit is
+    /// actually observed.
+    pub fn try_wait(&mut self) -> Option<std::process::ExitStatus> {
+        if let Some(status) = self.exit {
+            return Some(status);
+        }
+        #[cfg(unix)]
+        if platform::exited_unreaped(self.identity.pid) {
+            // The leader is still our unreaped child, so the group ID is pinned
+            // by its zombie and every member is a descendant this app spawned.
+            self.platform.release_group(&self.identity);
+            self.released = true;
+        }
+        let status = self
+            .child
+            .as_mut()
+            .and_then(|child| child.try_wait().ok().flatten());
+        if status.is_some() {
+            #[cfg(windows)]
+            if !self.released {
+                // Closing the private Job cleans remaining owned descendants.
+                self.platform.release_group(&self.identity);
+                self.released = true;
+            }
+            self.finished = true;
+        }
+        self.exit = status;
+        status
     }
 
-    /// Kill the child's own group or Job after verifying the recorded identity.
-    /// A PID that no longer matches is left alone.
-    pub fn terminate(&mut self) {
-        if self.finished {
-            return;
+    /// Request owned cleanup and wait up to `grace` for an observed exit.
+    /// Unix can re-check an unreaped child before reaping its pinned group.
+    pub fn terminate(&mut self, grace: std::time::Duration) {
+        if !self.released {
+            self.released = true;
+            self.platform.release_group(&self.identity);
         }
-        if self.identity.is_alive_verified() {
-            self.platform.kill_group();
-        }
-        self.platform.release_group(&self.identity);
-        self.finished = true;
+        self.reap_bounded(grace);
     }
 
-    /// Release descendants before reaping the leader, retaining its identity anchor.
-    pub fn release(&mut self) {
-        if self.finished {
-            return;
+    fn reap_bounded(&mut self, grace: std::time::Duration) {
+        let deadline = std::time::Instant::now() + grace;
+        loop {
+            if self.try_wait().is_some() {
+                return;
+            }
+            if std::time::Instant::now() >= deadline {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        self.platform.release_group(&self.identity);
-        self.finished = true;
     }
 }
 
 impl Drop for ChildContainment {
     fn drop(&mut self) {
         if !self.finished {
-            if self.identity.is_alive_verified() {
-                self.platform.kill_group();
-            }
-            self.platform.release_group(&self.identity);
-            self.finished = true;
+            self.terminate(std::time::Duration::from_millis(500));
         }
     }
 }

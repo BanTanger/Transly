@@ -1,0 +1,633 @@
+"""Behavior tests for the packaging and audit scripts.
+
+Run from the repository root:
+    python3 -m unittest discover -s packaging/tests -v
+
+No test builds a real package or requires PyInstaller; resource faults use
+temporary trees. The exit tests run a protocol-speaking fixture engine so the
+auditor's bounded shutdown and 3s stdin-EOF contract are exercised instead of
+assumed.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "packaging"))
+
+import package_build as build  # noqa: E402
+import transly_macho  # noqa: E402
+
+
+def load_script(name: str):
+    path = ROOT / "scripts" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+audit = load_script("audit-package")
+packager = load_script("package-desktop")
+
+
+def host_names() -> tuple[str, str]:
+    platform = "darwin" if sys.platform == "darwin" else "windows"
+    machine = os.uname().machine if hasattr(os, "uname") else os.environ.get("PROCESSOR_ARCHITECTURE", "")
+    arch = "aarch64" if machine in {"arm64", "aarch64"} else "x86_64"
+    return platform, arch
+
+
+def schema_floor(platform: str) -> str:
+    return "13.0" if platform == "darwin" else "10.0.19045"
+
+
+def manifest_document(**overrides) -> dict:
+    platform, arch = host_names()
+    commit = build.source_state(ROOT)[0]
+    document = {
+        "product": "Transly",
+        "version": "0.1.0",
+        "build_id": f"{commit[:12]}-smoke-20261205T000000Z",
+        "profile": "smoke",
+        "platform": platform,
+        "arch": arch,
+        "source_commit": commit,
+        "source_dirty": False,
+        "minimum_os": schema_floor(platform),
+        "minimum_os_measured": schema_floor(platform),
+        "protocol_version": 1,
+        "data_schema_version": 1,
+        "readable_schema_min": 1,
+        "readable_schema_max": 1,
+        "engine_version": "0.1.0",
+        "llama_build": "8360 (test)",
+        "backend_names": ["metal"],
+        "runtime_provenance": {"source": "test"},
+    }
+    document.update(overrides)
+    return document
+
+
+def make_package(root: Path, document: dict | None = None) -> Path:
+    resources = root / "Transly.app" / "Contents" / "Resources"
+    engine = resources / "sidecar" / "transly-engine" / "transly-engine"
+    internal = engine.parent / "_internal"
+    internal.mkdir(parents=True)
+    native = Path("/usr/bin/true") if sys.platform != "win32" else Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
+    if sys.platform == "darwin":
+        macos = root / "Transly.app" / "Contents" / "MacOS"
+        macos.mkdir(parents=True)
+        shutil.copy(native, macos / "Transly")
+        (root / "Transly.app" / "Contents" / "Info.plist").write_bytes(
+            b"""<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>Transly</string>
+<key>NSScreenCaptureUsageDescription</key><string>test</string>
+<key>NSMicrophoneUsageDescription</key><string>test</string>
+<key>NSAudioCaptureUsageDescription</key><string>test</string>
+</dict></plist>"""
+        )
+    shutil.copy(native, engine)
+    (internal / "base_library.zip").write_bytes(b"zip")
+    (internal / "libpython3.12.dylib").write_bytes(b"zip")
+    document = document or manifest_document()
+    actual_minimum = audit.macho_minimum_os(engine)
+    measured = document["minimum_os_measured"]
+    if actual_minimum and audit._version_key(actual_minimum) > audit._version_key(measured):
+        measured = actual_minimum
+    document["minimum_os_measured"] = measured
+    (resources / "build-manifest.json").write_text(json.dumps(document), encoding="utf-8")
+    runtime = resources / "runtime" / "llama" / "metal"
+    runtime.mkdir(parents=True)
+    shutil.copy(native, runtime / ("llama-server.exe" if sys.platform == "win32" else "llama-server"))
+    (runtime / "LICENSE").write_text("llama.cpp license", encoding="utf-8")
+    return resources
+
+
+ENGINE_TEMPLATE = """#!{python}
+import json
+import subprocess
+import sys
+import time
+
+SLOW_EOF_SECONDS = {slow_eof}
+SPAWN_CHILD = {spawn_child}
+CHILD_PID_PATH = {child_pid_path!r}
+
+if SPAWN_CHILD:
+    child = subprocess.Popen(
+        ["/bin/sleep", "30"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    with open(CHILD_PID_PATH, "a", encoding="utf-8") as handle:
+        handle.write(str(child.pid) + "\\n")
+
+
+def send(payload):
+    sys.stdout.write(json.dumps(payload) + "\\n")
+    sys.stdout.flush()
+
+
+for line in sys.stdin.buffer:
+    frame = json.loads(line)
+    method = frame.get("method")
+    if method in {{"engine.hello", "engine.ping"}}:
+        send(
+            {{
+                "v": 1,
+                "kind": "response",
+                "request_id": frame["request_id"],
+                "engine_generation": 1,
+                "result": {{"state": "ready"}},
+            }}
+        )
+    elif method == "engine.shutdown":
+        send(
+            {{
+                "v": 1,
+                "kind": "response",
+                "request_id": frame["request_id"],
+                "engine_generation": 1,
+                "result": {{"accepted": True}},
+            }}
+        )
+        break
+
+if SLOW_EOF_SECONDS:
+    time.sleep(SLOW_EOF_SECONDS)
+"""
+
+
+def make_resources(root: Path) -> Path:
+    """A plain staged resource tree for checks that launch the engine.
+
+    A fixture engine is a script. macOS treats executables inside an ``.app``
+    bundle as bundle code, so the exit tests keep the fixture outside one.
+    """
+    resources = root / "Resources"
+    internal = resources / "sidecar" / "transly-engine" / "_internal"
+    internal.mkdir(parents=True)
+    (internal / "base_library.zip").write_bytes(b"zip")
+    return resources
+
+
+def install_engine(
+    resources: Path,
+    *,
+    slow_eof: float = 0,
+    spawn_child: bool = False,
+    child_pid_path: Path | None = None,
+) -> Path:
+    engine = resources / "sidecar" / "transly-engine" / "transly-engine"
+    # Replace the copied binary instead of truncating it: a script keeps the
+    # original file's ``com.apple.provenance`` attribute, and macOS stalls such
+    # a script on the shebang interpreter.
+    engine.unlink(missing_ok=True)
+    text = ENGINE_TEMPLATE.format(
+        python=sys.executable,
+        slow_eof=slow_eof,
+        spawn_child=spawn_child,
+        child_pid_path=str(child_pid_path or engine.parent / "child.pid"),
+    )
+    engine.write_text(text, encoding="utf-8")
+    engine.chmod(0o755)
+    return engine
+
+
+class TargetTests(unittest.TestCase):
+    def test_host_and_alias_resolve(self) -> None:
+        target, platform, arch = build.resolve_target("host")
+        self.assertEqual(target, build.host_target())
+        self.assertIn(platform, {"darwin", "windows"})
+        self.assertIn(arch, {"aarch64", "x86_64"})
+
+    def test_cross_target_is_rejected(self) -> None:
+        with self.assertRaises(build.PrerequisiteError):
+            build.resolve_target("x86_64-unknown-linux-gnu")
+
+    def test_the_cli_rejects_a_release_profile(self) -> None:
+        with mock.patch.dict(os.environ, {"TRANSLY_RELEASE_AUTHORIZATION": "external-approval-1234"}):
+            with self.assertRaises(SystemExit):
+                packager.main(["--target", "host", "--profile", "release"])
+
+
+class BundleTargetTests(unittest.TestCase):
+    def test_bundle_targets_follow_the_platform(self) -> None:
+        self.assertEqual(packager.tauri_bundles("darwin"), "app")
+        self.assertEqual(packager.tauri_bundles("windows"), "nsis")
+
+    def test_the_windows_build_asks_tauri_for_nsis(self) -> None:
+        recorded: list[list[str]] = []
+
+        def fake_run(command, **kwargs):
+            recorded.append(list(command))
+            return ""
+
+        with mock.patch.object(packager, "run", side_effect=fake_run):
+            packager.tauri_build(ROOT, "windows")
+        build_commands = [command for command in recorded if "build" in command]
+        self.assertTrue(build_commands)
+        for command in build_commands:
+            self.assertEqual(command[-2:], ["--bundles", "nsis"])
+
+
+class HomebrewTests(unittest.TestCase):
+    def test_prefixes_follow_the_host_architecture(self) -> None:
+        self.assertEqual(build.arch_homebrew_prefix("arm64"), Path("/opt/homebrew"))
+        self.assertEqual(build.arch_homebrew_prefix("x86_64"), Path("/usr/local"))
+        with self.assertRaises(build.PrerequisiteError):
+            build.arch_homebrew_prefix("riscv64")
+
+    def test_an_explicit_prefix_must_contain_brew(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            prefix = Path(directory)
+            (prefix / "bin").mkdir()
+            (prefix / "bin" / "brew").write_text("#!/bin/sh\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"HOMEBREW_PREFIX": str(prefix)}):
+                with mock.patch.object(build.shutil, "which", return_value=None):
+                    self.assertEqual(build.homebrew_prefix(), prefix)
+
+    def test_no_homebrew_evidence_is_an_error_not_an_arm_guess(self) -> None:
+        missing = Path(tempfile.gettempdir()) / "transly-no-homebrew-here"
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("HOMEBREW_PREFIX", None)
+            with mock.patch.object(build.shutil, "which", return_value=None):
+                with mock.patch.object(build, "arch_homebrew_prefix", return_value=missing):
+                    with self.assertRaises(build.PrerequisiteError) as raised:
+                        build.homebrew_prefix()
+                    self.assertIn("no Homebrew installation", str(raised.exception))
+
+
+class LlamaProbeTests(unittest.TestCase):
+    def test_a_hanging_version_probe_is_a_build_error(self) -> None:
+        with mock.patch.object(
+            build.subprocess,
+            "run",
+            side_effect=subprocess.TimeoutExpired(cmd="llama-server", timeout=15),
+        ):
+            with self.assertRaises(build.BuildError) as raised:
+                build.llama_build(Path("/nonexistent/llama-server"))
+        self.assertIn("did not answer", str(raised.exception))
+
+
+class BuildLockTests(unittest.TestCase):
+    def test_lock_pins_every_artifact_with_a_hash(self) -> None:
+        text = (ROOT / "engine" / "requirements-build.lock").read_text(encoding="utf-8")
+        requirements: list[str] = []
+        current = ""
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if stripped.endswith("\\"):
+                current += stripped[:-1].strip() + " "
+            else:
+                current += stripped
+                requirements.append(current)
+                current = ""
+        if current:
+            requirements.append(current)
+        self.assertTrue(any(item.startswith("pyinstaller==6.22.3") for item in requirements))
+        self.assertTrue(any(item.startswith("jsonschema==4.25.1") for item in requirements))
+        for requirement in requirements:
+            self.assertIn("==", requirement)
+            self.assertIn("--hash=sha256:", requirement)
+
+
+class ManifestTests(unittest.TestCase):
+    def runtime(self, minimum: str, compatible: bool) -> build.RuntimeInfo:
+        return build.RuntimeInfo(
+            backend_names=("metal",),
+            llama_build="8360 (test)",
+            source="test",
+            compatible_with_floor=compatible,
+            minimum_os=minimum,
+            notices=("LICENSE",),
+        )
+
+    def test_manifest_binds_the_source_and_discloses_the_measured_minimum(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            document = build.manifest(
+                ROOT,
+                profile="smoke",
+                target_platform="darwin",
+                arch="aarch64",
+                runtime=self.runtime("26.0", False),
+                resources=Path(directory),
+            )
+            commit, dirty = build.source_state(ROOT)
+            self.assertEqual(document["source_commit"], commit)
+            self.assertEqual(document["source_dirty"], dirty)
+            self.assertTrue(document["build_id"].startswith(commit[:12]))
+            self.assertEqual(document["minimum_os"], "13.0")
+            self.assertEqual(document["minimum_os_measured"], "26.0")
+            self.assertFalse(document["runtime_provenance"]["compatible_with_target_floor"])
+
+    def test_manifest_refuses_a_release_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(build.BuildError):
+                build.manifest(
+                    ROOT,
+                    profile="release",
+                    target_platform="darwin",
+                    arch="aarch64",
+                    runtime=self.runtime("13.0", True),
+                    resources=Path(directory),
+                )
+
+    def test_manifest_refuses_a_platform_outside_the_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(build.BuildError):
+                build.manifest(
+                    ROOT,
+                    profile="smoke",
+                    target_platform="linux",
+                    arch="aarch64",
+                    runtime=self.runtime("13.0", True),
+                    resources=Path(directory),
+                )
+
+    def test_the_built_manifest_passes_the_auditor(self) -> None:
+        commit = build.source_state(ROOT)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # A dirty checkout is rejected by the auditor, so pin the source
+            # state this fixture represents instead of the developer's tree.
+            with mock.patch.object(build, "source_state", return_value=(commit, False)):
+                document = build.manifest(
+                    ROOT,
+                    profile="smoke",
+                    target_platform=host_names()[0],
+                    arch=host_names()[1],
+                    runtime=self.runtime("26.0", False),
+                    resources=root / "empty",
+                )
+            make_package(root, document)
+            report = AuditResourceTests.check(root)
+            self.assertEqual(report.failures, [])
+
+
+class AuditResourceTests(unittest.TestCase):
+    @staticmethod
+    def check(root: Path, *, expected_commit: str | None = None) -> audit.Report:
+        report = audit.Report()
+        with mock.patch.object(audit, "verify_bundle_signature"):
+            audit.check_resources(
+                root / "Transly.app",
+                root,
+                report,
+                expected_commit=expected_commit or build.source_state(ROOT)[0],
+            )
+        return report
+
+    def test_clean_minimal_layout_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_package(root)
+            self.assertEqual(self.check(root).failures, [])
+
+    def test_model_weights_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            (resources / "model.gguf").write_bytes(b"x")
+            self.assertTrue(any("weights" in failure for failure in self.check(root).failures))
+
+    def test_user_data_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            (resources / "transly.db").write_bytes(b"x")
+            self.assertTrue(any("user data" in failure for failure in self.check(root).failures))
+
+    def test_wal_sidecar_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            (resources / "transly.db-wal").write_bytes(b"x")
+            self.assertTrue(any("user data" in failure for failure in self.check(root).failures))
+
+    def test_token_and_profile_files_are_rejected(self) -> None:
+        for name in ("token.json", "profile.dat", "cookies.json", "client.p12"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                resources = make_package(root)
+                (resources / name).write_text("secret", encoding="utf-8")
+                failures = self.check(root).failures
+                self.assertTrue(any("credential or token" in failure for failure in failures))
+
+    def test_updater_artifact_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            (resources / "latest.json").write_text("{}", encoding="utf-8")
+            self.assertTrue(any("updater" in failure for failure in self.check(root).failures))
+
+    def test_second_engine_binary_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            (resources / "transly-engine").write_bytes(b"x")
+            self.assertTrue(any("exactly one engine" in failure for failure in self.check(root).failures))
+
+    def test_missing_internal_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            shutil.rmtree(resources / "sidecar" / "transly-engine" / "_internal")
+            self.assertTrue(any("_internal" in failure for failure in self.check(root).failures))
+
+    def test_protocol_mismatch_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_package(root, manifest_document(protocol_version=9))
+            self.assertTrue(any("protocol_version" in failure for failure in self.check(root).failures))
+
+    def test_minimum_os_outside_the_schema_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_package(root, manifest_document(minimum_os="26.0", minimum_os_measured="26.0"))
+            failures = self.check(root).failures
+            self.assertTrue(any("outside the declared schema" in failure for failure in failures))
+
+    def test_measured_minimum_below_the_floor_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            document = manifest_document()
+            make_package(root, document)
+            document["minimum_os_measured"] = "12.0"
+            (root / "Transly.app" / "Contents" / "Resources" / "build-manifest.json").write_text(
+                json.dumps(document), encoding="utf-8"
+            )
+            failures = self.check(root).failures
+            self.assertTrue(any("below the declared floor" in failure for failure in failures))
+
+    def test_a_dirty_build_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            document = manifest_document(source_dirty=True)
+            document["build_id"] = f"{document['source_commit'][:12]}-dirty-smoke-20261205T000000Z"
+            make_package(root, document)
+            failures = self.check(root).failures
+            self.assertTrue(any("source_dirty" in failure for failure in failures), failures)
+            self.assertTrue(any("build_id" in failure for failure in failures), failures)
+
+    def test_a_stale_build_id_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_package(root, manifest_document(build_id="947b42b33ad8-dirty-smoke-20261204T164533Z"))
+            failures = self.check(root).failures
+            self.assertTrue(any("build_id" in failure for failure in failures), failures)
+
+    def test_a_package_from_another_commit_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_package(root)
+            failures = self.check(root, expected_commit="0" * 40).failures
+            self.assertTrue(any("not the reviewed commit" in failure for failure in failures))
+
+    def test_missing_runtime_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            shutil.rmtree(resources / "runtime")
+            self.assertTrue(any("runtime/llama" in failure for failure in self.check(root).failures))
+
+    @unittest.skipUnless(sys.platform == "darwin", "codesign is macOS only")
+    def test_an_unsigned_app_fails_signature_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_package(root)
+            report = audit.Report()
+            audit.verify_bundle_signature(root / "Transly.app", report)
+            self.assertTrue(any("signature does not verify" in failure for failure in report.failures))
+
+
+class ContractDeadlineTests(unittest.TestCase):
+    def test_the_audit_pins_the_design_deadlines(self) -> None:
+        # ``docs/design/20-desktop-integration.md`` §1 gives the control thread
+        # 3s after stdin EOF; the app's own shutdown also asks for 3s.
+        self.assertEqual(audit.EOF_EXIT_DEADLINE, 3.0)
+        self.assertEqual(audit.SHUTDOWN_DEADLINE, 3.0)
+        self.assertEqual(audit.EOF_EXIT_OBSERVATION, 5.0)
+        self.assertEqual(audit.SHUTDOWN_OBSERVATION, 5.0)
+
+
+class FindPackageTests(unittest.TestCase):
+    def test_windows_selects_the_installer_for_the_version(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            nsis = root / "target" / "release" / "bundle" / "nsis"
+            nsis.mkdir(parents=True)
+            wanted = nsis / "Transly_0.1.0_x64-setup.exe"
+            wanted.write_bytes(b"x")
+            (nsis / "Transly_0.0.9_x64-setup.exe").write_bytes(b"x")
+            self.assertEqual(packager.find_package(root, "windows", "0.1.0"), wanted)
+
+    def test_windows_without_an_installer_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(build.BuildError):
+                packager.find_package(Path(directory), "windows", "0.1.0")
+
+    def test_macos_without_an_app_bundle_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(build.BuildError):
+                packager.find_package(Path(directory), "darwin", "0.1.0")
+
+
+class MachOTests(unittest.TestCase):
+    def test_builder_and_auditor_use_the_same_parser(self) -> None:
+        self.assertIs(build.is_macho, transly_macho.is_macho)
+        self.assertIs(audit.is_macho, transly_macho.is_macho)
+        self.assertIs(build.mach_o_minimum_os, audit.macho_minimum_os)
+        self.assertIn(b"\xce\xfa\xed\xfe", transly_macho.MACHO_MAGICS)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Mach-O only")
+    def test_both_scripts_read_the_same_host_binary(self) -> None:
+        path = Path("/usr/bin/true")
+        self.assertIsNotNone(audit.macho_minimum_os(path))
+        self.assertEqual(build.mach_o_minimum_os(path), audit.macho_minimum_os(path))
+
+
+class AuditHandshakeTests(unittest.TestCase):
+    def test_a_dead_engine_fails_the_handshake(self) -> None:
+        if sys.platform == "win32":
+            self.skipTest("POSIX shell fixture")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            engine = resources / "sidecar" / "transly-engine" / "transly-engine"
+            shutil.copy("/usr/bin/false", engine)
+            report = audit.Report()
+            audit.check_handshake(resources, report)
+            self.assertTrue(report.failures)
+            self.assertTrue(any("handshake failed" in failure for failure in report.failures))
+
+    def test_uuid7_has_the_version_and_variant(self) -> None:
+        value = audit.uuid7()
+        self.assertRegex(
+            value,
+            r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        )
+
+
+@unittest.skipIf(sys.platform == "win32", "POSIX fixture engine")
+class AuditExitTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._directory = tempfile.TemporaryDirectory()
+        self.root = Path(self._directory.name)
+        self.resources = make_resources(self.root)
+        self.child_pid_log = self.root / "child.pids"
+
+    def tearDown(self) -> None:
+        if self.child_pid_log.is_file():
+            for line in self.child_pid_log.read_text(encoding="utf-8").split():
+                try:
+                    os.kill(int(line), signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, ValueError):
+                    pass
+        self._directory.cleanup()
+
+    def run_exit(self, **fixture) -> audit.Report:
+        install_engine(self.resources, child_pid_path=self.child_pid_log, **fixture)
+        report = audit.Report()
+        with mock.patch.object(audit, "macho_or_pe", return_value=True):
+            with mock.patch.object(audit, "EOF_EXIT_DEADLINE", 0.5):
+                with mock.patch.object(audit, "EOF_EXIT_OBSERVATION", 3.0):
+                    audit.check_exit(self.resources, report)
+        return report
+
+    def test_a_bounded_shutdown_and_stdin_eof_pass(self) -> None:
+        report = self.run_exit()
+        self.assertEqual(report.failures, [])
+        self.assertTrue(any("stdin EOF exited" in note for note in report.notes))
+
+    def test_a_slow_eof_exit_fails_the_contract_deadline(self) -> None:
+        report = self.run_exit(slow_eof=1.5)
+        self.assertTrue(any("above the" in failure for failure in report.failures), report.failures)
+
+    def test_a_child_left_behind_fails_the_exit_check(self) -> None:
+        report = self.run_exit(spawn_child=True)
+        self.assertTrue(
+            any("owned process" in failure for failure in report.failures), report.failures
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

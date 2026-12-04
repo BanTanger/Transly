@@ -353,11 +353,20 @@ impl ModelManager {
         if let Some(snapshot) = self.inner.registry.find_active_intent(&request.intent_key) {
             return Ok(snapshot);
         }
-        let catalog_acceptance = request.acceptance.as_ref().map(|acceptance| LicenseAcceptance {
-            catalog_id: acceptance.catalog_id.clone(),
-            license_text_sha256: acceptance.license_text_sha256.clone(),
-            declaration: acceptance.declaration,
-        });
+        let catalog_acceptance = match request.acceptance.as_ref() {
+            Some(acceptance) => Some(LicenseAcceptance {
+                catalog_id: acceptance.catalog_id.clone(),
+                license_text_sha256: acceptance.license_text_sha256.clone(),
+                accepted_at: transly_core::Time::try_from(
+                    acceptance
+                        .accepted_at
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                )
+                .map_err(|_| ModelError::Worker("acceptance timestamp".to_string()))?,
+                declaration: acceptance.declaration,
+            }),
+            None => None,
+        };
         admit(
             &manifest,
             &self.inner.catalog,

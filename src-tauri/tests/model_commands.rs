@@ -104,7 +104,7 @@ impl Server {
 
     fn client(&self) -> HttpClient {
         HttpClient::loopback_test_seam(BTreeMap::from([(
-            "models.test".to_owned(),
+            "huggingface.co".to_owned(),
             self.address,
         )]))
         .expect("loopback client")
@@ -244,7 +244,7 @@ fn member(path: &str, bytes: &[u8], kind: FileKind) -> FileMember {
         size_bytes: bytes.len() as u64,
         shard_index: 1,
         shard_count: 1,
-        sources: vec![format!("https://models.test/{PINNED}/{path}")],
+        sources: vec![format!("https://huggingface.co/fixture/model/resolve/{PINNED}/{path}")],
     }
 }
 
@@ -383,11 +383,11 @@ fn closing_settings_never_cancels_a_download_and_app_exit_pauses_it() {
     let manifest = download_manifest(&weights, &license, false);
     let server = Server::start();
     server.route(
-        "/bc640142c66e1fdd12af0bd68f40445458f3869b/model.gguf",
+        "/fixture/model/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/model.gguf",
         weights.clone(),
         Duration::from_millis(5),
     );
-    server.route("/bc640142c66e1fdd12af0bd68f40445458f3869b/LICENSE", license.clone(), Duration::ZERO);
+    server.route("/fixture/model/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/LICENSE", license.clone(), Duration::ZERO);
     let root = TempDir::new().expect("root");
     let data = TempDir::new().expect("data");
     let first_run = manager(root.path(), catalog_for(&manifest), server.client());
@@ -473,12 +473,12 @@ fn a_persisted_acceptance_resumes_after_restart_and_a_changed_text_invalidates_i
     );
     let server = Server::start();
     server.route(
-        "/bc640142c66e1fdd12af0bd68f40445458f3869b/model.gguf",
+        "/fixture/model/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/model.gguf",
         weights.clone(),
         Duration::from_millis(5),
     );
     // Both license texts are served; the digest is checked locally.
-    server.route("/bc640142c66e1fdd12af0bd68f40445458f3869b/LICENSE", license_a.clone(), Duration::ZERO);
+    server.route("/fixture/model/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/LICENSE", license_a.clone(), Duration::ZERO);
     let root = TempDir::new().expect("root");
     let data = TempDir::new().expect("data");
     let database = Database::open(data.path()).expect("db");
@@ -666,13 +666,11 @@ fn removing_a_managed_model_keeps_the_imported_source_files() {
     let manager = manager(root.path(), catalog_for(&manifest), client);
     let grants = Arc::new(FileGrants::new());
     let scope = Id::try_from(Uuid::now_v7().to_string()).expect("scope id");
+    let source_root = std::fs::canonicalize(sources.path()).expect("canonical sources");
     let handles = authorize_picked_files(
         &grants,
         &scope,
-        &[
-            sources.path().join("config.json"),
-            sources.path().join("LICENSE"),
-        ],
+        &[source_root.join("config.json"), source_root.join("LICENSE")],
     )
     .expect("grants");
     let operations = ModelOperations::new(manager.clone(), grants);
@@ -770,8 +768,8 @@ fn migrate_root_command_moves_installs_and_is_idempotent_per_intent() {
     let license = b"Apache License 2.0".to_vec();
     let manifest = download_manifest(&weights, &license, false);
     let server = Server::start();
-    server.route("/bc640142c66e1fdd12af0bd68f40445458f3869b/model.gguf", weights.clone(), Duration::ZERO);
-    server.route("/bc640142c66e1fdd12af0bd68f40445458f3869b/LICENSE", license.clone(), Duration::ZERO);
+    server.route("/fixture/model/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/model.gguf", weights.clone(), Duration::ZERO);
+    server.route("/fixture/model/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/LICENSE", license.clone(), Duration::ZERO);
     let root = TempDir::new().expect("root");
     let target = TempDir::new().expect("target");
     let data = TempDir::new().expect("data");
@@ -791,7 +789,7 @@ fn migrate_root_command_moves_installs_and_is_idempotent_per_intent() {
 
     let scope = Id::try_from(Uuid::now_v7().to_string()).expect("scope");
     let handle = grants
-        .issue_directory(&scope, target.path())
+        .issue_directory(&scope, &std::fs::canonicalize(target.path()).expect("canonical target"))
         .expect("directory grant")
         .as_str()
         .to_owned();

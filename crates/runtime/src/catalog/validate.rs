@@ -83,6 +83,8 @@ pub enum ManifestError {
     TranslateRuntimeMismatch,
     #[error("translate template must be bundled or embedded_verified with id and digest")]
     TemplateNotVerified,
+    #[error("template {0:?} is not a reviewed template, or its digest differs from the reviewed bytes")]
+    TemplateDigestMismatch(String),
     #[error("translate thinking must be off")]
     ThinkingEnabled,
     #[error("non-translate template must be mode none, null id/digest, not_applicable and ctx 0")]
@@ -129,7 +131,10 @@ impl ManifestError {
             | ManifestError::LocalSourcePresent(_) => "sources",
             ManifestError::IncompatibleRuntime { .. } => "runtime_table",
             ManifestError::RoleRuntimeMismatch { .. } | ManifestError::TranslateRuntimeMismatch => "role_runtime",
-            ManifestError::TemplateNotVerified | ManifestError::ThinkingEnabled | ManifestError::TemplateNotNone => "template",
+            ManifestError::TemplateNotVerified
+            | ManifestError::TemplateDigestMismatch(_)
+            | ManifestError::ThinkingEnabled
+            | ManifestError::TemplateNotNone => "template",
             ManifestError::EmptyHardware => "hardware",
             ManifestError::AvailableRamExceedsPhysical
             | ManifestError::CpuBudgetNotZero
@@ -292,7 +297,11 @@ fn validate_files(manifest: &Manifest) -> Result<(), ManifestError> {
         if !paths.insert(member.path.clone()) {
             return Err(ManifestError::DuplicatePath(member.path.clone()));
         }
-        if let Some(other) = folded.insert(member.path.to_lowercase(), member.path.clone()) {
+        // Paths are printable ASCII (`validate_path`), so the case-fold hazard
+        // on APFS/NTFS is exactly ASCII lowercasing. The builder applies the
+        // same rule; keeping any other fold here reopened the bypass where the
+        // builder rejects a pair the runtime accepts.
+        if let Some(other) = folded.insert(member.path.to_ascii_lowercase(), member.path.clone()) {
             return Err(ManifestError::CaseFoldDuplicate {
                 first: other,
                 second: member.path.clone(),
@@ -466,22 +475,24 @@ fn validate_template(manifest: &Manifest) -> Result<(), ManifestError> {
         ) {
             return Err(ManifestError::TemplateNotVerified);
         }
-        if template
-            .template_id
-            .as_deref()
-            .is_none_or(str::is_empty)
-            || template.sha256.is_none()
-        {
+        let Some(template_id) = template.template_id.as_deref().filter(|id| !id.is_empty()) else {
             return Err(ManifestError::TemplateNotVerified);
-        }
-        if template
-            .template_id
-            .as_deref()
-            .is_some_and(is_placeholder)
-        {
+        };
+        if is_placeholder(template_id) {
             return Err(ManifestError::Placeholder {
                 field: "chat_template.template_id",
             });
+        }
+        let Some(declared) = template.sha256.as_ref() else {
+            return Err(ManifestError::TemplateNotVerified);
+        };
+        // A hash that is merely present proves nothing. `bundled` ships the
+        // reviewed bytes and `embedded_verified` claims the GGUF carries the
+        // same template, so both must equal the reviewed bytes for this id.
+        if super::templates::digest(template_id).as_ref() != Some(declared) {
+            return Err(ManifestError::TemplateDigestMismatch(
+                template_id.to_string(),
+            ));
         }
         if template.thinking != Thinking::Off {
             return Err(ManifestError::ThinkingEnabled);
@@ -537,6 +548,9 @@ fn validate_path(path: &str) -> Result<(), ManifestError> {
     }
     if path.contains('\0') {
         return Err(fail("NUL byte"));
+    }
+    if !path.bytes().all(|byte| (0x20..0x7f).contains(&byte)) {
+        return Err(fail("only printable ASCII is allowed"));
     }
     for segment in path.split('/') {
         if segment.is_empty() {
@@ -600,8 +614,23 @@ fn is_floating_revision(revision: &str) -> bool {
     )
 }
 
-fn is_pinned_https(url: &str) -> bool {
-    url.starts_with("https://") && url.split('/').any(|part| is_lower_hex(part, 40))
+fn is_pinned_https(source: &str) -> bool {
+    let Ok(url) = url::Url::parse(source) else {
+        return false;
+    };
+    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    let parts: Vec<_> = url.path_segments().into_iter().flatten().collect();
+    match url.host_str() {
+        Some("huggingface.co") => {
+            parts.len() >= 5
+                && matches!(parts[2], "resolve" | "raw")
+                && is_lower_hex(parts[3], 40)
+        }
+        Some("raw.githubusercontent.com") => parts.len() >= 4 && is_lower_hex(parts[2], 40),
+        _ => false,
+    }
 }
 
 fn role_allows(role: Role, runtime: RuntimeKind) -> bool {

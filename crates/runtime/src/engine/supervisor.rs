@@ -648,7 +648,7 @@ impl EngineSupervisor {
     }
 
     pub fn is_ready(&self) -> bool {
-        matches!(self.inner.phase(), EnginePhase::Ready)
+        self.process().is_ok()
     }
 
     pub fn generation(&self) -> u32 {
@@ -659,7 +659,7 @@ impl EngineSupervisor {
     }
 
     pub fn pid(&self) -> Option<u32> {
-        self.inner.current_process().map(|process| process.pid())
+        self.process().ok().map(|process| process.pid())
     }
 
     pub fn diagnostics(&self) -> Diagnostics {
@@ -681,10 +681,15 @@ impl EngineSupervisor {
 
     fn process(&self) -> Result<Arc<EngineProcess>, EngineError> {
         match self.inner.phase() {
-            EnginePhase::Ready => self
-                .inner
-                .current_process()
-                .ok_or(EngineError::NotReady),
+            EnginePhase::Ready => {
+                let process = self.inner.current_process().ok_or(EngineError::NotReady)?;
+                let failure = process.failure.lock()
+                    .unwrap_or_else(|poison| poison.into_inner()).clone();
+                match failure {
+                    Some(reason) => Err(EngineError::Failed(reason)),
+                    None => Ok(process),
+                }
+            }
             EnginePhase::Failed(failure) => Err(EngineError::Failed(failure)),
             EnginePhase::Stopped => Err(EngineError::Stopped),
             _ => Err(EngineError::NotReady),
@@ -717,6 +722,14 @@ impl EngineSupervisor {
                 .active
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
+            // A running Job keeps its generation until the process ends and the
+            // canonical Job is interrupted. Overwriting the entry would lose
+            // that interruption and could replay work, so reject instead.
+            if active.contains_key(job_id.as_str()) {
+                return Err(EngineError::InvalidRequest(
+                    "job generation is already running",
+                ));
+            }
             active.insert(
                 job_id.as_str().to_owned(),
                 ActiveJob {
@@ -776,17 +789,15 @@ impl EngineSupervisor {
         let request = protocol::release_gpu(process.generation, lease_id);
         let request_id = request.request_id.as_str().to_owned();
         let bytes = encode_request(&request)?;
-        let frame = match process.request(bytes, &request_id, self.inner.settings.release_deadline) {
-            Ok(frame) => frame,
-            Err(EngineError::Timeout) => {
-                // The design requires confirmation within the release deadline;
-                // an engine that never confirms loses the process, not the lease.
-                process.terminate(self.inner.settings.graceful_exit);
-                return Err(EngineError::Timeout);
-            }
-            Err(error) => return Err(error),
-        };
-        protocol::response_accepted(frame)
+        let result = process
+            .request(bytes, &request_id, self.inner.settings.release_deadline)
+            .and_then(protocol::response_accepted);
+        if result.is_err() {
+            self.inner.set_phase(EnginePhase::Backoff);
+            process.fail(EngineFailure::IpcEof);
+            process.terminate(self.inner.settings.graceful_exit);
+        }
+        result
     }
 
     /// Graceful stop: send `engine.shutdown`, wait for the process, then stop the

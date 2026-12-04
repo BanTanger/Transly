@@ -20,7 +20,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-    SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Threading::{
@@ -39,17 +39,19 @@ impl PlatformGuard {
     }
 }
 
-pub fn configure(command: &mut Command) {
-    command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
+/// The Job object that must exist before `CreateProcess` so the child is
+/// assigned before it can run any code.
+pub struct Prepared {
+    job: isize,
 }
 
-pub fn adopt(
-    child: &mut Child,
-    session: &str,
-) -> Result<(ProcessIdentity, PlatformGuard), ContainmentError> {
-    let pid = child.id();
-    let process = child.as_raw_handle() as HANDLE;
+impl Prepared {
+    fn raw(&self) -> HANDLE {
+        self.job as HANDLE
+    }
+}
 
+pub fn prepare() -> Result<Prepared, ContainmentError> {
     let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
     if job.is_null() {
         return Err(ContainmentError::Job(win_error_text("CreateJobObjectW")));
@@ -66,30 +68,61 @@ pub fn adopt(
     };
     if configured == 0 {
         unsafe { CloseHandle(job) };
-        return Err(ContainmentError::Job(win_error_text("SetInformationJobObject")));
+        return Err(ContainmentError::Job(win_error_text(
+            "SetInformationJobObject",
+        )));
     }
-    if unsafe { AssignProcessToJobObject(job, process) } == 0 {
-        unsafe { CloseHandle(job) };
-        return Err(ContainmentError::Job(win_error_text("AssignProcessToJobObject")));
-    }
+    Ok(Prepared { job: job as isize })
+}
 
-    let identity = ProcessIdentity {
-        pid,
-        start_time: creation_time(process)?,
-        executable: executable_path(process)?,
-        session: session.to_owned(),
-        containment: Some(format!("job:{pid}")),
-    };
-
-    if let Err(error) = resume_initial_thread(pid) {
-        unsafe {
-            TerminateProcess(process, 1);
-            CloseHandle(job);
+impl Drop for Prepared {
+    fn drop(&mut self) {
+        if self.job != 0 {
+            unsafe { CloseHandle(self.raw()) };
+            self.job = 0;
         }
-        return Err(error);
     }
+}
 
-    Ok((identity, PlatformGuard { job: job as isize }))
+pub fn configure(command: &mut Command) {
+    command.creation_flags(CREATE_SUSPENDED | CREATE_NO_WINDOW);
+}
+
+impl Prepared {
+    /// Assign the suspended child to the prepared Job, record its identity, then
+    /// resume it. On failure the child is terminated; the Job handle is closed
+    /// by `Drop`, which also kills anything already inside it.
+    pub fn adopt(
+        mut self,
+        child: &Child,
+        session: &str,
+    ) -> Result<(ProcessIdentity, PlatformGuard), ContainmentError> {
+        let process = child.as_raw_handle() as HANDLE;
+        if unsafe { AssignProcessToJobObject(self.raw(), process) } == 0 {
+            return Err(ContainmentError::Job(win_error_text(
+                "AssignProcessToJobObject",
+            )));
+        }
+
+        let identity = ProcessIdentity {
+            pid: child.id(),
+            start_time: creation_time(process)?,
+            executable: executable_path(process)?,
+            session: session.to_owned(),
+            containment: Some(format!("job:{}", child.id())),
+        };
+
+        if let Err(error) = resume_initial_thread(child.id()) {
+            unsafe {
+                TerminateProcess(process, 1);
+            }
+            return Err(error);
+        }
+
+        let job = self.job;
+        self.job = 0;
+        Ok((identity, PlatformGuard { job }))
+    }
 }
 
 pub fn is_alive_verified(identity: &ProcessIdentity) -> bool {
@@ -108,11 +141,6 @@ pub fn is_alive_verified(identity: &ProcessIdentity) -> bool {
 }
 
 impl PlatformGuard {
-    pub fn kill_group(&mut self) {
-        if self.job != 0 {
-            unsafe { TerminateJobObject(self.raw(), 1) };
-        }
-    }
 
     pub fn release_group(&mut self, _identity: &ProcessIdentity) {
         // Closing the Job handle kills whatever is left in this Job only.

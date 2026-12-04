@@ -1,7 +1,7 @@
 {
   "schema": "transly.t07.conversion/1",
   "model_id": "lama-onnx",
-  "created_at": "2026-12-04T16:35:41.955345+00:00",
+  "created_at": "2026-12-04T17:54:13.689254+00:00",
   "origin": {
     "kind": "huggingface",
     "repo": "smartywu/big-lama",
@@ -63,7 +63,7 @@
   ],
   "checkpoint": {
     "loader": "torch.load(weights_only=False, pickle_module=<restricted>)",
-    "loader_policy": "torch tensor rebuild allowlist only; metadata classes in the checkpoint are mapped to inert stubs and never instantiated",
+    "loader_policy": "tensor rebuilds and safe builtin/collection/typing globals only; model metadata classes map to inert stubs without executing their code",
     "stubbed_globals": [
       "omegaconf.base.ContainerMetadata",
       "omegaconf.base.Metadata",
@@ -207,7 +207,7 @@
   },
   "build": {
     "recipe": "catalog/conversions/lama/convert_lama.py",
-    "recipe_sha256": "7640be312503e26cc0df9acc3bca5be2b1408edeac11d3696d9b56f04f22d8ce"
+    "recipe_sha256": "13a88fea8bc548f747a7429824c5be1df3eb60acee9cb3f4fdae800d01dcc9dc"
   },
   "toolchain": {
     "python": "3.12.13",

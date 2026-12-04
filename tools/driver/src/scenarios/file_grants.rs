@@ -26,7 +26,8 @@ fn run(arguments: &[String]) -> Result<(), String> {
 fn execute(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let faults = parse_faults(arguments).map_err(|error| std::io::Error::other(error))?;
     let data = tempfile::tempdir()?;
-    let pick = tempfile::tempdir()?;
+    let pick_directory = tempfile::tempdir()?;
+    let pick = fs::canonicalize(pick_directory.path())?;
     let database = Database::open(data.path())?;
     let assets = Assets::new(data.path())?;
     let grants = FileGrants::new();
@@ -39,8 +40,9 @@ fn execute(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let job = job(&document.id);
     database.insert_job(job.clone())?;
 
-    persist_input(&database, &assets, &grants, pick.path(), &document)?;
-    grant_rejections(&database, &assets, &grants, pick.path(), &job)?;
+    persist_input(&database, &assets, &grants, &pick, &document)?;
+    grant_rejections(&database, &assets, &grants, &pick, &job)?;
+    boundary_rejections(&database, &assets, &grants, &pick, &document, &segment, &job)?;
 
     let mut committed = 0usize;
     for (index, target) in faults.iter().copied().enumerate() {
@@ -124,6 +126,7 @@ fn persist_input(
     let grant = grants.issue_file(&job_id, &source)?;
     let mut handle = grants.open_file(&job_id, &grant).map_err(io_error)?;
     let asset = assets.persist_input(
+        database,
         &mut handle,
         InputAssetSpec {
             id: id(),
@@ -150,7 +153,6 @@ fn persist_input(
         fs::read(assets.absolute(&asset.relative_path)?)? == b"transly source bytes\n".as_slice(),
         "persistent input bytes differ from the source",
     )?;
-    database.insert_asset(asset)?;
     Ok(())
 }
 
@@ -206,6 +208,109 @@ fn grant_rejections(
             Err(GrantError::SourceChanged)
         ),
         "replaced source passed as the granted file",
+    )?;
+    Ok(())
+}
+
+fn boundary_rejections(
+    database: &Database,
+    assets: &Assets,
+    grants: &FileGrants,
+    pick: &std::path::Path,
+    document: &Document,
+    segment: &Segment,
+    job: &Job,
+) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(not(unix))]
+    let _ = (assets, document, segment);
+
+    // Export writes go through the authorized directory handle.
+    let export_directory = pick.join("exports");
+    fs::create_dir_all(&export_directory)?;
+    let export_grant = grants.issue_directory(&job.id, &export_directory)?;
+    let exported =
+        grants.write_export(&job.id, &export_grant, "result.srt", b"1\n00:00:00,000\n")?;
+    require(
+        exported.byte_size == b"1\n00:00:00,000\n".len() as u64,
+        "export byte size",
+    )?;
+    require(
+        fs::read(export_directory.join("result.srt"))? == b"1\n00:00:00,000\n".as_slice(),
+        "export bytes differ",
+    )?;
+
+    #[cfg(unix)]
+    {
+        // Replacing the granted directory with a symlink must not redirect the write.
+        let moved = pick.join("moved-exports");
+        fs::rename(&export_directory, &moved)?;
+        let outside_directory = tempfile::tempdir()?;
+        std::os::unix::fs::symlink(outside_directory.path(), &export_directory)?;
+        let error = grants
+            .write_export(&job.id, &export_grant, "escaped.srt", b"must not escape")
+            .expect_err("a replaced export directory accepted the write");
+        require(
+            matches!(error, GrantError::LinkEscape | GrantError::RootChanged),
+            "replaced export directory returned the wrong error",
+        )?;
+        require(
+            !outside_directory.path().join("escaped.srt").exists(),
+            "export escaped the authorized directory",
+        )?;
+        require(
+            !moved.join("escaped.srt").exists(),
+            "export was written after the replacement",
+        )?;
+
+        // A symlinked ancestor must not be treated as an authorized path.
+        let outside_file = outside_directory.path().join("secret.txt");
+        fs::write(&outside_file, b"secret")?;
+        let link_directory = pick.join("linkdir");
+        std::os::unix::fs::symlink(outside_directory.path(), &link_directory)?;
+        require(
+            matches!(
+                grants.issue_file(&job.id, link_directory.join("secret.txt")),
+                Err(GrantError::LinkEscape)
+            ),
+            "symlinked ancestor was granted",
+        )?;
+
+        // A pre-existing symlink at an asset path is rejected, never followed.
+        let parts = unit(job, document, segment, 201, 201, b"matching bytes");
+        let relative_path = parts.unit.assets[0].asset.relative_path.clone();
+        let final_path = assets.absolute(&relative_path)?;
+        fs::create_dir_all(final_path.parent().ok_or("asset parent")?)?;
+        let outside_asset = outside_directory.path().join("outside-asset.txt");
+        fs::write(&outside_asset, b"matching bytes")?;
+        std::os::unix::fs::symlink(&outside_asset, &final_path)?;
+        let error = database
+            .commit_unit(assets, parts.unit, None)
+            .expect_err("a symlink asset target was committed");
+        require(
+            error.code() == transly_core::ErrorCode::InvalidArgument,
+            "symlink asset target returned the wrong error",
+        )?;
+        require(
+            fs::read(&outside_asset)? == b"matching bytes".as_slice(),
+            "symlink asset target was written",
+        )?;
+        require(
+            fs::symlink_metadata(&final_path)?
+                .file_type()
+                .is_symlink(),
+            "symlink asset target was replaced",
+        )?;
+    }
+
+    // `AssetContent::None` only commits an existing file.
+    let mut missing = unit(job, document, segment, 202, 202, b"");
+    missing.unit.assets[0].content = AssetContent::None;
+    let error = database
+        .commit_unit(assets, missing.unit, None)
+        .expect_err("a missing AssetContent::None file was committed");
+    require(
+        error.code() == transly_core::ErrorCode::InvalidArgument,
+        "missing AssetContent::None file returned the wrong error",
     )?;
     Ok(())
 }

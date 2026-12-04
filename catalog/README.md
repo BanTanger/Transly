@@ -17,16 +17,22 @@ Read-only model metadata for the local model manager (`docs/design/16-model-mana
 
 No digest is authored by hand. `evidence/` records where each one came from:
 
-* `hf_lfs_oid` — the SHA-256 published by the upstream LFS pointer at a full commit SHA. Weights use this; no weight file is downloaded by the builder or by this ticket.
+* `hf_lfs_oid` — the SHA-256 published by the upstream LFS pointer at a full commit SHA. The offline catalog builder does not download those weight files; the two controlled conversions fetch their licensed source checkpoints separately.
 * `pinned_download` — a small text member (license, config, tokenizer, vocabulary, template) downloaded once from a pinned URL and hashed. The evidence records the URL and, when upstream exposes it, the git blob SHA-1 cross-check.
-* `controlled_build` — an artifact produced by the controlled conversion build and kept outside git. A fresh checkout verifies the checked-in receipt (`transly.t07.conversion/1`: pinned origin, toolchain, source members, output member digests, conversion evidence) plus the evidence `build` block, whose `recipe_sha256` pins the checked-in conversion script. The artifact bytes are hashed by the controlled builder when it runs, and by `--verify` too when the artifact happens to be present locally. A missing artifact is not a fresh-checkout failure; a receipt or recipe that disagrees with `evidence/` is.
+* `controlled_build` — an artifact produced outside Git. A fresh checkout checks the complete receipt SHA-256 pinned in evidence, including origin, toolchain, source members and conversion results, plus the checked-in recipe and fetch-script digests; the fetch script must download the same license URL the receipt and manifest declare. `verify_receipts.py` separately hashes actual external artifacts; the offline metadata gate does not claim to load missing weights.
 
-`--verify --offline` rebuilds `models.json` and `blocked.json` in memory from sources + evidence + bundles and fails on a missing or mutated member, digest, license, template, minimum-hardware row, floating revision, unsafe path, shard gap, case-fold duplicate, unpinned/non-HTTPS source, dependency gap or cycle, or a stale checked-in artifact. Exit codes: `0` complete, `1` invalid, `2` published rows valid but required coverage incomplete (`blocked.json` non-empty).
+`--verify --offline` rebuilds `models.json` and `blocked.json` in memory from sources + evidence + bundles and fails on a missing or mutated member, digest, license, template, minimum-hardware row, floating revision, unsafe or non-ASCII path, shard gap, case-fold duplicate, unpinned/non-HTTPS source, evidence key drift, dependency gap or cycle, or a stale checked-in artifact. Exit codes: `0` complete, `1` invalid, `2` published rows valid but required coverage incomplete (`blocked.json` non-empty).
 
 ```
 python3 scripts/build-model-catalog.py               # regenerate
 python3 scripts/build-model-catalog.py --verify --offline
+python3 scripts/catalog-negative-cases.py           # the same gate, mutated
 ```
+
+`scripts/catalog-negative-cases.py` runs the builder against a temporary copy of
+`catalog/` with one mutation per case (member, digest, license, template,
+hardware row, path, evidence shape, receipt origin, fetch pin) and requires
+exit 1 for each, then exit 0 for the unmodified tree.
 
 ## Built-in offline packages
 
@@ -42,7 +48,15 @@ let admission = transly_runtime::catalog::admit(
 )?;
 ```
 
-`get(id) == None` means the id is not published; callers must report it, never synthesize an entry. `admit` validates the manifest, requires the license acceptance to match `license.text_sha256`, checks the hardware rows and the dependency graph, and returns the matched row. Hunyuan entries always return `DisabledByDefault`.
+`get(id) == None` means the id is not published; callers must report it, never synthesize an entry. `admit` validates the manifest, requires exact license-text acceptance and hardware/dependency admission. Hunyuan remains disabled even after a valid applicable-region acceptance; absent, stale or restricted declarations fail at their own license gate first.
+
+Rules the runtime re-checks, so a hand-written or user-imported manifest cannot slip past the builder:
+
+* Member paths are printable ASCII; the case-fold duplicate test is ASCII lowercasing, the same rule the builder applies.
+* A translate template's digest must equal the reviewed bytes in `catalog/templates/<template_id>.jinja`, compiled into the binary. `embedded_verified` requires the model to carry exactly that template; a hash that is merely present is not verification.
+* `LicenseAcceptance` is `{catalog_id, license_text_sha256, accepted_at, declaration}`; `accepted_at` is an RFC3339 UTC timestamp.
+* A `LicenseRef-...PrivateUse` grant requires the `PrivateUse` declaration whether or not `requires_acceptance` is set.
+* Disablement follows the manifest identity (`id`/`family`), so rewriting a license field cannot enable Hunyuan.
 
 ## Published license corrections
 

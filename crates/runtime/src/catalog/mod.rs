@@ -20,6 +20,7 @@ use thiserror::Error;
 
 pub mod admission;
 mod model;
+pub mod templates;
 mod validate;
 
 pub use admission::{
@@ -32,6 +33,10 @@ pub use model::{
     Thinking,
 };
 pub use validate::{aggregate_hex, ManifestError};
+
+/// The acceptance receipt timestamp type, re-exported for callers that build
+/// `LicenseAcceptance` values.
+pub use transly_core::values::Time;
 
 /// Failure to load or validate the whole catalog.
 #[derive(Debug, Error)]

@@ -14,7 +14,7 @@ use transly_core::{
 };
 
 use crate::assets::layout::validate_asset_path;
-use crate::assets::stage::{call_fault, FaultHook, FaultPoint};
+use crate::assets::stage::{call_fault, verify_existing, FaultHook, FaultPoint, PublishGate};
 use crate::assets::Assets;
 use crate::queries::fetch::job as fetch_job;
 use crate::{Database, StoreError};
@@ -87,6 +87,11 @@ impl Database {
         require_commit_preconditions(&job, &unit)?;
         drop(job);
 
+        // Hold the publish gate from before any file is verified or staged until
+        // the transaction commits, so cleanup cannot remove the directory between
+        // `rename` (or an `AssetContent::None` check) and the row insert.
+        let _gate = PublishGate::shared(layout)?;
+
         let UnitCommit {
             job_id,
             generation,
@@ -121,7 +126,21 @@ impl Database {
                     &file_name,
                     &asset.relative_path,
                 )?),
-                AssetContent::None => None,
+                AssetContent::None => {
+                    // No bytes are staged, but the row may only reference a file
+                    // that actually exists at its canonical path and matches the
+                    // recorded digest.
+                    let (sha256, byte_size) =
+                        verify_existing(layout, &asset.relative_path)?;
+                    if let Some(expected) = &asset.sha256 {
+                        if expected != &sha256 {
+                            return Err(StoreError::InvalidArgument("asset.sha256"));
+                        }
+                    }
+                    asset.sha256 = Some(sha256);
+                    asset.byte_size = byte_size;
+                    None
+                }
             };
             if let Some(staged) = staged {
                 if let Some(expected) = &asset.sha256 {

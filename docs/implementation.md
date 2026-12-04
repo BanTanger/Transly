@@ -854,17 +854,40 @@ Rust supervisor 与 Python 控制循环通过冻结的 JSONL 信封完成 hello�
 
 本机已运行 `cargo test -p transly-runtime --test engine_protocol` 的 12 项和 Python protocol 的 50 项；实际 `engine-lifecycle --faults all` 通过，覆盖帧上限、旧代次、两次重启预算、阻塞 worker、取消、父死与 EOF 退出。macOS 使用已核验身份的独立进程组；Windows 的 suspended/Job object 代码仍需目标机运行证据。
 
+后续边界复验发现无 LF 的 EOF 帧、阻塞释放阻止会话关闭、缺释放回调仍确认成功、stdout 隔离失败回退，以及进程清理所有权与重复 Job 代次覆盖问题。T03 前向修补要求完整帧、实际 release 回调确认、单次关闭 claim 和有期限退出；Rust 持有未回收 Child，活进程须匹配创建时间、canonical 可执行路径与 group，已退出但未回收的子进程用于锚定其后代组。Windows 先建立 kill-on-close Job，再以 suspended/no-window 创建子进程、加入 Job 后恢复。未知身份不发送信号，不把尝试清理当成已观察到退出。
+
+修补在 macOS/Python 3.12.13 上实际通过 runtime 单测 6 项、engine_protocol 14 项、Python protocol 61 项、`engine-lifecycle --faults all`、合入已验收 T05 修补后的 workspace 65 项及依赖闸门。未确认的 release 会立即标记进程失败、停止对外报告 ready/PID 并终止所属 engine；协程返回值不算完成 release。原先 `FrameReader(BytesIO(b'{}'))` 会接受 EOF 截断帧，修补后返回 `PROTOCOL_MISMATCH`。这些结果不包含 Windows 实机、真实模型或打包 App 验收。
+
 ### T05 canonical store
 
 SQLite 完整 schema v1 由单写线程提交，读连接启用外键。迁移前备份并校验，future schema 在 SQLite 打开前只读拒绝。分页游标绑定 revision 与父实体，大正文通过 Unicode scalar 范围重建，不截断伪装完整。
 
 已运行 `cargo test -p transly-store --test database`，15 项通过，另有 3 项迁移单测及 4 项执行失效回归通过；实际 `pagination --segments 100000` 写入并读取十万 Segment，输出 1000 页、最大页 36505 字节，101 个 text_ref 经 202 个范围块重建，Document revision 从 101 更新到 102 后旧游标拒绝。单页同时受 100 条与 768KiB 编码预算约束。
 
+后续实际复验发现 `user_version=0` 的已有数据库也必须保留迁移前备份；启动前还要按数据文件、WAL 和 128MiB 工程预留做空间预检，写线程空闲与正常退出执行 passive checkpoint。修补后同一临时数据库回归通过：失败初始迁移返回可打开的 backup_path，原库仍可读；另一个连接持有期间提交的 Document 在 31 秒 idle 后已从 WAL checkpoint 到主库。现有 17 项 store database 测试、3 项 store 单测、100000 Segment driver 与 dependency gate 均通过。该证据仍不代表 Windows、打包 App 或真实用户数据目录通过。
+
 独立公共 API 复验补齐编码后 TextBlock 预算、每事务一次结构 revision、warning event_seq、Settings compare-and-swap 与按 quality override 选择的 requested execution fingerprint。人工译文不因运行配置变化被覆盖，Provider 删除后的历史快照仍可读。
+
+### T04 onedir smoke
+
+本机 `package-desktop.py --target aarch64-apple-darwin --profile smoke` 生成完整 PyInstaller onedir 与 Tauri App。Tauri `--bundles` 按目标平台取值：macOS 用 `app`，Windows 用 `nsis`，与 `find_package` 唯一接受的产物一致；`--profile` 只接受 smoke，不可达的 release 分支已删除而不是留在代码里。host Homebrew 运行时按 `brew --prefix` 与 host 架构解析前缀（Apple Silicon `/opt/homebrew`，Intel `/usr/local`），没有证据时报前置缺失，不落到另一架构；`llama-server --version` 探针有 15s 超时边界并转成受控构建错误。
+
+`audit-package.py --checks resources,handshake,exit` 对本次构建通过：清空 PATH 后包内 engine 完成 hello/ping、正常 shutdown，stdin EOF 后在 3s 契约内退出且无归属进程残留（POSIX 查进程组，Windows 查进程树，覆盖父进程已退出的子进程）。资源检查拒绝模型权重、用户数据、token/profile 等凭据文件、updater 产物与无法通过 `codesign --verify --deep --strict` 的包。manifest 绑定源码：`source_commit` 为完整提交、`build_id` 为 `<commit>-smoke-<UTC stamp>`，审计默认要求等于当前 head（`--expect-commit` 可显式指定），`source_dirty=true` 与带 `-dirty` 的 `build_id` 一律拒绝，过期或脏构建不能靠非空字段通过。`minimum_os` 只允许 schema 的 `13.0`／`10.0.19045`，越界即失败；host 运行时的实测值单独写入 `minimum_os_measured`，Rust 与审计都要求它不低于声明值。
+
+包审计与 App bootstrap 测试覆盖上述故障：`python3 -m pytest packaging/tests` 36 项通过（含 stdin EOF 超时、3s 常量钉死与遗留子进程三项退出测试，以及脏构建反例），`cargo test --locked -p transly-app --lib` 覆盖 manifest schema、实测 minOS 下界、SemVer 与本机路径拒绝。实际 App 由 canonical `/private/tmp` 路径启动后观测到 `engine_ready` 与窗口，正常退出后无 engine 残留。
+
+仅执行用户明确放行的本机 ad-hoc 签名，无证书、公证、上传或发布。host Homebrew llama 的 Mach-O 最低版本是 macOS 26：清单 `minimum_os` 保持 schema 声明值 13.0，`minimum_os_measured` 记录 26.0，Info.plist 抬到实测值，因此不能当 macOS 13 安装验收。Windows 与 Intel macOS 只实现了目标感知路径，均无本机运行证据。CLI 仅接受 smoke，T29 发布流程未实现或执行。
 
 ### T06 原子提交
 
-文件授权按 Job 保存打开身份、大小与摘要，源复制复验；输出先同目录 part/fsync/rename，Asset、译文、cue 与 checkpoint 在同一单写事务复验 generation/cancel_requested 后提交。发布路径持有独占文件锁直到事务完成，已提交 Asset 的不同字节不能被冲突单元覆盖。
+文件授权按 Job 保存打开身份、大小与摘要，源复制复验；导出写入只经授权的目录句柄（`openat`/`renameat`），替换目录路径不能把写入引到授权根之外。路径授权拒绝符号链接/reparse 祖先；已存在的 Asset 符号链接被拒绝而不是跟随。输出先同目录 part/fsync/rename 并 fsync 到数据根，Asset、译文、cue 与 checkpoint 在同一单写事务复验 generation/cancel_requested 后提交。发布与清理通过数据根共享/排他门互斥，发布持共享门与每路径锁直到事务完成，清理持排他门，不能删除活动 `.part` 或 rename 后未提交的目录；已提交 Asset 的不同字节不能被冲突单元覆盖。`AssetContent::None` 只提交真实存在且摘要匹配的文件。
 
-已运行 atomicity 的 8 项与实际 `file-grants --faults all`，三个崩溃边界、取消/旧代次、授权越界与同内容重入均验证。结构 revision 从数据库读取，不假定 1；checkpoint 和 Job event_seq 同事务更新。尚无 Windows 实机文件授权证据。
+已运行 atomicity 的 14 项与实际 `file-grants --faults all`，覆盖三个崩溃边界、取消/旧代次、授权越界、符号链接祖先、导出目录替换、`AssetContent::None` 缺文件，以及清理与发布互斥的两个并发探针。结构 revision 从数据库读取，不假定 1；checkpoint 和 Job event_seq 同事务更新。尚无 Windows 实机文件授权证据。
 
+### T07 受验证 catalog
+
+14 个完整 manifest 使用固定 revision、真实成员摘要、许可全文与硬件门槛。manga-ocr safetensors、原版 LaMa ONNX 由受控转换生成，配方、源/输出 hash、工具链与实际离线加载对照记录入库，权重文件不进入 Git 或 App。`build-model-catalog.py --verify --offline` 完整覆盖通过，Rust catalog 31 项通过，实际产物逐文件 receipt 校验通过。
+
+独立复验后收紧为：成员路径限可打印 ASCII（构建器与运行时同一折叠口径）；translate 模板摘要必须等于 `catalog/templates/<id>.jinja` 已审核字节；接受记录带 RFC3339 UTC `accepted_at`；私用许可即使 `requires_acceptance=false` 也必须带 PrivateUse 声明；Hunyuan 按 manifest 身份禁用、改写许可字段无效；evidence/receipt 结构精确且受控构建固定 fetch 脚本与许可 URL。新增 `catalog-negative-cases.py`，15 个变异全部被离线构建器拒绝。
+
+SenseVoice 权重许可更正为 FunASR Model License；CTD 只记录作者允许的私用范围并要求 PrivateUse 声明，不冒称 GPL/Apache 权重再分发授权。Hunyuan 只保留元数据并始终禁用。本次按用户后续要求不再下载 Qwen3-4B；DeepSeek 用于真实翻译链路验收，不替代本地资源证据。

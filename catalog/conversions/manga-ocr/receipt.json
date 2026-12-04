@@ -1,7 +1,7 @@
 {
   "schema": "transly.t07.conversion/1",
   "model_id": "manga-ocr-base",
-  "created_at": "2026-12-04T16:35:25.335332+00:00",
+  "created_at": "2026-12-04T17:53:53.379972+00:00",
   "origin": {
     "kind": "huggingface",
     "repo": "kha-white/manga-ocr-base",
@@ -172,7 +172,7 @@
   },
   "build": {
     "recipe": "catalog/conversions/manga-ocr/convert_manga_ocr.py",
-    "recipe_sha256": "47e1c2fe46f1bd3feec5f941ee1f831ca54881db0154dcef3dbe854eb3f6e39e"
+    "recipe_sha256": "3d272c149a6b3789f3aa7497dc751a0642b7280319ee8562ea580d60c3b63d6c"
   },
   "toolchain": {
     "python": "3.12.13",
