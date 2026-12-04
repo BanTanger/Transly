@@ -838,6 +838,8 @@ PASS review revisions: 11/11; verification command owners: 35/35
 
 补充修正：core 的禁止依赖包含 `windows-sys`；driver 构建脚本监听整个 `src`，既覆盖描述符生成器改动，也覆盖原本不存在的 `scenarios/` 首次创建，不依赖旧的构建缓存。
 
+T03 接入时发现 suspended 子进程的初始线程枚举需要 `Win32_System_Diagnostics_ToolHelp`，由 T01 依赖基线补齐 pinned `windows-sys` feature，不在能力票里手写 SDK ABI 或升级版本。此项只补编译依赖，不代表 Windows 实机验证通过。
+
 ### T02 契约
 
 Rust core 定义 canonical 实体、六类 Pipeline、Stage 路径、Job 迁移、Settings 与嵌套 engine 协议信封。`cargo run -p transly-core --bin export-contracts` 生成 Schema、默认设置和跨语言 fixture；`scripts/generate-contracts/generate.py` 生成 Python 与 TypeScript 消费者。`check.py` 从 Rust 临时重导出，拒绝契约及消费者漂移，不写回文件。
