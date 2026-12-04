@@ -1,0 +1,30 @@
+{
+  "entry": "comic-text-detector-onnx",
+  "retrieved_at": "2026-12-04T16:35:57Z",
+  "tree_api": "https://huggingface.co/api/models/mayocream/comic-text-detector-onnx/tree/a5d67ec772adef819ef5b0e7aa701fcf4c8bf74a?recursive=true",
+  "commit": "a5d67ec772adef819ef5b0e7aa701fcf4c8bf74a",
+  "members": {
+    "comic-text-detector.onnx": {
+      "size_bytes": 94669756,
+      "sha256": "1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f",
+      "digest_source": "hf_lfs_oid",
+      "url": "https://huggingface.co/mayocream/comic-text-detector-onnx/resolve/a5d67ec772adef819ef5b0e7aa701fcf4c8bf74a/comic-text-detector.onnx",
+      "git_blob_sha1": null
+    },
+    "NOTICE-CTD.md": {
+      "size_bytes": 3018,
+      "sha256": "b5fc14e37dacaf0bba0256c4f76cb5f8089b46e9246451af6d980690871271e9",
+      "digest_source": "pinned_download",
+      "url": "https://raw.githubusercontent.com/dmMaze/comic-text-detector/440b978563c71b758e31aaa315d100faba1efa2f/README.md",
+      "git_blob_sha1": null
+    }
+  },
+  "rights": {
+    "weights_id": "LicenseRef-CTD-PrivateUse",
+    "permission_url": "https://raw.githubusercontent.com/dmMaze/comic-text-detector/440b978563c71b758e31aaa315d100faba1efa2f/README.md",
+    "conditional_grant_url": "https://github.com/dmMaze/comic-text-detector/issues/16#issuecomment-5420752692",
+    "publisher_sha256": "1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f",
+    "transport_note": "mayocream/comic-text-detector-onnx at a5d67ec772adef819ef5b0e7aa701fcf4c8bf74a exposes the same SHA-256 as its LFS oid; the mirror is transport only and its license label is not evidence",
+    "scope": "private non-commercial local use for this project; no redistribution, no app bundling, no release; activation requires the private-use declaration"
+  }
+}

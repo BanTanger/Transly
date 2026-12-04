@@ -6,6 +6,8 @@ pub use bootstrap::{
     BootstrapError, BootstrapStatus, BuildManifest, DesktopRuntime, PackageLayout,
 };
 
+pub mod file_grants;
+
 use tauri::Manager;
 
 /// Run the desktop shell. The setup hook installs the packaged engine owner;

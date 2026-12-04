@@ -1,0 +1,28 @@
+{
+  "entry": "hunyuan-mt-7b-q4_k_m",
+  "retrieved_at": "2026-12-04T16:35:57Z",
+  "tree_api": "https://huggingface.co/api/models/mradermacher/Hunyuan-MT-7B-GGUF/tree/e931b061dc6836d2c921eabf822b1d6324778564?recursive=true",
+  "commit": "e931b061dc6836d2c921eabf822b1d6324778564",
+  "members": {
+    "Hunyuan-MT-7B.Q4_K_M.gguf": {
+      "size_bytes": 4624950272,
+      "sha256": "08b4dd8f25002592526194defd2481febcc9008fe37e67accde9bbe29d28cecf",
+      "digest_source": "hf_lfs_oid",
+      "url": "https://huggingface.co/mradermacher/Hunyuan-MT-7B-GGUF/resolve/e931b061dc6836d2c921eabf822b1d6324778564/Hunyuan-MT-7B.Q4_K_M.gguf",
+      "git_blob_sha1": null
+    },
+    "License.txt": {
+      "size_bytes": 15731,
+      "sha256": "e06a68c428986ba3fcadbf040f94869088db3779b39e9a734d4018769af84f20",
+      "digest_source": "pinned_download",
+      "url": "https://huggingface.co/tencent/Hunyuan-MT-7B/resolve/9305c78383f0bcc94358e08667ee2c76107877e3/License.txt",
+      "git_blob_sha1": "c4079766ca66888cae6eb33eff2429bd590ba88c"
+    }
+  },
+  "template": {
+    "bundle": "templates/hunyuan-mt-chatml.jinja",
+    "source": "https://huggingface.co/tencent/Hunyuan-MT-7B/resolve/9305c78383f0bcc94358e08667ee2c76107877e3/tokenizer_config.json",
+    "field": "chat_template",
+    "note": "bundled verbatim from the pinned upstream tokenizer_config.json; hash computed by the builder"
+  }
+}
