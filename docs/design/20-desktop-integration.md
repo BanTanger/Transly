@@ -429,14 +429,19 @@ Windows 不设证书配置，不调用签名命令。NSIS currentUser 不要求�
 build-manifest.json：
 	product = "Transly"
 	version = SemVer，不含本机路径
-	build_id = 提交标识 + 构建标识
+	source_commit = 完整提交标识（40 位十六进制）
+	source_dirty = true | false；true 表示工作树有未提交改动，不能作为审计证据
+	build_id = 提交标识（12 位）+ profile + UTC 构建时间戳；脏构建带 -dirty，且审计拒绝
+	profile = smoke；本票只产 smoke，T29 才扩展 release
 	platform = darwin | windows
 	arch = aarch64 | x86_64
-	minimum_os = 13.0 | 10.0.19045
+	minimum_os = 13.0 | 10.0.19045（平台 schema 值，越界即失败）
+	minimum_os_measured = 实测 staged 二进制的最高最低系统版本，如实记录主机运行时
 	protocol_version = 1
 	data_schema_version = 整数
 	readable_schema_min / readable_schema_max = 整数
 	engine_version / llama_build / backend_names
+	runtime_provenance = { source, compatible_with_target_floor, notices }
 
 外置package-manifest.json：以上字段 + artifact_name + artifact_sha256
 	归档sha256在产物完成后生成，不能把归档自己的哈希塞回归档

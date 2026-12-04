@@ -22,7 +22,8 @@ acceptance path agree on the artifact.
 The audit binds the package to source: `build-manifest.json` carries the full
 `source_commit` and a `build_id` of `<commit>-<profile>-<UTC stamp>`, and the
 audit fails when either does not match `--expect-commit` (default: the repo
-HEAD). A stale package cannot pass by being non-empty.
+HEAD), and it fails when `source_dirty` is true: a package built from an
+uncommitted tree is not evidence even when its `build_id` carries `-dirty`.
 
 ## Inputs
 

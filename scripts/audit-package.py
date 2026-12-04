@@ -71,6 +71,11 @@ CHECKS = ("resources", "handshake", "exit")
 # within 3s of stdin EOF. The audit enforces that deadline, not a looser one.
 EOF_EXIT_DEADLINE = 3.0
 EOF_EXIT_OBSERVATION = EOF_EXIT_DEADLINE + 2.0
+# ``engine.shutdown`` carries ``deadline_ms``; the app asks for 3s
+# (``src-tauri/src/bootstrap.rs`` SHUTDOWN_DEADLINE) so the audit holds the
+# engine to the same bound instead of waiting longer than the app would.
+SHUTDOWN_DEADLINE = 3.0
+SHUTDOWN_OBSERVATION = SHUTDOWN_DEADLINE + 2.0
 MINIMUM_OS_SCHEMA = {"darwin": "13.0", "windows": "10.0.19045"}
 
 
@@ -137,27 +142,6 @@ def _host_names() -> tuple[str, str]:
     machine = os.uname().machine if hasattr(os, "uname") else os.environ.get("PROCESSOR_ARCHITECTURE", "")
     arch = "aarch64" if machine in {"arm64", "aarch64"} else "x86_64"
     return platform_name, arch
-
-
-def native_architectures(path: Path) -> set[str]:
-    if sys.platform == "darwin":
-        result = subprocess.run(["lipo", "-archs", str(path)], capture_output=True, text=True)
-        if result.returncode != 0:
-            return set()
-        names = {"arm64": "aarch64", "arm64e": "aarch64", "x86_64": "x86_64"}
-        return {names[item] for item in result.stdout.split() if item in names}
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return set()
-    if data[:2] != b"MZ" or len(data) < 0x40:
-        return set()
-    offset = int.from_bytes(data[0x3C:0x40], "little")
-    if len(data) < offset + 6 or data[offset : offset + 4] != b"PE\0\0":
-        return set()
-    machine = int.from_bytes(data[offset + 4 : offset + 6], "little")
-    name = {0x8664: "x86_64", 0xAA64: "aarch64"}.get(machine)
-    return {name} if name else set()
 
 
 def _semver(value: object) -> bool:
@@ -299,6 +283,7 @@ def check_manifest(
         "platform": str,
         "arch": str,
         "source_commit": str,
+        "source_dirty": bool,
         "minimum_os": str,
         "minimum_os_measured": str,
         "protocol_version": int,
@@ -311,7 +296,7 @@ def check_manifest(
     }
     for field, kind in required.items():
         value = document.get(field)
-        if not isinstance(value, kind) or isinstance(value, bool):
+        if not isinstance(value, kind) or (kind is not bool and isinstance(value, bool)):
             report.fail(f"build-manifest field {field!r} is missing or has the wrong type")
     report.require(document.get("product") == "Transly", "build-manifest product is not Transly")
     report.require(_semver(document.get("version")), "build-manifest version is not SemVer")
@@ -323,8 +308,13 @@ def check_manifest(
     build = document.get("build_id")
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         report.fail("build-manifest source_commit is not a full 40-character git commit")
+    report.require(
+        document.get("source_dirty") is False,
+        "build-manifest source_dirty is true; a package built from a dirty checkout "
+        "is not audit evidence",
+    )
     if not isinstance(build, str) or not re.fullmatch(
-        r"[0-9a-f]{12}(?:-dirty)?-[a-z]+-\d{8}T\d{6}Z", build
+        r"[0-9a-f]{12}-[a-z]+-\d{8}T\d{6}Z", build
     ):
         report.fail(
             f"build-manifest build_id {build!r} is not '<commit>-<profile>-<UTC build stamp>'"
@@ -784,8 +774,8 @@ class EngineProcess:
             raise AuditError(f"{method} returned unknown state {state!r}")
         return state
 
-    def shutdown(self) -> None:
-        response = self.request("engine.shutdown", {"deadline_ms": 3000}, 5)
+    def shutdown(self, deadline_ms: int = 3000) -> None:
+        response = self.request("engine.shutdown", {"deadline_ms": deadline_ms}, 5)
         if response.get("kind") != "response":
             raise AuditError("engine.shutdown returned no response")
         result = response.get("result")
@@ -876,15 +866,22 @@ def check_exit(resources: Path, report: Report) -> None:
     pid = probe.process.pid
     try:
         probe.hello()
-        probe.shutdown()
-        code = probe.wait(5)
+        started = time.monotonic()
+        probe.shutdown(int(SHUTDOWN_DEADLINE * 1000))
+        code = probe.wait(SHUTDOWN_OBSERVATION)
+        elapsed = time.monotonic() - started
         report.require(code == 0, f"engine.shutdown exited with {code}, expected 0")
+        report.require(
+            elapsed <= SHUTDOWN_DEADLINE,
+            f"engine exited {elapsed:.2f}s after engine.shutdown, above the "
+            f"{SHUTDOWN_DEADLINE:.0f}s deadline the app requests",
+        )
         time.sleep(0.2)
         members = process_group_members(pid)
         if members:
             report.fail(f"engine left {len(members)} owned process(es): {members}")
         else:
-            report.note("engine shutdown left no owned process")
+            report.note(f"engine shutdown left no owned process ({elapsed:.2f}s)")
     except AuditError as error:
         report.fail(f"shutdown verification failed: {error}")
     finally:

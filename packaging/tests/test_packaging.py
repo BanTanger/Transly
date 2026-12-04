@@ -364,16 +364,20 @@ class ManifestTests(unittest.TestCase):
                 )
 
     def test_the_built_manifest_passes_the_auditor(self) -> None:
+        commit = build.source_state(ROOT)[0]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            document = build.manifest(
-                ROOT,
-                profile="smoke",
-                target_platform=host_names()[0],
-                arch=host_names()[1],
-                runtime=self.runtime("26.0", False),
-                resources=root / "empty",
-            )
+            # A dirty checkout is rejected by the auditor, so pin the source
+            # state this fixture represents instead of the developer's tree.
+            with mock.patch.object(build, "source_state", return_value=(commit, False)):
+                document = build.manifest(
+                    ROOT,
+                    profile="smoke",
+                    target_platform=host_names()[0],
+                    arch=host_names()[1],
+                    runtime=self.runtime("26.0", False),
+                    resources=root / "empty",
+                )
             make_package(root, document)
             report = AuditResourceTests.check(root)
             self.assertEqual(report.failures, [])
@@ -474,12 +478,22 @@ class AuditResourceTests(unittest.TestCase):
             failures = self.check(root).failures
             self.assertTrue(any("below the declared floor" in failure for failure in failures))
 
+    def test_a_dirty_build_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            document = manifest_document(source_dirty=True)
+            document["build_id"] = f"{document['source_commit'][:12]}-dirty-smoke-20261205T000000Z"
+            make_package(root, document)
+            failures = self.check(root).failures
+            self.assertTrue(any("source_dirty" in failure for failure in failures), failures)
+            self.assertTrue(any("build_id" in failure for failure in failures), failures)
+
     def test_a_stale_build_id_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             make_package(root, manifest_document(build_id="947b42b33ad8-dirty-smoke-20261204T164533Z"))
             failures = self.check(root).failures
-            self.assertTrue(any("build_id does not name its source_commit" in failure for failure in failures))
+            self.assertTrue(any("build_id" in failure for failure in failures), failures)
 
     def test_a_package_from_another_commit_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -503,6 +517,38 @@ class AuditResourceTests(unittest.TestCase):
             report = audit.Report()
             audit.verify_bundle_signature(root / "Transly.app", report)
             self.assertTrue(any("signature does not verify" in failure for failure in report.failures))
+
+
+class ContractDeadlineTests(unittest.TestCase):
+    def test_the_audit_pins_the_design_deadlines(self) -> None:
+        # ``docs/design/20-desktop-integration.md`` §1 gives the control thread
+        # 3s after stdin EOF; the app's own shutdown also asks for 3s.
+        self.assertEqual(audit.EOF_EXIT_DEADLINE, 3.0)
+        self.assertEqual(audit.SHUTDOWN_DEADLINE, 3.0)
+        self.assertEqual(audit.EOF_EXIT_OBSERVATION, 5.0)
+        self.assertEqual(audit.SHUTDOWN_OBSERVATION, 5.0)
+
+
+class FindPackageTests(unittest.TestCase):
+    def test_windows_selects_the_installer_for_the_version(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            nsis = root / "target" / "release" / "bundle" / "nsis"
+            nsis.mkdir(parents=True)
+            wanted = nsis / "Transly_0.1.0_x64-setup.exe"
+            wanted.write_bytes(b"x")
+            (nsis / "Transly_0.0.9_x64-setup.exe").write_bytes(b"x")
+            self.assertEqual(packager.find_package(root, "windows", "0.1.0"), wanted)
+
+    def test_windows_without_an_installer_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(build.BuildError):
+                packager.find_package(Path(directory), "windows", "0.1.0")
+
+    def test_macos_without_an_app_bundle_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(build.BuildError):
+                packager.find_package(Path(directory), "darwin", "0.1.0")
 
 
 class MachOTests(unittest.TestCase):
