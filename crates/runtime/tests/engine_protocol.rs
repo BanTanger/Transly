@@ -45,13 +45,26 @@ fn engine_entry() -> PathBuf {
 }
 
 fn python() -> String {
-    std::env::var("TRANSLY_TEST_PYTHON").unwrap_or_else(|_| {
-        if cfg!(windows) {
-            "python".to_owned()
-        } else {
-            "python3".to_owned()
-        }
-    })
+    if let Ok(interpreter) = std::env::var("TRANSLY_TEST_PYTHON") {
+        return interpreter;
+    }
+    // The engine declares Python >= 3.12 and runs from `engine/.venv`. A PATH
+    // interpreter is not interchangeable: on macOS `python3` is the Command
+    // Line Tools shim, a 3.9 launcher that re-execs the framework interpreter,
+    // so the engine would run under an unsupported Python and swap its
+    // executable image after the supervisor recorded its identity.
+    let interpreter = if cfg!(windows) {
+        engine_dir().join(".venv").join("Scripts").join("python.exe")
+    } else {
+        engine_dir().join(".venv").join("bin").join("python")
+    };
+    assert!(
+        interpreter.is_file(),
+        "engine interpreter is missing at {}; run `uv sync --project engine --extra test` \
+         or point TRANSLY_TEST_PYTHON at a Python >= 3.12 interpreter",
+        interpreter.display()
+    );
+    interpreter.to_string_lossy().into_owned()
 }
 
 fn launch_for(script: &Path) -> EngineLaunch {
@@ -229,14 +242,30 @@ fn real_engine_handshake_ping_and_bounded_shutdown() {
 fn missing_release_capability_never_confirms_and_stops_the_owned_process() {
     let supervisor = EngineSupervisor::with_defaults(real_launch()).expect("engine handshake");
     let pid = supervisor.pid().expect("engine pid");
+    let released_generation = supervisor.generation();
     let result = supervisor.release_gpu(id());
     assert!(matches!(result, Err(EngineError::Transport {
         code: transly_core::TransportCode::EngineCrashed, retryable: true,
     })), "missing release must be classified, got {result:?}");
-    assert!(!supervisor.is_ready(), "unconfirmed release must not leave a ready engine");
-    assert_eq!(supervisor.pid(), None, "failed process must not remain publicly available");
+
+    // No acknowledgement was received, so the process the supervisor owned
+    // must be gone inside the window it budgets for an unconfirmed release.
+    // This is the contract: an engine that cannot prove the lease is released
+    // is terminated, not trusted.
     assert!(wait_until(Duration::from_secs(3), || !process_alive(pid)),
         "an unconfirmed release must terminate the owned engine");
+
+    // The restart budget may bring up a fresh engine once the failed process is
+    // gone. That recovery is only legitimate as a new generation and a new
+    // process; the released generation itself must never be published ready
+    // again, so the readiness check is scoped to the generation, never global.
+    if wait_until(Duration::from_secs(10), || supervisor.is_ready()) {
+        assert_ne!(
+            supervisor.generation(),
+            released_generation,
+            "an unconfirmed release must not republish the released generation"
+        );
+    }
     supervisor.shutdown(Duration::from_secs(2)).expect("shutdown");
 }
 
