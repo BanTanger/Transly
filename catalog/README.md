@@ -17,7 +17,7 @@ Read-only model metadata for the local model manager (`docs/design/16-model-mana
 
 No digest is authored by hand. `evidence/` records where each one came from:
 
-* `hf_lfs_oid` — the SHA-256 published by the upstream LFS pointer at a full commit SHA. Weights use this; no weight file is downloaded by the builder or by this ticket.
+* `hf_lfs_oid` — the SHA-256 published by the upstream LFS pointer at a full commit SHA. The offline catalog builder does not download those weight files; the two controlled conversions fetch their licensed source checkpoints separately.
 * `pinned_download` — a small text member (license, config, tokenizer, vocabulary, template) downloaded once from a pinned URL and hashed. The evidence records the URL and, when upstream exposes it, the git blob SHA-1 cross-check.
 * `controlled_build` — an artifact produced by the controlled conversion build and kept outside git. A fresh checkout verifies the checked-in receipt (`transly.t07.conversion/1`: pinned origin, toolchain, source members, output member digests, conversion evidence) plus the evidence `build` block, whose `recipe_sha256` pins the checked-in conversion script. The artifact bytes are hashed by the controlled builder when it runs, and by `--verify` too when the artifact happens to be present locally. A missing artifact is not a fresh-checkout failure; a receipt or recipe that disagrees with `evidence/` is.
 

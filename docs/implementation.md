@@ -862,3 +862,9 @@ SQLite 完整 schema v1 由单写线程提交，读连接启用外键。迁移�
 
 独立公共 API 复验补齐编码后 TextBlock 预算、每事务一次结构 revision、warning event_seq、Settings compare-and-swap 与按 quality override 选择的 requested execution fingerprint。人工译文不因运行配置变化被覆盖，Provider 删除后的历史快照仍可读。
 
+### T07 受验证 catalog
+
+14 个完整 manifest 使用固定 revision、真实成员摘要、许可全文与硬件门槛。manga-ocr safetensors、原版 LaMa ONNX 由受控转换生成，配方、源/输出 hash、工具链与实际离线加载对照记录入库，权重文件不进入 Git 或 App。`build-model-catalog.py --verify --offline` 完整覆盖通过，Rust catalog 25 项通过，实际产物逐文件 receipt 校验通过。
+
+SenseVoice 权重许可更正为 FunASR Model License；CTD 只记录作者允许的私用范围并要求 PrivateUse 声明，不冒称 GPL/Apache 权重再分发授权。Hunyuan 只保留元数据并始终禁用。本次按用户后续要求不再下载 Qwen3-4B；DeepSeek 用于真实翻译链路验收，不替代本地资源证据。
+
