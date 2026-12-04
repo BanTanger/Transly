@@ -17,6 +17,13 @@ pub fn configure(command: &mut Command) {
     command.process_group(0);
 }
 
+pub fn exited_unreaped(pid: u32) -> bool {
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let result = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info,
+        libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+    result == 0 && unsafe { info.si_pid() } == pid as libc::pid_t
+}
+
 pub fn adopt(
     child: &mut Child,
     session: &str,
@@ -46,6 +53,7 @@ pub fn is_alive_verified(identity: &ProcessIdentity) -> bool {
     match (start_time(identity.pid), executable_path(identity.pid)) {
         (Ok(start), Ok(executable)) => {
             start == identity.start_time && executable == identity.executable
+                && unsafe { libc::getpgid(identity.pid as libc::pid_t) } == identity.pid as libc::pid_t
         }
         _ => false,
     }
@@ -69,13 +77,10 @@ impl PlatformGuard {
         if !present {
             return;
         }
-        // If the group leader PID now belongs to a different process, this group
-        // id was recycled; leave the unrelated group alone.
-        if let Ok(current) = start_time(identity.pid) {
-            if current != identity.start_time {
-                return;
-            }
-        }
+        let anchored = exited_unreaped(identity.pid)
+            || (start_time(identity.pid).ok() == Some(identity.start_time)
+                && unsafe { libc::getpgid(identity.pid as libc::pid_t) } == self.group);
+        if !anchored { return; }
         unsafe {
             libc::killpg(self.group, libc::SIGKILL);
         }
@@ -277,7 +282,7 @@ mod tests {
         command.stdout(std::process::Stdio::piped());
         configure(&mut command);
         let mut child = command.spawn().expect("spawn shell");
-        let mut guard = adopt(&mut child, "containment-test").expect("adopt");
+        let mut guard = super::super::ChildContainment::adopt(&mut child, "containment-test").expect("adopt");
 
         assert_eq!(guard.identity().session, "containment-test");
         assert!(guard.identity().start_time > 0);
@@ -298,10 +303,15 @@ mod tests {
             .trim()
             .parse()
             .expect("pid");
-        let _ = child.wait();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !exited_unreaped(child.id()) && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+        assert!(exited_unreaped(child.id()));
         assert!(alive(leftover), "the background member should outlive the shell");
 
         guard.release();
+        let _ = child.wait();
 
         let deadline = Instant::now() + Duration::from_secs(3);
         while alive(leftover) && Instant::now() < deadline {

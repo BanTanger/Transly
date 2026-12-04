@@ -78,8 +78,8 @@ class DispatchContext:
 class PipelineDispatcher(Protocol):
     """Structural contract for the lazily discovered pipeline registry.
 
-    ``dispatch`` is required. ``release_gpu`` and ``close`` are optional; the
-    control plane treats a missing method as an immediate successful release.
+    ``dispatch`` is required. Optional session hooks run only after active work
+    drains; Rust terminates an engine that cannot confirm release within its deadline.
     """
 
     def dispatch(self, context: DispatchContext) -> Mapping[str, Any]:

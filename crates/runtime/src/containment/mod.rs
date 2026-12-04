@@ -4,10 +4,8 @@
 //! macOS the child is its own process group so termination never touches another
 //! application's processes; on Windows the child lives in a private Job object
 //! with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and no breakaway.
-//!
-//! A child is only ever terminated after its recorded identity (PID, process
-//! creation time, canonical executable path, session nonce and group/Job) still
-//! matches. Nothing here enumerates processes by name.
+//! Live PID, creation time, executable and process group are checked before
+//! termination. The session nonce records ownership provenance, not an OS field.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -31,7 +29,7 @@ pub struct ProcessIdentity {
     pub executable: PathBuf,
     /// Supervisor session nonce that spawned this process.
     pub session: String,
-    /// POSIX process group on unix; the Job object name on Windows.
+    /// POSIX process group or a private unnamed Windows Job diagnostic tag.
     pub containment: Option<String>,
 }
 
@@ -102,6 +100,11 @@ impl ChildContainment {
         self.identity.is_alive_verified()
     }
 
+    #[cfg(unix)]
+    pub fn release_if_exited(&mut self) {
+        if platform::exited_unreaped(self.identity.pid) { self.release(); }
+    }
+
     /// Kill the child's own group or Job after verifying the recorded identity.
     /// A PID that no longer matches is left alone.
     pub fn terminate(&mut self) {
@@ -115,8 +118,7 @@ impl ChildContainment {
         self.finished = true;
     }
 
-    /// Called once the child has been reaped. Kills only leftovers of the group
-    /// or Job this crate created; a non-matching identity is left untouched.
+    /// Release descendants before reaping the leader, retaining its identity anchor.
     pub fn release(&mut self) {
         if self.finished {
             return;

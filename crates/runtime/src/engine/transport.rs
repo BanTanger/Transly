@@ -182,6 +182,8 @@ impl Transport {
         if let Some(status) = self.exit {
             return Some(status);
         }
+        #[cfg(unix)]
+        if let Some(guard) = self.guard.as_mut() { guard.release_if_exited(); }
         match self.child.try_wait() {
             Ok(Some(status)) => {
                 self.exit = Some(status);
