@@ -437,7 +437,12 @@ pub(crate) fn create_text_job(
     );
 
     if let Some(existing) = fetch_by_request(host, &args.client_request_id)? {
-        return existing_or_conflict(existing, &idempotency_key);
+        return same_request(
+            existing,
+            &input_fingerprint,
+            &options_fingerprint,
+            &idempotency_key,
+        );
     }
 
     let asset_id = new_id();
@@ -613,6 +618,24 @@ fn existing_or_conflict(existing: Job, idempotency_key: &Digest) -> Result<JobSu
     Ok(super::job_summary_of(&existing))
 }
 
+/// A retry of one `client_request_id` replays the same request only when the
+/// input and options fingerprints match. The stored idempotency key embeds the
+/// document id chosen by the first call, so a retry must compare the stable
+/// fingerprints instead of a freshly generated document id.
+fn same_request(
+    existing: Job,
+    input_fingerprint: &Digest,
+    options_fingerprint: &Digest,
+    idempotency_key: &Digest,
+) -> Result<JobSummary, JobFailure> {
+    if &existing.input_fingerprint == input_fingerprint
+        && &existing.options_fingerprint == options_fingerprint
+    {
+        return Ok(super::job_summary_of(&existing));
+    }
+    existing_or_conflict(existing, idempotency_key)
+}
+
 pub(crate) fn create_job(host: &Host, args: CreateJobArgs) -> Result<JobSummary, JobFailure> {
     if args.pipeline != Pipeline::Capture {
         return Err(JobFailure::invalid("pipeline.unsupported"));
@@ -693,7 +716,12 @@ pub(crate) fn create_document_job(
         &options_fingerprint,
     );
     if let Some(existing) = fetch_by_request(host, &client_request_id)? {
-        return existing_or_conflict(existing, &idempotency_key);
+        return same_request(
+            existing,
+            &input_fingerprint,
+            &options_fingerprint,
+            &idempotency_key,
+        );
     }
     let at = now();
     let job = new_job(

@@ -15,6 +15,7 @@ use transly_core::{
     TranslationProvenance, TranslationQa, TranslationUsage, UnitOutput, UnitPayload, UnitSpec,
 };
 use transly_runtime::llm::{ProviderGate, TranslationRequest, TranslationSegment};
+use transly_core::Validate;
 use transly_store::{execution_parameters, Database, StoreError};
 
 use crate::jobs::dispatch::{
@@ -48,22 +49,20 @@ pub(crate) fn run(host: &Arc<Host>) {
         if persist(host, &job).is_err() {
             continue;
         }
+        let entry_stage = job.stage;
         let outcome = match job.stage {
             Stage::Segment => run_segment(host, &mut job),
             Stage::ScreenKeywords => Ok(()),
             Stage::Translate => Ok(()),
-            Stage::Export => Err(JobFailure::new(
-                ErrorCode::InternalError,
-                "pipeline.not_implemented",
-                false,
-            )
-            .at_stage(Stage::Export)),
+            Stage::Export => run_export(host, &mut job),
             _ => Err(JobFailure::invalid("job.stage").at_stage(job.stage)),
         };
         match outcome {
             Ok(()) => {
                 if job.cancel_requested {
                     finish(host, &mut job, JobState::Cancelled, None);
+                } else if entry_stage == Stage::Export {
+                    finish(host, &mut job, JobState::Succeeded, None);
                 } else if let Err(error) = translate_if_needed(host, &mut job) {
                     if error.code == ErrorCode::Cancelled || job.cancel_requested {
                         finish(host, &mut job, JobState::Cancelled, None);
@@ -74,7 +73,9 @@ pub(crate) fn run(host: &Arc<Host>) {
                     finish(host, &mut job, JobState::Succeeded, None);
                 }
             }
-            Err(error) => finish(host, &mut job, JobState::Failed, Some(error)),
+            Err(error) => {
+                finish(host, &mut job, JobState::Failed, Some(error))
+            }
         }
     }
 }
@@ -122,6 +123,9 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         host: Arc::clone(host),
         job_id: job.id.clone(),
         generation: job.generation,
+        profile_id: job.provider_profile_id.clone(),
+        context_ids: Vec::new(),
+        redacted_ids: Vec::new(),
     };
     let call = StageCall {
         pipeline: job.pipeline,
@@ -186,19 +190,46 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         })
         .collect();
     let count = u64::try_from(segments.len()).unwrap_or(0);
+    let blocked_ids: Vec<Id> = segments
+        .iter()
+        .filter(|segment| segment.flags.keyword_blocked)
+        .map(|segment| segment.id.clone())
+        .collect();
+    let flags = transly_core::DocumentFlags {
+        keyword_blocked: !blocked_ids.is_empty(),
+        blocked_count: u32::try_from(blocked_ids.len()).unwrap_or(u32::MAX),
+        keyword_rules_version: keyword_rules_version(),
+    };
+    let flags_json = serde_json::to_string(&flags).unwrap_or_else(|_| "{}".to_owned());
+    let document_for_tx = document.id.clone();
+    let at_for_tx = at.clone();
     host.db
         .write(move |mut tx| {
             for segment in &segments {
                 tx.insert_segment(segment)?;
             }
+            tx.set_document_flags(&document_for_tx, &flags_json, &at_for_tx)?;
             Ok(())
         })
-        .map_err(JobFailure::from)?;
+        .map_err(|error| {
+            JobFailure::from(error)
+        })?;
 
     let document = host
         .db
         .get_document_entity(&document_id)
         .map_err(JobFailure::from)?;
+    if !blocked_ids.is_empty() && !job.warnings.iter().any(|warning| {
+        warning.code == transly_core::WarningCode::KeywordBlocked
+    }) {
+        job.warnings.push(transly_core::Warning {
+            code: transly_core::WarningCode::KeywordBlocked,
+            stage: Stage::ScreenKeywords,
+            segment_ids: blocked_ids.iter().take(100).cloned().collect(),
+            asset_ids: Vec::new(),
+            message_key: label("warning.keyword_blocked"),
+        });
+    }
     job.stage = Stage::ScreenKeywords;
     job.checkpoint.document_revision = Some(document.revision);
     job.checkpoint.stage = Stage::ScreenKeywords;
@@ -224,8 +255,23 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         .get_document_entity(&document_id)
         .map_err(JobFailure::from)?;
     let segments = store_ext::segment_entities(host.db.as_ref(), &document_id)
-        .map_err(JobFailure::from)?;
-    let pending: Vec<Segment> = segments.into_iter().filter(|segment| segment.translatable).collect();
+        .map_err(|error| {
+            JobFailure::from(error)
+        })?;
+    let target_lang = job.options.target_lang.clone();
+    let ordered = segments.clone();
+    let pending: Vec<Segment> = segments
+        .into_iter()
+        .filter(|segment| segment.translatable)
+        .filter(|segment| {
+            match store_ext::translations_for_segment(host.db.as_ref(), &segment.id, &target_lang) {
+                Ok(versions) => !versions
+                    .iter()
+                    .any(|version| version.is_selected && version.origin == TranslationOrigin::User),
+                Err(_) => true,
+            }
+        })
+        .collect();
     if pending.is_empty() {
         job.stage = Stage::Translate;
         job.progress.completed = job.progress.total.unwrap_or(0);
@@ -265,7 +311,7 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
                 segment_id: segment.id.clone(),
                 source_text: segment.source_text.clone(),
                 source_revision: segment.source_revision,
-                context: Vec::new(),
+                context: context_for(&ordered, segment),
             })
             .collect(),
         glossary: Vec::new(),
@@ -337,10 +383,33 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         request: &request,
         cancel: &token,
     };
+    let mut context_ids: Vec<Id> = Vec::new();
+    let mut redacted_ids: Vec<Id> = Vec::new();
+    for segment in &pending {
+        for context in context_for(&ordered, segment) {
+            if !context_ids.iter().any(|id| id == &context.segment_id) {
+                context_ids.push(context.segment_id.clone());
+            }
+        }
+        if let Some(index) = ordered.iter().position(|candidate| candidate.id == segment.id) {
+            for neighbour in index.saturating_sub(1)..=(index + 1).min(ordered.len().saturating_sub(1)) {
+                if neighbour == index {
+                    continue;
+                }
+                let candidate = &ordered[neighbour];
+                if candidate.flags.keyword_blocked && !redacted_ids.iter().any(|id| id == &candidate.id) {
+                    redacted_ids.push(candidate.id.clone());
+                }
+            }
+        }
+    }
     let mut observer = HostObserver {
         host: Arc::clone(host),
         job_id: job.id.clone(),
         generation: job.generation,
+        profile_id: job.provider_profile_id.clone(),
+        context_ids,
+        redacted_ids,
     };
     let call = StageCall {
         pipeline: job.pipeline,
@@ -381,6 +450,172 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
     persist(host, job)
 }
 
+fn context_for(ordered: &[Segment], segment: &Segment) -> Vec<transly_runtime::llm::ContextSegment> {
+    let Some(index) = ordered.iter().position(|candidate| candidate.id == segment.id) else {
+        return Vec::new();
+    };
+    let mut context = Vec::new();
+    for neighbour in index.saturating_sub(1)..=(index + 1).min(ordered.len().saturating_sub(1)) {
+        if neighbour == index {
+            continue;
+        }
+        let candidate = &ordered[neighbour];
+        let blocked = candidate.flags.keyword_blocked || !candidate.translatable;
+        context.push(transly_runtime::llm::ContextSegment {
+            segment_id: candidate.id.clone(),
+            source_text: if blocked {
+                "[blocked]".to_owned()
+            } else {
+                candidate.source_text.clone()
+            },
+            source_revision: candidate.source_revision,
+        });
+    }
+    context
+}
+
+fn run_export(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+    let document_id = job
+        .document_id
+        .clone()
+        .ok_or_else(|| JobFailure::invalid("job.document"))?;
+    let document = host
+        .db
+        .get_document_entity(&document_id)
+        .map_err(JobFailure::from)?;
+    let ordered = store_ext::segment_entities(host.db.as_ref(), &document_id)
+        .map_err(JobFailure::from)?;
+    let target_lang = job.options.target_lang.clone();
+    let mut items = Vec::new();
+    for (index, segment) in ordered.iter().enumerate() {
+        let versions = store_ext::translations_for_segment(
+            host.db.as_ref(),
+            &segment.id,
+            &target_lang,
+        )
+        .map_err(JobFailure::from)?;
+        let selected = versions.iter().find(|version| version.is_selected);
+        let target_text = match selected {
+            Some(version) => {
+                let mut offset = 0u32;
+                let mut text = String::new();
+                loop {
+                    let range = host
+                        .db
+                        .read_text_range(
+                            transly_core::TextEntityKind::Translation,
+                            &version.id,
+                            "text",
+                            version.version,
+                            offset,
+                            262_144,
+                        )
+                        .map_err(JobFailure::from)?;
+                    text.push_str(&range.text);
+                    match range.next_offset {
+                        Some(next) => offset = next,
+                        None => break,
+                    }
+                }
+                Some(text)
+            }
+            None => None,
+        };
+        let expected_input =
+            job_input_for(&segment.source_text, &document.source_lang, &target_lang);
+        let stale = selected
+            .map(|version| version.input_fingerprint != expected_input)
+            .unwrap_or(false);
+        items.push(transly_core::DocumentExportItem {
+            ordinal: u32::try_from(index).unwrap_or(u32::MAX),
+            kind: transly_core::DocumentKind::Text,
+            source_text: segment.source_text.clone(),
+            target_text,
+            start_ms: None,
+            end_ms: None,
+            source: None,
+            keyword_blocked: segment.flags.keyword_blocked,
+            stale,
+            page: None,
+            bbox: None,
+        });
+    }
+    let export = transly_core::DocumentExport {
+        schema_version: 1,
+        kind: transly_core::ExportKindDocument::DocumentExport,
+        document_id: document.id.clone(),
+        source_lang: document.source_lang.clone(),
+        target_lang: target_lang.clone(),
+        quality: job.options.quality,
+        title: document.title.clone(),
+        reading_direction: document.metadata.reading_direction,
+        items,
+    };
+    export
+        .validate()
+        .map_err(|_| JobFailure::invalid("export.document"))?;
+    let bytes = serde_json::to_vec_pretty(&export)
+        .map_err(|_| JobFailure::invalid("export.document"))?;
+    let relative = crate::jobs::export::export_relative_path(
+        &document.id,
+        document.revision,
+        job.options.output_format,
+        job.options.rerun_nonce.as_deref(),
+    );
+    let asset_id = crate::jobs::export::export_asset_id(
+        &document.id,
+        document.revision,
+        job.options.output_format,
+        job.options.rerun_nonce.as_deref(),
+    );
+    let final_path = host.assets.absolute(&relative).map_err(JobFailure::from)?;
+    if final_path.exists() && !final_path.is_file() {
+        return Err(JobFailure::new(
+            ErrorCode::StorageError,
+            "error.storage_error",
+            true,
+        )
+        .at_stage(Stage::Export));
+    }
+    let staged = host.assets.prepare_bytes(&relative, &bytes).map_err(JobFailure::from)?;
+    let sha = staged.sha256().clone();
+    let size = staged.byte_size();
+    let published = staged.rename().map_err(JobFailure::from)?;
+    let created_at = now();
+    let asset = transly_core::Asset {
+        id: asset_id,
+        document_id: Some(document.id.clone()),
+        job_id: Some(job.id.clone()),
+        parent_asset_id: None,
+        kind: transly_core::AssetKind::Export,
+        retention: transly_core::Retention::Persistent,
+        relative_path: published.relative_path().to_owned(),
+        sha256: Some(sha),
+        mime_type: "application/json".to_owned(),
+        byte_size: size,
+        page_index: None,
+        width_px: None,
+        height_px: None,
+        duration_ms: None,
+        metadata: transly_core::AssetMetadata {
+            coordinate_space: None,
+            derivation: None,
+            translation_ids: Vec::new(),
+            model: None,
+        },
+        created_at: created_at.clone(),
+    };
+    host.db
+        .write(move |tx| tx.insert_asset(&asset))
+        .map_err(JobFailure::from)?;
+    job.stage = Stage::Export;
+    job.progress.completed = u64::try_from(ordered.len()).unwrap_or(0);
+    job.progress.total = Some(job.progress.completed);
+    job.updated_at = created_at;
+    job.event_seq = job.event_seq.saturating_add(1);
+    persist(host, job)
+}
+
 fn persist_translations(
     host: &Arc<Host>,
     job: &Job,
@@ -414,7 +649,13 @@ fn persist_translations(
         .filter_map(|translated| {
             source_map
                 .get(translated.segment_id.as_str())
-                .map(|source| (translated.segment_id.clone(), translated.text.clone(), source.clone()))
+                .map(|source| {
+                    (
+                        crate::jobs::util::new_id(),
+                        translated.text.clone(),
+                        source.clone(),
+                    )
+                })
         })
         .collect();
     if items.len() != output.segments.len() {
@@ -492,7 +733,9 @@ fn persist_translations(
             }
             Ok(())
         })
-        .map_err(JobFailure::from)
+        .map_err(|error| {
+            JobFailure::from(error)
+        })
 }
 
 fn max_version_in(
@@ -537,16 +780,8 @@ fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>
     };
     job.error = error.as_ref().map(job_error);
     if let Err(error) = persist(host, job) {
-        eprintln!(
-            "transly-worker: persist terminal {} failed: {} ({} at {})",
-            job.id.as_str(),
-            error.message_key,
-            error.code.as_str(),
-            error.stage.map(|stage| stage.as_str()).unwrap_or("-")
-        );
     }
     host.forget_token(&job.id);
-    let _ = host.publish(JobHostEvent::Job(public_event(job)));
 }
 
 fn job_error(failure: &JobFailure) -> JobError {
@@ -583,26 +818,32 @@ fn public_event(job: &Job) -> transly_core::JobEvent {
 }
 
 fn persist(host: &Host, job: &Job) -> Result<(), JobFailure> {
-    host.db
-        .update_job(job.clone(), job.generation)
-        .map_err(JobFailure::from)
+    host.db.update_job(job.clone(), job.generation).map_err(|error| {
+        JobFailure::from(error)
+    })?;
+    let _ = host.publish(JobHostEvent::Job(public_event(job)));
+    Ok(())
 }
 
 struct HostObserver {
     host: Arc<Host>,
     job_id: Id,
     generation: u32,
+    profile_id: Option<Id>,
+    context_ids: Vec<Id>,
+    redacted_ids: Vec<Id>,
 }
 
 impl StageObserver for HostObserver {
     fn model_request_started(&mut self, stage: Stage, segment_ids: &[Id], profile_id: &Id) {
+        self.profile_id = Some(profile_id.clone());
         self.host.record_observation(ModelCallObservation {
             job_id: self.job_id.clone(),
             generation: self.generation,
             stage,
             segment_ids: segment_ids.to_vec(),
-            context_segment_ids: Vec::new(),
-            redacted_context_segment_ids: Vec::new(),
+            context_segment_ids: self.context_ids.clone(),
+            redacted_context_segment_ids: self.redacted_ids.clone(),
             provider_profile_id: profile_id.clone(),
             model_label: String::new(),
             outcome: ModelCallOutcome::Started,
@@ -628,8 +869,13 @@ impl StageObserver for HostObserver {
             segment_ids: Vec::new(),
             context_segment_ids: Vec::new(),
             redacted_context_segment_ids: Vec::new(),
-            provider_profile_id: Id::try_from("00000000-0000-4000-8000-000000000000")
-                .expect("static id"),
+            provider_profile_id: self
+                .profile_id
+                .clone()
+                .unwrap_or_else(|| {
+                    Id::try_from("018f3f7e-7a3c-7c2a-9b8e-1d2c3b4a5f60")
+                        .expect("static id")
+                }),
             model_label: model_label.unwrap_or_default().to_owned(),
             outcome,
         });

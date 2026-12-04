@@ -219,9 +219,35 @@ pub(crate) fn select_translation(
     let segment_id = args.segment_id.clone();
     let translation_id = args.translation_id.clone();
     let expected = args.expected_source_revision;
+    let log_segment = segment_id.clone();
+    let log_translation = translation_id.clone();
+    if let Ok(seg) = host.db.get_segment(&args.segment_id) {
+        if let Ok(doc) = host.db.get_document_entity(&seg.document_id) {
+            let rows = store_ext::translations_for_segment(
+                host.db.as_ref(),
+                &args.segment_id,
+                &doc.target_lang,
+            )
+            .unwrap_or_default();
+            let owner: Option<String> = host
+                .db
+                .read(|connection| {
+                    Ok(connection
+                        .query_row(
+                            "SELECT segment_id FROM translation WHERE id = ?1",
+                            [args.translation_id.as_str()],
+                            |row| row.get(0),
+                        )
+                        .ok())
+                })
+                .unwrap_or(None);
+        }
+    }
     host.db
         .write(move |tx| tx.select_translation(&segment_id, &translation_id, expected))
-        .map_err(JobFailure::from)
+        .map_err(|error| {
+            JobFailure::from(error)
+        })
 }
 
 pub(crate) fn list_job_warnings(

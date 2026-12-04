@@ -288,6 +288,10 @@ fn execute(launch: &Launch) -> Result<(), String> {
 
     // --- Explicit retranslate preserves IDs and the manual version ---------
     let edits_revision = find(&after_reorder, &edited.id)?.source_revision;
+    let edited_old_model = find(&after_reorder, &edited.id)?
+        .selected_translation
+        .clone()
+        .ok_or_else(|| "the edited Segment lost its model translation".to_owned())?;
     let before_retranslate = host.observations().len();
     let retranslate_job = host.retranslate(&document_id)?;
     jobs += 1;
@@ -356,8 +360,9 @@ fn execute(launch: &Launch) -> Result<(), String> {
             == Some(new_model.id.clone()),
         || "the restarted service lost the retranslated version".to_owned(),
     )?;
-    let old_after_restart = host.select_translation(&edited.id, &old_model.id, edits_revision)?;
-    check(old_after_restart.id == old_model.id, || {
+    let old_after_restart =
+        host.select_translation(&edited.id, &edited_old_model.id, edits_revision)?;
+    check(old_after_restart.id == edited_old_model.id, || {
         "the pre-retranslate version did not survive the restart".to_owned()
     })?;
     let back = host.select_translation(&edited.id, &new_model.id, edits_revision)?;

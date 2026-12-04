@@ -128,17 +128,19 @@ fn resume_job(host: &Host, args: JobIdArgs) -> Result<JobSummary, crate::jobs::J
         _ => return Err(crate::jobs::JobFailure::conflict("job.not_resumable")),
     }
     job.state = JobState::Queued;
+    job.stage = job.checkpoint.stage;
     job.error = None;
     job.terminal_outcome = None;
     job.cancel_requested = false;
     job.finished_at = None;
+    let expected_generation = job.generation;
     job.attempt = job.attempt.saturating_add(1);
+    job.generation = job.generation.saturating_add(1);
     job.event_seq = job.event_seq.saturating_add(1);
     job.updated_at = crate::jobs::util::now();
-    let generation = job.generation;
     let id = job.id.clone();
     host.db
-        .update_job(job, generation)
+        .update_job(job, expected_generation)
         .map_err(crate::jobs::JobFailure::from)?;
     host.enqueue(id);
     host.db
