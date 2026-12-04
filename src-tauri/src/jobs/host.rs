@@ -1,0 +1,393 @@
+//! The canonical Job host: one data root, one writer, one engine supervisor,
+//! one dispatcher, one worker.
+//!
+//! The host is the only place that opens the store and the supervisor. The
+//! WebView never sees this type directly: T31 registers thin commands that call
+//! the same functions the developer driver calls through [`JobHost::invoke`].
+
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+
+use transly_core::{
+    ApiError, Asset, ErrorCode, Id, JobEvent, ProviderProfile, Stage,
+};
+use transly_runtime::engine::{
+    EngineLaunch, EnginePhase, EngineSettings, EngineSupervisor, PROTOCOL_VERSION,
+};
+use transly_runtime::llm::{
+    CancelToken, LocalLlmRuntime, LlmError, ProviderCredential,
+};
+use transly_store::{Assets, Database, StoreError};
+
+use crate::jobs::dispatch::{ModelCallOutcome, StageDispatch};
+use crate::jobs::error::api_error;
+use crate::jobs::{recover, worker};
+
+/// Builds an already-started local runtime for one validated model asset. The
+/// T09 scheduler or the T31 wiring supplies this; with no factory a local
+/// profile fails as `MODEL_UNAVAILABLE` and never falls through to the cloud.
+pub type LocalRuntimeFactory =
+    Arc<dyn Fn(&ProviderProfile, &Asset) -> Result<LocalLlmRuntime, LlmError> + Send + Sync>;
+
+pub struct JobHostConfig {
+    /// Fresh or existing data root. The application owns the single-instance
+    /// lock above it; the host never opens a second lock.
+    pub data_root: PathBuf,
+    /// Packaged engine (or a test engine) launched through the T03 supervisor.
+    pub engine: EngineLaunch,
+    /// Explicitly selected provider profile. Never a default cloud profile.
+    pub provider_profile: Option<ProviderProfile>,
+    /// In-memory credential. Never serialized, logged or sent to Python.
+    pub provider_credential: Option<ProviderCredential>,
+    /// Product default is `false`; a cloud profile requires this and an explicit
+    /// selected profile id.
+    pub cloud_enabled: bool,
+    pub local_runtime: Option<LocalRuntimeFactory>,
+    /// Test seam for the fixed dispatcher. `None` builds the real
+    /// `PipelineDispatcher`.
+    pub dispatcher: Option<Arc<dyn StageDispatch>>,
+}
+
+impl JobHostConfig {
+    pub fn new(data_root: impl Into<PathBuf>, engine: EngineLaunch) -> Self {
+        Self {
+            data_root: data_root.into(),
+            engine,
+            provider_profile: None,
+            provider_credential: None,
+            cloud_enabled: false,
+            local_runtime: None,
+            dispatcher: None,
+        }
+    }
+
+    pub fn with_provider_profile(mut self, profile: ProviderProfile) -> Self {
+        self.provider_profile = Some(profile);
+        self
+    }
+
+    pub fn with_provider_credential(mut self, credential: ProviderCredential) -> Self {
+        self.provider_credential = Some(credential);
+        self
+    }
+
+    pub fn with_cloud_enabled(mut self, enabled: bool) -> Self {
+        self.cloud_enabled = enabled;
+        self
+    }
+
+    pub fn with_local_runtime(mut self, factory: LocalRuntimeFactory) -> Self {
+        self.local_runtime = Some(factory);
+        self
+    }
+
+    pub fn with_dispatcher(mut self, dispatcher: Arc<dyn StageDispatch>) -> Self {
+        self.dispatcher = Some(dispatcher);
+        self
+    }
+}
+
+/// One provider-call observation. No source or target text, no path, no key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelCallObservation {
+    pub job_id: Id,
+    pub generation: u32,
+    pub stage: Stage,
+    pub segment_ids: Vec<Id>,
+    pub context_segment_ids: Vec<Id>,
+    /// Context slots whose text was replaced by `[blocked]`.
+    pub redacted_context_segment_ids: Vec<Id>,
+    pub provider_profile_id: Id,
+    pub model_label: String,
+    pub outcome: ModelCallOutcome,
+}
+
+/// Events for in-process consumers (driver and, later, the Tauri bridge).
+#[derive(Clone, Debug)]
+pub enum JobHostEvent {
+    Job(JobEvent),
+    ModelRequestStarted {
+        job_id: Id,
+        generation: u32,
+        stage: Stage,
+        segment_ids: Vec<Id>,
+    },
+    ModelRequestFinished {
+        job_id: Id,
+        generation: u32,
+        stage: Stage,
+        outcome: ModelCallOutcome,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EngineDiagnostics {
+    pub ready: bool,
+    pub pid: Option<u32>,
+    pub generation: u32,
+    pub protocol_version: u32,
+}
+
+pub(crate) struct Host {
+    pub(crate) data_root: PathBuf,
+    pub(crate) db: Arc<Database>,
+    pub(crate) assets: Assets,
+    pub(crate) supervisor: Arc<EngineSupervisor>,
+    pub(crate) dispatcher: Arc<dyn StageDispatch>,
+    pub(crate) profile: Option<ProviderProfile>,
+    pub(crate) credential: Option<ProviderCredential>,
+    pub(crate) cloud_enabled: bool,
+    pub(crate) local_runtime: Option<LocalRuntimeFactory>,
+    queue: Mutex<VecDeque<Id>>,
+    ready: Condvar,
+    pub(crate) tokens: Mutex<HashMap<String, CancelToken>>,
+    subscribers: Mutex<Vec<mpsc::Sender<JobHostEvent>>>,
+    pub(crate) observations: Mutex<Vec<ModelCallObservation>>,
+    pub(crate) stopping: AtomicBool,
+}
+
+impl Host {
+    pub(crate) fn enqueue(&self, job_id: Id) {
+        let mut queue = self.queue.lock().unwrap_or_else(|poison| poison.into_inner());
+        if !queue.contains(&job_id) {
+            queue.push_back(job_id);
+        }
+        drop(queue);
+        self.ready.notify_one();
+    }
+
+    pub(crate) fn next_job(&self) -> Option<Id> {
+        let mut queue = self.queue.lock().unwrap_or_else(|poison| poison.into_inner());
+        loop {
+            if self.stopping.load(Ordering::SeqCst) {
+                return None;
+            }
+            if let Some(job_id) = queue.pop_front() {
+                return Some(job_id);
+            }
+            queue = self
+                .ready
+                .wait(queue)
+                .unwrap_or_else(|poison| poison.into_inner());
+        }
+    }
+
+    pub(crate) fn publish(&self, event: JobHostEvent) {
+        let mut subscribers = self
+            .subscribers
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        subscribers.retain(|sender| sender.send(event.clone()).is_ok());
+    }
+
+    pub(crate) fn subscribe(&self) -> mpsc::Receiver<JobHostEvent> {
+        let (sender, receiver) = mpsc::channel();
+        self.subscribers
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push(sender);
+        receiver
+    }
+
+    pub(crate) fn record_observation(&self, observation: ModelCallObservation) {
+        self.observations
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push(observation);
+    }
+
+    pub(crate) fn token(&self, job_id: &Id) -> CancelToken {
+        let mut tokens = self.tokens.lock().unwrap_or_else(|poison| poison.into_inner());
+        tokens
+            .entry(job_id.as_str().to_owned())
+            .or_insert_with(CancelToken::new)
+            .clone()
+    }
+
+    pub(crate) fn cancel_token(&self, job_id: &Id) {
+        let token = {
+            let tokens = self.tokens.lock().unwrap_or_else(|poison| poison.into_inner());
+            tokens.get(job_id.as_str()).cloned()
+        };
+        if let Some(token) = token {
+            token.cancel();
+        }
+    }
+
+    pub(crate) fn forget_token(&self, job_id: &Id) {
+        self.tokens
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(job_id.as_str());
+    }
+
+    pub(crate) fn shutting_down(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+}
+
+pub struct JobHost {
+    inner: Arc<Host>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl JobHost {
+    /// Open the canonical store, start the engine, apply startup recovery and
+    /// start the single Job worker. Queued jobs (including a prior clean shutdown
+    /// with queued work) run; every other non-terminal job is interrupted.
+    pub fn open(config: JobHostConfig) -> Result<Self, ApiError> {
+        std::fs::create_dir_all(&config.data_root).map_err(|_| {
+            api_error(ErrorCode::StorageError, "error.storage_error", false)
+        })?;
+        let db = Arc::new(Database::open(&config.data_root).map_err(|error| {
+            let failure: crate::jobs::JobFailure = error.into();
+            failure.to_api()
+        })?);
+        let assets = Assets::new(config.data_root.clone()).map_err(|error| {
+            let failure: crate::jobs::JobFailure = error.into();
+            failure.to_api()
+        })?;
+
+        if let Some(profile) = config.provider_profile.clone() {
+            ensure_profile_present(db.as_ref(), &profile)?;
+        }
+
+        let supervisor = Arc::new(
+            EngineSupervisor::start(config.engine, EngineSettings::default()).map_err(|_| {
+                api_error(ErrorCode::ModelUnavailable, "error.engine_unavailable", true)
+            })?,
+        );
+        let dispatcher: Arc<dyn StageDispatch> = match config.dispatcher {
+            Some(dispatcher) => dispatcher,
+            None => Arc::new(crate::pipeline_dispatch::PipelineDispatcher::builtin()),
+        };
+
+        let host = Arc::new(Host {
+            data_root: config.data_root,
+            db,
+            assets,
+            supervisor,
+            dispatcher,
+            profile: config.provider_profile,
+            credential: config.provider_credential,
+            cloud_enabled: config.cloud_enabled,
+            local_runtime: config.local_runtime,
+            queue: Mutex::new(VecDeque::new()),
+            ready: Condvar::new(),
+            tokens: Mutex::new(HashMap::new()),
+            subscribers: Mutex::new(Vec::new()),
+            observations: Mutex::new(Vec::new()),
+            stopping: AtomicBool::new(false),
+        });
+
+        recover::interrupt_stale(&host)?;
+
+        let worker_host = Arc::clone(&host);
+        let handle = thread::Builder::new()
+            .name("transly-job-worker".to_owned())
+            .spawn(move || worker::run(&worker_host))
+            .map_err(|_| api_error(ErrorCode::InternalError, "error.worker_spawn", true))?;
+
+        // Queue anything the store already has in `queued` (a clean restart).
+        for job_id in recover::queued_job_ids(host.db.as_ref())? {
+            host.enqueue(job_id);
+        }
+
+        Ok(Self {
+            inner: host,
+            worker: Mutex::new(Some(handle)),
+        })
+    }
+
+    pub fn invoke(
+        &self,
+        command: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, ApiError> {
+        crate::commands::jobs::invoke(&self.inner, command, arguments)
+    }
+
+    pub fn subscribe(&self) -> mpsc::Receiver<JobHostEvent> {
+        self.inner.subscribe()
+    }
+
+    pub fn observations(&self) -> Vec<ModelCallObservation> {
+        self.inner
+            .observations
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    pub fn engine_diagnostics(&self) -> EngineDiagnostics {
+        let phase = self.inner.supervisor.phase();
+        EngineDiagnostics {
+            ready: matches!(phase, EnginePhase::Ready),
+            pid: self.inner.supervisor.pid(),
+            generation: self.inner.supervisor.generation(),
+            protocol_version: PROTOCOL_VERSION,
+        }
+    }
+
+    pub fn data_root(&self) -> &Path {
+        &self.inner.data_root
+    }
+
+    pub(crate) fn host(&self) -> &Arc<Host> {
+        &self.inner
+    }
+
+    /// Stop the worker, cancel in-flight provider calls, stop the engine and
+    /// release the store (the last `Database` owner joins the writer thread).
+    pub fn shutdown(self) {
+        self.inner.stopping.store(true, Ordering::SeqCst);
+        self.inner.ready.notify_all();
+        {
+            let tokens = self
+                .inner
+                .tokens
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            for token in tokens.values() {
+                token.cancel();
+            }
+        }
+        if let Some(handle) = self
+            .worker
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+        {
+            let _ = handle.join();
+        }
+        let _ = self
+            .inner
+            .supervisor
+            .shutdown(std::time::Duration::from_secs(3));
+        // Dropping `self.inner` releases the last `Arc<Database>`; `Database::drop`
+        // stops and joins the writer thread so the caller may reopen the file.
+    }
+}
+
+fn ensure_profile_present(db: &Database, profile: &ProviderProfile) -> Result<(), ApiError> {
+    let profile = profile.clone();
+    db.write(move |tx| {
+        if tx.provider_profile(&profile.id)?.is_none() {
+            tx.insert_provider_profile(&profile)?;
+        }
+        Ok(())
+    })
+    .map_err(|error| {
+        let failure: crate::jobs::JobFailure = error.into();
+        failure.to_api()
+    })
+}
+
+#[allow(dead_code)]
+fn storage_failure(error: StoreError) -> ApiError {
+    let failure: crate::jobs::JobFailure = error.into();
+    failure.to_api()
+}
