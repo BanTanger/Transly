@@ -13,12 +13,14 @@
 |---|---|---|---|
 | 桌面壳 | Tauri 2 + Python sidecar | Electron | macOS TCC、Windows 签名；常驻后台 |
 | 本地翻译 | Qwen3-8B Q4_K_M | Hunyuan-MT-7B Q4（质量）/ Qwen3-4B（低配） | Apache-2.0；8GB 显存约 4.9GB |
+| 推理运行时 | llama.cpp `llama-server` sidecar | Ollama（可选适配） | 一模型一进程；8GB 默认 16K ctx + q8_0 KV |
 | 云端翻译（可选） | 百炼 Qwen（qwen-mt-flash） | DeepSeek / OpenRouter | 默认关闭；能力矩阵 + 降级链；百万字 $0.18–$13.60 |
 | 文字检测 | comic-text-detector | PaddleOCR det / DBNet | 漫画专训；CRAFT 不用于漫画 |
 | OCR | manga-ocr（日） | PaddleOCR / EasyOCR | 竖排；约 400MB |
 | 图片修复 | 取色优先，LaMa 兜底 | MI-GAN / patchmatch | AOT-GAN 无许可证，禁用 |
 | PDF | pypdfium2 + pdfplumber + pypdf + RapidOCR | PyMuPDF（AGPL） | 无 reflow；缩字号是硬边界 |
 | ASR | whisper.cpp turbo / SenseVoice | faster-whisper / Parakeet | 字幕优先；yt-dlp 合规风险 |
+| 打包 | Tauri ad-hoc + 稳定 DR | 分发时才公证/签名 | onedir 走 resources；Windows 不签名 |
 
 ## 3. 六项功能映射
 
@@ -71,6 +73,8 @@
 - [09 网页提取](09-web-extraction.md)
 - [10 浏览器 Cookie](10-browser-cookies.md)
 - [12 翻译质量](12-translation-quality.md)
+- [13 运行时](13-runtime.md)
+- [14 打包](14-packaging.md)
 
 ## 8. 已定 / 待定
 
