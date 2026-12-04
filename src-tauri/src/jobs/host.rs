@@ -49,6 +49,9 @@ pub struct JobHostConfig {
     /// Test seam for the fixed dispatcher. `None` builds the real
     /// `PipelineDispatcher`.
     pub dispatcher: Option<Arc<dyn StageDispatch>>,
+    /// An engine already owned by the desktop bootstrap. When set, the host
+    /// adopts it instead of starting a second engine.
+    pub supervisor: Option<Arc<EngineSupervisor>>,
 }
 
 impl JobHostConfig {
@@ -61,7 +64,13 @@ impl JobHostConfig {
             cloud_enabled: false,
             local_runtime: None,
             dispatcher: None,
+            supervisor: None,
         }
+    }
+
+    pub fn with_supervisor(mut self, supervisor: Arc<EngineSupervisor>) -> Self {
+        self.supervisor = Some(supervisor);
+        self
     }
 
     pub fn with_provider_profile(mut self, profile: ProviderProfile) -> Self {
@@ -255,11 +264,14 @@ impl JobHost {
             ensure_profile_present(db.as_ref(), &profile)?;
         }
 
-        let supervisor = Arc::new(
-            EngineSupervisor::start(config.engine, EngineSettings::default()).map_err(|_| {
-                api_error(ErrorCode::ModelUnavailable, "error.engine_unavailable", true)
-            })?,
-        );
+        let supervisor = match config.supervisor {
+            Some(supervisor) => supervisor,
+            None => Arc::new(
+                EngineSupervisor::start(config.engine, EngineSettings::default()).map_err(|_| {
+                    api_error(ErrorCode::ModelUnavailable, "error.engine_unavailable", true)
+                })?,
+            ),
+        };
         let dispatcher: Arc<dyn StageDispatch> = match config.dispatcher {
             Some(dispatcher) => dispatcher,
             None => Arc::new(crate::pipeline_dispatch::PipelineDispatcher::builtin()),

@@ -354,6 +354,24 @@ impl DesktopRuntime {
         }
     }
 
+    /// Hand the one engine supervisor to the Job host. The desktop runtime
+    /// keeps its status but no longer owns the process, so its `shutdown` only
+    /// runs when the host never took it.
+    pub fn take_supervisor(&self) -> Option<EngineSupervisor> {
+        let taken = self
+            .supervisor
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take();
+        if taken.is_some() {
+            *self
+                .status
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = BootstrapStatus::Stopped;
+        }
+        taken
+    }
+
     pub fn status(&self) -> BootstrapStatus {
         self.status
             .lock()
