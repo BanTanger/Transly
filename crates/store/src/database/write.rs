@@ -955,6 +955,25 @@ impl<'a> WriterTx<'a> {
     // Revisions, ordering and selection
     // -----------------------------------------------------------------------
 
+    /// Persist the document-level keyword flags produced by screening. The
+    /// structural insert in the same transaction already advanced the revision;
+    /// this only rewrites `flags_json` and the timestamp.
+    pub fn set_document_flags(
+        &mut self,
+        document_id: &Id,
+        flags_json: &str,
+        updated_at: &Time,
+    ) -> Result<(), StoreError> {
+        self.transaction.execute(
+            "UPDATE document
+             SET flags_json = ?1,
+                 updated_at = CASE WHEN ?2 > updated_at THEN ?2 ELSE updated_at END
+             WHERE id = ?3",
+            params![flags_json, updated_at.as_str(), document_id.as_str()],
+        )?;
+        self.mark_document_dirty(document_id, updated_at)
+    }
+
     pub fn bump_document_revision(
         &mut self,
         document_id: &Id,

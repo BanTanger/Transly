@@ -1,0 +1,929 @@
+//! Canonical Job creation, option resolution and fingerprinting.
+//!
+//! Creation is idempotent by `client_request_id`: a retry with the same
+//! canonical fingerprints returns the same Job, a retry with different
+//! parameters is `REVISION_CONFLICT`, and no second Document/Segment/Asset is
+//! written. The source text is stored once as a persistent `text/plain` Asset so
+//! a restart can re-run segmentation and every fingerprint stays reproducible.
+
+use std::collections::BTreeMap;
+
+use transly_core::{
+    Asset, AssetMetadata, AttemptReason, CaptureMethod, ContextMode, Digest,
+    Document, DocumentFlags, DocumentKind, DocumentMetadata, DocumentSummary, ErrorCode, Id,
+    InputRef, Job, JobAttempt, JobAttemptParameters, JobCheckpoint, JobExecution, JobOptions,
+    JobState, JobSummary, Lang, OutputFormat, Pipeline, Progress, ProgressUnit,
+    ProviderDefaults, ProviderKind, ProviderProfile, Quality, ReadingDirection, Segment,
+    SourceAssetTag, SourceCaptureTag, SourceRef, Stage, Time, TranslationOrigin,
+};
+use transly_runtime::llm::ProviderGate;
+use transly_core::Validate;
+use transly_runtime::llm::{ensure_route, TEMPLATE_VERSION};
+use transly_store::{execution_fingerprint, execution_parameters};
+
+use crate::jobs::error::JobFailure;
+use crate::jobs::host::Host;
+use crate::jobs::keywords::{keyword_rules_version, RULE_TABLE_VERSION};
+use crate::jobs::store_ext;
+use crate::jobs::types::{
+    CreateJobArgs, CreateTextJobArgs, ExportDocumentArgs, JobIdArgs, OptionsArgs,
+    RetranslateArgs,
+};
+use crate::jobs::util::{
+    canonical_digest, label, new_id, now, sha256, sha256_str,
+};
+
+/// Largest accepted text capture input. Matches the frozen `SegmentUnit` bound
+/// so a create never queues a block the segment stage must reject.
+pub(crate) const MAX_TEXT_BYTES: usize = transly_core::MAX_SEGMENT_SOURCE_BYTES;
+
+pub(crate) struct ResolvedOptions {
+    pub options: JobOptions,
+    pub profile: ProviderProfile,
+    pub model: Option<transly_core::ModelMetadata>,
+    pub parameters: transly_core::TranslationParameters,
+    pub execution: Digest,
+}
+
+pub(crate) fn options_digest(options: &JobOptions) -> Digest {
+    let value = serde_json::to_value(options).expect("options serialize");
+    match value {
+        serde_json::Value::Object(map) => {
+            canonical_digest(&map.into_iter().collect::<BTreeMap<_, _>>())
+        }
+        _ => sha256(b"invalid options"),
+    }
+}
+
+fn provider_defaults() -> ProviderDefaults {
+    ProviderDefaults {
+        temperature: 0.0,
+        max_tokens: 1,
+        thinking: false,
+        effort: transly_core::EffortLevel::None,
+        response_format: transly_core::ResponseFormat::None,
+    }
+}
+
+/// Resolve the partial command options into the frozen `JobOptions`, the
+/// selected provider profile and the requested execution fingerprint.
+pub(crate) fn resolve_options(
+    host: &Host,
+    args: &OptionsArgs,
+    source_lang: &Lang,
+    document_target: Option<&Lang>,
+) -> Result<ResolvedOptions, JobFailure> {
+    let settings = host
+        .db
+        .get_settings()
+        .map_err(JobFailure::from)?;
+    let quality = args
+        .quality
+        .or_else(|| settings.as_ref().map(|record| record.value.quality))
+        .unwrap_or(Quality::Standard);
+    let target_lang = args
+        .target_lang
+        .clone()
+        .or_else(|| document_target.cloned())
+        .or_else(|| settings.as_ref().map(|record| record.value.target_lang.clone()))
+        .ok_or_else(|| JobFailure::invalid("options.target_lang"))?;
+    if target_lang.is_unknown() {
+        return Err(JobFailure::invalid("options.target_lang"));
+    }
+    if let Some(version) = args.pipeline_schema_version {
+        if version != 1 {
+            return Err(JobFailure::invalid("options.pipeline_schema_version"));
+        }
+    }
+    let keyword_version = match &args.keyword_rules_version {
+        Some(version) if version.as_str() != RULE_TABLE_VERSION => {
+            return Err(JobFailure::invalid("options.keyword_rules_version"));
+        }
+        _ => keyword_rules_version(),
+    };
+    let mut selected_segment_ids = args.selected_segment_ids.clone().unwrap_or_default();
+    let mut seen = std::collections::BTreeSet::new();
+    selected_segment_ids.retain(|id| seen.insert(id.as_str().to_owned()));
+    let rerun_nonce = match &args.rerun_nonce {
+        Some(nonce) if nonce.is_empty() || nonce.len() > 128 => {
+            return Err(JobFailure::invalid("options.rerun_nonce"));
+        }
+        Some(nonce) => Some(nonce.clone()),
+        None => None,
+    };
+
+    let quality_override = settings.as_ref().and_then(|record| match quality {
+        Quality::Fast => record.value.quality_overrides.fast.clone(),
+        Quality::Standard => record.value.quality_overrides.standard.clone(),
+        Quality::Refined => record.value.quality_overrides.refined.clone(),
+    });
+    let selected_id = args
+        .provider_profile_id
+        .clone()
+        .or(quality_override)
+        .or_else(|| {
+            settings
+                .as_ref()
+                .and_then(|record| record.default_provider_profile_id.clone())
+        })
+        .or_else(|| host.profile.as_ref().map(|profile| profile.id.clone()))
+        .ok_or_else(|| {
+            JobFailure::new(
+                ErrorCode::ProviderDisabled,
+                "error.provider_disabled",
+                false,
+            )
+        })?;
+
+    let profile = match host.profile.as_ref() {
+        Some(profile) if profile.id == selected_id => profile.clone(),
+        _ => host
+            .db
+            .get_provider_profile(&selected_id)
+            .map_err(JobFailure::from)?,
+    };
+    if !profile.enabled {
+        return Err(JobFailure::new(
+            ErrorCode::ProviderDisabled,
+            "error.provider_disabled",
+            false,
+        ));
+    }
+    let gate = ProviderGate {
+        cloud_enabled: host.cloud_enabled,
+        selected_profile_id: profile.id.clone(),
+    };
+    ensure_route(&profile, &gate).map_err(JobFailure::from)?;
+    if profile.kind == ProviderKind::Cloud && host.credential.is_none() {
+        return Err(JobFailure::new(
+            ErrorCode::ProviderDisabled,
+            "error.provider_disabled",
+            false,
+        ));
+    }
+    let model = match profile.model_ref.as_ref() {
+        Some(model_id) => {
+            let asset = host.db.get_asset(model_id).map_err(JobFailure::from)?;
+            match asset.metadata.model {
+                Some(model) => Some(model),
+                None => {
+                    return Err(JobFailure::new(
+                        ErrorCode::ModelUnavailable,
+                        "error.model_unavailable",
+                        false,
+                    ))
+                }
+            }
+        }
+        None => None,
+    };
+    if profile.kind == ProviderKind::Local && model.is_none() {
+        return Err(JobFailure::new(
+            ErrorCode::ModelUnavailable,
+            "error.model_unavailable",
+            false,
+        ));
+    }
+
+    let parameters = execution_parameters(&profile.defaults);
+    let template = transly_runtime::llm::prompt_template_sha256();
+    let execution = execution_fingerprint(
+        &profile,
+        model.as_ref(),
+        Some(&template),
+        &parameters,
+        quality,
+    );
+
+    let options = JobOptions {
+        quality,
+        target_lang,
+        provider_profile_id: Some(profile.id.clone()),
+        output_format: args.output_format.unwrap_or(OutputFormat::None),
+        bilingual: args.bilingual.unwrap_or(false),
+        polish: args.polish.unwrap_or(false),
+        allow_stale_user: args.allow_stale_user.unwrap_or(false),
+        rerun_nonce,
+        selected_segment_ids,
+        keyword_rules_version: keyword_version,
+        pipeline_schema_version: 1,
+    };
+    options
+        .validate()
+        .map_err(|_| JobFailure::invalid("options"))?;
+    let _ = source_lang;
+    Ok(ResolvedOptions {
+        options,
+        profile,
+        model,
+        parameters,
+        execution,
+    })
+}
+
+pub(crate) fn job_input_digest_for_text(
+    host: &Host,
+    source_text: &str,
+    source_lang: &Lang,
+    target_lang: &Lang,
+) -> Result<Digest, JobFailure> {
+    let glossary = host
+        .db
+        .glossary_fingerprint(source_lang, target_lang)
+        .map_err(JobFailure::from)?;
+    let mut value = BTreeMap::new();
+    value.insert(
+        "source_text".to_owned(),
+        serde_json::Value::String(source_text.to_owned()),
+    );
+    value.insert(
+        "source_lang".to_owned(),
+        serde_json::Value::String(source_lang.as_str().to_owned()),
+    );
+    value.insert(
+        "target_lang".to_owned(),
+        serde_json::Value::String(target_lang.as_str().to_owned()),
+    );
+    value.insert(
+        "glossary_fingerprint".to_owned(),
+        serde_json::Value::String(glossary.as_str().to_owned()),
+    );
+    value.insert(
+        "prompt_template_version".to_owned(),
+        serde_json::Value::String(TEMPLATE_VERSION.to_owned()),
+    );
+    value.insert(
+        "pipeline_schema_version".to_owned(),
+        serde_json::Value::from(1u32),
+    );
+    Ok(canonical_digest(&value))
+}
+
+pub(crate) fn job_input_digest_for_document(
+    host: &Host,
+    document: &Document,
+) -> Result<Digest, JobFailure> {
+    let glossary = host
+        .db
+        .glossary_fingerprint(&document.source_lang, &document.target_lang)
+        .map_err(JobFailure::from)?;
+    let mut value = BTreeMap::new();
+    value.insert(
+        "document_id".to_owned(),
+        serde_json::Value::String(document.id.as_str().to_owned()),
+    );
+    value.insert(
+        "source_fingerprint".to_owned(),
+        serde_json::Value::String(document.source_fingerprint.as_str().to_owned()),
+    );
+    value.insert(
+        "document_revision".to_owned(),
+        serde_json::Value::from(document.revision),
+    );
+    value.insert(
+        "target_lang".to_owned(),
+        serde_json::Value::String(document.target_lang.as_str().to_owned()),
+    );
+    value.insert(
+        "glossary_fingerprint".to_owned(),
+        serde_json::Value::String(glossary.as_str().to_owned()),
+    );
+    value.insert(
+        "prompt_template_version".to_owned(),
+        serde_json::Value::String(TEMPLATE_VERSION.to_owned()),
+    );
+    value.insert(
+        "pipeline_schema_version".to_owned(),
+        serde_json::Value::from(1u32),
+    );
+    Ok(canonical_digest(&value))
+}
+
+pub(crate) fn idempotency_digest(
+    client_request_id: &Id,
+    document_id: &Id,
+    pipeline: Pipeline,
+    input: &Digest,
+    options: &Digest,
+) -> Digest {
+    let mut value = BTreeMap::new();
+    value.insert(
+        "client_request_id".to_owned(),
+        serde_json::Value::String(client_request_id.as_str().to_owned()),
+    );
+    value.insert(
+        "document_id".to_owned(),
+        serde_json::Value::String(document_id.as_str().to_owned()),
+    );
+    value.insert(
+        "pipeline".to_owned(),
+        serde_json::Value::String(pipeline.as_str().to_owned()),
+    );
+    value.insert(
+        "input_fingerprint".to_owned(),
+        serde_json::Value::String(input.as_str().to_owned()),
+    );
+    value.insert(
+        "options_fingerprint".to_owned(),
+        serde_json::Value::String(options.as_str().to_owned()),
+    );
+    canonical_digest(&value)
+}
+
+fn initial_attempt(
+    resolved: &ResolvedOptions,
+    quality: Quality,
+    reason: AttemptReason,
+) -> JobAttempt {
+    JobAttempt {
+        attempt: 1,
+        generation: 1,
+        effective_fingerprint: resolved.execution.clone(),
+        model_asset_id: resolved.profile.model_ref.clone(),
+        model_manifest_hash: resolved.model.as_ref().map(|model| model.manifest_hash.clone()),
+        model_file_hashes: resolved
+            .model
+            .as_ref()
+            .map(|model| model.files.iter().map(|file| file.sha256.clone()).collect())
+            .unwrap_or_default(),
+        parameters: JobAttemptParameters {
+            runtime: resolved.profile.runtime.clone(),
+            defaults: resolved.profile.defaults.clone(),
+            quality,
+        },
+        reason,
+        committed_any: false,
+    }
+}
+
+fn new_job(
+    document_id: Id,
+    client_request_id: Id,
+    idempotency_key: Digest,
+    input_fingerprint: Digest,
+    options: &JobOptions,
+    resolved: &ResolvedOptions,
+    stage: Stage,
+    checkpoint_document_revision: Option<u32>,
+    at: Time,
+) -> Job {
+    let options_fingerprint = options_digest(options);
+    Job {
+        id: new_id(),
+        document_id: Some(document_id),
+        pipeline: Pipeline::Capture,
+        state: JobState::Queued,
+        stage,
+        attempt: 1,
+        generation: 1,
+        client_request_id,
+        idempotency_key,
+        input_fingerprint: input_fingerprint.clone(),
+        options_fingerprint: options_fingerprint.clone(),
+        provider_profile_id: Some(resolved.profile.id.clone()),
+        provider_profile_revision: Some(resolved.profile.revision),
+        execution_fingerprint: resolved.execution.clone(),
+        execution: JobExecution {
+            requested_fingerprint: resolved.execution.clone(),
+            attempts: vec![initial_attempt(resolved, options.quality, AttemptReason::Initial)],
+        },
+        options: options.clone(),
+        checkpoint: JobCheckpoint {
+            version: 1,
+            stage,
+            input_fingerprint,
+            options_fingerprint,
+            document_revision: checkpoint_document_revision,
+            committed_units: Vec::new(),
+            asr: None,
+            volatile_input_required: false,
+        },
+        progress: Progress {
+            completed: 0,
+            total: None,
+            unit: ProgressUnit::Segment,
+        },
+        warnings: Vec::new(),
+        error: None,
+        cancel_requested: false,
+        terminal_outcome: None,
+        event_seq: 0,
+        created_at: at.clone(),
+        updated_at: at,
+        finished_at: None,
+    }
+}
+
+pub(crate) fn create_text_job(
+    host: &Host,
+    args: CreateTextJobArgs,
+) -> Result<JobSummary, JobFailure> {
+    let text = args.text;
+    if text.trim().is_empty() || text.len() > MAX_TEXT_BYTES {
+        return Err(JobFailure::invalid("text"));
+    }
+    let resolved = resolve_options(host, &args.options, &args.source_lang, None)?;
+    let target_lang = resolved.options.target_lang.clone();
+    let input_fingerprint =
+        job_input_digest_for_text(host, &text, &args.source_lang, &target_lang)?;
+    let options_fingerprint = options_digest(&resolved.options);
+    let document_id = new_id();
+    let idempotency_key = idempotency_digest(
+        &args.client_request_id,
+        &document_id,
+        Pipeline::Capture,
+        &input_fingerprint,
+        &options_fingerprint,
+    );
+
+    if let Some(existing) = fetch_by_request(host, &args.client_request_id)? {
+        return same_request(
+            existing,
+            &input_fingerprint,
+            &options_fingerprint,
+            &idempotency_key,
+        );
+    }
+
+    let asset_id = new_id();
+    let relative_path = transly_store::Assets::asset_relative_path(&asset_id, "source.txt")
+        .map_err(JobFailure::from)?;
+    let staged = host
+        .assets
+        .prepare_bytes(&relative_path, text.as_bytes())
+        .map_err(JobFailure::from)?;
+    let bytes_hash = staged.sha256().clone();
+    let bytes_size = staged.byte_size();
+    let published = staged.rename().map_err(JobFailure::from)?;
+
+    let created_at = now();
+    let source_text = text.clone();
+    let source_lang = args.source_lang.clone();
+    let options = resolved.options.clone();
+    let resolved_owned = ResolvedOptionsCopy::from(&resolved);
+    let job = new_job(
+        document_id.clone(),
+        args.client_request_id.clone(),
+        idempotency_key.clone(),
+        input_fingerprint.clone(),
+        &options,
+        &resolved_owned.as_resolved(),
+        Stage::Segment,
+        Some(1),
+        created_at.clone(),
+    );
+    let document = Document {
+        id: document_id.clone(),
+        kind: DocumentKind::Text,
+        title: title_for(&source_text),
+        source_lang: source_lang.clone(),
+        target_lang: target_lang.clone(),
+        source_ref: SourceRef::Asset(transly_core::AssetSourceRef {
+            kind: SourceAssetTag::Asset,
+            asset_id: asset_id.clone(),
+        }),
+        source_fingerprint: sha256_str(&source_text),
+        revision: 1,
+        flags: DocumentFlags {
+            keyword_blocked: false,
+            blocked_count: 0,
+            keyword_rules_version: keyword_rules_version(),
+        },
+        metadata: DocumentMetadata {
+            author: None,
+            published_at: None,
+            site_name: None,
+            description: None,
+            page_count: None,
+            reading_direction: ReadingDirection::Ltr,
+            extractor_version: label("text.v1"),
+            pipeline_schema_version: 1,
+        },
+        created_at: created_at.clone(),
+        updated_at: created_at.clone(),
+    };
+    let asset = Asset {
+        id: asset_id.clone(),
+        document_id: Some(document_id.clone()),
+        job_id: None,
+        parent_asset_id: None,
+        kind: transly_core::AssetKind::Source,
+        retention: transly_core::Retention::Persistent,
+        relative_path,
+        sha256: Some(bytes_hash),
+        mime_type: "text/plain; charset=utf-8".to_owned(),
+        byte_size: bytes_size,
+        page_index: None,
+        width_px: None,
+        height_px: None,
+        duration_ms: None,
+        metadata: AssetMetadata {
+            coordinate_space: None,
+            derivation: None,
+            translation_ids: Vec::new(),
+            model: None,
+        },
+        created_at: created_at.clone(),
+    };
+
+    let client_request_id = args.client_request_id.clone();
+    let job_for_tx = job.clone();
+    let outcome = host
+        .db
+        .write(move |tx| {
+            if let Some(existing) = tx.job_by_client_request_id(&client_request_id)? {
+                return Ok(Some(existing));
+            }
+            tx.insert_document(&document)?;
+            tx.insert_asset(&asset)?;
+            tx.insert_job(&job_for_tx)?;
+            Ok(None)
+        })
+        .map_err(JobFailure::from)?;
+    if let Some(existing) = outcome {
+        let _ = std::fs::remove_file(published.absolute());
+        return existing_or_conflict(existing, &idempotency_key);
+    }
+    host.enqueue(job.id.clone());
+    host.db.get_job(&job.id).map_err(JobFailure::from)
+}
+
+/// A resolved-profile copy that does not borrow the host. Needed because the
+/// writer closure must be `'static`.
+struct ResolvedOptionsCopy {
+    profile: ProviderProfile,
+    model: Option<transly_core::ModelMetadata>,
+    parameters: transly_core::TranslationParameters,
+    execution: Digest,
+}
+
+impl From<&ResolvedOptions> for ResolvedOptionsCopy {
+    fn from(value: &ResolvedOptions) -> Self {
+        Self {
+            profile: value.profile.clone(),
+            model: value.model.clone(),
+            parameters: value.parameters.clone(),
+            execution: value.execution.clone(),
+        }
+    }
+}
+
+impl ResolvedOptionsCopy {
+    fn as_resolved(&self) -> ResolvedOptions {
+        ResolvedOptions {
+            options: JobOptions {
+                quality: Quality::Standard,
+                target_lang: Lang::try_from("und").expect("unknown language tag"),
+                provider_profile_id: None,
+                output_format: OutputFormat::None,
+                bilingual: false,
+                polish: false,
+                allow_stale_user: false,
+                rerun_nonce: None,
+                selected_segment_ids: Vec::new(),
+                keyword_rules_version: keyword_rules_version(),
+                pipeline_schema_version: 1,
+            },
+            profile: self.profile.clone(),
+            model: self.model.clone(),
+            parameters: self.parameters.clone(),
+            execution: self.execution.clone(),
+        }
+    }
+}
+
+fn title_for(text: &str) -> transly_core::Label {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("Untitled");
+    let title: String = line.chars().take(120).collect();
+    label(&if title.is_empty() { "Untitled".to_owned() } else { title })
+}
+
+fn fetch_by_request(host: &Host, client_request_id: &Id) -> Result<Option<Job>, JobFailure> {
+    let Some(job_id) = store_ext::job_id_for_client_request(host.db.as_ref(), client_request_id)
+        .map_err(JobFailure::from)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some(host.db.get_job_entity(&job_id).map_err(JobFailure::from)?))
+}
+
+fn existing_or_conflict(existing: Job, idempotency_key: &Digest) -> Result<JobSummary, JobFailure> {
+    if &existing.idempotency_key != idempotency_key {
+        return Err(JobFailure::conflict("job.idempotency_conflict"));
+    }
+    Ok(super::job_summary_of(&existing))
+}
+
+/// A retry of one `client_request_id` replays the same request only when the
+/// input and options fingerprints match. The stored idempotency key embeds the
+/// document id chosen by the first call, so a retry must compare the stable
+/// fingerprints instead of a freshly generated document id.
+fn same_request(
+    existing: Job,
+    input_fingerprint: &Digest,
+    options_fingerprint: &Digest,
+    idempotency_key: &Digest,
+) -> Result<JobSummary, JobFailure> {
+    if &existing.input_fingerprint == input_fingerprint
+        && &existing.options_fingerprint == options_fingerprint
+    {
+        return Ok(super::job_summary_of(&existing));
+    }
+    existing_or_conflict(existing, idempotency_key)
+}
+
+pub(crate) fn create_job(host: &Host, args: CreateJobArgs) -> Result<JobSummary, JobFailure> {
+    if args.pipeline != Pipeline::Capture {
+        return Err(JobFailure::invalid("pipeline.unsupported"));
+    }
+    match &args.input_ref {
+        InputRef::Document(reference) => {
+            let document = host
+                .db
+                .get_document_entity(&reference.document_id)
+                .map_err(JobFailure::from)?;
+            create_document_job(
+                host,
+                document,
+                args.client_request_id,
+                args.options,
+                Stage::ScreenKeywords,
+            )
+        }
+        InputRef::Asset(reference) => {
+            let asset = host
+                .db
+                .get_asset(&reference.asset_id)
+                .map_err(JobFailure::from)?;
+            if !asset.mime_type.starts_with("text/") {
+                return Err(JobFailure::invalid("input_ref.unsupported"));
+            }
+            let path = host
+                .assets
+                .absolute(&asset.relative_path)
+                .map_err(JobFailure::from)?;
+            let bytes = std::fs::read(&path).map_err(|_| {
+                JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
+            })?;
+            let text = String::from_utf8(bytes).map_err(|_| JobFailure::invalid("text.encoding"))?;
+            let source_lang = args
+                .source_lang
+                .clone()
+                .ok_or_else(|| JobFailure::invalid("source_lang"))?;
+            create_text_job(
+                host,
+                CreateTextJobArgs {
+                    client_request_id: args.client_request_id,
+                    text,
+                    source_lang,
+                    options: args.options,
+                },
+            )
+        }
+        _ => Err(JobFailure::invalid("input_ref.unsupported")),
+    }
+}
+
+/// A Job that reuses an existing Document and its Segments (retranslate, export,
+/// or a document-asset create). Segment ids are never regenerated here.
+pub(crate) fn create_document_job(
+    host: &Host,
+    document: Document,
+    client_request_id: Id,
+    options_args: OptionsArgs,
+    stage: Stage,
+) -> Result<JobSummary, JobFailure> {
+    if store_ext::active_job_count(host.db.as_ref(), &document.id).map_err(JobFailure::from)? > 0 {
+        return Err(JobFailure::conflict("job.busy"));
+    }
+    let resolved = resolve_options(
+        host,
+        &options_args,
+        &document.source_lang,
+        Some(&document.target_lang),
+    )?;
+    let input_fingerprint = job_input_digest_for_document(host, &document)?;
+    let options_fingerprint = options_digest(&resolved.options);
+    let idempotency_key = idempotency_digest(
+        &client_request_id,
+        &document.id,
+        Pipeline::Capture,
+        &input_fingerprint,
+        &options_fingerprint,
+    );
+    if let Some(existing) = fetch_by_request(host, &client_request_id)? {
+        return same_request(
+            existing,
+            &input_fingerprint,
+            &options_fingerprint,
+            &idempotency_key,
+        );
+    }
+    let at = now();
+    let job = new_job(
+        document.id.clone(),
+        client_request_id,
+        idempotency_key,
+        input_fingerprint,
+        &resolved.options,
+        &resolved,
+        stage,
+        Some(document.revision),
+        at,
+    );
+    let job_for_tx = job.clone();
+    host.db
+        .write(move |tx| tx.insert_job(&job_for_tx))
+        .map_err(JobFailure::from)?;
+    host.enqueue(job.id.clone());
+    host.db.get_job(&job.id).map_err(JobFailure::from)
+}
+
+pub(crate) fn retranslate(host: &Host, args: RetranslateArgs) -> Result<JobSummary, JobFailure> {
+    let document = host
+        .db
+        .get_document_entity(&args.document_id)
+        .map_err(JobFailure::from)?;
+    let options_json = serde_json::to_string(&job_options_probe(&args.options))
+        .unwrap_or_else(|_| String::new());
+    let client_request_id = transly_core::Id::try_from(
+        crate::jobs::util::deterministic_id(
+            "transly.retranslate.v1",
+            &[
+                document.id.as_str(),
+                &document.revision.to_string(),
+                args.options.target_lang.as_ref().map(|lang| lang.as_str()).unwrap_or(""),
+                &options_json,
+                args.options.rerun_nonce.as_deref().unwrap_or(""),
+            ],
+        )
+        .to_string(),
+    )
+    .expect("deterministic uuid");
+    create_document_job(host, document, client_request_id, args.options, Stage::ScreenKeywords)
+}
+
+fn job_options_probe(options: &OptionsArgs) -> serde_json::Value {
+    serde_json::json!({
+        "quality": options.quality.map(|quality| quality.as_str()),
+        "target_lang": options.target_lang.as_ref().map(|lang| lang.as_str()),
+        "provider_profile_id": options.provider_profile_id.as_ref().map(|id| id.as_str()),
+        "output_format": options.output_format.map(|format| format.as_str()),
+        "bilingual": options.bilingual,
+        "polish": options.polish,
+        "allow_stale_user": options.allow_stale_user,
+        "rerun_nonce": options.rerun_nonce,
+        "selected_segment_ids": options.selected_segment_ids,
+        "keyword_rules_version": options.keyword_rules_version.as_ref().map(|v| v.as_str()),
+    })
+}
+
+/// Explicit export. It never translates: the Job starts at `export` and a
+/// failed export resumes only the export stage.
+pub(crate) fn export_document(
+    host: &Host,
+    args: ExportDocumentArgs,
+) -> Result<JobSummary, JobFailure> {
+    let document = host
+        .db
+        .get_document_entity(&args.document_id)
+        .map_err(JobFailure::from)?;
+    if store_ext::active_job_count(host.db.as_ref(), &document.id).map_err(JobFailure::from)? > 0 {
+        return Err(JobFailure::conflict("job.busy"));
+    }
+    let output_format = args.output_format.unwrap_or(OutputFormat::Json);
+    let options = JobOptions {
+        quality: Quality::Standard,
+        target_lang: document.target_lang.clone(),
+        provider_profile_id: None,
+        output_format,
+        bilingual: false,
+        polish: false,
+        allow_stale_user: false,
+        rerun_nonce: None,
+        selected_segment_ids: Vec::new(),
+        keyword_rules_version: keyword_rules_version(),
+        pipeline_schema_version: 1,
+    };
+    let input_fingerprint = job_input_digest_for_document(host, &document)?;
+    let options_fingerprint = options_digest(&options);
+    let client_request_id = transly_core::Id::try_from(
+        crate::jobs::util::deterministic_id(
+            "transly.export.request.v1",
+            &[
+                document.id.as_str(),
+                &document.revision.to_string(),
+                output_format.as_str(),
+            ],
+        )
+        .to_string(),
+    )
+    .expect("deterministic uuid");
+    let idempotency_key = idempotency_digest(
+        &client_request_id,
+        &document.id,
+        Pipeline::Capture,
+        &input_fingerprint,
+        &options_fingerprint,
+    );
+    if let Some(existing) = fetch_by_request(host, &client_request_id)? {
+        return existing_or_conflict(existing, &idempotency_key);
+    }
+    let at = now();
+    let execution = sha256_str(&format!(
+        "export.v1:{}:{}:{}",
+        document.id, document.revision, output_format.as_str()
+    ));
+    let job = Job {
+        id: new_id(),
+        document_id: Some(document.id.clone()),
+        pipeline: Pipeline::Capture,
+        state: JobState::Queued,
+        stage: Stage::Export,
+        attempt: 1,
+        generation: 1,
+        client_request_id,
+        idempotency_key,
+        input_fingerprint: input_fingerprint.clone(),
+        options_fingerprint: options_fingerprint.clone(),
+        provider_profile_id: None,
+        provider_profile_revision: None,
+        execution_fingerprint: execution.clone(),
+        execution: JobExecution {
+            requested_fingerprint: execution.clone(),
+            attempts: vec![JobAttempt {
+                attempt: 1,
+                generation: 1,
+                effective_fingerprint: execution,
+                model_asset_id: None,
+                model_manifest_hash: None,
+                model_file_hashes: Vec::new(),
+                parameters: JobAttemptParameters {
+                    runtime: None,
+                    defaults: provider_defaults(),
+                    quality: Quality::Standard,
+                },
+                reason: AttemptReason::Initial,
+                committed_any: false,
+            }],
+        },
+        options: options.clone(),
+        checkpoint: JobCheckpoint {
+            version: 1,
+            stage: Stage::Export,
+            input_fingerprint,
+            options_fingerprint,
+            document_revision: Some(document.revision),
+            committed_units: Vec::new(),
+            asr: None,
+            volatile_input_required: false,
+        },
+        progress: Progress {
+            completed: 0,
+            total: None,
+            unit: ProgressUnit::Segment,
+        },
+        warnings: Vec::new(),
+        error: None,
+        cancel_requested: false,
+        terminal_outcome: None,
+        event_seq: 0,
+        created_at: at.clone(),
+        updated_at: at,
+        finished_at: None,
+    };
+    let job_for_tx = job.clone();
+    host.db
+        .write(move |tx| tx.insert_job(&job_for_tx))
+        .map_err(JobFailure::from)?;
+    host.enqueue(job.id.clone());
+    host.db.get_job(&job.id).map_err(JobFailure::from)
+}
+
+pub(crate) fn get_job(host: &Host, args: JobIdArgs) -> Result<JobSummary, JobFailure> {
+    host.db.get_job(&args.job_id).map_err(JobFailure::from)
+}
+
+/// Helper used by the worker: the sentence-window mode for plain text.
+pub(crate) const TEXT_CONTEXT_MODE: ContextMode = ContextMode::SentenceWindow;
+
+/// Build the segment-stage source asset id of a text document. Used by resume
+/// validation to prove the original input still exists.
+pub(crate) fn source_asset_id(document: &Document) -> Option<Id> {
+    match &document.source_ref {
+        SourceRef::Asset(reference) => Some(reference.asset_id.clone()),
+        _ => None,
+    }
+}
+
+#[allow(dead_code)]
+fn unused_segment_probe(segment: &Segment) -> Option<&str> {
+    Some(segment.source_text.as_str())
+}
+
+#[allow(dead_code)]
+fn unused_marker(_: TranslationOrigin, _: CaptureMethod, _: SourceCaptureTag, _: DocumentSummary) {}
