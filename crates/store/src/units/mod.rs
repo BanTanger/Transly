@@ -98,7 +98,7 @@ impl Database {
             output_hash,
             document_id,
             document_revision,
-            assets: unit_assets,
+            assets: mut unit_assets,
             translations,
             cues,
             cue_segments,
@@ -107,6 +107,8 @@ impl Database {
 
         let mut assets = Vec::with_capacity(unit_assets.len());
         let mut prepared = Vec::new();
+        let mut published = Vec::new();
+        unit_assets.sort_by(|a, b| a.asset.relative_path.cmp(&b.asset.relative_path));
         for item in unit_assets {
             let UnitAsset { mut asset, content } = item;
             let staged = match content {
@@ -136,7 +138,7 @@ impl Database {
 
         call_fault(&mut fault, FaultPoint::BeforeRename)?;
         for file in prepared {
-            let _staged = file.rename()?;
+            published.push(file.rename()?);
         }
         call_fault(&mut fault, FaultPoint::AfterRenameBeforeTxn)?;
 
@@ -235,6 +237,7 @@ impl Database {
             tx.update_job(&job, generation)?;
             Ok(CommitOutcome::Committed)
         })?;
+        drop(published);
 
         call_fault(&mut fault, FaultPoint::AfterTxn)?;
         Ok(outcome)
@@ -270,8 +273,10 @@ fn validate_unit(unit: &UnitCommit) -> Result<(), StoreError> {
     }
 
     let mut asset_ids = BTreeSet::new();
+    let mut asset_paths = BTreeSet::new();
     for item in &unit.assets {
         let asset = &item.asset;
+        if !asset_paths.insert(asset.relative_path.as_str()) { return Err(StoreError::InvalidArgument("asset.relative_path")); }
         if !asset_ids.insert(asset.id.as_str()) {
             return Err(StoreError::InvalidArgument("asset.id"));
         }

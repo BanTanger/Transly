@@ -8,9 +8,9 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-
 use sha2::{Digest as _, Sha256};
 use transly_core::Digest;
+use fs2::FileExt;
 
 use crate::StoreError;
 
@@ -73,6 +73,7 @@ pub(crate) fn call_fault(
 pub struct PreparedFile {
     part: PathBuf,
     final_path: PathBuf,
+    lock: File,
     sha256: Digest,
     byte_size: u64,
     relative_path: String,
@@ -91,16 +92,21 @@ impl PreparedFile {
         &self.relative_path
     }
 
-    /// Rename into the canonical path and fsync the directory entry. Only after
-    /// this returns may a row reference `relative_path`.
     pub fn rename(self) -> Result<StagedFile, StoreError> {
-        fs::rename(&self.part, &self.final_path)?;
+        if self.final_path.exists() {
+            let (digest, size) = hash_file(&self.final_path)?;
+            if digest != self.sha256 || size != self.byte_size { return Err(StoreError::RevisionConflict); }
+            fs::remove_file(&self.part)?;
+        } else {
+            fs::rename(&self.part, &self.final_path)?;
+        }
         sync_parent(&self.final_path)?;
         Ok(StagedFile {
             relative_path: self.relative_path,
             sha256: self.sha256,
             byte_size: self.byte_size,
             absolute: self.final_path,
+            _lock: self.lock,
         })
     }
 }
@@ -112,6 +118,7 @@ pub struct StagedFile {
     sha256: Digest,
     byte_size: u64,
     absolute: PathBuf,
+    _lock: File,
 }
 
 impl StagedFile {
@@ -142,6 +149,9 @@ pub(crate) fn prepare_bytes(
     if let Some(parent) = final_path.parent() {
         fs::create_dir_all(parent)?;
     }
+    let lock_path = final_path.with_file_name(format!(".{}.asset-lock", final_path.file_name().and_then(|n| n.to_str()).ok_or(StoreError::InvalidArgument("file_name"))?));
+    let lock = OpenOptions::new().write(true).create(true).open(lock_path)?;
+    lock.lock_exclusive()?;
     {
         let mut file = OpenOptions::new()
             .write(true)
@@ -156,6 +166,7 @@ pub(crate) fn prepare_bytes(
     Ok(PreparedFile {
         part,
         final_path,
+        lock,
         sha256: sha256_bytes(bytes)?,
         byte_size,
         relative_path: relative_path.to_owned(),
@@ -182,13 +193,15 @@ pub(crate) fn prepare_adopt(
         fs::create_dir_all(parent)?;
     }
     let part = part_path(&final_path)?;
-    if part.exists() {
-        fs::remove_file(&part)?;
-    }
+    let lock_path = final_path.with_file_name(format!(".{}.asset-lock", final_path.file_name().and_then(|n| n.to_str()).ok_or(StoreError::InvalidArgument("file_name"))?));
+    let lock = OpenOptions::new().write(true).create(true).open(lock_path)?;
+    lock.lock_exclusive()?;
+    if part.exists() { fs::remove_file(&part)?; }
     fs::rename(&source, &part)?;
     Ok(PreparedFile {
         part,
         final_path,
+        lock,
         sha256,
         byte_size,
         relative_path: relative_path.to_owned(),

@@ -317,7 +317,7 @@ fn unit(
         options_fingerprint: job.options_fingerprint.clone(),
         output_hash: digest(50 + version as u8),
         document_id: Some(document.id.clone()),
-        document_revision: Some(1),
+        document_revision: Some(document.revision),
         assets: vec![UnitAsset {
             asset,
             content: AssetContent::Bytes(bytes.to_vec()),
@@ -432,6 +432,7 @@ fn crash_points_never_reference_half_files() {
         database.insert_document(document.clone()).expect("document");
         let segment = segment(&document.id, 0, "今日は晴れです。");
         database.insert_segment(segment.clone()).expect("segment");
+        let document = database.get_document_entity(&document.id).expect("current document");
         let job = job(&document.id);
         database.insert_job(job.clone()).expect("job");
 
@@ -497,7 +498,7 @@ fn crash_points_never_reference_half_files() {
         assert_eq!(committed_keys(&database, &job.id).len(), 1);
         assert_no_dangling_files(&database, &assets);
         assert_eq!(job_event_seq(&database, &job.id), 1);
-        assert_eq!(checkpoint_document_revision(&database, &job.id), Some(1));
+        assert_eq!(checkpoint_document_revision(&database, &job.id), Some(document.revision));
         assert_eq!(
             fs::read(&final_path).expect("committed file"),
             b"first result".as_slice()
@@ -519,6 +520,7 @@ fn cancelled_and_superseded_generations_do_not_commit() {
     database.insert_document(document.clone()).expect("document");
     let segment = segment(&document.id, 0, "今日は晴れです。");
     database.insert_segment(segment.clone()).expect("segment");
+    let document = database.get_document_entity(&document.id).expect("current document");
     let job = job(&document.id);
     database.insert_job(job.clone()).expect("job");
 
@@ -576,6 +578,7 @@ fn engine_scratch_files_are_adopted_atomically() {
     database.insert_document(document.clone()).expect("document");
     let segment = segment(&document.id, 0, "今日は晴れです。");
     database.insert_segment(segment.clone()).expect("segment");
+    let document = database.get_document_entity(&document.id).expect("current document");
     let job = job(&document.id);
     database.insert_job(job.clone()).expect("job");
 
@@ -665,13 +668,14 @@ fn unit_commit_records_the_current_document_revision() {
     database.insert_document(document.clone()).expect("document");
     let segment = segment(&document.id, 0, "今日は晴れです。");
     database.insert_segment(segment.clone()).expect("segment");
+    let document = database.get_document_entity(&document.id).expect("current document");
     let job = job(&document.id);
     database.insert_job(job.clone()).expect("job");
 
     let revision = database
-        .bump_document_revision(&document.id, 1, later())
+        .bump_document_revision(&document.id, document.revision, later())
         .expect("bump revision");
-    assert_eq!(revision, 2);
+    assert_eq!(revision, document.revision + 1);
 
     let stale = unit(&job, &document, &segment, 1, 0, b"stale");
     let error = database
@@ -686,7 +690,7 @@ fn unit_commit_records_the_current_document_revision() {
         .commit_unit(&assets, current.unit, None)
         .expect("commit against current revision");
     assert_eq!(outcome, CommitOutcome::Committed);
-    assert_eq!(checkpoint_document_revision(&database, &job.id), Some(2));
+    assert_eq!(checkpoint_document_revision(&database, &job.id), Some(revision));
     assert_eq!(job_event_seq(&database, &job.id), 1);
     assert_eq!(total(&database, "translation"), 1);
     assert_eq!(total(&database, "subtitle_cue"), 1);
@@ -934,4 +938,26 @@ fn cleanup_keeps_generation_files_that_rows_still_reference() {
     let report = database.cleanup_orphans(&assets).expect("cleanup");
     assert_eq!(report.job_dirs_removed, 0);
     assert!(assets.absolute(&relative_path).expect("temp path").is_file());
+}
+
+#[test]
+fn a_conflicting_unit_cannot_overwrite_committed_asset_bytes() {
+    let (_directory, database, assets, _grants) = open();
+    let document = document();
+    database.insert_document(document.clone()).expect("document");
+    let segment = segment(&document.id, 0, "original source");
+    database.insert_segment(segment.clone()).expect("segment");
+    let document = database.get_document_entity(&document.id).expect("current document");
+    let job = job(&document.id);
+    database.insert_job(job.clone()).expect("job");
+    let first = unit(&job, &document, &segment, 1, 0, b"immutable first bytes");
+    let original = first.unit.assets[0].asset.clone();
+    database.commit_unit(&assets, first.unit, None).expect("first commit");
+    let mut conflicting = unit(&job, &document, &segment, 2, 1, b"different replacement");
+    conflicting.unit.assets[0].asset.id = original.id;
+    conflicting.unit.assets[0].asset.relative_path = original.relative_path.clone();
+    assert!(database.commit_unit(&assets, conflicting.unit, None).is_err());
+    assert_eq!(fs::read(assets.absolute(&original.relative_path).expect("path")).expect("committed bytes"),
+        b"immutable first bytes");
+    assert_eq!(total(&database, "translation"), 1);
 }

@@ -35,6 +35,7 @@ fn execute(arguments: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     database.insert_document(document.clone())?;
     let segment = segment(&document.id, 0, "今日は晴れです。");
     database.insert_segment(segment.clone())?;
+    let document = database.get_document_entity(&document.id)?;
     let job = job(&document.id);
     database.insert_job(job.clone())?;
 
@@ -313,7 +314,8 @@ fn cancelled_and_stale(
     segment: &Segment,
     job: &Job,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut cancelled = job.clone();
+    let mut cancelled = database.get_job_entity(&job.id)?;
+    cancelled.event_seq = cancelled.event_seq.checked_add(1).ok_or("event sequence overflow")?;
     cancelled.state = JobState::Cancelling;
     cancelled.cancel_requested = true;
     cancelled.updated_at = later();
@@ -461,7 +463,7 @@ fn unit(
             options_fingerprint: job.options_fingerprint.clone(),
             output_hash: digest(50 + version as u8),
             document_id: Some(document.id.clone()),
-            document_revision: Some(1),
+            document_revision: Some(document.revision),
             assets: vec![UnitAsset {
                 asset,
                 content: AssetContent::Bytes(bytes.to_vec()),

@@ -862,3 +862,9 @@ SQLite 完整 schema v1 由单写线程提交，读连接启用外键。迁移�
 
 独立公共 API 复验补齐编码后 TextBlock 预算、每事务一次结构 revision、warning event_seq、Settings compare-and-swap 与按 quality override 选择的 requested execution fingerprint。人工译文不因运行配置变化被覆盖，Provider 删除后的历史快照仍可读。
 
+### T06 原子提交
+
+文件授权按 Job 保存打开身份、大小与摘要，源复制复验；输出先同目录 part/fsync/rename，Asset、译文、cue 与 checkpoint 在同一单写事务复验 generation/cancel_requested 后提交。发布路径持有独占文件锁直到事务完成，已提交 Asset 的不同字节不能被冲突单元覆盖。
+
+已运行 atomicity 的 8 项与实际 `file-grants --faults all`，三个崩溃边界、取消/旧代次、授权越界与同内容重入均验证。结构 revision 从数据库读取，不假定 1；checkpoint 和 Job event_seq 同事务更新。尚无 Windows 实机文件授权证据。
+
