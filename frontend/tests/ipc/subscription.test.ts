@@ -240,7 +240,7 @@ describe("job subscription", () => {
     subscription.close();
   });
 
-  it("resubscribes at the host cap of 64 unacked events instead of exceeding it", async () => {
+  it("holds the host cap of 64 unacked events and fires the backstop one above it", async () => {
     let subscribeCalls = 0;
     const transport = new FakeTransport()
       .on("desktop_subscribe", () => {
@@ -255,9 +255,15 @@ describe("job subscription", () => {
     for (let seq = 11; seq < 11 + 64; seq += 1) {
       transport.latestChannel.emit(makeJobEvent({ generation: 2, event_seq: seq }));
     }
+    // 64 unacked is the host's legal maximum; no recovery yet.
+    expect(subscription.stats.maxUnacked).toBe(64);
+    expect(subscription.stats.gaps).toBe(0);
+    expect(subscribeCalls).toBe(1);
+
+    transport.latestChannel.emit(makeJobEvent({ generation: 2, event_seq: 75 }));
     await settle();
 
-    expect(subscription.stats.maxUnacked).toBe(64);
+    expect(subscription.stats.maxUnacked).toBe(65);
     expect(subscription.stats.gaps).toBe(1);
     expect(subscribeCalls).toBe(2);
     expect(frames.pending).toBeGreaterThan(0);

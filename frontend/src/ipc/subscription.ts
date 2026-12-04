@@ -21,7 +21,12 @@ import type { CommandArgs, CommandData, CommandName } from "./commands.generated
 import { EnvelopeError, isFailure, parseResult, unwrap } from "./envelope";
 import type { Result } from "./envelope";
 
-/** Host-side stream limit from §2: more than 64 unacked events closes the subscription. */
+/**
+ * Host-side stream cap from §2: a subscription may hold 64 unacked events and
+ * closes when a 65th would be queued. That cap is a legal maximum, not a
+ * threshold, so the local backstop fires one above it; the host's own
+ * `EVENT_GAP` is the authoritative signal either way.
+ */
 export const MAX_UNACKED_EVENTS = 64;
 
 /** Subscriptions the adapter opens by name; `job.progress | job.state` share one channel. */
@@ -46,6 +51,12 @@ export interface SubscribeOptions {
   /** Resume point for a re-established subscription; the snapshot wins when newer. */
   readonly afterEventSeq?: number;
   readonly onEvent?: (event: JobEvent) => void;
+  /**
+   * Every snapshot the subscription adopts: the one from `ready`, and the fresh
+   * one that closes an `EVENT_GAP`. The host's snapshot is authoritative after
+   * a gap, so the projection store replaces its job from it.
+   */
+  readonly onSnapshot?: (snapshot: JobSummary) => void;
   readonly onGap?: (reason: string) => void;
   readonly scheduleFrame?: FrameScheduler;
 }
@@ -169,6 +180,8 @@ export function subscribeJob(
   let cancelFrame: (() => void) | null = null;
   let establishing = false;
   let gapInFlight = false;
+  let gapRequested = false;
+  let pendingGapReason = "EVENT_GAP";
   let establishment: Promise<JobSummary> | null = null;
   let closed = false;
   const buffer: unknown[] = [];
@@ -207,6 +220,7 @@ export function subscribeJob(
     if (stats.unacked > stats.maxUnacked) stats.maxUnacked = stats.unacked;
     pendingAck = pendingAck === null ? eventSeq : Math.max(pendingAck, eventSeq);
     scheduleAck();
+    // One past the cap, matching the host's cut: 64 unacked is still legal.
     if (stats.unacked > MAX_UNACKED_EVENTS) handleGap("unacked");
   }
 
@@ -238,11 +252,14 @@ export function subscribeJob(
     noteUnacked(event.event_seq);
   }
 
+  /**
+   * Apply buffered events in order. Stops as soon as a gap starts, because the
+   * resubscribe that follows owns the rest of the buffer: its snapshot decides
+   * which of them are already covered.
+   */
   function drain(): void {
-    while (!closed && buffer.length > 0) {
-      const next = buffer.shift();
-      applyEvent(next);
-      if (gapInFlight) return;
+    while (!closed && !gapInFlight && buffer.length > 0) {
+      applyEvent(buffer.shift());
     }
   }
 
@@ -278,10 +295,13 @@ export function subscribeJob(
           ? { channel }
           : { channel, after_event_seq: afterEventSeq };
       const payload = readSubscribePayload(await transport.invoke("desktop_subscribe", args));
+      subscriptionId = payload.subscription_id;
       if (snapshot !== null && snapshot.generation > payload.snapshot.generation) {
         // A host response older than what we already projected must not regress it.
         stats.dropped += 1;
-      } else if (snapshot !== null && snapshot.generation === payload.snapshot.generation) {
+        return snapshot;
+      }
+      if (snapshot !== null && snapshot.generation === payload.snapshot.generation) {
         snapshot = payload.snapshot;
         lastSeq = Math.max(lastSeq, payload.snapshot.event_seq);
       } else {
@@ -289,27 +309,49 @@ export function subscribeJob(
         generation = payload.snapshot.generation;
         lastSeq = payload.snapshot.event_seq;
       }
-      subscriptionId = payload.subscription_id;
+      options.onSnapshot?.(snapshot);
       return snapshot;
     } finally {
       establishing = false;
     }
   }
 
+  /**
+   * Coalesce gaps into one resubscribe at a time. A gap that lands while a
+   * resubscribe is in flight queues another round: the channel that reported it
+   * is the replacement one, so ignoring it would strand the subscription on a
+   * stream the host already closed.
+   */
   function handleGap(reason: string): void {
-    if (closed || gapInFlight) return;
+    if (closed) return;
+    gapRequested = true;
+    pendingGapReason = reason;
+    if (gapInFlight) return;
+    void driveGaps();
+  }
+
+  async function driveGaps(): Promise<void> {
     gapInFlight = true;
-    stats.gaps += 1;
-    pendingAck = null;
-    stats.unacked = 0;
-    options.onGap?.(reason);
-    void resubscribe()
-      .catch(() => {
-        stats.ackFailures += 1;
-      })
-      .finally(() => {
-        gapInFlight = false;
-      });
+    try {
+      while (gapRequested && !closed) {
+        const reason = pendingGapReason;
+        gapRequested = false;
+        stats.gaps += 1;
+        pendingAck = null;
+        stats.unacked = 0;
+        options.onGap?.(reason);
+        try {
+          await resubscribe();
+        } catch {
+          stats.ackFailures += 1;
+        }
+      }
+    } finally {
+      gapInFlight = false;
+    }
+    // The buffer only drains once no resubscribe owns it; the fresh snapshot has
+    // already moved `lastSeq`, so replayed events are dropped, not applied twice.
+    drain();
   }
 
   async function resubscribe(): Promise<void> {

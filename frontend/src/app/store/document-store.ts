@@ -16,6 +16,7 @@
 import type {
   DocumentSummary,
   JobEvent,
+  JobSummary,
   SegmentPage,
   SegmentSummary,
 } from "../../generated/types";
@@ -34,6 +35,7 @@ import { unwrap } from "../../ipc/envelope";
 import type { JobProjection } from "./job-projection";
 import {
   applyJobEvent as applyJobEventToProjection,
+  isStaleJobEvent,
   isTerminalState,
   projectJobSnapshot,
 } from "./job-projection";
@@ -164,12 +166,9 @@ export class DocumentStore {
       this.#subscription = ipc.subscribe(this.#jobChannel, {
         scheduleFrame: this.#frameScheduler,
         onEvent: (event) => this.applyJobEvent(event),
+        onSnapshot: (snapshot) => this.#applyJobSnapshot(snapshot),
       });
-      const snapshot = await this.#subscription.ready;
-      this.#state.job = projectJobSnapshot(snapshot);
-      this.#pending.job = true;
-      this.#pending.state = true;
-      this.#schedulePatch();
+      this.#applyJobSnapshot(await this.#subscription.ready);
     }
     this.#opened = true;
   }
@@ -247,6 +246,26 @@ export class DocumentStore {
     this.#pending.dirty = true;
     this.#schedulePatch();
     if (isTerminalState(change.projection.state)) {
+      void this.reloadLoadedPages().catch(() => {
+        // The committed-page re-read is best effort; the projection stays valid.
+      });
+    }
+  }
+
+  /**
+   * Replace the job from a host snapshot. The snapshot is authoritative at open
+   * and after `EVENT_GAP`, where the events it skipped never arrive. It still
+   * cannot rewind a newer projection.
+   */
+  #applyJobSnapshot(snapshot: JobSummary): void {
+    if (this.#closed || isStaleJobEvent(this.#state.job, snapshot)) return;
+    const next = projectJobSnapshot(snapshot);
+    this.#state.job = next;
+    this.#pending.job = true;
+    this.#pending.state = true;
+    this.#pending.dirty = true;
+    this.#schedulePatch();
+    if (isTerminalState(next.state)) {
       void this.reloadLoadedPages().catch(() => {
         // The committed-page re-read is best effort; the projection stays valid.
       });
