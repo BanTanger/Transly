@@ -5,7 +5,8 @@
   "identifier": "com.transly.app",
   "build": {
     "devUrl": "http://localhost:1420",
-    "frontendDist": "../frontend/dist"
+    "frontendDist": "../frontend/dist",
+    "beforeBuildCommand": "pnpm build"
   },
   "app": {
     "windows": [
@@ -27,6 +28,11 @@
     }
   },
   "bundle": {
-    "active": false
+    "active": true,
+    "icon": ["icons/icon.png", "icons/icon.ico"],
+    "resources": {
+      "../build/desktop-resources/": ""
+    },
+    "createUpdaterArtifacts": false
   }
 }
