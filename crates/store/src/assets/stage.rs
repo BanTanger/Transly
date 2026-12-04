@@ -188,7 +188,7 @@ pub(crate) fn prepare_adopt(
     }
     reject_reparse(&metadata)?;
     let (sha256, byte_size) = hash_file(&source)?;
-    File::open(&source)?.sync_all()?;
+    OpenOptions::new().write(true).open(&source)?.sync_all()?;
     let final_path = assets.absolute(relative_path)?;
     if let Some(parent) = final_path.parent() {
         fs::create_dir_all(parent)?;
