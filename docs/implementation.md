@@ -868,9 +868,17 @@ SQLite 完整 schema v1 由单写线程提交，读连接启用外键。迁移�
 
 独立公共 API 复验补齐编码后 TextBlock 预算、每事务一次结构 revision、warning event_seq、Settings compare-and-swap 与按 quality override 选择的 requested execution fingerprint。人工译文不因运行配置变化被覆盖，Provider 删除后的历史快照仍可读。
 
+### T06 原子提交
+
+文件授权按 Job 保存打开身份、大小与摘要，源复制复验；导出写入只经授权的目录句柄（`openat`/`renameat`），替换目录路径不能把写入引到授权根之外。路径授权拒绝符号链接/reparse 祖先；已存在的 Asset 符号链接被拒绝而不是跟随。输出先同目录 part/fsync/rename 并 fsync 到数据根，Asset、译文、cue 与 checkpoint 在同一单写事务复验 generation/cancel_requested 后提交。发布与清理通过数据根共享/排他门互斥，发布持共享门与每路径锁直到事务完成，清理持排他门，不能删除活动 `.part` 或 rename 后未提交的目录；已提交 Asset 的不同字节不能被冲突单元覆盖。`AssetContent::None` 只提交真实存在且摘要匹配的文件。
+
+已运行 atomicity 的 14 项与实际 `file-grants --faults all`，覆盖三个崩溃边界、取消/旧代次、授权越界、符号链接祖先、导出目录替换、`AssetContent::None` 缺文件，以及清理与发布互斥的两个并发探针。结构 revision 从数据库读取，不假定 1；checkpoint 和 Job event_seq 同事务更新。尚无 Windows 实机文件授权证据。
+
 ### T07 受验证 catalog
 
-14 个完整 manifest 使用固定 revision、真实成员摘要、许可全文与硬件门槛。manga-ocr safetensors、原版 LaMa ONNX 由受控转换生成，配方、源/输出 hash、工具链与实际离线加载对照记录入库，权重文件不进入 Git 或 App。`build-model-catalog.py --verify --offline` 完整覆盖通过，Rust catalog 25 项通过，实际产物逐文件 receipt 校验通过。
+14 个完整 manifest 使用固定 revision、真实成员摘要、许可全文与硬件门槛。manga-ocr safetensors、原版 LaMa ONNX 由受控转换生成，配方、源/输出 hash、工具链与实际离线加载对照记录入库，权重文件不进入 Git 或 App。`build-model-catalog.py --verify --offline` 完整覆盖通过，Rust catalog 31 项通过，实际产物逐文件 receipt 校验通过。
+
+独立复验后收紧为：成员路径限可打印 ASCII（构建器与运行时同一折叠口径）；translate 模板摘要必须等于 `catalog/templates/<id>.jinja` 已审核字节；接受记录带 RFC3339 UTC `accepted_at`；私用许可即使 `requires_acceptance=false` 也必须带 PrivateUse 声明；Hunyuan 按 manifest 身份禁用、改写许可字段无效；evidence/receipt 结构精确且受控构建固定 fetch 脚本与许可 URL。新增 `catalog-negative-cases.py`，15 个变异全部被离线构建器拒绝。
 
 SenseVoice 权重许可更正为 FunASR Model License；CTD 只记录作者允许的私用范围并要求 PrivateUse 声明，不冒称 GPL/Apache 权重再分发授权。Hunyuan 只保留元数据并始终禁用。本次按用户后续要求不再下载 Qwen3-4B；DeepSeek 用于真实翻译链路验收，不替代本地资源证据。
 

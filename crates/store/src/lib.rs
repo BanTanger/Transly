@@ -5,18 +5,29 @@
 //!   connection pool, migrations and the typed writer transactions.
 //! - `queries` owns the projections from `docs/design/15-data-model.md` §2.9:
 //!   summaries, cursor pagination and Unicode-scalar text ranges.
+//! - `assets` owns the data-root layout, authorized picker copies, same-directory
+//!   `.part` staging, opaque per-Job file grants and orphan cleanup.
+//! - `units` owns the single-transaction commit of one unit's Translations,
+//!   cues, Assets and the Job checkpoint.
 //!
 //! The application owns the long-lived data-root lock. Open one `Database` per
 //! process; T06 and T10 build on `Database::write` / `WriterTx` and never open
 //! their own writable connection.
 
+pub mod assets;
 pub mod database;
 pub mod queries;
+pub mod units;
 
 pub use database::{
     builtin_migrations, Database, Migration, OpenReport, SegmentRevision, SettingsRecord,
     StoreError, WriterTx, CURRENT_SCHEMA_VERSION,
 };
+pub use assets::{
+    AssetError, Assets, AuthorizedFile, ExportFile, FaultHook, FaultPoint, FileGrants, GrantError,
+    GrantId, InputAssetSpec, OrphanReport, PreparedFile, StagedFile,
+};
+pub use units::{AssetContent, CommitOutcome, UnitAsset, UnitCommit};
 
 /// Convenience aliases used by the app and pipeline layers.
 pub type Db = Database;
