@@ -868,6 +868,16 @@ SQLite 完整 schema v1 由单写线程提交，读连接启用外键。迁移�
 
 独立公共 API 复验补齐编码后 TextBlock 预算、每事务一次结构 revision、warning event_seq、Settings compare-and-swap 与按 quality override 选择的 requested execution fingerprint。人工译文不因运行配置变化被覆盖，Provider 删除后的历史快照仍可读。
 
+### T04 onedir smoke
+
+本机 `package-desktop.py --target aarch64-apple-darwin --profile smoke` 生成完整 PyInstaller onedir 与 Tauri App。Tauri `--bundles` 按目标平台取值：macOS 用 `app`，Windows 用 `nsis`，与 `find_package` 唯一接受的产物一致；`--profile` 只接受 smoke，不可达的 release 分支已删除而不是留在代码里。host Homebrew 运行时按 `brew --prefix` 与 host 架构解析前缀（Apple Silicon `/opt/homebrew`，Intel `/usr/local`），没有证据时报前置缺失，不落到另一架构；`llama-server --version` 探针有 15s 超时边界并转成受控构建错误。
+
+`audit-package.py --checks resources,handshake,exit` 对本次构建通过：清空 PATH 后包内 engine 完成 hello/ping、正常 shutdown，stdin EOF 后在 3s 契约内退出且无归属进程残留（POSIX 查进程组，Windows 查进程树，覆盖父进程已退出的子进程）。资源检查拒绝模型权重、用户数据、token/profile 等凭据文件、updater 产物与无法通过 `codesign --verify --deep --strict` 的包。manifest 绑定源码：`source_commit` 为完整提交、`build_id` 为 `<commit>-smoke-<UTC stamp>`，审计默认要求等于当前 head（`--expect-commit` 可显式指定），`source_dirty=true` 与带 `-dirty` 的 `build_id` 一律拒绝，过期或脏构建不能靠非空字段通过。`minimum_os` 只允许 schema 的 `13.0`／`10.0.19045`，越界即失败；host 运行时的实测值单独写入 `minimum_os_measured`，Rust 与审计都要求它不低于声明值。
+
+包审计与 App bootstrap 测试覆盖上述故障：`python3 -m pytest packaging/tests` 36 项通过（含 stdin EOF 超时、3s 常量钉死与遗留子进程三项退出测试，以及脏构建反例），`cargo test --locked -p transly-app --lib` 覆盖 manifest schema、实测 minOS 下界、SemVer 与本机路径拒绝。实际 App 由 canonical `/private/tmp` 路径启动后观测到 `engine_ready` 与窗口，正常退出后无 engine 残留。
+
+仅执行用户明确放行的本机 ad-hoc 签名，无证书、公证、上传或发布。host Homebrew llama 的 Mach-O 最低版本是 macOS 26：清单 `minimum_os` 保持 schema 声明值 13.0，`minimum_os_measured` 记录 26.0，Info.plist 抬到实测值，因此不能当 macOS 13 安装验收。Windows 与 Intel macOS 只实现了目标感知路径，均无本机运行证据。CLI 仅接受 smoke，T29 发布流程未实现或执行。
+
 ### T06 原子提交
 
 文件授权按 Job 保存打开身份、大小与摘要，源复制复验；导出写入只经授权的目录句柄（`openat`/`renameat`），替换目录路径不能把写入引到授权根之外。路径授权拒绝符号链接/reparse 祖先；已存在的 Asset 符号链接被拒绝而不是跟随。输出先同目录 part/fsync/rename 并 fsync 到数据根，Asset、译文、cue 与 checkpoint 在同一单写事务复验 generation/cancel_requested 后提交。发布与清理通过数据根共享/排他门互斥，发布持共享门与每路径锁直到事务完成，清理持排他门，不能删除活动 `.part` 或 rename 后未提交的目录；已提交 Asset 的不同字节不能被冲突单元覆盖。`AssetContent::None` 只提交真实存在且摘要匹配的文件。
@@ -881,4 +891,3 @@ SQLite 完整 schema v1 由单写线程提交，读连接启用外键。迁移�
 独立复验后收紧为：成员路径限可打印 ASCII（构建器与运行时同一折叠口径）；translate 模板摘要必须等于 `catalog/templates/<id>.jinja` 已审核字节；接受记录带 RFC3339 UTC `accepted_at`；私用许可即使 `requires_acceptance=false` 也必须带 PrivateUse 声明；Hunyuan 按 manifest 身份禁用、改写许可字段无效；evidence/receipt 结构精确且受控构建固定 fetch 脚本与许可 URL。新增 `catalog-negative-cases.py`，15 个变异全部被离线构建器拒绝。
 
 SenseVoice 权重许可更正为 FunASR Model License；CTD 只记录作者允许的私用范围并要求 PrivateUse 声明，不冒称 GPL/Apache 权重再分发授权。Hunyuan 只保留元数据并始终禁用。本次按用户后续要求不再下载 Qwen3-4B；DeepSeek 用于真实翻译链路验收，不替代本地资源证据。
-

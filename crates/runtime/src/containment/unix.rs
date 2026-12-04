@@ -20,7 +20,6 @@ pub struct Prepared;
 pub fn prepare() -> Result<Prepared, ContainmentError> {
     Ok(Prepared)
 }
-
 pub fn configure(command: &mut Command) {
     command.process_group(0);
 }
@@ -63,7 +62,6 @@ impl Prepared {
         adopt(child, session)
     }
 }
-
 pub fn is_alive_verified(identity: &ProcessIdentity) -> bool {
     if !process_exists(identity.pid) {
         return false;
@@ -295,7 +293,6 @@ mod tests {
         }
         !alive(pid)
     }
-
     #[test]
     fn adopts_its_own_group_and_releases_only_that_group() {
         let mut command = Command::new("/bin/sh");

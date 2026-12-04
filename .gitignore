@@ -16,3 +16,7 @@ __pycache__/
 .pytest_cache/
 src-tauri/gen/
 .memsearch/
+.venv-build/
+transly-engine.spec
+packaging/build-manifest.json
+staging/llama/

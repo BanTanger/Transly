@@ -60,7 +60,6 @@ def test_reader_rejects_truncated_last_frame_after_a_complete_one() -> None:
         reader.read()
     assert fault.value.code is TransportCode.PROTOCOL_MISMATCH
 
-
 def test_reader_rejects_blank_line() -> None:
     with pytest.raises(ProtocolFault) as fault:
         _reader(b"\n").read()

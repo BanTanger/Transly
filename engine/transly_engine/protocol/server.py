@@ -290,7 +290,6 @@ class EngineServer:
             close()
         except BaseException:
             self._diagnostics.emit("error", "release_failed")
-
     def _shutdown(self, deadline_ms: int) -> None:
         with self._lock:
             if self._shutdown_started:
@@ -677,6 +676,7 @@ class EngineServer:
                 TransportCode.ENGINE_CRASHED,
                 True,
             )
+
         except (BrokenPipeError, OSError, ValueError):
             return
 

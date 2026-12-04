@@ -128,6 +128,7 @@ pub struct ChildContainment {
 }
 
 impl ChildContainment {
+
     pub fn identity(&self) -> &ProcessIdentity {
         &self.identity
     }

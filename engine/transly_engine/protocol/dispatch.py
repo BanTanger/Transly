@@ -100,6 +100,7 @@ class UnavailableDispatcher:
         raise CapabilityUnavailable("no pipeline capability is registered")
 
 
+
     def close(self) -> None:
         return None
 

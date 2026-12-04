@@ -141,6 +141,7 @@ pub fn is_alive_verified(identity: &ProcessIdentity) -> bool {
 }
 
 impl PlatformGuard {
+
     pub fn release_group(&mut self, _identity: &ProcessIdentity) {
         // Closing the Job handle kills whatever is left in this Job only.
         if self.job != 0 {
