@@ -1,0 +1,336 @@
+//! Canonical Stage dispatch facade for the application layer.
+//!
+//! `PipelineDispatcher` implements the JobService seam (`jobs::dispatch`). It
+//! resolves a route from the fixed registry and calls the actual handler owned by
+//! `pipeline_handlers/<capability>.rs`; it never reimplements a stage inline.
+//! Only the delivered text `capture` routes exist. Every other route is refused,
+//! so a missing capability cannot look like a successful empty result.
+//!
+//! The dispatcher also owns the release/close contract the engine supervisor
+//! expects: an idle dispatcher has nothing to release (the text route loads no
+//! model), `release_gpu` succeeds only when no unit is in flight, and `close`
+//! latches a closed state that refuses new work.
+
+use std::sync::Mutex;
+
+use transly_core::{
+    transport_job_error, ErrorCode, Id, Stage, TranslateOutput, UnitOutput, UnitPayload,
+};
+use transly_runtime::engine::EngineError;
+use transly_runtime::llm::{Backend, FailureClass, LlmError};
+
+use crate::jobs::{
+    InputSubtype as JobInputSubtype, StageCall, StageDispatch, StageFailure,
+};
+use crate::pipeline_registry::{
+    InputSubtype, PipelineDispatchError, PipelineRegistry, RouteKey, SegmentDispatch, StageHandler,
+    TranslateDispatch,
+};
+
+/// Facade over one validated registry. Construction is infallible so the
+/// JobService can hold it unconditionally; a broken generated table degrades to
+/// `pipeline.registry_invalid` on every dispatch instead of panicking.
+pub struct PipelineDispatcher {
+    registry: Result<PipelineRegistry, PipelineDispatchError>,
+    state: Mutex<DispatchState>,
+}
+
+#[derive(Default)]
+struct DispatchState {
+    active: usize,
+    closed: bool,
+}
+
+struct ActiveUnit<'a> {
+    dispatcher: &'a PipelineDispatcher,
+}
+
+impl Drop for ActiveUnit<'_> {
+    fn drop(&mut self) {
+        let mut state = self.dispatcher.lock();
+        state.active = state.active.saturating_sub(1);
+    }
+}
+
+impl PipelineDispatcher {
+    pub fn new(registry: PipelineRegistry) -> Self {
+        Self {
+            registry: Ok(registry),
+            state: Mutex::new(DispatchState::default()),
+        }
+    }
+
+    /// The delivered registry, or the discovery error kept for diagnostics.
+    pub fn builtin() -> Self {
+        Self {
+            registry: PipelineRegistry::builtin(),
+            state: Mutex::new(DispatchState::default()),
+        }
+    }
+
+    /// Same as [`Self::builtin`], but surfaces the discovery error for startup
+    /// logging. Dispatch still returns a classified failure if it is ignored.
+    pub fn try_builtin() -> Result<Self, PipelineDispatchError> {
+        Ok(Self::new(PipelineRegistry::builtin()?))
+    }
+
+    pub fn registry_error(&self) -> Option<&PipelineDispatchError> {
+        self.registry.as_ref().err()
+    }
+
+    /// Confirm real idleness before the runtime hands the GPU back. No model is
+    /// loaded by this dispatcher, so success means one thing: no unit is still
+    /// running. A busy dispatcher refuses instead of pretending to release.
+    pub fn release_gpu(&self, _lease_id: Id) -> Result<(), PipelineDispatchError> {
+        let state = self.lock();
+        if state.closed {
+            return Err(PipelineDispatchError::Closed);
+        }
+        if state.active != 0 {
+            return Err(PipelineDispatchError::Busy);
+        }
+        Ok(())
+    }
+
+    pub fn close(&self) {
+        self.lock().closed = true;
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.lock().closed
+    }
+
+    pub fn active_units(&self) -> usize {
+        self.lock().active
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, DispatchState> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    fn enter(&self) -> Result<ActiveUnit<'_>, PipelineDispatchError> {
+        let mut state = self.lock();
+        if state.closed {
+            return Err(PipelineDispatchError::Closed);
+        }
+        state.active += 1;
+        drop(state);
+        Ok(ActiveUnit { dispatcher: self })
+    }
+
+    fn registry(&self) -> Result<&PipelineRegistry, PipelineDispatchError> {
+        self.registry
+            .as_ref()
+            .map_err(|_| PipelineDispatchError::RegistryInvalid)
+    }
+}
+
+impl StageDispatch for PipelineDispatcher {
+    fn dispatch(&self, call: StageCall<'_>) -> Result<UnitOutput, StageFailure> {
+        let _active = self.enter().map_err(failure)?;
+        let registry = self.registry().map_err(failure)?;
+        if call.stage != call.unit.stage {
+            return Err(invalid_argument("stage.mismatch"));
+        }
+        let key = RouteKey::new(
+            call.pipeline,
+            call.stage,
+            registry_subtype(&call.input_subtype),
+            route_output_format(call.stage, call.options),
+        );
+        let handler = registry
+            .resolve(key)
+            .ok_or(PipelineDispatchError::NotImplemented(key))
+            .map_err(failure)?;
+        match (handler, call.stage) {
+            (StageHandler::Segment(handler), Stage::Segment) => {
+                dispatch_segment(handler, call, key).map(UnitOutput::Segment)
+            }
+            (StageHandler::Translate(handler), Stage::Translate) => {
+                dispatch_translate(handler, call, key).map(UnitOutput::Translate)
+            }
+            (handler, stage) => Err(failure(PipelineDispatchError::HandlerStageMismatch {
+                key,
+                handler_stage: handler.stage(),
+            })),
+        }
+    }
+}
+
+fn dispatch_segment(
+    handler: crate::pipeline_registry::SegmentHandler,
+    call: StageCall<'_>,
+    key: RouteKey,
+) -> Result<transly_core::SegmentOutput, StageFailure> {
+    let unit = call.unit;
+    let source = match (&unit.payload, unit.stage) {
+        (UnitPayload::Segment(source), Stage::Segment) => source,
+        _ => return Err(invalid_argument("stage.payload")),
+    };
+    handler(SegmentDispatch {
+        key,
+        supervisor: call.supervisor,
+        job_id: call.job_id.clone(),
+        generation: call.generation,
+        unit_key: unit.unit_key.clone(),
+        input_fingerprint: unit.input_fingerprint.clone(),
+        execution_fingerprint: unit.execution_fingerprint.clone(),
+        input_refs: call.input_refs.to_vec(),
+        options: call.options.clone(),
+        source_text: source.source_text.clone(),
+        source_lang: source.source_lang.clone(),
+        deadline: SEGMENT_DEADLINE,
+    })
+    .map_err(failure)
+}
+
+/// The JobService seam documents 300 s for one segment stage; the handler owns
+/// the final value for its own engine call.
+const SEGMENT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn dispatch_translate(
+    handler: crate::pipeline_registry::TranslateHandler,
+    call: StageCall<'_>,
+    key: RouteKey,
+) -> Result<TranslateOutput, StageFailure> {
+    let run = call.translation.ok_or_else(|| invalid_argument("stage.translation_missing"))?;
+    let backend = match run.profile.kind {
+        transly_core::ProviderKind::Local => match run.local {
+            Some(runtime) => Backend::Local(runtime),
+            None => {
+                return Err(StageFailure {
+                    code: ErrorCode::LocalInferenceFailed,
+                    message_key: "stage.local_runtime_missing",
+                    retryable: false,
+                })
+            }
+        },
+        transly_core::ProviderKind::Cloud => Backend::Cloud {
+            credential: run.credential,
+        },
+    };
+    handler(TranslateDispatch {
+        key,
+        request: run.request,
+        profile: run.profile,
+        gate: run.gate,
+        backend,
+        cancel: run.cancel,
+        observer: call.observer,
+    })
+    .map_err(failure)
+}
+
+fn registry_subtype(subtype: &JobInputSubtype) -> InputSubtype {
+    match subtype {
+        JobInputSubtype::Text => InputSubtype::Text,
+    }
+}
+
+/// Only the export stage selects a file format; every other stage has one
+/// structured output, so the Job's export format must not pick a route.
+fn route_output_format(stage: Stage, options: &transly_core::JobOptions) -> transly_core::OutputFormat {
+    if stage == Stage::Export {
+        options.output_format
+    } else {
+        transly_core::OutputFormat::None
+    }
+}
+
+fn failure(error: PipelineDispatchError) -> StageFailure {
+    match error {
+        PipelineDispatchError::DuplicateRoute(_)
+        | PipelineDispatchError::StageNotInPipeline(_)
+        | PipelineDispatchError::HandlerStageMismatch { .. } => StageFailure {
+            code: ErrorCode::InternalError,
+            message_key: "pipeline.registry_invalid",
+            retryable: false,
+        },
+        PipelineDispatchError::NotImplemented(_) => StageFailure {
+            code: ErrorCode::InternalError,
+            message_key: "pipeline.not_implemented",
+            retryable: false,
+        },
+        PipelineDispatchError::RegistryInvalid => StageFailure {
+            code: ErrorCode::InternalError,
+            message_key: "pipeline.registry_invalid",
+            retryable: false,
+        },
+        PipelineDispatchError::Busy => StageFailure {
+            code: ErrorCode::InternalError,
+            message_key: "pipeline.busy",
+            retryable: true,
+        },
+        PipelineDispatchError::Closed => StageFailure {
+            code: ErrorCode::InternalError,
+            message_key: "pipeline.closed",
+            retryable: false,
+        },
+        PipelineDispatchError::Engine(error) => engine_failure(error),
+        PipelineDispatchError::Llm(error) => translation_failure(error),
+        PipelineDispatchError::InvalidOutput(_) => StageFailure {
+            code: ErrorCode::InternalError,
+            message_key: "stage.invalid_output",
+            retryable: false,
+        },
+    }
+}
+
+fn engine_failure(error: EngineError) -> StageFailure {
+    match error {
+        EngineError::Cancelled => cancelled(),
+        EngineError::NotReady => StageFailure {
+            code: ErrorCode::ModelUnavailable,
+            message_key: "stage.engine_not_ready",
+            retryable: true,
+        },
+        EngineError::InvalidRequest(_) | EngineError::InvalidFrame(_) => {
+            invalid_argument("stage.invalid_request")
+        }
+        EngineError::Transport { code, retryable } => StageFailure {
+            code: transport_job_error(code).unwrap_or(ErrorCode::InternalError),
+            message_key: "stage.engine_transport",
+            retryable,
+        },
+        EngineError::StaleGeneration => cancelled(),
+        EngineError::Timeout | EngineError::HandshakeTimeout => StageFailure {
+            code: ErrorCode::InternalError,
+            message_key: "stage.engine_timeout",
+            retryable: false,
+        },
+        _ => StageFailure {
+            code: ErrorCode::InternalError,
+            message_key: "stage.engine_failed",
+            retryable: false,
+        },
+    }
+}
+
+fn translation_failure(error: LlmError) -> StageFailure {
+    if matches!(error, LlmError::Cancelled) {
+        return cancelled();
+    }
+    StageFailure {
+        code: error.code(),
+        message_key: "stage.translation_failed",
+        retryable: !matches!(error.failure_class(), FailureClass::Deterministic),
+    }
+}
+
+fn cancelled() -> StageFailure {
+    StageFailure {
+        code: ErrorCode::Cancelled,
+        message_key: "stage.cancelled",
+        retryable: false,
+    }
+}
+
+fn invalid_argument(message_key: &'static str) -> StageFailure {
+    StageFailure {
+        code: ErrorCode::InvalidArgument,
+        message_key,
+        retryable: false,
+    }
+}

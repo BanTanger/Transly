@@ -3927,6 +3927,7 @@ dependencies = [
  "transly-core",
  "transly-runtime",
  "transly-store",
+ "unicode-normalization",
  "uuid",
 ]
 
@@ -3957,6 +3958,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "tempfile",
+ "transly-app",
  "transly-core",
  "transly-runtime",
  "transly-store",

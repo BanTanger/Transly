@@ -12,6 +12,7 @@ name = "transly_app"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+unicode-normalization.workspace = true
 tauri = { version = "2", features = [] }
 transly-core = { path = "../crates/core" }
 transly-capture = { path = "../crates/capture" }

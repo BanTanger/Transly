@@ -89,6 +89,21 @@ fn harness(dir: &Path, name: &str, body: &str) -> PathBuf {
     path
 }
 
+const NO_RELEASE_DISPATCHER: &str = r#"
+from transly_engine.protocol.server import build_server
+
+
+class NoReleaseDispatcher:
+    def dispatch(self, ctx):
+        return {}
+
+    def close(self):
+        pass
+
+
+raise SystemExit(build_server(NoReleaseDispatcher()).run())
+"#;
+
 const BLOCKING_DISPATCHER: &str = r#"
 import threading
 from transly_engine.protocol.server import build_server
@@ -240,7 +255,12 @@ fn real_engine_handshake_ping_and_bounded_shutdown() {
 
 #[test]
 fn missing_release_capability_never_confirms_and_stops_the_owned_process() {
-    let supervisor = EngineSupervisor::with_defaults(real_launch()).expect("engine handshake");
+    // The delivered engine answers `release_gpu`; this fixture keeps the
+    // contract honest by omitting it, exactly like a capability-less build.
+    let directory = worktree();
+    let script = harness(directory.path(), "no_release.py", NO_RELEASE_DISPATCHER);
+    let supervisor =
+        EngineSupervisor::with_defaults(launch_for(&script)).expect("engine handshake");
     let pid = supervisor.pid().expect("engine pid");
     let released_generation = supervisor.generation();
     let result = supervisor.release_gpu(id());

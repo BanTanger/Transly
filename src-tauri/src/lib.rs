@@ -1,13 +1,17 @@
 #![forbid(unsafe_code)]
 
 mod bootstrap;
+mod commands;
+pub mod file_grants;
+pub mod jobs;
+pub mod model_operations;
+mod pipeline_dispatch;
+mod pipeline_handlers;
+mod pipeline_registry;
 
 pub use bootstrap::{
     BootstrapError, BootstrapStatus, BuildManifest, DesktopRuntime, PackageLayout,
 };
-
-pub mod file_grants;
-pub mod model_operations;
 
 use tauri::Manager;
 
