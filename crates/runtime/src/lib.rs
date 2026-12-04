@@ -5,3 +5,4 @@ pub mod engine;
 pub mod hardware;
 pub mod llm;
 pub mod scheduler;
+pub mod catalog;

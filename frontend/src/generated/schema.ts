@@ -9,8 +9,7 @@ export const contractsSchema: AnySchemaObject =   {
       "Accelerator": {
         "maxLength": 64,
         "maxUtf8Bytes": 64,
-        "minLength": 1,
-        "pattern": "^[A-Za-z0-9+, -]+$",
+        "pattern": "^(?!\\+)(?!.*\\+\\+)[A-Za-z0-9+, -]*[A-Za-z0-9, -](?![\\s\\S])",
         "type": "string"
       },
       "AcceptedResult": {
@@ -563,7 +562,7 @@ export const contractsSchema: AnySchemaObject =   {
         "type": "object"
       },
       "Digest": {
-        "pattern": "^sha256:[0-9a-f]{64}$",
+        "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])",
         "type": "string"
       },
       "Document": {
@@ -1903,7 +1902,7 @@ export const contractsSchema: AnySchemaObject =   {
         "type": "object"
       },
       "Id": {
-        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])",
         "type": "string"
       },
       "InputAssetRef": {
@@ -2960,7 +2959,7 @@ export const contractsSchema: AnySchemaObject =   {
       "Lang": {
         "maxLength": 35,
         "maxUtf8Bytes": 35,
-        "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$",
+        "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*(?![\\s\\S])",
         "type": "string"
       },
       "MatchMode": {
@@ -4962,6 +4961,7 @@ export const contractsSchema: AnySchemaObject =   {
         "properties": {
           "href": {
             "maxUtf8Bytes": 2048,
+            "minLength": 1,
             "type": "string"
           },
           "range": {
@@ -5052,7 +5052,7 @@ export const contractsSchema: AnySchemaObject =   {
       },
       "Time": {
         "format": "date-time",
-        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z(?![\\s\\S])",
         "type": "string"
       },
       "TranslateInputSegment": {

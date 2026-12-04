@@ -1,0 +1,29 @@
+{
+  "entry": "sensevoice-small-int8",
+  "retrieved_at": "2026-12-04T16:35:57Z",
+  "tree_api": "https://huggingface.co/api/models/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/tree/2365baeacb507f821a0c8120fcee3d484dba7a07?recursive=true",
+  "commit": "2365baeacb507f821a0c8120fcee3d484dba7a07",
+  "members": {
+    "model.int8.onnx": {
+      "size_bytes": 239233841,
+      "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+      "digest_source": "hf_lfs_oid",
+      "url": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/model.int8.onnx",
+      "git_blob_sha1": null
+    },
+    "tokens.txt": {
+      "size_bytes": 315894,
+      "sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+      "digest_source": "pinned_download",
+      "url": "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/tokens.txt",
+      "git_blob_sha1": "2cfc92fc2ff26aaa690b7c01fd96b41109413881"
+    },
+    "LICENSE": {
+      "size_bytes": 5306,
+      "sha256": "7dba975a2069691db4992b0592d70828b330d2f8a30a71450f4e152a554e84f8",
+      "digest_source": "pinned_download",
+      "url": "https://raw.githubusercontent.com/modelscope/FunASR/9d3e62bc052fbcb4121caf80394806eef35622ca/MODEL_LICENSE",
+      "git_blob_sha1": null
+    }
+  }
+}

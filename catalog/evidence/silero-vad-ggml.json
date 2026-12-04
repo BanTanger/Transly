@@ -1,0 +1,22 @@
+{
+  "entry": "silero-vad-ggml",
+  "retrieved_at": "2026-12-04T16:35:57Z",
+  "tree_api": "https://huggingface.co/api/models/ggml-org/whisper-vad/tree/9ffd54a1e1ee413ddf265af9913beaf518d1639b?recursive=true",
+  "commit": "9ffd54a1e1ee413ddf265af9913beaf518d1639b",
+  "members": {
+    "ggml-silero-v5.1.2.bin": {
+      "size_bytes": 885098,
+      "sha256": "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf",
+      "digest_source": "hf_lfs_oid",
+      "url": "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v5.1.2.bin",
+      "git_blob_sha1": null
+    },
+    "LICENSE": {
+      "size_bytes": 1075,
+      "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
+      "digest_source": "pinned_download",
+      "url": "https://huggingface.co/onnx-community/silero-vad/resolve/e71cae966052b992a7eca6b17738916ce0eca4ec/LICENSE",
+      "git_blob_sha1": "0bf5e90cac691b999d4a35044f97167d7bbbf0b9"
+    }
+  }
+}

@@ -1,0 +1,1647 @@
+[
+  {
+    "schema_version": 1,
+    "id": "comic-text-detector-onnx",
+    "family": "Comic-Text-Detector",
+    "role": "detect",
+    "origin": {
+      "kind": "huggingface",
+      "repo": "mayocream/comic-text-detector-onnx",
+      "revision": "a5d67ec772adef819ef5b0e7aa701fcf4c8bf74a",
+      "provenance": "catalog"
+    },
+    "architecture": "comic-text-detector",
+    "runtime": "onnxruntime",
+    "runtime_build": "onnxruntime-1.19.2",
+    "format": "onnx",
+    "quant": "fp32",
+    "files": [
+      {
+        "path": "comic-text-detector.onnx",
+        "kind": "weights",
+        "sha256": "1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f",
+        "size_bytes": 94669756,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/mayocream/comic-text-detector-onnx/resolve/a5d67ec772adef819ef5b0e7aa701fcf4c8bf74a/comic-text-detector.onnx"
+        ]
+      },
+      {
+        "path": "NOTICE-CTD.md",
+        "kind": "license",
+        "sha256": "b5fc14e37dacaf0bba0256c4f76cb5f8089b46e9246451af6d980690871271e9",
+        "size_bytes": 3018,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://raw.githubusercontent.com/dmMaze/comic-text-detector/440b978563c71b758e31aaa315d100faba1efa2f/README.md"
+        ]
+      }
+    ],
+    "size_bytes": 94672774,
+    "aggregate_sha256": "fc790758148b21333cc2b334c08e55868a15823a487a2d22fd313785d17c2408",
+    "license": {
+      "code_id": "LicenseRef-Transly-PrivateUse",
+      "weights_id": "LicenseRef-CTD-PrivateUse",
+      "text_path": "NOTICE-CTD.md",
+      "text_sha256": "b5fc14e37dacaf0bba0256c4f76cb5f8089b46e9246451af6d980690871271e9",
+      "source_url": "https://github.com/dmMaze/comic-text-detector/issues/16#issuecomment-5420752692",
+      "requires_acceptance": true,
+      "restrictions": [
+        "Private, non-commercial local use by the operator is permitted by the checkpoint author README (pinned at 440b978563c71b758e31aaa315d100faba1efa2f): \"you can use the models this repo provided to generate labels for comics/manga\".",
+        "The only Apache-2.0 grant for the checkpoints (dmMaze/comic-text-detector issue #16, comment 5420752692) is conditional on removing the YOLO portions: \"I can grant you Apache 2.0 for the checkpoints (.onnx, .pt files). You'll need to remove the YOLO portions and write the inference code yourself\". The YOLOv5s backbone is the shared feature extractor for the seg and det heads, so this manifest makes no Apache-2.0 or GPL-3.0 claim for the shipped bytes and the condition is not met.",
+        "No redistribution, no app bundling and no release: the artifact may be downloaded only after this private-use manifest and its acceptance record exist, for this private project only.",
+        "Training data is not licensed: the author states the sets and fonts are not shared; the model used roughly 1/3 Manga109-s, 1/3 DCM and 1/3 synthetic data, and Manga109-s forbids dataset redistribution and requires an indication when derived models are published.",
+        "Weights are transported from a pinned third-party Hugging Face mirror (mayocream/comic-text-detector-onnx, revision a5d67ec772adef819ef5b0e7aa701fcf4c8bf74a) whose bytes match the publisher hash 1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f; the mirror's license label is not evidence and is not adopted.",
+        "Activation requires an explicit private-use declaration (LicenseDeclaration::PrivateUse); this is a local use permission, not a redistribution license, and it is not a legal redistribution claim."
+      ]
+    },
+    "minimum_hardware": [
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "metal",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1073741824,
+        "device_budget_bytes": 1073741824,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cuda",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1073741824,
+        "device_budget_bytes": 1073741824,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "vulkan",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1073741824,
+        "device_budget_bytes": 1073741824,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "cpu",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1073741824,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1073741824,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1073741824,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      }
+    ],
+    "chat_template": {
+      "mode": "none",
+      "template_id": null,
+      "sha256": null,
+      "thinking": "not_applicable",
+      "max_context_tokens": 0
+    },
+    "entrypoint": "comic-text-detector.onnx",
+    "dependencies": []
+  },
+  {
+    "schema_version": 1,
+    "id": "hunyuan-mt-7b-q4_k_m",
+    "family": "Hunyuan-MT",
+    "role": "translate",
+    "origin": {
+      "kind": "huggingface",
+      "repo": "mradermacher/Hunyuan-MT-7B-GGUF",
+      "revision": "e931b061dc6836d2c921eabf822b1d6324778564",
+      "provenance": "catalog"
+    },
+    "architecture": "hunyuan-dense",
+    "runtime": "llama.cpp",
+    "runtime_build": "llama.cpp-b12973",
+    "format": "gguf",
+    "quant": "Q4_K_M",
+    "files": [
+      {
+        "path": "Hunyuan-MT-7B.Q4_K_M.gguf",
+        "kind": "weights",
+        "sha256": "08b4dd8f25002592526194defd2481febcc9008fe37e67accde9bbe29d28cecf",
+        "size_bytes": 4624950272,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/mradermacher/Hunyuan-MT-7B-GGUF/resolve/e931b061dc6836d2c921eabf822b1d6324778564/Hunyuan-MT-7B.Q4_K_M.gguf"
+        ]
+      },
+      {
+        "path": "License.txt",
+        "kind": "license",
+        "sha256": "e06a68c428986ba3fcadbf040f94869088db3779b39e9a734d4018769af84f20",
+        "size_bytes": 15731,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/tencent/Hunyuan-MT-7B/resolve/9305c78383f0bcc94358e08667ee2c76107877e3/License.txt"
+        ]
+      }
+    ],
+    "size_bytes": 4624966003,
+    "aggregate_sha256": "36d44744ee211eda2f292ffa7dbf2e5aed5d0933f7e1fa9dfc4ef4d9da80de8c",
+    "license": {
+      "code_id": "Tencent-Hunyuan-Community-License",
+      "weights_id": "Tencent-Hunyuan-Community-License",
+      "text_path": "License.txt",
+      "text_sha256": "e06a68c428986ba3fcadbf040f94869088db3779b39e9a734d4018769af84f20",
+      "source_url": "https://huggingface.co/tencent/Hunyuan-MT-7B/resolve/9305c78383f0bcc94358e08667ee2c76107877e3/License.txt",
+      "requires_acceptance": true,
+      "restrictions": [
+        "Territory excludes the European Union, United Kingdom and South Korea (License 1.k, 5.c)",
+        "More than 100M monthly active users in the preceding calendar month requires a separate Tencent license (Section 4)",
+        "Must not use the works or their outputs to improve any other AI model (Section 5.b)",
+        "Distribution requires a NOTICE file quoting the Tencent notice (Section 3.d)",
+        "Governed by Hong Kong SAR law (Section 9)"
+      ]
+    },
+    "minimum_hardware": [
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "metal",
+        "ram_bytes": 17179869184,
+        "available_ram_bytes": 8589934592,
+        "device_budget_bytes": 6979321856,
+        "ctx_limit": 8192,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cuda",
+        "ram_bytes": 17179869184,
+        "available_ram_bytes": 8589934592,
+        "device_budget_bytes": 6979321856,
+        "ctx_limit": 8192,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "vulkan",
+        "ram_bytes": 17179869184,
+        "available_ram_bytes": 8589934592,
+        "device_budget_bytes": 6979321856,
+        "ctx_limit": 8192,
+        "cpu_features": []
+      }
+    ],
+    "chat_template": {
+      "mode": "bundled",
+      "template_id": "hunyuan-mt-chatml",
+      "sha256": "788ac16c5d7bfefc28655928ad524c8f378a44cb24d24fb125d6a5859b167677",
+      "thinking": "off",
+      "max_context_tokens": 8192
+    },
+    "entrypoint": "Hunyuan-MT-7B.Q4_K_M.gguf",
+    "dependencies": []
+  },
+  {
+    "schema_version": 1,
+    "id": "lama-onnx",
+    "family": "LaMa",
+    "role": "inpaint",
+    "origin": {
+      "kind": "local",
+      "repo": null,
+      "revision": "aacb33bc95b11ec8d8a6fbd39acb4f454ce943fcf3a9764da4dc8b84e57e297a",
+      "provenance": "catalog"
+    },
+    "architecture": "ffcresnet",
+    "runtime": "onnxruntime",
+    "runtime_build": "onnxruntime-1.23.2",
+    "format": "onnx",
+    "quant": "fp32",
+    "files": [
+      {
+        "path": "model.onnx",
+        "kind": "weights",
+        "sha256": "aa1a97cdaaa76698dc3c4f20cb94ac3c4ccaf3dd4128eddee3914b42cdb8fcc5",
+        "size_bytes": 205672470,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": []
+      },
+      {
+        "path": "config.yaml",
+        "kind": "config",
+        "sha256": "4fdeed49926e13b101c4dd9e193acec9e58677dfdb4ba49dd6a3a8927964e2a7",
+        "size_bytes": 3947,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": []
+      },
+      {
+        "path": "LICENSE",
+        "kind": "license",
+        "sha256": "4ceeeac5a802e86c413c22b16cce8e9a22027b0250c97e6f8ac97c14cf0542c0",
+        "size_bytes": 11348,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": []
+      }
+    ],
+    "size_bytes": 205687765,
+    "aggregate_sha256": "aacb33bc95b11ec8d8a6fbd39acb4f454ce943fcf3a9764da4dc8b84e57e297a",
+    "license": {
+      "code_id": "Apache-2.0",
+      "weights_id": "Apache-2.0",
+      "text_path": "LICENSE",
+      "text_sha256": "4ceeeac5a802e86c413c22b16cce8e9a22027b0250c97e6f8ac97c14cf0542c0",
+      "source_url": "https://raw.githubusercontent.com/advimman/lama/552cd55c94c9a143080aa855e7a8bdb2998d55bb/LICENSE",
+      "requires_acceptance": false,
+      "restrictions": [
+        "Weights are the controlled ONNX export of smartywu/big-lama@05cb2be7f8dbe6ca7c6e78f4fc827a4b2baaa4a9 (big-lama.zip 381428720 B, sha256 f1b358ca24093b93a106183b98a3dea6e8ed09f3b43ea7251eb2c81e7b4575f6), originating from advimman/lama.",
+        "The upstream checkpoint is loaded only by the controlled build through a restricted unpickler; upstream pickles are never accepted on a user machine.",
+        "Only the controlled ONNX export may be a member; the ONNX runs with dynamic H/W multiples of 8 and must be invoked on tile boundaries."
+      ]
+    },
+    "minimum_hardware": [
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "metal",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 3221225472,
+        "device_budget_bytes": 3221225472,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cuda",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 3221225472,
+        "device_budget_bytes": 3221225472,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "vulkan",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 3221225472,
+        "device_budget_bytes": 3221225472,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "cpu",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 3221225472,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 3221225472,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 3221225472,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      }
+    ],
+    "chat_template": {
+      "mode": "none",
+      "template_id": null,
+      "sha256": null,
+      "thinking": "not_applicable",
+      "max_context_tokens": 0
+    },
+    "entrypoint": "model.onnx",
+    "dependencies": []
+  },
+  {
+    "schema_version": 1,
+    "id": "manga-ocr-base",
+    "family": "Manga-OCR",
+    "role": "ocr",
+    "origin": {
+      "kind": "local",
+      "repo": null,
+      "revision": "81f60ac8b91b7d48eab9913b0ed1e75a2da4f4dc3a8d92d4e36c580d6e727065",
+      "provenance": "catalog"
+    },
+    "architecture": "vision-encoder-decoder",
+    "runtime": "transformers",
+    "runtime_build": "transformers-4.57.1",
+    "format": "safetensors",
+    "quant": "fp32",
+    "files": [
+      {
+        "path": "model.safetensors",
+        "kind": "weights",
+        "sha256": "0258ed554abde341ef9568c05e6de145a2c3cb480170dee7b5fddc48aa3e2859",
+        "size_bytes": 444055680,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": []
+      },
+      {
+        "path": "config.json",
+        "kind": "config",
+        "sha256": "8c0e395de8fa699daaac21aee33a4ba9bd1309cfbff03147813d2a025f39f349",
+        "size_bytes": 77546,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": []
+      },
+      {
+        "path": "preprocessor_config.json",
+        "kind": "config",
+        "sha256": "af4eb4d79cf61b47010fc0bc9352ee967579c417423b4917188d809b7e048948",
+        "size_bytes": 228,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": []
+      },
+      {
+        "path": "special_tokens_map.json",
+        "kind": "config",
+        "sha256": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3",
+        "size_bytes": 112,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": []
+      },
+      {
+        "path": "tokenizer_config.json",
+        "kind": "tokenizer",
+        "sha256": "d775ad1deac162dc56b84e9b8638f95ed8a1f263d0f56f4f40834e26e205e266",
+        "size_bytes": 486,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": []
+      },
+      {
+        "path": "vocab.txt",
+        "kind": "vocabulary",
+        "sha256": "344fbb6b8bf18c57839e924e2c9365434697e0227fac00b88bb4899b78aa594d",
+        "size_bytes": 24072,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": []
+      },
+      {
+        "path": "LICENSE",
+        "kind": "license",
+        "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+        "size_bytes": 11357,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": []
+      }
+    ],
+    "size_bytes": 444169481,
+    "aggregate_sha256": "81f60ac8b91b7d48eab9913b0ed1e75a2da4f4dc3a8d92d4e36c580d6e727065",
+    "license": {
+      "code_id": "Apache-2.0",
+      "weights_id": "Apache-2.0",
+      "text_path": "LICENSE",
+      "text_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "source_url": "https://raw.githubusercontent.com/kha-white/manga-ocr/c333b5d36e88d539d6b040b4c4cf90ad5ecd4f69/LICENSE",
+      "requires_acceptance": false,
+      "restrictions": [
+        "Model card declares apache-2.0 and names Manga109-s as the training dataset; the code repository LICENSE is the Apache-2.0 text bundled here.",
+        "If a derived model is published, the Manga109-s use must be indicated and the dataset itself must not be redistributed (Manga109 terms).",
+        "Weights are the controlled safetensors conversion of kha-white/manga-ocr-base@aa6573bd10b0d446cbf622e29c3e084914df9741; the upstream pytorch_model.bin pickle is never loaded on a user machine."
+      ]
+    },
+    "minimum_hardware": [
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "cpu",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1610612736,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1610612736,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1610612736,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      }
+    ],
+    "chat_template": {
+      "mode": "none",
+      "template_id": null,
+      "sha256": null,
+      "thinking": "not_applicable",
+      "max_context_tokens": 0
+    },
+    "entrypoint": "model.safetensors",
+    "dependencies": []
+  },
+  {
+    "schema_version": 1,
+    "id": "qwen3-4b-q4_k_m",
+    "family": "Qwen3",
+    "role": "translate",
+    "origin": {
+      "kind": "huggingface",
+      "repo": "Qwen/Qwen3-4B-GGUF",
+      "revision": "bc640142c66e1fdd12af0bd68f40445458f3869b",
+      "provenance": "catalog"
+    },
+    "architecture": "qwen3",
+    "runtime": "llama.cpp",
+    "runtime_build": "llama.cpp-b12973",
+    "format": "gguf",
+    "quant": "Q4_K_M",
+    "files": [
+      {
+        "path": "Qwen3-4B-Q4_K_M.gguf",
+        "kind": "weights",
+        "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+        "size_bytes": 2497280256,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf"
+        ]
+      },
+      {
+        "path": "LICENSE",
+        "kind": "license",
+        "sha256": "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd",
+        "size_bytes": 11544,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/LICENSE"
+        ]
+      }
+    ],
+    "size_bytes": 2497291800,
+    "aggregate_sha256": "f510c959ad17bccac714338f2ac43fec2791f6267615c1a4286584e5faba98c2",
+    "license": {
+      "code_id": "Apache-2.0",
+      "weights_id": "Apache-2.0",
+      "text_path": "LICENSE",
+      "text_sha256": "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd",
+      "source_url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/LICENSE",
+      "requires_acceptance": false,
+      "restrictions": []
+    },
+    "minimum_hardware": [
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "metal",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 5368709120,
+        "device_budget_bytes": 3758096384,
+        "ctx_limit": 4096,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cuda",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 5368709120,
+        "device_budget_bytes": 3758096384,
+        "ctx_limit": 4096,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "vulkan",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 5368709120,
+        "device_budget_bytes": 3758096384,
+        "ctx_limit": 4096,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "cpu",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 5368709120,
+        "device_budget_bytes": 0,
+        "ctx_limit": 4096,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 5368709120,
+        "device_budget_bytes": 0,
+        "ctx_limit": 4096,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 5368709120,
+        "device_budget_bytes": 0,
+        "ctx_limit": 4096,
+        "cpu_features": []
+      }
+    ],
+    "chat_template": {
+      "mode": "bundled",
+      "template_id": "qwen3-chatml",
+      "sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8",
+      "thinking": "off",
+      "max_context_tokens": 4096
+    },
+    "entrypoint": "Qwen3-4B-Q4_K_M.gguf",
+    "dependencies": []
+  },
+  {
+    "schema_version": 1,
+    "id": "qwen3-8b-iq4_xs",
+    "family": "Qwen3",
+    "role": "translate",
+    "origin": {
+      "kind": "huggingface",
+      "repo": "unsloth/Qwen3-8B-GGUF",
+      "revision": "a6adef130ffb23ddaf1a62fec9dced968c9bc482",
+      "provenance": "catalog"
+    },
+    "architecture": "qwen3",
+    "runtime": "llama.cpp",
+    "runtime_build": "llama.cpp-b12973",
+    "format": "gguf",
+    "quant": "IQ4_XS",
+    "files": [
+      {
+        "path": "Qwen3-8B-IQ4_XS.gguf",
+        "kind": "weights",
+        "sha256": "30a433372c4c986754e30cfaa05848ab78896d38d34b6b275b24c409857801cb",
+        "size_bytes": 4581287744,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/unsloth/Qwen3-8B-GGUF/resolve/a6adef130ffb23ddaf1a62fec9dced968c9bc482/Qwen3-8B-IQ4_XS.gguf"
+        ]
+      },
+      {
+        "path": "LICENSE",
+        "kind": "license",
+        "sha256": "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd",
+        "size_bytes": 11544,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/LICENSE"
+        ]
+      }
+    ],
+    "size_bytes": 4581299288,
+    "aggregate_sha256": "e849a815075ef821ed2ecfd3f157627c5773eaf2b9a7d4407bd603353235d7bb",
+    "license": {
+      "code_id": "Apache-2.0",
+      "weights_id": "Apache-2.0",
+      "text_path": "LICENSE",
+      "text_sha256": "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd",
+      "source_url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/LICENSE",
+      "requires_acceptance": false,
+      "restrictions": []
+    },
+    "minimum_hardware": [
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "metal",
+        "ram_bytes": 17179869184,
+        "available_ram_bytes": 8589934592,
+        "device_budget_bytes": 5153960756,
+        "ctx_limit": 4096,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cuda",
+        "ram_bytes": 17179869184,
+        "available_ram_bytes": 8589934592,
+        "device_budget_bytes": 5153960756,
+        "ctx_limit": 4096,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "vulkan",
+        "ram_bytes": 17179869184,
+        "available_ram_bytes": 8589934592,
+        "device_budget_bytes": 5153960756,
+        "ctx_limit": 4096,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "vulkan",
+        "ram_bytes": 17179869184,
+        "available_ram_bytes": 8589934592,
+        "device_budget_bytes": 5153960756,
+        "ctx_limit": 4096,
+        "cpu_features": []
+      }
+    ],
+    "chat_template": {
+      "mode": "bundled",
+      "template_id": "qwen3-chatml",
+      "sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8",
+      "thinking": "off",
+      "max_context_tokens": 16384
+    },
+    "entrypoint": "Qwen3-8B-IQ4_XS.gguf",
+    "dependencies": []
+  },
+  {
+    "schema_version": 1,
+    "id": "qwen3-8b-q4_k_m",
+    "family": "Qwen3",
+    "role": "translate",
+    "origin": {
+      "kind": "huggingface",
+      "repo": "Qwen/Qwen3-8B-GGUF",
+      "revision": "7c41481f57cb95916b40956ab2f0b139b296d974",
+      "provenance": "catalog"
+    },
+    "architecture": "qwen3",
+    "runtime": "llama.cpp",
+    "runtime_build": "llama.cpp-b12973",
+    "format": "gguf",
+    "quant": "Q4_K_M",
+    "files": [
+      {
+        "path": "Qwen3-8B-Q4_K_M.gguf",
+        "kind": "weights",
+        "sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785",
+        "size_bytes": 5027783488,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf"
+        ]
+      },
+      {
+        "path": "LICENSE",
+        "kind": "license",
+        "sha256": "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd",
+        "size_bytes": 11544,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/LICENSE"
+        ]
+      }
+    ],
+    "size_bytes": 5027795032,
+    "aggregate_sha256": "3e49371121ae67e7a0b90fc39152e341bdc2056d57b122fc3dec6789bdd0f8c8",
+    "license": {
+      "code_id": "Apache-2.0",
+      "weights_id": "Apache-2.0",
+      "text_path": "LICENSE",
+      "text_sha256": "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd",
+      "source_url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/LICENSE",
+      "requires_acceptance": false,
+      "restrictions": []
+    },
+    "minimum_hardware": [
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "metal",
+        "ram_bytes": 17179869184,
+        "available_ram_bytes": 8589934592,
+        "device_budget_bytes": 6979321856,
+        "ctx_limit": 16384,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cuda",
+        "ram_bytes": 17179869184,
+        "available_ram_bytes": 8589934592,
+        "device_budget_bytes": 6979321856,
+        "ctx_limit": 16384,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "vulkan",
+        "ram_bytes": 17179869184,
+        "available_ram_bytes": 8589934592,
+        "device_budget_bytes": 6979321856,
+        "ctx_limit": 16384,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "vulkan",
+        "ram_bytes": 17179869184,
+        "available_ram_bytes": 8589934592,
+        "device_budget_bytes": 6979321856,
+        "ctx_limit": 8192,
+        "cpu_features": []
+      }
+    ],
+    "chat_template": {
+      "mode": "bundled",
+      "template_id": "qwen3-chatml",
+      "sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8",
+      "thinking": "off",
+      "max_context_tokens": 16384
+    },
+    "entrypoint": "Qwen3-8B-Q4_K_M.gguf",
+    "dependencies": []
+  },
+  {
+    "schema_version": 1,
+    "id": "qwen3-8b-q4_k_s",
+    "family": "Qwen3",
+    "role": "translate",
+    "origin": {
+      "kind": "huggingface",
+      "repo": "unsloth/Qwen3-8B-GGUF",
+      "revision": "a6adef130ffb23ddaf1a62fec9dced968c9bc482",
+      "provenance": "catalog"
+    },
+    "architecture": "qwen3",
+    "runtime": "llama.cpp",
+    "runtime_build": "llama.cpp-b12973",
+    "format": "gguf",
+    "quant": "Q4_K_S",
+    "files": [
+      {
+        "path": "Qwen3-8B-Q4_K_S.gguf",
+        "kind": "weights",
+        "sha256": "a0f19938dcdc036ac66a817a34a694fc64d1e2301653a2aaa0380f35df3dcb3c",
+        "size_bytes": 4802012992,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/unsloth/Qwen3-8B-GGUF/resolve/a6adef130ffb23ddaf1a62fec9dced968c9bc482/Qwen3-8B-Q4_K_S.gguf"
+        ]
+      },
+      {
+        "path": "LICENSE",
+        "kind": "license",
+        "sha256": "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd",
+        "size_bytes": 11544,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/LICENSE"
+        ]
+      }
+    ],
+    "size_bytes": 4802024536,
+    "aggregate_sha256": "9ef0346bb4c053d4e53e48f02b2f835cd2257ed2c22bd844dd84c143c058bc37",
+    "license": {
+      "code_id": "Apache-2.0",
+      "weights_id": "Apache-2.0",
+      "text_path": "LICENSE",
+      "text_sha256": "5de36594c10839788a8c589443a8ef9d8b8d17c65a1b5807206ae037fc36c6bd",
+      "source_url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/LICENSE",
+      "requires_acceptance": false,
+      "restrictions": []
+    },
+    "minimum_hardware": [
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "metal",
+        "ram_bytes": 17179869184,
+        "available_ram_bytes": 8589934592,
+        "device_budget_bytes": 5798205850,
+        "ctx_limit": 8192,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cuda",
+        "ram_bytes": 17179869184,
+        "available_ram_bytes": 8589934592,
+        "device_budget_bytes": 5798205850,
+        "ctx_limit": 8192,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "vulkan",
+        "ram_bytes": 17179869184,
+        "available_ram_bytes": 8589934592,
+        "device_budget_bytes": 5798205850,
+        "ctx_limit": 8192,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "vulkan",
+        "ram_bytes": 17179869184,
+        "available_ram_bytes": 8589934592,
+        "device_budget_bytes": 5798205850,
+        "ctx_limit": 8192,
+        "cpu_features": []
+      }
+    ],
+    "chat_template": {
+      "mode": "bundled",
+      "template_id": "qwen3-chatml",
+      "sha256": "a55ee1b1660128b7098723e0abcd92caa0788061051c62d51cbe87d9cf1974d8",
+      "thinking": "off",
+      "max_context_tokens": 16384
+    },
+    "entrypoint": "Qwen3-8B-Q4_K_S.gguf",
+    "dependencies": []
+  },
+  {
+    "schema_version": 1,
+    "id": "rapidocr-ppocrv5-onnx",
+    "family": "PP-OCRv5",
+    "role": "ocr",
+    "origin": {
+      "kind": "huggingface",
+      "repo": "PaddlePaddle/PP-OCRv5_mobile_det_onnx",
+      "revision": "e6f4fa85f00e168c862bc462aebca69eef9b3d3d",
+      "provenance": "catalog"
+    },
+    "architecture": "pp-ocrv5",
+    "runtime": "onnxruntime",
+    "runtime_build": "onnxruntime-1.19.2",
+    "format": "onnx",
+    "quant": "fp32",
+    "files": [
+      {
+        "path": "det/inference.onnx",
+        "kind": "weights",
+        "sha256": "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d",
+        "size_bytes": 4826518,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/det/inference.onnx"
+        ]
+      },
+      {
+        "path": "det/inference.yml",
+        "kind": "config",
+        "sha256": "98069072e1b6b37d727fd9d9f11725faa46d6ea0de012f2ed26caea011c37699",
+        "size_bytes": 903,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.yml"
+        ]
+      },
+      {
+        "path": "rec/inference.onnx",
+        "kind": "weights",
+        "sha256": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092",
+        "size_bytes": 16534782,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/ed152b8b495f84de93cda5709d768548a9127622/inference.onnx"
+        ]
+      },
+      {
+        "path": "rec/inference.yml",
+        "kind": "vocabulary",
+        "sha256": "5dfeb2777f6d0db8177d8128a8acfcf6e6276dc4ac73ea3bf0dc06d6a5e85d8e",
+        "size_bytes": 148345,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/ed152b8b495f84de93cda5709d768548a9127622/inference.yml"
+        ]
+      },
+      {
+        "path": "LICENSE",
+        "kind": "license",
+        "sha256": "3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e",
+        "size_bytes": 11376,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/5cf92330404ea5860077b488557bdce2268e980e/LICENSE"
+        ]
+      }
+    ],
+    "size_bytes": 21521924,
+    "aggregate_sha256": "63fc377bb5b95cdd7afc20c06e98442ccc43d2b1aed6bf16b527e5e5fe3c56d4",
+    "license": {
+      "code_id": "Apache-2.0",
+      "weights_id": "Apache-2.0",
+      "text_path": "LICENSE",
+      "text_sha256": "3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e",
+      "source_url": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/5cf92330404ea5860077b488557bdce2268e980e/LICENSE",
+      "requires_acceptance": false,
+      "restrictions": []
+    },
+    "minimum_hardware": [
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "metal",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1073741824,
+        "device_budget_bytes": 1073741824,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cuda",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1073741824,
+        "device_budget_bytes": 1073741824,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "vulkan",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1073741824,
+        "device_budget_bytes": 1073741824,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "cpu",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1073741824,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1073741824,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1073741824,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      }
+    ],
+    "chat_template": {
+      "mode": "none",
+      "template_id": null,
+      "sha256": null,
+      "thinking": "not_applicable",
+      "max_context_tokens": 0
+    },
+    "entrypoint": "det/inference.onnx",
+    "dependencies": []
+  },
+  {
+    "schema_version": 1,
+    "id": "sensevoice-small-int8",
+    "family": "SenseVoice",
+    "role": "asr",
+    "origin": {
+      "kind": "huggingface",
+      "repo": "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+      "revision": "2365baeacb507f821a0c8120fcee3d484dba7a07",
+      "provenance": "catalog"
+    },
+    "architecture": "sensevoice",
+    "runtime": "sherpa-onnx",
+    "runtime_build": "sherpa-onnx-2.0.3",
+    "format": "onnx",
+    "quant": "int8",
+    "files": [
+      {
+        "path": "model.int8.onnx",
+        "kind": "weights",
+        "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51",
+        "size_bytes": 239233841,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/model.int8.onnx"
+        ]
+      },
+      {
+        "path": "tokens.txt",
+        "kind": "vocabulary",
+        "sha256": "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc",
+        "size_bytes": 315894,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/tokens.txt"
+        ]
+      },
+      {
+        "path": "LICENSE",
+        "kind": "license",
+        "sha256": "7dba975a2069691db4992b0592d70828b330d2f8a30a71450f4e152a554e84f8",
+        "size_bytes": 5306,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://raw.githubusercontent.com/modelscope/FunASR/9d3e62bc052fbcb4121caf80394806eef35622ca/MODEL_LICENSE"
+        ]
+      }
+    ],
+    "size_bytes": 239555041,
+    "aggregate_sha256": "ed382a1331e363c674160d57f68d63b8c3aea4ec34468d253f17388c03b16e23",
+    "license": {
+      "code_id": "MIT",
+      "weights_id": "FunASR-Model-License-1.1",
+      "text_path": "LICENSE",
+      "text_sha256": "7dba975a2069691db4992b0592d70828b330d2f8a30a71450f4e152a554e84f8",
+      "source_url": "https://raw.githubusercontent.com/modelscope/FunASR/9d3e62bc052fbcb4121caf80394806eef35622ca/MODEL_LICENSE",
+      "requires_acceptance": false,
+      "restrictions": [
+        "Attribution and retention of the model name are required (FunASR Model Open Source License 2.2)"
+      ]
+    },
+    "minimum_hardware": [
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "cpu",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1073741824,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1073741824,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 4294967296,
+        "available_ram_bytes": 1073741824,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      }
+    ],
+    "chat_template": {
+      "mode": "none",
+      "template_id": null,
+      "sha256": null,
+      "thinking": "not_applicable",
+      "max_context_tokens": 0
+    },
+    "entrypoint": "model.int8.onnx",
+    "dependencies": [
+      "silero-vad-onnx"
+    ]
+  },
+  {
+    "schema_version": 1,
+    "id": "silero-vad-ggml",
+    "family": "Silero-VAD",
+    "role": "asr",
+    "origin": {
+      "kind": "huggingface",
+      "repo": "ggml-org/whisper-vad",
+      "revision": "9ffd54a1e1ee413ddf265af9913beaf518d1639b",
+      "provenance": "catalog"
+    },
+    "architecture": "silero-vad",
+    "runtime": "whisper.cpp",
+    "runtime_build": "whisper.cpp-1.9.6",
+    "format": "whisper-ggml",
+    "quant": "fp32",
+    "files": [
+      {
+        "path": "ggml-silero-v5.1.2.bin",
+        "kind": "weights",
+        "sha256": "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf",
+        "size_bytes": 885098,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v5.1.2.bin"
+        ]
+      },
+      {
+        "path": "LICENSE",
+        "kind": "license",
+        "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
+        "size_bytes": 1075,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/onnx-community/silero-vad/resolve/e71cae966052b992a7eca6b17738916ce0eca4ec/LICENSE"
+        ]
+      }
+    ],
+    "size_bytes": 886173,
+    "aggregate_sha256": "c00b69d977a0f64b8c57a957f00d81623963b16a33e7e7c19808d0a46f89626d",
+    "license": {
+      "code_id": "MIT",
+      "weights_id": "MIT",
+      "text_path": "LICENSE",
+      "text_sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
+      "source_url": "https://huggingface.co/onnx-community/silero-vad/resolve/e71cae966052b992a7eca6b17738916ce0eca4ec/LICENSE",
+      "requires_acceptance": false,
+      "restrictions": []
+    },
+    "minimum_hardware": [
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "cpu",
+        "ram_bytes": 1073741824,
+        "available_ram_bytes": 268435456,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 1073741824,
+        "available_ram_bytes": 268435456,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 1073741824,
+        "available_ram_bytes": 268435456,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      }
+    ],
+    "chat_template": {
+      "mode": "none",
+      "template_id": null,
+      "sha256": null,
+      "thinking": "not_applicable",
+      "max_context_tokens": 0
+    },
+    "entrypoint": "ggml-silero-v5.1.2.bin",
+    "dependencies": []
+  },
+  {
+    "schema_version": 1,
+    "id": "silero-vad-onnx",
+    "family": "Silero-VAD",
+    "role": "asr",
+    "origin": {
+      "kind": "huggingface",
+      "repo": "onnx-community/silero-vad",
+      "revision": "e71cae966052b992a7eca6b17738916ce0eca4ec",
+      "provenance": "catalog"
+    },
+    "architecture": "silero-vad",
+    "runtime": "onnxruntime",
+    "runtime_build": "onnxruntime-1.19.2",
+    "format": "onnx",
+    "quant": "int8",
+    "files": [
+      {
+        "path": "onnx/model_int8.onnx",
+        "kind": "weights",
+        "sha256": "90b026c95f054d59d7bf79387b0ed93c8950f35a4d8b741cd78d4bb23a7d2776",
+        "size_bytes": 639383,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/onnx-community/silero-vad/resolve/e71cae966052b992a7eca6b17738916ce0eca4ec/onnx/model_int8.onnx"
+        ]
+      },
+      {
+        "path": "LICENSE",
+        "kind": "license",
+        "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
+        "size_bytes": 1075,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/onnx-community/silero-vad/resolve/e71cae966052b992a7eca6b17738916ce0eca4ec/LICENSE"
+        ]
+      }
+    ],
+    "size_bytes": 640458,
+    "aggregate_sha256": "9976e2df994af90f63f5af3dd5d6f777e6a5a98615a3a8fdbd77a2591619dbaf",
+    "license": {
+      "code_id": "MIT",
+      "weights_id": "MIT",
+      "text_path": "LICENSE",
+      "text_sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
+      "source_url": "https://huggingface.co/onnx-community/silero-vad/resolve/e71cae966052b992a7eca6b17738916ce0eca4ec/LICENSE",
+      "requires_acceptance": false,
+      "restrictions": []
+    },
+    "minimum_hardware": [
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "cpu",
+        "ram_bytes": 1073741824,
+        "available_ram_bytes": 268435456,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 1073741824,
+        "available_ram_bytes": 268435456,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 1073741824,
+        "available_ram_bytes": 268435456,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      }
+    ],
+    "chat_template": {
+      "mode": "none",
+      "template_id": null,
+      "sha256": null,
+      "thinking": "not_applicable",
+      "max_context_tokens": 0
+    },
+    "entrypoint": "onnx/model_int8.onnx",
+    "dependencies": []
+  },
+  {
+    "schema_version": 1,
+    "id": "whisper-turbo-ct2",
+    "family": "Whisper",
+    "role": "asr",
+    "origin": {
+      "kind": "huggingface",
+      "repo": "deepdml/faster-whisper-large-v3-turbo-ct2",
+      "revision": "4df90f75321148c3a29a9e2351b7ddf8f5b115a8",
+      "provenance": "catalog"
+    },
+    "architecture": "whisper",
+    "runtime": "ctranslate2",
+    "runtime_build": "ctranslate2-4.9.2",
+    "format": "ctranslate2",
+    "quant": "fp16",
+    "files": [
+      {
+        "path": "model.bin",
+        "kind": "weights",
+        "sha256": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da",
+        "size_bytes": 1617884929,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/deepdml/faster-whisper-large-v3-turbo-ct2/resolve/4df90f75321148c3a29a9e2351b7ddf8f5b115a8/model.bin"
+        ]
+      },
+      {
+        "path": "config.json",
+        "kind": "config",
+        "sha256": "b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e",
+        "size_bytes": 2263,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/deepdml/faster-whisper-large-v3-turbo-ct2/resolve/4df90f75321148c3a29a9e2351b7ddf8f5b115a8/config.json"
+        ]
+      },
+      {
+        "path": "preprocessor_config.json",
+        "kind": "config",
+        "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+        "size_bytes": 340,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/deepdml/faster-whisper-large-v3-turbo-ct2/resolve/4df90f75321148c3a29a9e2351b7ddf8f5b115a8/preprocessor_config.json"
+        ]
+      },
+      {
+        "path": "tokenizer.json",
+        "kind": "tokenizer",
+        "sha256": "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd",
+        "size_bytes": 2710337,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/deepdml/faster-whisper-large-v3-turbo-ct2/resolve/4df90f75321148c3a29a9e2351b7ddf8f5b115a8/tokenizer.json"
+        ]
+      },
+      {
+        "path": "vocabulary.json",
+        "kind": "vocabulary",
+        "sha256": "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1",
+        "size_bytes": 1068114,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/deepdml/faster-whisper-large-v3-turbo-ct2/resolve/4df90f75321148c3a29a9e2351b7ddf8f5b115a8/vocabulary.json"
+        ]
+      },
+      {
+        "path": "LICENSE",
+        "kind": "license",
+        "sha256": "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d",
+        "size_bytes": 1063,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://raw.githubusercontent.com/openai/whisper/86098128c0b4f24f0e2aa2994de830614b474227/LICENSE"
+        ]
+      }
+    ],
+    "size_bytes": 1621667046,
+    "aggregate_sha256": "c731c0158d6bfcecc83daf92f227ecf1a46828460872d1d0caf0879ced5f221b",
+    "license": {
+      "code_id": "MIT",
+      "weights_id": "MIT",
+      "text_path": "LICENSE",
+      "text_sha256": "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d",
+      "source_url": "https://raw.githubusercontent.com/openai/whisper/86098128c0b4f24f0e2aa2994de830614b474227/LICENSE",
+      "requires_acceptance": false,
+      "restrictions": []
+    },
+    "minimum_hardware": [
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cuda",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 3221225472,
+        "device_budget_bytes": 3221225472,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "cpu",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 3221225472,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 3221225472,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 3221225472,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      }
+    ],
+    "chat_template": {
+      "mode": "none",
+      "template_id": null,
+      "sha256": null,
+      "thinking": "not_applicable",
+      "max_context_tokens": 0
+    },
+    "entrypoint": "model.bin",
+    "dependencies": [
+      "silero-vad-onnx"
+    ]
+  },
+  {
+    "schema_version": 1,
+    "id": "whisper-turbo-ggml",
+    "family": "Whisper",
+    "role": "asr",
+    "origin": {
+      "kind": "huggingface",
+      "repo": "ggerganov/whisper.cpp",
+      "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+      "provenance": "catalog"
+    },
+    "architecture": "whisper",
+    "runtime": "whisper.cpp",
+    "runtime_build": "whisper.cpp-1.9.6",
+    "format": "whisper-ggml",
+    "quant": "fp16",
+    "files": [
+      {
+        "path": "ggml-large-v3-turbo.bin",
+        "kind": "weights",
+        "sha256": "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+        "size_bytes": 1624555275,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo.bin"
+        ]
+      },
+      {
+        "path": "LICENSE",
+        "kind": "license",
+        "sha256": "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d",
+        "size_bytes": 1063,
+        "shard_index": 1,
+        "shard_count": 1,
+        "sources": [
+          "https://raw.githubusercontent.com/openai/whisper/86098128c0b4f24f0e2aa2994de830614b474227/LICENSE"
+        ]
+      }
+    ],
+    "size_bytes": 1624556338,
+    "aggregate_sha256": "95be02d74d12c9e4c32f6f3af98b43ccafe6f0a31088e886f40043c15ff1ad16",
+    "license": {
+      "code_id": "MIT",
+      "weights_id": "MIT",
+      "text_path": "LICENSE",
+      "text_sha256": "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d",
+      "source_url": "https://raw.githubusercontent.com/openai/whisper/86098128c0b4f24f0e2aa2994de830614b474227/LICENSE",
+      "requires_acceptance": false,
+      "restrictions": []
+    },
+    "minimum_hardware": [
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "metal",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 3221225472,
+        "device_budget_bytes": 3221225472,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "vulkan",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 3221225472,
+        "device_budget_bytes": 3221225472,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "aarch64",
+        "backend": "cpu",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 3221225472,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "macos",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 3221225472,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      },
+      {
+        "os": "windows",
+        "arch": "x86_64",
+        "backend": "cpu",
+        "ram_bytes": 8589934592,
+        "available_ram_bytes": 3221225472,
+        "device_budget_bytes": 0,
+        "ctx_limit": 0,
+        "cpu_features": []
+      }
+    ],
+    "chat_template": {
+      "mode": "none",
+      "template_id": null,
+      "sha256": null,
+      "thinking": "not_applicable",
+      "max_context_tokens": 0
+    },
+    "entrypoint": "ggml-large-v3-turbo.bin",
+    "dependencies": [
+      "silero-vad-ggml"
+    ]
+  }
+]
