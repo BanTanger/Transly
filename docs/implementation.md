@@ -41,7 +41,7 @@
       "title": "建立五 crate、前端与内部场景 driver",
       "milestone": "M0",
       "depends_on": [],
-      "scope": ["Cargo.toml", "src-tauri/Cargo.toml", "src-tauri/src/main.rs", "crates/*/Cargo.toml", "frontend/package.json", "frontend/index.html", "frontend/vite.config.*", "frontend/tsconfig*.json", "frontend/src/main.ts", "frontend/src/seed/", "engine/pyproject.toml", "tools/driver/Cargo.toml", "tools/driver/src/main.rs", "tools/driver/src/scenario_registry.rs", "scripts/check-dependencies.py", "tools/driver/build.rs", "engine/tests/test_bootstrap.py", "frontend/tests/seed/", "Cargo.lock", "frontend/pnpm-lock.yaml", "src-tauri/src/lib.rs"],
+      "scope": ["Cargo.toml", "src-tauri/Cargo.toml", "src-tauri/src/main.rs", "crates/*/Cargo.toml", "crates/*/src/lib.rs", "frontend/package.json", "frontend/index.html", "frontend/vite.config.*", "frontend/tsconfig*.json", "frontend/src/main.ts", "frontend/src/seed/", "frontend/src/styles/", "engine/pyproject.toml", "engine/uv.lock", "engine/transly_engine/__init__.py", "tools/driver/Cargo.toml", "tools/driver/src/main.rs", "tools/driver/src/scenario_registry.rs", "tools/driver/src/scenario_manifest.rs", "scripts/check-dependencies.py", "tools/driver/build.rs", "engine/tests/test_bootstrap.py", "frontend/tests/seed/", "Cargo.lock", "frontend/pnpm-lock.yaml", "src-tauri/src/lib.rs", "src-tauri/build.rs", "src-tauri/tauri.conf.json", "src-tauri/icons/", ".gitignore"],
       "change": "建立 tech-proposal 的目标目录、Vite+TypeScript 前端与 transly-driver 开发工具。driver 场景由各自 scenarios/*.rs 的固定描述符自动发现，T01 实现发现与重复场景拒绝测试，后续票不改共享 main.rs 或 registry。前端仅建立 quiet 空窗口和 seed token，不占未来 feature 目录；建立测试命令，不加入 UI 框架。",
       "acceptance": ["cargo test --workspace、Python 包测试入口与前端 test 命令均可执行且返回 0", "依赖检查能拒绝 core 依赖 Tauri/SQLite 及同层 crate 互引，前端加载 quiet token 的受信空窗口"],
       "design_refs": ["docs/tech-proposal.md#2-可直接建立的仓库骨架", "docs/design/20-desktop-integration.md#1-进程拓扑与状态机"],
@@ -817,3 +817,17 @@ PASS review revisions: 11/11; verification command owners: 35/35
 | T33 | #59 | M4 |
 | T34 | #60 | M3 |
 | T35 | #62 | M4 |
+
+## 实施记录
+
+### T01 基线
+
+五个产品 crate 与开发 driver 已建立。driver 在构建时发现独占场景描述符，拒绝重复 ID；当前尚无能力场景，不宣称可翻译。依赖检查覆盖 core 的传递依赖、同层互引和前端 feature 边界。core 的序列化与 Schema、store 的 bundled SQLite、runtime 的 HTTP 与进程依赖由本票锁定，消费者不得自行改清单。
+
+已运行 `cargo test --workspace --locked`、`python3 -m pytest engine/tests`、`pnpm --dir frontend test`、`pnpm --dir frontend build`、`python3 scripts/check-dependencies.py --self-test` 与 `cargo run -p transly-driver -- list`。macOS 原生窗口可启动；尚未验证 Windows、安装包、engine 或模型。T02–T10 的验收仍未通过。
+
+独立复验发现最初基线依赖未提交的 `frontend/dist`，从纯提交内容运行 workspace 测试会失败。T01 补上开发 `devUrl`，使 debug 测试不依赖前端构建目录；release 仍须先构建真实前端。Windows 必需的 `icon.ico` 在 T01 建立，后续打包票接手。capture/runtime 用 `deny(unsafe_code)`，仅原生边界可局部放行 FFI；core/store 继续禁止 unsafe。Python 验收须使用符合 `>=3.12` 的解释器及锁定依赖，不能把系统 Python 3.9 的退出码当成该环境通过。
+
+修正后的源码快照 `8f6f731965cb1751df5e2b6126fe7964ce121187` 经 `git archive` 导出，在没有 `frontend/dist` 的目录运行 `cargo test --workspace --locked`，8 个 driver 测试通过。Python 3.12.13 下运行 `uv run --project engine --python 3.12 --frozen --extra test python -m pytest engine/tests`，2 项通过；前端 4 项通过且生产构建成功；依赖正常检查与含传递同层互引、Tauri plugin 的自检通过。临时场景实际被 driver 自动发现并执行，重复 ID 的第二个场景被拒绝，未将探针提交为产品能力。修正后的原生 App 在开发服务器配合下已启动；原生截图捕获被系统拒绝，未绕过权限，浏览器的 seed 截图不作为原生截图。Windows 实机仍未验证。
+
+补充修正：core 的禁止依赖包含 `windows-sys`；driver 构建脚本监听整个 `src`，既覆盖描述符生成器改动，也覆盖原本不存在的 `scenarios/` 首次创建，不依赖旧的构建缓存。

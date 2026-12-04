@@ -1,0 +1,27 @@
+[package]
+name = "transly-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Transly desktop shell: Tauri commands, windows, tray and pipeline assembly"
+
+[lib]
+name = "transly_app"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+transly-core = { path = "../crates/core" }
+transly-capture = { path = "../crates/capture" }
+transly-runtime = { path = "../crates/runtime" }
+transly-store = { path = "../crates/store" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

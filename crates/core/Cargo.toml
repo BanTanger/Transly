@@ -1,0 +1,16 @@
+[package]
+name = "transly-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Pure domain logic: entities, stage graph, job transitions, fingerprints (no Tauri, SQLite, HTTP or native capture)"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+schemars.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+unicode-normalization.workspace = true

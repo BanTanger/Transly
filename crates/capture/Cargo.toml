@@ -1,0 +1,9 @@
+[package]
+name = "transly-capture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Screenshot, selection, clipboard, audio and display geometry for macOS and Windows"
+
+[dependencies]
+transly-core = { path = "../core" }
