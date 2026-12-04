@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+"""Build the real PyInstaller onedir sidecar and the minimal Tauri package.
+
+Usage:
+    python scripts/package-desktop.py --target aarch64-apple-darwin --profile smoke
+
+Only the host target is built. Cross-architecture staging and fake runtimes are
+rejected instead of being simulated. T04 accepts only smoke and never produces a
+release package.
+
+The output layout is the one in docs/design/20-desktop-integration.md §5:
+``build/desktop-resources/{sidecar,runtime,build-manifest.json}`` is staged first
+and is kept separate from ``frontend/dist``. The Tauri build then copies it into
+the app resources. A smoke package may use a host Homebrew llama runtime; the
+manifest records the runtime's actual minimum OS instead of claiming the macOS 13
+floor.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "packaging"))
+
+import package_build as build  # noqa: E402
+
+
+
+class CommandError(RuntimeError):
+    pass
+
+
+def run(command: list[str], *, cwd: Path = ROOT, env: dict[str, str] | None = None) -> str:
+    try:
+        result = subprocess.run(
+            command,
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+    except OSError as error:
+        raise build.PrerequisiteError(f"{command[0]} is unavailable: {error}") from error
+    if result.returncode != 0:
+        raise CommandError(
+            f"{' '.join(command)} failed with {result.returncode}:\n"
+            f"{result.stdout.strip()}\n{result.stderr.strip()}"
+        )
+    return result.stdout
+
+
+def python_312(explicit: str | None) -> Path:
+    candidates: list[Path] = []
+    if explicit:
+        candidates.append(Path(explicit).expanduser())
+    else:
+        found = shutil.which("python3.12")
+        if found:
+            candidates.append(Path(found))
+        uv = shutil.which("uv")
+        if uv:
+            try:
+                discovered = run([uv, "python", "find", "3.12"]).strip()
+                if discovered:
+                    candidates.append(Path(discovered))
+            except (CommandError, build.PrerequisiteError):
+                pass
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        version = run(
+            [str(candidate), "-c", "import sys; print('%d.%d' % sys.version_info[:2])"]
+        ).strip()
+        if version == "3.12":
+            return candidate.resolve()
+    raise build.PrerequisiteError(
+        "CPython 3.12 is required for PyInstaller; install python3.12 or pass --python"
+    )
+
+
+def ensure_build_venv(root: Path, interpreter: Path) -> Path:
+    venv_dir = root / ".venv-build"
+    python = venv_dir / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    if not python.is_file():
+        run([str(interpreter), "-m", "venv", str(venv_dir)])
+    version = run([str(python), "-c", "import sys; print('%d.%d' % sys.version_info[:2])"]).strip()
+    if version != "3.12":
+        raise build.PrerequisiteError(
+            f"{venv_dir} was created with Python {version}; remove it and rerun with 3.12"
+        )
+    return python
+
+
+def install_build_lock(root: Path, python: Path) -> None:
+    lock = root / "engine" / "requirements-build.lock"
+    if not lock.is_file():
+        raise build.PrerequisiteError(f"{lock} is missing")
+    run(
+        [
+            str(python),
+            "-m",
+            "pip",
+            "install",
+            "--disable-pip-version-check",
+            "--no-deps",
+            "--require-hashes",
+            "-r",
+            str(lock),
+        ]
+    )
+
+
+def build_sidecar(root: Path, python: Path) -> Path:
+    resources = root / "build" / "desktop-resources"
+    if resources.exists():
+        shutil.rmtree(resources)
+    distpath = resources / "sidecar"
+    distpath.mkdir(parents=True)
+    env = os.environ.copy()
+    for key in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP"):
+        env.pop(key, None)
+    run(
+        [
+            str(python),
+            "-m",
+            "PyInstaller",
+            "--onedir",
+            "--console",
+            "--clean",
+            "--noconfirm",
+            "--name",
+            "transly-engine",
+            "--contents-directory",
+            "_internal",
+            "--distpath",
+            str(distpath),
+            "--paths",
+            str(root / "engine"),
+            str(root / "engine" / "entry.py"),
+        ],
+        env=env,
+    )
+    engine_dir = distpath / "transly-engine"
+    executable = engine_dir / ("transly-engine.exe" if sys.platform == "win32" else "transly-engine")
+    if not executable.is_file():
+        raise build.BuildError(f"PyInstaller did not produce {executable}")
+    internal = engine_dir / "_internal"
+    if not internal.is_dir() or not any(internal.iterdir()):
+        raise build.BuildError("PyInstaller onedir has no _internal contents")
+    build.assert_native_arch(executable)
+    return resources
+
+
+def verify_frontend_layout(root: Path) -> None:
+    config = json.loads((root / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+    frontend_dist = (root / "src-tauri" / config["build"]["frontendDist"]).resolve()
+    resources = (root / "build" / "desktop-resources").resolve()
+    if resources == frontend_dist or frontend_dist in resources.parents or resources in frontend_dist.parents:
+        raise build.BuildError(
+            "frontendDist and desktop-resources must stay separate; "
+            "the frontend build must not clear the sidecar staging"
+        )
+    if not (root / "frontend" / "package.json").is_file():
+        raise build.PrerequisiteError("frontend/package.json is missing")
+
+
+def backend_name(platform_name: str) -> str:
+    return "metal" if platform_name == "darwin" else "vulkan"
+
+
+def authorize_release(profile: str) -> None:
+    if profile != "smoke":
+        raise build.PrerequisiteError("T04 only builds smoke packages; release packaging is unavailable")
+
+
+def validate_backend_set(runtime: build.RuntimeInfo, platform_name: str, profile: str) -> None:
+    expected = {"darwin": {"metal", "cpu"}, "windows": {"vulkan", "cpu"}}[platform_name]
+    if profile == "release" and not expected.issubset(set(runtime.backend_names)):
+        raise build.BuildError(
+            f"release packaging needs backend directories {sorted(expected)}; "
+            f"found {list(runtime.backend_names)}"
+        )
+    if not runtime.backend_names:
+        raise build.BuildError("no llama backend was staged")
+
+
+def tauri_build(root: Path) -> None:
+    env = os.environ.copy()
+    for key in (
+        "APPLE_CERTIFICATE",
+        "APPLE_CERTIFICATE_PASSWORD",
+        "APPLE_ID",
+        "APPLE_PASSWORD",
+        "APPLE_TEAM_ID",
+        "APPLE_API_KEY",
+        "APPLE_API_ISSUER",
+        "APPLE_API_KEY_PATH",
+        "APPLE_SIGNING_IDENTITY",
+    ):
+        env.pop(key, None)
+    local_tauri = root / "frontend" / "node_modules" / ".bin" / "tauri"
+    attempts = []
+    if local_tauri.is_file():
+        attempts.append(([str(local_tauri), "--version"], [str(local_tauri), "build", "--bundles", "app"]))
+    attempts += [
+        (["pnpm", "tauri", "--version"], ["pnpm", "tauri", "build", "--bundles", "app"]),
+        (["cargo", "tauri", "--version"], ["cargo", "tauri", "build", "--bundles", "app"]),
+        (["tauri", "--version"], ["tauri", "build", "--bundles", "app"]),
+    ]
+    for probe, command in attempts:
+        try:
+            run(probe)
+        except (CommandError, build.PrerequisiteError):
+            continue
+        run(command, env=env)
+        return
+    raise build.PrerequisiteError(
+        "no Tauri 2 CLI is installed; install @tauri-apps/cli in frontend/ or run "
+        "`cargo install tauri-cli --version '^2'` before packaging"
+    )
+
+
+def find_package(root: Path, platform_name: str, version: str) -> Path:
+    if platform_name == "darwin":
+        candidates = [
+            root / "target" / "release" / "bundle" / "macos" / "Transly.app",
+            root / "src-tauri" / "target" / "release" / "bundle" / "macos" / "Transly.app",
+        ]
+        for candidate in candidates:
+            if candidate.is_dir():
+                return candidate
+        raise build.BuildError(
+            "Tauri build finished but Transly.app was not found in target/ or src-tauri/target/"
+        )
+    candidates = list((root / "target" / "release" / "bundle" / "nsis").glob("Transly_*_x64-setup.exe"))
+    candidates += list(
+        (root / "src-tauri" / "target" / "release" / "bundle" / "nsis").glob(
+            "Transly_*_x64-setup.exe"
+        )
+    )
+    for candidate in candidates:
+        if version in candidate.name:
+            return candidate
+    raise build.BuildError(
+        "Tauri build finished but the NSIS currentUser installer was not found; "
+        "the Windows acceptance path installs the package before the audit runs"
+    )
+
+
+def ad_hoc_sign(app: Path) -> None:
+    run(["xattr", "-cr", str(app)])
+    resources = app / "Contents" / "Resources"
+    for path in sorted(resources.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        if not build.is_macho(path):
+            continue
+        run(["codesign", "--force", "--sign", "-", str(path)])
+    engine = resources / "sidecar" / "transly-engine" / "transly-engine"
+    if not engine.is_file():
+        raise build.BuildError(f"packaged engine is missing at {engine}")
+    run(
+        [
+            "codesign",
+            "--force",
+            "--sign",
+            "-",
+            "--identifier",
+            "com.transly.app.engine",
+            "-r=designated => identifier \"com.transly.app.engine\"",
+            str(engine),
+        ]
+    )
+    bundles: list[Path] = []
+    for path in resources.rglob("*"):
+        if path.is_dir() and path.suffix in {".framework", ".app"}:
+            bundles.append(path)
+    for bundle in sorted(bundles, key=lambda item: len(item.parts), reverse=True):
+        run(["codesign", "--force", "--sign", "-", str(bundle)])
+    run(
+        [
+            "codesign",
+            "--force",
+            "--sign",
+            "-",
+            "--identifier",
+            "com.transly.app",
+            "-r=designated => identifier \"com.transly.app\"",
+            str(app),
+        ]
+    )
+    run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)])
+
+
+def align_app_minimum_os(app: Path, document: dict) -> None:
+    """Never let a host smoke runtime inherit a macOS 13 compatibility claim."""
+    info = app / "Contents" / "Info.plist"
+    if not info.is_file():
+        return
+    plist = plistlib.loads(info.read_bytes())
+    declared = str(plist.get("LSMinimumSystemVersion", ""))
+    actual = document["minimum_os"]
+    if not declared or tuple(int(part) for part in declared.split(".")) < tuple(
+        int(part) for part in actual.split(".")
+    ):
+        plist["LSMinimumSystemVersion"] = actual
+        info.write_bytes(plistlib.dumps(plist, fmt=plistlib.FMT_XML))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--target", required=True, help="host target triple (or 'host')")
+    parser.add_argument("--profile", choices=("smoke",), default="smoke")
+    parser.add_argument("--python", help="CPython 3.12 interpreter")
+    parser.add_argument("--llama-source", type=Path, help="validated runtime tree containing <backend>/llama-server")
+    parser.add_argument("--no-sign", action="store_true", help="skip ad-hoc signing")
+    args = parser.parse_args(argv)
+
+    try:
+        authorize_release(args.profile)
+        target, platform_name, arch = build.resolve_target(args.target)
+        verify_frontend_layout(ROOT)
+        interpreter = python_312(args.python)
+        python = ensure_build_venv(ROOT, interpreter)
+        install_build_lock(ROOT, python)
+        resources = build_sidecar(ROOT, python)
+        runtime = build.stage_runtime(
+            ROOT,
+            resources / "runtime" / "llama",
+            backend=backend_name(platform_name),
+            llama_source=args.llama_source,
+        )
+        validate_backend_set(runtime, platform_name, args.profile)
+        document = build.manifest(
+            ROOT,
+            profile=args.profile,
+            target_platform=platform_name,
+            arch=arch,
+            runtime=runtime,
+            resources=resources,
+        )
+        committed, staged = build.write_manifests(ROOT, document)
+        if not runtime.compatible_with_floor:
+            print(
+                f"warning: staged llama runtime needs macOS {runtime.minimum_os}, "
+                f"above the {document['minimum_os_target']} product floor; "
+                "the manifest records the actual minimum and this is not a release package",
+                file=sys.stderr,
+            )
+        tauri_build(ROOT)
+        package = find_package(ROOT, platform_name, document["version"])
+        if platform_name == "darwin":
+            align_app_minimum_os(package, document)
+            if not args.no_sign:
+                ad_hoc_sign(package)
+        summary = {
+            "target": target,
+            "profile": args.profile,
+            "package": str(package),
+            "manifest": str(committed),
+            "staged_manifest": str(staged),
+        }
+        if platform_name == "darwin":
+            summary["resources"] = str(package / "Contents" / "Resources")
+            summary["engine"] = str(
+                package
+                / "Contents"
+                / "Resources"
+                / "sidecar"
+                / "transly-engine"
+                / "transly-engine"
+            )
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return 0
+    except build.PrerequisiteError as error:
+        print(f"prerequisite missing: {error}", file=sys.stderr)
+        return 2
+    except build.BuildError as error:
+        print(f"package build failed: {error}", file=sys.stderr)
+        return 1
+    except CommandError as error:
+        print(f"command failed: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

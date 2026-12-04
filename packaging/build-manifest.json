@@ -1,0 +1,29 @@
+{
+  "product": "Transly",
+  "version": "0.1.0",
+  "build_id": "947b42b33ad8-dirty-smoke-20261204T164533Z",
+  "profile": "smoke",
+  "platform": "darwin",
+  "arch": "aarch64",
+  "minimum_os": "26.0.0",
+  "minimum_os_target": "13.0",
+  "protocol_version": 1,
+  "data_schema_version": 1,
+  "readable_schema_min": 1,
+  "readable_schema_max": 1,
+  "engine_version": "0.1.0",
+  "llama_build": "8360 (559646472)",
+  "backend_names": [
+    "metal"
+  ],
+  "runtime_provenance": {
+    "source": "host-homebrew",
+    "compatible_with_target_floor": false,
+    "notices": [
+      "AUTHORS",
+      "LICENSE",
+      "LICENSE-openssl.txt",
+      "NOTICES.txt"
+    ]
+  }
+}

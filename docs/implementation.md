@@ -854,6 +854,13 @@ Rust supervisor 与 Python 控制循环通过冻结的 JSONL 信封完成 hello�
 
 本机已运行 `cargo test -p transly-runtime --test engine_protocol` 的 12 项和 Python protocol 的 50 项；实际 `engine-lifecycle --faults all` 通过，覆盖帧上限、旧代次、两次重启预算、阻塞 worker、取消、父死与 EOF 退出。macOS 使用已核验身份的独立进程组；Windows 的 suspended/Job object 代码仍需目标机运行证据。
 
+### T04 onedir smoke
+
+本机 `package-desktop.py --target aarch64-apple-darwin --profile smoke` 生成完整 PyInstaller onedir 与 Tauri App。`audit-package.py --checks resources,handshake,exit` 通过；清空 PATH 后包内 engine 完成 hello/ping、正常 shutdown 与 stdin EOF 退出，未依赖系统 Python。实际 App 由 canonical 路径启动后观测到 `engine_ready` 与所属 engine 子进程，正常退出无残留。17 项包审计故障测试与 6 项 App bootstrap 测试通过。
+
+仅执行用户明确放行的本机 ad-hoc 签名，无证书、公证、上传或发布。host Homebrew llama 的 Mach-O 最低版本是 macOS 26，清单如实记录，不能当 macOS 13 或 Windows 安装验收。CLI 仅接受 smoke，T29 发布流程未实现或执行。
+
+
 ### T05 canonical store
 
 SQLite 完整 schema v1 由单写线程提交，读连接启用外键。迁移前备份并校验，future schema 在 SQLite 打开前只读拒绝。分页游标绑定 revision 与父实体，大正文通过 Unicode scalar 范围重建，不截断伪装完整。
