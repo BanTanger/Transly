@@ -845,3 +845,10 @@ Rust core 定义 canonical 实体、六类 Pipeline、Stage 路径、Job 迁移�
 可空字段要求键存在，未知字段与枚举拒绝。`Job.error` 分离 ErrorCode、VideoLinkError 与传输码。请求/结果按稳定 Segment ID 对齐，拒绝重复、缺失、外来 ID 和 generation 变化。speech_bar 的宽度、字号和透明度边界与六主题共享验证，不保存 cookie 或永久权限授权。
 
 验收入口仍为本文件 T02 命令；本票不宣称 engine、数据库、模型或文本 Job 已接通。
+
+### T03 engine 控制面
+
+Rust supervisor 与 Python 控制循环通过冻结的 JSONL 信封完成 hello、ping、run、cancel、release_gpu 和 shutdown。控制线程不等待工作线程；缺失管线返回明确错误，不伪造单元成功。进程代次变化中断已发出的 Job，不自动重放。
+
+本机已运行 `cargo test -p transly-runtime --test engine_protocol` 的 12 项和 Python protocol 的 50 项；实际 `engine-lifecycle --faults all` 通过，覆盖帧上限、旧代次、两次重启预算、阻塞 worker、取消、父死与 EOF 退出。macOS 使用已核验身份的独立进程组；Windows 的 suspended/Job object 代码仍需目标机运行证据。
+
