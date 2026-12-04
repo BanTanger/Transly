@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod bootstrap;
+pub mod file_grants;
 
 pub use bootstrap::{
     BootstrapError, BootstrapStatus, BuildManifest, DesktopRuntime, PackageLayout,
