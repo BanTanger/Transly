@@ -2,7 +2,8 @@ import "./styles/tokens.css";
 import "./styles/shell.css";
 
 import { applySeedTheme } from "./seed/theme";
-import { mountSeedShell } from "./seed/shell";
+import { mountHostShell } from "./components/host/shell";
+import { startHost } from "./app/host";
 
 const root = document.getElementById("app");
 if (root === null) {
@@ -10,4 +11,7 @@ if (root === null) {
 }
 
 applySeedTheme();
-mountSeedShell(root);
+void startHost(root).then((handle) => {
+  mountHostShell(root, "Transly", handle.status);
+  window.addEventListener("beforeunload", () => handle.unmount(), { once: true });
+});

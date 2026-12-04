@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
     "ajv": "8.17.1",
     "ajv-formats": "3.0.1"
   },

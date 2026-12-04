@@ -8,19 +8,29 @@ pub mod model_operations;
 mod pipeline_dispatch;
 mod pipeline_handlers;
 mod pipeline_registry;
+pub mod ui_dispatch;
+mod ui_registry;
 
 pub use bootstrap::{
     BootstrapError, BootstrapStatus, BuildManifest, DesktopRuntime, PackageLayout,
 };
 
-use tauri::Manager;
+use tauri::{Manager, Runtime};
+
+use crate::ui_dispatch::UiHost;
 
 /// Run the desktop shell. The setup hook installs the packaged engine owner;
 /// both exit hooks stop it with a bounded deadline.
 pub fn run() {
     let app = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            ui_dispatch::ui_invoke,
+            ui_dispatch::ui_commands,
+            ui_dispatch::ui_status
+        ])
         .setup(|app| {
             bootstrap::install(&app.handle());
+            install_job_host(&app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -31,9 +41,85 @@ pub fn run() {
             event,
             tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
         ) {
+            if let Some(ui) = handle.try_state::<UiHost>() {
+                ui.shutdown();
+            }
             if let Some(runtime) = handle.try_state::<DesktopRuntime>() {
                 runtime.shutdown();
             }
         }
     });
+}
+
+/// Mount the one Job host over the engine the bootstrap already owns.
+///
+/// A smoke build may pass a canonical provider profile and its in-memory token
+/// through `TRANSLY_SMOKE_PROVIDER_PROFILE` / `TRANSLY_SMOKE_PROVIDER_TOKEN`.
+/// Production builds never read those variables, so the default remains the
+/// product's local provider with no implicit cloud fallback.
+fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>) {
+    let Some(supervisor) = app
+        .try_state::<DesktopRuntime>()
+        .and_then(|runtime| runtime.take_supervisor())
+    else {
+        eprintln!("transly-app info job_host_skip no_engine");
+        app.manage(UiHost::new(None));
+        return;
+    };
+    let resources = match app.path().resource_dir() {
+        Ok(path) => path,
+        Err(error) => {
+            eprintln!("transly-app error job_host resource_dir={error}");
+            let _ = supervisor.shutdown(std::time::Duration::from_secs(3));
+            app.manage(UiHost::new(None));
+            return;
+        }
+    };
+    let layout = match PackageLayout::resolve(&resources) {
+        Ok(layout) => layout,
+        Err(error) => {
+            eprintln!("transly-app error job_host layout={error}");
+            let _ = supervisor.shutdown(std::time::Duration::from_secs(3));
+            app.manage(UiHost::new(None));
+            return;
+        }
+    };
+    let data_root = match app.path().app_data_dir() {
+        Ok(path) => path.join("transly"),
+        Err(error) => {
+            eprintln!("transly-app error job_host data_root={error}");
+            let _ = supervisor.shutdown(std::time::Duration::from_secs(3));
+            app.manage(UiHost::new(None));
+            return;
+        }
+    };
+    let mut config = crate::jobs::JobHostConfig::new(data_root, layout.engine_launch())
+        .with_supervisor(std::sync::Arc::new(supervisor));
+    if let (Ok(profile_path), Ok(token)) = (
+        std::env::var("TRANSLY_SMOKE_PROVIDER_PROFILE"),
+        std::env::var("TRANSLY_SMOKE_PROVIDER_TOKEN"),
+    ) {
+        match std::fs::read_to_string(&profile_path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<transly_core::ProviderProfile>(&text).ok())
+        {
+            Some(profile) => {
+                config = config
+                    .with_provider_profile(profile)
+                    .with_provider_credential(transly_runtime::llm::ProviderCredential::new(token))
+                    .with_cloud_enabled(true);
+            }
+            None => eprintln!("transly-app error job_host smoke_profile_invalid"),
+        }
+    }
+    match crate::jobs::JobHost::open(config) {
+        Ok(host) => {
+            eprintln!("transly-app info job_host_ready");
+            app.manage(UiHost::new(Some(host)));
+        }
+        Err(error) => {
+            eprintln!("transly-app error job_host_open={}", error.message_key);
+            app.manage(UiHost::new(None));
+        }
+    }
 }
