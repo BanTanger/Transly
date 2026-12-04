@@ -4,19 +4,24 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 
 import pytest
 
+import transly_engine.protocol.server as server_module
 from support import (
     BlockingDispatcher,
     FixedDispatcher,
     Harness,
     hello_frame,
+    id7,
     ping_frame,
+    release_frame,
     run_frame,
     shutdown_frame,
 )
+from transly_engine.protocol.frames import UNKNOWN_REQUEST_ID
 
 _STDERR = re.compile(r"^transly-engine (info|warn|error) [a-z_]{1,32}$")
 
@@ -139,3 +144,101 @@ def test_all_stdout_lines_are_protocol_frames() -> None:
         frame = json.loads(line)
         assert frame["v"] == 1
         assert frame["kind"] in {"response", "error", "event"}
+
+
+def test_frame_truncated_by_eof_is_rejected_not_processed() -> None:
+    harness = Harness().start()
+    try:
+        _handshake(harness)
+        harness.send_partial(json.dumps(ping_frame(generation=3)).encode("utf-8"))
+        harness.close_input()
+        error = harness.read(2.0)
+        assert error["kind"] == "error"
+        assert error["request_id"] == UNKNOWN_REQUEST_ID
+        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False}
+        assert harness.join(3.5)
+        assert harness.exit_code == 0
+    finally:
+        harness.close()
+
+
+def test_eof_with_blocked_compute_and_pending_release_attempts_close() -> None:
+    dispatcher = BlockingDispatcher()
+    harness = Harness(dispatcher).start()
+    try:
+        _handshake(harness)
+        harness.send(run_frame(generation=3))
+        assert dispatcher.started.wait(1.0)
+        harness.send(release_frame(generation=3, request_id=id7(61)))
+        # Reading this ping proves the control loop handled the release first.
+        harness.send(ping_frame(generation=3))
+        assert harness.read(2.0)["result"] == {"state": "busy"}
+
+        harness.close_input()
+        assert dispatcher.closed.wait(2.0), "dispatcher.close was not attempted"
+        assert harness.join(3.5), "engine did not exit within 3.5s after stdin EOF"
+        assert harness.exit_code == 0
+        # No silent success for a session that still holds the GPU.
+        assert dispatcher.release_ids == []
+        while True:
+            try:
+                frame = harness.read(0.3)
+            except AssertionError:
+                break
+            assert frame.get("result") != {"accepted": True}, frame
+    finally:
+        dispatcher.release.set()
+        harness.close()
+
+
+class _LateDispatcher:
+    """Resolved only after shutdown began; records what actually ran."""
+
+    def __init__(self) -> None:
+        self.dispatched: list[object] = []
+        self.close_calls = 0
+        self.closed = threading.Event()
+
+    def dispatch(self, context: object) -> dict[str, object]:
+        self.dispatched.append(context)
+        return {}
+
+    def close(self) -> None:
+        self.close_calls += 1
+        self.closed.set()
+
+
+def test_close_runs_once_for_dispatcher_resolved_after_eof(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entered = threading.Event()
+    gate = threading.Event()
+    late = _LateDispatcher()
+
+    def _resolve() -> _LateDispatcher:
+        entered.set()
+        gate.wait(5.0)
+        return late
+
+    monkeypatch.setattr(server_module, "resolve_default_dispatcher", _resolve)
+    harness = Harness().start()
+    try:
+        _handshake(harness)
+        harness.send(run_frame(generation=3))
+        assert entered.wait(1.0), "worker never entered the resolver"
+        harness.close_input()
+        # Close is requested only after the job is cancelled and the worker is
+        # stopped; releasing the resolver before that would be a different race.
+        deadline = time.monotonic() + 1.0
+        while not harness.server._close_requested:
+            assert time.monotonic() < deadline, "shutdown never requested close"
+            time.sleep(0.005)
+        gate.set()
+        assert late.closed.wait(2.0), "late dispatcher was never closed"
+        assert harness.join(3.5), "engine did not exit within 3.5s after stdin EOF"
+        assert harness.exit_code == 0
+        assert late.close_calls == 1
+        assert late.dispatched == []
+    finally:
+        gate.set()
+        harness.close()

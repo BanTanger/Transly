@@ -13,6 +13,14 @@ pub struct PlatformGuard {
     group: libc::pid_t,
 }
 
+/// Containment prepared before the child is spawned. Unix needs no pre-spawn
+/// kernel object; [`configure`] puts the child in its own process group.
+pub struct Prepared;
+
+pub fn prepare() -> Result<Prepared, ContainmentError> {
+    Ok(Prepared)
+}
+
 pub fn configure(command: &mut Command) {
     command.process_group(0);
 }
@@ -25,7 +33,7 @@ pub fn exited_unreaped(pid: u32) -> bool {
 }
 
 pub fn adopt(
-    child: &mut Child,
+    child: &Child,
     session: &str,
 ) -> Result<(ProcessIdentity, PlatformGuard), ContainmentError> {
     let pid = child.id();
@@ -46,6 +54,16 @@ pub fn adopt(
     Ok((identity, PlatformGuard { group }))
 }
 
+impl Prepared {
+    pub fn adopt(
+        self,
+        child: &Child,
+        session: &str,
+    ) -> Result<(ProcessIdentity, PlatformGuard), ContainmentError> {
+        adopt(child, session)
+    }
+}
+
 pub fn is_alive_verified(identity: &ProcessIdentity) -> bool {
     if !process_exists(identity.pid) {
         return false;
@@ -60,27 +78,22 @@ pub fn is_alive_verified(identity: &ProcessIdentity) -> bool {
 }
 
 impl PlatformGuard {
-    pub fn kill_group(&mut self) {
-        if self.group <= 0 {
-            return;
-        }
-        unsafe {
-            libc::killpg(self.group, libc::SIGKILL);
-        }
-    }
-
+    /// Signal this group only when ownership is provable: either the leader is
+    /// still an unreaped child of this process, so its zombie pins the group ID,
+    /// or the live leader still matches the recorded PID, creation time,
+    /// canonical executable and group. A recycled PID, an `exec`-replaced
+    /// executable or a failed identity lookup is never signalled, so cleanup
+    /// can never kill an unrelated user process.
     pub fn release_group(&mut self, identity: &ProcessIdentity) {
         if self.group <= 0 {
             return;
         }
-        let present = unsafe { libc::kill(-self.group, 0) } == 0;
-        if !present {
+        if unsafe { libc::kill(-self.group, 0) } != 0 {
             return;
         }
-        let anchored = exited_unreaped(identity.pid)
-            || (start_time(identity.pid).ok() == Some(identity.start_time)
-                && unsafe { libc::getpgid(identity.pid as libc::pid_t) } == self.group);
-        if !anchored { return; }
+        if !exited_unreaped(identity.pid) && !is_alive_verified(identity) {
+            return;
+        }
         unsafe {
             libc::killpg(self.group, libc::SIGKILL);
         }
@@ -268,11 +281,19 @@ mod native {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
+    use std::io::{BufRead, BufReader, Read};
     use std::time::{Duration, Instant};
 
     fn alive(pid: i32) -> bool {
         (unsafe { libc::kill(pid, 0) }) == 0
+    }
+
+    fn wait_dead(pid: i32) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while alive(pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        !alive(pid)
     }
 
     #[test]
@@ -282,18 +303,20 @@ mod tests {
         command.stdout(std::process::Stdio::piped());
         configure(&mut command);
         let mut child = command.spawn().expect("spawn shell");
-        let mut guard = super::super::ChildContainment::adopt(&mut child, "containment-test").expect("adopt");
+        let mut stdout = child.stdout.take().expect("stdout");
+        let mut guard = super::super::prepare()
+            .expect("prepare")
+            .adopt(child, "containment-test")
+            .expect("adopt");
 
         assert_eq!(guard.identity().session, "containment-test");
         assert!(guard.identity().start_time > 0);
         assert!(guard.identity().executable.is_absolute());
         assert!(guard.is_alive_verified());
+        let leader = guard.identity().pid as i32;
 
         let mut output = String::new();
-        child
-            .stdout
-            .take()
-            .expect("stdout")
+        stdout
             .read_to_string(&mut output)
             .expect("read leftover pid");
         let leftover: i32 = output
@@ -304,19 +327,56 @@ mod tests {
             .parse()
             .expect("pid");
         let deadline = Instant::now() + Duration::from_secs(3);
-        while !exited_unreaped(child.id()) && Instant::now() < deadline {
+        while !exited_unreaped(leader as u32) && Instant::now() < deadline {
             std::thread::yield_now();
         }
-        assert!(exited_unreaped(child.id()));
+        assert!(exited_unreaped(leader as u32));
         assert!(alive(leftover), "the background member should outlive the shell");
 
-        guard.release();
-        let _ = child.wait();
+        // The leader is an unreaped zombie, so the group is still provably ours:
+        // clean the legitimate descendant, then reap the leader.
+        guard.terminate(Duration::from_secs(3));
+        assert!(wait_dead(leftover), "release must kill only this group's leftovers");
+        assert!(!alive(leader), "the leader must be reaped");
+    }
 
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while alive(leftover) && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
+    #[test]
+    fn mismatched_identity_never_signals_the_group() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "sleep 30 >/dev/null 2>&1 & echo $!; wait"]);
+        command.stdout(std::process::Stdio::piped());
+        configure(&mut command);
+        let mut child = command.spawn().expect("spawn shell");
+        let mut stdout = child.stdout.take().expect("stdout");
+        let mut guard = super::super::prepare()
+            .expect("prepare")
+            .adopt(child, "containment-test")
+            .expect("adopt");
+        let leader = guard.identity().pid as i32;
+
+        let mut line = String::new();
+        BufReader::new(&mut stdout)
+            .read_line(&mut line)
+            .expect("read leftover pid");
+        let leftover: i32 = line.trim().parse().expect("pid");
+        assert!(alive(leader));
+        assert!(alive(leftover));
+
+        // Simulate a recycled PID: the recorded canonical executable no longer
+        // matches the live process, so ownership cannot be proven.
+        guard.identity.executable = PathBuf::from("/definitely-not-the-spawned-executable");
+        guard.terminate(Duration::from_millis(200));
+        assert!(alive(leader), "an unverified leader must survive");
+        assert!(alive(leftover), "unrelated group members must survive");
+
+        // The guard deliberately no longer owns the group; clean up by hand.
+        if let Some(child) = guard.child.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
         }
-        assert!(!alive(leftover), "release must kill only this group's leftovers");
+        unsafe {
+            libc::kill(leftover, libc::SIGKILL);
+        }
+        assert!(wait_dead(leftover), "cleanup must reap the background member");
     }
 }

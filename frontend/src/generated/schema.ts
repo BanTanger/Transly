@@ -3838,6 +3838,41 @@ export const contractsSchema: AnySchemaObject =   {
         ],
         "type": "object"
       },
+      "SegmentCandidate": {
+        "additionalProperties": false,
+        "description": "One sentence produced from a `SegmentUnit`. `origin_locator` is the durable source address, unique even when two lines repeat the same text; Rust derives `Segment.id` (UUIDv7) and `origin_key` after this locator arrives. `source_start`/`source_end` are Unicode scalar offsets into the request text.",
+        "properties": {
+          "origin_locator": {
+            "maxLength": 1024,
+            "maxUtf8Bytes": 1024,
+            "minLength": 1,
+            "type": "string"
+          },
+          "source_end": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "source_start": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "source_text": {
+            "maxLength": 262144,
+            "maxUtf8Bytes": 262144,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "origin_locator",
+          "source_end",
+          "source_start",
+          "source_text"
+        ],
+        "type": "object"
+      },
       "SegmentFlags": {
         "additionalProperties": false,
         "properties": {
@@ -3877,6 +3912,23 @@ export const contractsSchema: AnySchemaObject =   {
           "image"
         ],
         "type": "string"
+      },
+      "SegmentOutput": {
+        "additionalProperties": false,
+        "description": "`segment` unit output. Candidates are disjoint ranges into the request text; text and locator are validated together so a repeated sentence keeps its own identity.",
+        "properties": {
+          "segments": {
+            "items": {
+              "$ref": "#/$defs/SegmentCandidate"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "segments"
+        ],
+        "type": "object"
       },
       "SegmentPage": {
         "additionalProperties": false,
@@ -3990,6 +4042,26 @@ export const contractsSchema: AnySchemaObject =   {
           "source_text_ref",
           "stale_reasons",
           "translatable"
+        ],
+        "type": "object"
+      },
+      "SegmentUnit": {
+        "additionalProperties": false,
+        "description": "`segment` unit input: one source block that Python splits into sentences. Keyword screening and context planning stay in later stages, so this payload carries no rule, glossary or context fields.",
+        "properties": {
+          "source_lang": {
+            "$ref": "#/$defs/Lang"
+          },
+          "source_text": {
+            "maxLength": 262144,
+            "maxUtf8Bytes": 262144,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_lang",
+          "source_text"
         ],
         "type": "object"
       },
@@ -5518,6 +5590,9 @@ export const contractsSchema: AnySchemaObject =   {
             "$ref": "#/$defs/TranslateOutput"
           },
           {
+            "$ref": "#/$defs/SegmentOutput"
+          },
+          {
             "$ref": "#/$defs/EmptyPayload"
           }
         ]
@@ -5526,6 +5601,9 @@ export const contractsSchema: AnySchemaObject =   {
         "anyOf": [
           {
             "$ref": "#/$defs/TranslateUnit"
+          },
+          {
+            "$ref": "#/$defs/SegmentUnit"
           },
           {
             "$ref": "#/$defs/EmptyPayload"
@@ -5537,13 +5615,6 @@ export const contractsSchema: AnySchemaObject =   {
         "additionalProperties": false,
         "allOf": [
           {
-            "else": {
-              "properties": {
-                "payload": {
-                  "$ref": "#/$defs/EmptyPayload"
-                }
-              }
-            },
             "if": {
               "properties": {
                 "stage": {
@@ -5558,6 +5629,49 @@ export const contractsSchema: AnySchemaObject =   {
               "properties": {
                 "payload": {
                   "$ref": "#/$defs/TranslateUnit"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "stage": {
+                  "const": "segment"
+                }
+              },
+              "required": [
+                "stage"
+              ]
+            },
+            "then": {
+              "properties": {
+                "payload": {
+                  "$ref": "#/$defs/SegmentUnit"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "stage": {
+                  "not": {
+                    "enum": [
+                      "translate",
+                      "segment"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "stage"
+              ]
+            },
+            "then": {
+              "properties": {
+                "payload": {
+                  "$ref": "#/$defs/EmptyPayload"
                 }
               }
             }
@@ -5625,13 +5739,6 @@ export const contractsSchema: AnySchemaObject =   {
         "additionalProperties": false,
         "allOf": [
           {
-            "else": {
-              "properties": {
-                "result": {
-                  "$ref": "#/$defs/EmptyPayload"
-                }
-              }
-            },
             "if": {
               "properties": {
                 "stage": {
@@ -5649,9 +5756,52 @@ export const contractsSchema: AnySchemaObject =   {
                 }
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "stage": {
+                  "const": "segment"
+                }
+              },
+              "required": [
+                "stage"
+              ]
+            },
+            "then": {
+              "properties": {
+                "result": {
+                  "$ref": "#/$defs/SegmentOutput"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "stage": {
+                  "not": {
+                    "enum": [
+                      "translate",
+                      "segment"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "stage"
+              ]
+            },
+            "then": {
+              "properties": {
+                "result": {
+                  "$ref": "#/$defs/EmptyPayload"
+                }
+              }
+            }
           }
         ],
-        "description": "A unit result. The tag is `type: \"unit_result\"`; `result` is the closed stage payload, for translate `{\"segments\":[{segment_id,text}]}`.",
+        "description": "A unit result. The tag is `type: \"unit_result\"`; `result` is the closed stage payload, for translate `{\"segments\":[{segment_id,text}]}` and for segment `{\"segments\":[{source_text,origin_locator,source_start,source_end}]}`.",
         "properties": {
           "generation": {
             "format": "uint32",
@@ -5705,13 +5855,6 @@ export const contractsSchema: AnySchemaObject =   {
         "additionalProperties": false,
         "allOf": [
           {
-            "else": {
-              "properties": {
-                "payload": {
-                  "$ref": "#/$defs/EmptyPayload"
-                }
-              }
-            },
             "if": {
               "properties": {
                 "stage": {
@@ -5726,6 +5869,49 @@ export const contractsSchema: AnySchemaObject =   {
               "properties": {
                 "payload": {
                   "$ref": "#/$defs/TranslateUnit"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "stage": {
+                  "const": "segment"
+                }
+              },
+              "required": [
+                "stage"
+              ]
+            },
+            "then": {
+              "properties": {
+                "payload": {
+                  "$ref": "#/$defs/SegmentUnit"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "stage": {
+                  "not": {
+                    "enum": [
+                      "translate",
+                      "segment"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "stage"
+              ]
+            },
+            "then": {
+              "properties": {
+                "payload": {
+                  "$ref": "#/$defs/EmptyPayload"
                 }
               }
             }
@@ -5999,6 +6185,9 @@ export const contractsSchema: AnySchemaObject =   {
         "UnitPayload",
         "TranslateUnit",
         "TranslateOutput",
+        "SegmentUnit",
+        "SegmentCandidate",
+        "SegmentOutput",
         "UnitResult",
         "UnitExchange",
         "InputRef",
@@ -6012,6 +6201,7 @@ export const contractsSchema: AnySchemaObject =   {
         "EngineRequest": "unit_ids",
         "EngineResponse": "unit_ids",
         "EngineRunRequest": "unit_ids",
+        "SegmentOutput": "unit_ids",
         "StagePath": "stage_path",
         "StageTrace": "stage_trace",
         "StateTransition": "state_transition",

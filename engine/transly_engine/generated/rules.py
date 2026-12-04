@@ -99,6 +99,59 @@ def state_transition_violation(source_state: object, target_state: object) -> st
     return None
 
 
+def _segment_identity_violations(segments: object) -> list[str]:
+    if not isinstance(segments, list) or not segments:
+        return ["missing or duplicate segment ID"]
+    shape = None
+    identifiers: list[object] = []
+    ranges: list[tuple[int, int]] = []
+    for item in segments:
+        if not isinstance(item, dict):
+            return ["segment entries must be objects"]
+        has_id = "segment_id" in item
+        has_locator = "origin_locator" in item
+        if has_id == has_locator:
+            return ["segment entries need one stable identifier"]
+        current = "segment_id" if has_id else "origin_locator"
+        if shape is None:
+            shape = current
+        elif shape != current:
+            return ["segment entries mix identifier shapes"]
+        if current == "origin_locator":
+            start, end = item.get("source_start"), item.get("source_end")
+            if (not isinstance(start, int) or isinstance(start, bool)
+                    or not isinstance(end, int) or isinstance(end, bool)
+                    or start < 0 or end <= start):
+                return ["segment range is invalid"]
+            ranges.append((start, end))
+        identifiers.append(item[current])
+    if any(not isinstance(identifier, str) or not identifier for identifier in identifiers):
+        return ["missing or duplicate segment ID"]
+    if len(set(identifiers)) != len(identifiers):
+        return ["missing or duplicate segment ID"]
+    ranges.sort()
+    if any(right[0] < left[1] for left, right in zip(ranges, ranges[1:])):
+        return ["segment ranges overlap"]
+    return []
+
+
+def _segment_range_violations(source_text: object, segments: object) -> list[str]:
+    if not isinstance(source_text, str) or not isinstance(segments, list):
+        return ["segment stage requires source text and candidates"]
+    total = len(source_text)
+    errors: list[str] = []
+    for item in segments:
+        if not isinstance(item, dict):
+            errors.append("segment entries must be objects")
+            continue
+        start, end = item.get("source_start"), item.get("source_end")
+        if (not isinstance(start, int) or isinstance(start, bool)
+                or not isinstance(end, int) or isinstance(end, bool)
+                or start < 0 or end <= start or end > total):
+            errors.append("segment range is outside the source text")
+    return errors
+
+
 def unit_id_violations(value: object) -> list[str]:
     errors: list[str] = []
     if isinstance(value, list):
@@ -107,9 +160,7 @@ def unit_id_violations(value: object) -> list[str]:
     elif isinstance(value, dict):
         segments = value.get("segments")
         if isinstance(segments, list):
-            ids = [item.get("segment_id") for item in segments if isinstance(item, dict)]
-            if not ids or len(ids) != len(set(ids)):
-                errors.append("missing or duplicate segment ID")
+            errors.extend(_segment_identity_violations(segments))
         request, result = value.get("request"), value.get("result")
         if isinstance(request, dict) and isinstance(result, dict):
             for field in ("schema_version", "request_id", "job_id", "generation", "unit_key", "stage"):
@@ -117,10 +168,14 @@ def unit_id_violations(value: object) -> list[str]:
                     errors.append("unit envelope mismatch: " + field)
             requested, produced = request.get("payload"), result.get("result")
             if isinstance(requested, dict) and isinstance(produced, dict):
-                requested_ids = [item.get("segment_id") for item in requested.get("segments", []) if isinstance(item, dict)]
-                produced_ids = [item.get("segment_id") for item in produced.get("segments", []) if isinstance(item, dict)]
-                if set(requested_ids) != set(produced_ids):
-                    errors.append("missing or foreign segment ID")
+                stage = request.get("stage")
+                if stage == "translate":
+                    requested_ids = [item.get("segment_id") for item in requested.get("segments", []) if isinstance(item, dict)]
+                    produced_ids = [item.get("segment_id") for item in produced.get("segments", []) if isinstance(item, dict)]
+                    if set(requested_ids) != set(produced_ids):
+                        errors.append("missing or foreign segment ID")
+                elif stage == "segment":
+                    errors.extend(_segment_range_violations(requested.get("source_text"), produced.get("segments")))
         inner = value.get("result")
         if value.get("kind") == "response" and isinstance(inner, dict) and inner.get("type") == "unit_result":
             if value.get("request_id") != inner.get("request_id"):
@@ -148,6 +203,8 @@ def invariant_violations(contract: str, value: object) -> tuple[str, ...]:
     if contract == "EngineResponse":
         violations.extend(unit_id_violations(value))
     if contract == "EngineRunRequest":
+        violations.extend(unit_id_violations(value))
+    if contract == "SegmentOutput":
         violations.extend(unit_id_violations(value))
     if contract == "StagePath" and isinstance(value, dict):
         message = stage_path_violation(value.get("pipeline"), value.get("stages"))

@@ -297,6 +297,15 @@ impl Validate for ApiError {
 // Unit payloads (§2.9) and engine.run nesting (tech-proposal §3)
 // ---------------------------------------------------------------------------
 
+/// One engine frame is capped at 1 MiB (#15 §2.8, #20 §2). A segment block
+/// keeps a quarter of that so JSON escaping and envelope fields still fit, and
+/// it never exceeds `read_text_range`'s 256 KiB per-call budget.
+pub const MAX_SEGMENT_SOURCE_BYTES: usize = 262_144;
+
+/// Durable locators are labels, not free text, so they share the 1024-byte
+/// boundary budget used by `Label`.
+pub const MAX_SEGMENT_LOCATOR_BYTES: usize = 1024;
+
 /// A translation unit request. The tag is `type: "unit_request"`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -320,7 +329,7 @@ impl UnitRequest {
     pub fn validate_envelope(&self) -> Validation {
         if self.schema_version != 1 { return Err("CHECKPOINT_INCOMPATIBLE"); }
         if self.generation == 0 { return Err("INVALID_ARGUMENT"); }
-        if (self.stage == Stage::Translate) != matches!(self.payload, UnitPayload::Translate(_)) {
+        if !stage_accepts_payload(self.stage, &self.payload) {
             return Err("INVALID_ARGUMENT");
         }
         self.payload.validate()
@@ -357,7 +366,7 @@ pub struct UnitSpec {
 
 impl Validate for UnitSpec {
     fn validate(&self) -> Validation {
-        if (self.stage == Stage::Translate) != matches!(self.payload, UnitPayload::Translate(_)) {
+        if !stage_accepts_payload(self.stage, &self.payload) {
             return Err("INVALID_ARGUMENT");
         }
         self.payload.validate()
@@ -370,6 +379,7 @@ impl Validate for UnitSpec {
 #[serde(untagged)]
 pub enum UnitPayload {
     Translate(TranslateUnit),
+    Segment(SegmentUnit),
     Empty(EmptyPayload),
 }
 
@@ -377,8 +387,19 @@ impl Validate for UnitPayload {
     fn validate(&self) -> Validation {
         match self {
             UnitPayload::Translate(unit) => unit.validate(),
+            UnitPayload::Segment(unit) => unit.validate(),
             UnitPayload::Empty(empty) => empty.validate(),
         }
+    }
+}
+
+/// Closed stage/payload coupling. `translate` and `segment` each require their
+/// own payload; every other Stage carries no structured input.
+fn stage_accepts_payload(stage: Stage, payload: &UnitPayload) -> bool {
+    match stage {
+        Stage::Translate => matches!(payload, UnitPayload::Translate(_)),
+        Stage::Segment => matches!(payload, UnitPayload::Segment(_)),
+        _ => matches!(payload, UnitPayload::Empty(_)),
     }
 }
 
@@ -424,6 +445,86 @@ impl Validate for TranslateInputSegment {
     }
 }
 
+/// `segment` unit input: one source block that Python splits into sentences.
+/// Keyword screening and context planning stay in later stages, so this payload
+/// carries no rule, glossary or context fields.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SegmentUnit {
+    pub source_text: String,
+    pub source_lang: Lang,
+}
+
+impl Validate for SegmentUnit {
+    fn validate(&self) -> Validation {
+        if self.source_text.is_empty() || self.source_text.len() > MAX_SEGMENT_SOURCE_BYTES {
+            Err("INVALID_ARGUMENT")
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// One sentence produced from a `SegmentUnit`. `origin_locator` is the durable
+/// source address, unique even when two lines repeat the same text; Rust derives
+/// `Segment.id` (UUIDv7) and `origin_key` after this locator arrives.
+/// `source_start`/`source_end` are Unicode scalar offsets into the request text.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SegmentCandidate {
+    pub source_text: String,
+    pub origin_locator: String,
+    pub source_start: u32,
+    pub source_end: u32,
+}
+
+impl Validate for SegmentCandidate {
+    fn validate(&self) -> Validation {
+        if self.source_text.is_empty()
+            || self.source_text.len() > MAX_SEGMENT_SOURCE_BYTES
+            || self.origin_locator.is_empty()
+            || self.origin_locator.len() > MAX_SEGMENT_LOCATOR_BYTES
+            || self.source_start >= self.source_end
+        {
+            Err("INVALID_ARGUMENT")
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// `segment` unit output. Candidates are disjoint ranges into the request text;
+/// text and locator are validated together so a repeated sentence keeps its own
+/// identity.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SegmentOutput {
+    #[schemars(length(min = 1))]
+    pub segments: Vec<SegmentCandidate>,
+}
+
+impl Validate for SegmentOutput {
+    fn validate(&self) -> Validation {
+        if self.segments.is_empty() {
+            return Err("INVALID_ARGUMENT");
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut ranges: Vec<(u32, u32)> = Vec::with_capacity(self.segments.len());
+        for segment in &self.segments {
+            segment.validate()?;
+            if !seen.insert(segment.origin_locator.as_str()) {
+                return Err("DUPLICATE_ORIGIN_LOCATOR");
+            }
+            ranges.push((segment.source_start, segment.source_end));
+        }
+        ranges.sort_unstable();
+        if ranges.windows(2).any(|pair| pair[1].0 < pair[0].1) {
+            return Err("INVALID_ARGUMENT");
+        }
+        Ok(())
+    }
+}
+
 /// Payload for stages that carry no structured unit input.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -436,7 +537,8 @@ impl Validate for EmptyPayload {
 }
 
 /// A unit result. The tag is `type: "unit_result"`; `result` is the closed
-/// stage payload, for translate `{"segments":[{segment_id,text}]}`.
+/// stage payload, for translate `{"segments":[{segment_id,text}]}` and for
+/// segment `{"segments":[{source_text,origin_locator,source_start,source_end}]}`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UnitResult {
@@ -457,7 +559,7 @@ impl Validate for UnitResult {
     fn validate(&self) -> Validation {
         if self.schema_version != 1 { return Err("CHECKPOINT_INCOMPATIBLE"); }
         if self.generation == 0 { return Err("INVALID_ARGUMENT"); }
-        if (self.stage == Stage::Translate) != matches!(self.result, UnitOutput::Translate(_)) {
+        if !stage_accepts_output(self.stage, &self.result) {
             return Err("INVALID_ARGUMENT");
         }
         self.result.validate()
@@ -468,6 +570,7 @@ impl Validate for UnitResult {
 #[serde(untagged)]
 pub enum UnitOutput {
     Translate(TranslateOutput),
+    Segment(SegmentOutput),
     Empty(EmptyPayload),
 }
 
@@ -475,8 +578,17 @@ impl Validate for UnitOutput {
     fn validate(&self) -> Validation {
         match self {
             UnitOutput::Translate(output) => output.validate(),
+            UnitOutput::Segment(output) => output.validate(),
             UnitOutput::Empty(empty) => empty.validate(),
         }
+    }
+}
+
+fn stage_accepts_output(stage: Stage, output: &UnitOutput) -> bool {
+    match stage {
+        Stage::Translate => matches!(output, UnitOutput::Translate(_)),
+        Stage::Segment => matches!(output, UnitOutput::Segment(_)),
+        _ => matches!(output, UnitOutput::Empty(_)),
     }
 }
 
@@ -534,8 +646,9 @@ impl Validate for UnitExchange {
     }
 }
 
-/// Rejects missing, duplicate and foreign segment IDs, plus envelope drift.
-/// IDs are matched by identity, never by array position.
+/// Rejects missing, duplicate and foreign translation IDs, duplicate segment
+/// locators or out-of-range candidates, plus envelope drift. Identity is
+/// matched by key, never by array position.
 pub fn check_unit_exchange(exchange: &UnitExchange) -> Validation {
     let request = &exchange.request;
     let result = &exchange.result;
@@ -554,9 +667,32 @@ pub fn check_unit_exchange(exchange: &UnitExchange) -> Validation {
         (UnitPayload::Translate(requested), UnitOutput::Translate(produced)) => {
             check_translation_bijection(&requested.segments, &produced.segments)
         }
+        (UnitPayload::Segment(requested), UnitOutput::Segment(produced)) => {
+            check_segment_exchange(requested, produced)
+        }
         (UnitPayload::Empty(_), UnitOutput::Empty(_)) => Ok(()),
         _ => Err("INVALID_ARGUMENT"),
     }
+}
+
+/// Segment candidates must stay inside the request text, keep unique durable
+/// locators, and cover disjoint scalar ranges. Rust derives Segment IDs after
+/// this check, so repeated text with different locators stays distinct.
+pub fn check_segment_exchange(
+    requested: &SegmentUnit,
+    produced: &SegmentOutput,
+) -> Validation {
+    requested.validate()?;
+    produced.validate()?;
+    let scalars = requested.source_text.chars().count();
+    if produced
+        .segments
+        .iter()
+        .any(|segment| segment.source_end as usize > scalars)
+    {
+        return Err("INVALID_ARGUMENT");
+    }
+    Ok(())
 }
 
 /// The requested segment IDs and the produced IDs must be the same set.

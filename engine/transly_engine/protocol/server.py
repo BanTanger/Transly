@@ -9,6 +9,7 @@ stdout carries only protocol frames; stderr carries only classified
 
 from __future__ import annotations
 
+import inspect
 import hashlib
 import json
 import os
@@ -53,6 +54,13 @@ _ENGINE_STATES = frozenset({"ready", "busy", "stopping"})
 _EOF_EXIT_DEADLINE_MS = 3000
 _MAX_SHUTDOWN_MS = 60_000
 _COMPLETED_LIMIT = 128
+_RELEASE_WAIT_SECONDS = 1.5
+"""How long a release may wait for active dispatch to drain.
+
+Rust abandons an unconfirmed release after two seconds and kills the process, so
+the engine reports its failure inside that window instead of waiting forever.
+"""
+_RELEASE_POLL_SECONDS = 0.05
 
 
 def _fingerprint(frame: Mapping[str, Any]) -> str:
@@ -121,6 +129,10 @@ class EngineServer:
         self._completed: OrderedDict[str, tuple[str, Mapping[str, Any]]] = OrderedDict()
         self._lifecycle_queue: queue.Queue[Callable[[], None] | None] = queue.Queue()
         self._lifecycle_thread: threading.Thread | None = None
+        self._close_thread: threading.Thread | None = None
+        self._close_lock = threading.Lock()
+        self._close_requested = False
+        self._close_claimed = False
         self._generation = 0
         self._session_nonce: str | None = None
         self._data_endpoint: str | None = None
@@ -181,7 +193,12 @@ class EngineServer:
         with self._dispatcher_lock:
             if self._dispatcher is None:
                 self._dispatcher = resolve_default_dispatcher()
-            return self._dispatcher
+            dispatcher = self._dispatcher
+        with self._close_lock:
+            close = self._claim_close_locked()
+        if close is not None:
+            self._start_close_thread(close)
+        return dispatcher
 
     def _on_finished(
         self,
@@ -231,25 +248,71 @@ class EngineServer:
         self._lifecycle_queue.put(None)
         thread.join(max(0.0, deadline - time.monotonic()))
 
+    def _request_close(self) -> None:
+        """Mark close required at shutdown and claim it for the dispatcher so far.
+
+        A resolution still in flight claims the same close when it returns, so
+        the late dispatcher is closed too. The claim is the only way a close
+        thread starts, which keeps the hook to one invocation.
+        """
+        close: Callable[[], None] | None = None
+        with self._close_lock:
+            self._close_requested = True
+            if self._dispatcher is not None:
+                close = self._claim_close_locked()
+        if close is not None:
+            self._start_close_thread(close)
+
+    def _claim_close_locked(self) -> Callable[[], None] | None:
+        """Claim the one close hook.
+
+        Call with ``_close_lock`` held and ``_dispatcher`` set.
+        """
+        if not self._close_requested or self._close_claimed:
+            return None
+        self._close_claimed = True
+        close = getattr(self._dispatcher, "close", None)
+        return close if callable(close) else None
+
+    def _start_close_thread(self, close: Callable[[], None]) -> None:
+        thread = threading.Thread(
+            target=self._close_dispatcher,
+            args=(close,),
+            name="transly-engine-close",
+            daemon=True,
+        )
+        with self._lock:
+            self._close_thread = thread
+        thread.start()
+
+    def _close_dispatcher(self, close: Callable[[], None]) -> None:
+        try:
+            close()
+        except BaseException:
+            self._diagnostics.emit("error", "release_failed")
+
     def _shutdown(self, deadline_ms: int) -> None:
         with self._lock:
             if self._shutdown_started:
                 return
             self._shutdown_started = True
-        self._stopping.set()
         with self._lock:
             for handle in self._jobs.values():
                 handle.context.cancel.set()
+        self._stopping.set()
         deadline = time.monotonic() + min(max(0, deadline_ms), _MAX_SHUTDOWN_MS) / 1000
         self._worker.stop()
+        # Closing the session must not wait for a native call that never
+        # returns or for a release ahead of it in the lifecycle queue; the
+        # process still exits at the deadline.
+        self._request_close()
         if self._worker_started:
             self._worker.join(max(0.0, deadline - time.monotonic()))
-        dispatcher = self._worker.dispatcher
-        if dispatcher is not None:
-            close = getattr(dispatcher, "close", None)
-            if callable(close):
-                self._submit_lifecycle(close)
         self._join_lifecycle(deadline)
+        with self._lock:
+            close_thread = self._close_thread
+        if close_thread is not None:
+            close_thread.join(max(0.0, deadline - time.monotonic()))
         self._writer.close(max(0.0, min(1.0, deadline - time.monotonic())))
 
     # -- control loop -----------------------------------------------------
@@ -308,9 +371,10 @@ class EngineServer:
             if self._worker_started:
                 self._worker.join(max(0.0, deadline - time.monotonic()))
             with self._lock:
-                thread = self._lifecycle_thread
-            if thread is not None:
-                thread.join(max(0.0, deadline - time.monotonic()))
+                threads = (self._lifecycle_thread, self._close_thread)
+            for thread in threads:
+                if thread is not None:
+                    thread.join(max(0.0, deadline - time.monotonic()))
         except RuntimeError:
             # A thread that was never started has nothing to join.
             return
@@ -546,12 +610,36 @@ class EngineServer:
         return False
 
     def _release_task(self, request_id: str, lease_id: str) -> None:
-        self._worker.wait_idle()
+        if not self._wait_for_release_idle():
+            if self._stopping.is_set():
+                # Shutdown owns teardown; Rust waits for process death rather
+                # than an acknowledgment the engine cannot prove.
+                return
+            self._diagnostics.emit("error", "release_failed")
+            self._write_release_failure(request_id)
+            return
+        if self._stopping.is_set():
+            return
         try:
             dispatcher = self._resolve_dispatcher()
+            if self._stopping.is_set():
+                # Resolution outlived a shutdown that has already claimed
+                # close; releasing now would race the close hook.
+                return
             release = getattr(dispatcher, "release_gpu", None)
-            if callable(release):
-                release(lease_id)
+            if not callable(release):
+                # A dispatcher without the hook cannot confirm the session is
+                # gone, so the release is never acknowledged as successful.
+                self._diagnostics.emit("error", "release_failed")
+                self._write_release_failure(request_id)
+                return
+            completion = release(lease_id)
+            if inspect.isawaitable(completion):
+                if inspect.iscoroutine(completion):
+                    completion.close()
+                self._diagnostics.emit("error", "release_failed")
+                self._write_release_failure(request_id)
+                return
         except CapabilityUnavailable:
             self._write_error(
                 request_id,
@@ -562,15 +650,33 @@ class EngineServer:
             return
         except BaseException:
             self._diagnostics.emit("error", "release_failed")
+            self._write_release_failure(request_id)
+            return
+        try:
+            self._write_accepted(request_id)
+        except (BrokenPipeError, OSError, ValueError):
+            return
+
+    def _wait_for_release_idle(self) -> bool:
+        """Wait cooperatively and boundedly for the active dispatch to drain."""
+        deadline = time.monotonic() + _RELEASE_WAIT_SECONDS
+        while True:
+            remaining = deadline - time.monotonic()
+            if self._worker.wait_idle(
+                min(_RELEASE_POLL_SECONDS, max(0.0, remaining))
+            ):
+                return True
+            if remaining <= 0 or self._stopping.is_set():
+                return False
+
+    def _write_release_failure(self, request_id: str) -> None:
+        try:
             self._write_error(
                 request_id,
                 self._generation,
                 TransportCode.ENGINE_CRASHED,
                 True,
             )
-            return
-        try:
-            self._write_accepted(request_id)
         except (BrokenPipeError, OSError, ValueError):
             return
 
@@ -611,22 +717,17 @@ def _isolate_protocol_streams() -> tuple[BinaryIO, BinaryIO]:
 
     Third-party libraries that print from Python would otherwise corrupt the
     protocol stream. The duplicate keeps the real stdout for frames; fd 1 is
-    pointed at stderr so accidental text never becomes a frame.
+    pointed at stderr so accidental text never becomes a frame. Raises when the
+    duplicate cannot be made: serving on the shared stdout is not an option.
     """
-    try:
-        sys.stdout.flush()
-        sys.stderr.flush()
-        protocol_fd = os.dup(1)
-        os.dup2(2, 1)
-        return (
-            getattr(sys.stdin, "buffer", sys.stdin),
-            os.fdopen(protocol_fd, "wb"),
-        )
-    except (OSError, AttributeError, ValueError):
-        return (
-            getattr(sys.stdin, "buffer", sys.stdin),
-            getattr(sys.stdout, "buffer", sys.stdout),
-        )
+    sys.stdout.flush()
+    sys.stderr.flush()
+    protocol_fd = os.dup(1)
+    os.dup2(2, 1)
+    return (
+        getattr(sys.stdin, "buffer", sys.stdin),
+        os.fdopen(protocol_fd, "wb"),
+    )
 
 
 def main(
@@ -640,7 +741,16 @@ def main(
     """Run the engine control loop and return a process exit code."""
     del argv
     if stdin is None and stdout is None:
-        stdin, stdout = _isolate_protocol_streams()
+        try:
+            stdin, stdout = _isolate_protocol_streams()
+        except (OSError, AttributeError, ValueError):
+            # Without the duplicate, library prints would land on the protocol
+            # stream; refuse to serve instead of shipping a corrupt channel.
+            try:
+                Diagnostics().emit("error", "engine_crashed")
+            except BaseException:
+                pass
+            return 1
     server = build_server(
         dispatcher,
         stdin=stdin,
