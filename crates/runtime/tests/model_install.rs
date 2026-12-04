@@ -436,7 +436,7 @@ fn member(path: &str, kind: FileKind, body: &[u8]) -> FileMember {
         size_bytes: body.len() as u64,
         shard_index: 1,
         shard_count: 1,
-        sources: vec![format!("https://models.test/{PINNED}/{path}")],
+        sources: vec![format!("https://huggingface.co/fixture/model/resolve/{PINNED}/{path}")],
     }
 }
 
@@ -497,10 +497,10 @@ fn body_of(size: usize, seed: u8) -> Vec<u8> {
 }
 
 fn client(server: &Server) -> HttpClient {
-    HttpClient::loopback_test_seam(BTreeMap::from([(
-        "models.test".to_string(),
-        server.address,
-    )]))
+    HttpClient::loopback_test_seam(BTreeMap::from([
+        ("models.test".to_string(), server.address),
+        ("huggingface.co".to_string(), server.address),
+    ]))
     .expect("loopback client")
 }
 
@@ -999,21 +999,23 @@ fn a_corrupt_first_source_is_quarantined_and_refetched_once_from_an_alternate() 
     let weights = body_of(90_000, 107);
     let license = b"Apache License 2.0".to_vec();
     let mut manifest = manifest_for(&weights, &license, false, "Apache-2.0");
-    manifest.files[0]
-        .sources
-        .push(format!("https://alt.test/{PINNED}/model.gguf"));
+    let alternate_path = format!("/fixture/model/{PINNED}/model.gguf");
+    manifest.files[0].sources.push(format!(
+        "https://raw.githubusercontent.com/fixture/model/{PINNED}/model.gguf"
+    ));
     manifest.validate().expect("alternative source validates");
 
     let primary = Server::start(Action::serve(body_of(90_000, 108)));
     let alternate = Server::start(Action::serve(weights.clone()));
     primary.route(&weights_path(), Action::serve(body_of(90_000, 108)));
     primary.route(&license_path(), Action::serve(license.clone()));
-    alternate.route(&weights_path(), Action::serve(weights.clone()));
+    alternate.route(&alternate_path, Action::serve(weights.clone()));
 
     let root = TempDir::new().expect("root");
     let client = HttpClient::loopback_test_seam(BTreeMap::from([
         ("models.test".to_string(), primary.address),
-        ("alt.test".to_string(), alternate.address),
+        ("huggingface.co".to_string(), primary.address),
+        ("raw.githubusercontent.com".to_string(), alternate.address),
     ]))
     .expect("loopback client");
     let config = ManagerConfig::new(client, Arc::new(NoStructureCheck))
@@ -1137,11 +1139,11 @@ fn routes(server: &Server, routes: &[(String, Vec<u8>)]) {
 }
 
 fn weights_path() -> String {
-    format!("/{PINNED}/model.gguf")
+    format!("/fixture/model/resolve/{PINNED}/model.gguf")
 }
 
 fn license_path() -> String {
-    format!("/{PINNED}/LICENSE")
+    format!("/fixture/model/resolve/{PINNED}/LICENSE")
 }
 
 fn wait_for<F>(manager: &ModelManager, operation_id: Uuid, predicate: F, timeout: Duration) -> OperationSnapshot
