@@ -33,6 +33,11 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "packaging"))
+
+import transly_macho as macho  # noqa: E402
+
 PROTOCOL_VERSION = 1
 MAX_FRAME_BYTES = 1 << 20
 WEIGHT_SUFFIXES = {
@@ -45,9 +50,28 @@ WEIGHT_SUFFIXES = {
     ".mlmodel",
     ".tflite",
 }
-USER_DATA_SUFFIXES = {".db", ".sqlite", ".sqlite3", "-wal", "-shm", "-journal"}
+USER_DATA_SUFFIXES = {".db", ".sqlite", ".sqlite3"}
+USER_DATA_NAME_SUFFIXES = ("-wal", "-shm", "-journal")
+SENSITIVE_NAMES = {
+    "token.json",
+    "profile.dat",
+    "credentials.json",
+    "auth.json",
+    "secret.json",
+    "secrets.json",
+    "cookies.json",
+    "cookies.sqlite",
+    "id_rsa",
+    "id_ed25519",
+}
+SENSITIVE_SUFFIXES = {".p12", ".pfx", ".key", ".keychain", ".keystore"}
 UPDATER_NAMES = {"latest.json", "update.json", "updater.json"}
 CHECKS = ("resources", "handshake", "exit")
+# ``docs/design/20-desktop-integration.md`` §1: the engine control thread exits
+# within 3s of stdin EOF. The audit enforces that deadline, not a looser one.
+EOF_EXIT_DEADLINE = 3.0
+EOF_EXIT_OBSERVATION = EOF_EXIT_DEADLINE + 2.0
+MINIMUM_OS_SCHEMA = {"darwin": "13.0", "windows": "10.0.19045"}
 
 
 class AuditError(RuntimeError):
@@ -140,104 +164,11 @@ def _semver(value: object) -> bool:
     return isinstance(value, str) and bool(re.fullmatch(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?", value))
 
 
-MACHO_MAGICS = {
-    b"\xcf\xfa\xed\xfe",
-    b"\xce\xfa\xed\xfe",
-    b"\xfe\xed\xfa\xcf",
-    b"\xfe\xed\xfa\xce",
-    b"\xca\xfe\xba\xbe",
-    b"\xca\xfe\xba\xbf",
-}
-
-
-def is_macho(path: Path) -> bool:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(4) in MACHO_MAGICS
-    except OSError:
-        return False
-
-
-def macho_or_pe(path: Path) -> bool:
-    try:
-        with path.open("rb") as handle:
-            header = handle.read(4)
-    except OSError:
-        return False
-    return header in MACHO_MAGICS or header[:2] == b"MZ"
-
-
-def _packed_version(value: int) -> str:
-    return f"{value >> 16}.{(value >> 8) & 0xFF}.{value & 0xFF}"
-
-
-def _thin_macho_minimum_os(data: bytes, offset: int) -> str | None:
-    magic = data[offset : offset + 4]
-    if magic == b"\xcf\xfa\xed\xfe":
-        endian = "<"
-    elif magic == b"\xfe\xed\xfa\xcf":
-        endian = ">"
-    else:
-        return None
-    if len(data) < offset + 32:
-        return None
-    ncmds = int.from_bytes(data[offset + 16 : offset + 20], "little" if endian == "<" else "big")
-    cursor = offset + 32
-    minimum = None
-    for _ in range(ncmds):
-        if len(data) < cursor + 8:
-            break
-        cmd = int.from_bytes(data[cursor : cursor + 4], "little" if endian == "<" else "big")
-        cmdsize = int.from_bytes(data[cursor + 4 : cursor + 8], "little" if endian == "<" else "big")
-        if cmdsize < 8:
-            break
-        if cmd == 0x32 and len(data) >= cursor + 16:
-            minimum = _packed_version(
-                int.from_bytes(data[cursor + 12 : cursor + 16], "little" if endian == "<" else "big")
-            )
-        elif cmd == 0x24 and len(data) >= cursor + 12:
-            minimum = _packed_version(
-                int.from_bytes(data[cursor + 8 : cursor + 12], "little" if endian == "<" else "big")
-            )
-        cursor += cmdsize
-    return minimum
-
-
-def macho_minimum_os(path: Path) -> str | None:
-    """Highest minimum macOS version across a thin or universal Mach-O."""
-    if not is_macho(path):
-        return None
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return None
-    if len(data) < 8:
-        return None
-    minimums: list[str] = []
-    if data[:4] in {b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"}:
-        wide = data[:4] == b"\xca\xfe\xba\xbf"
-        count = int.from_bytes(data[4:8], "big")
-        entry_size = 32 if wide else 20
-        cursor = 8
-        for _ in range(count):
-            if len(data) < cursor + entry_size:
-                break
-            offset = int.from_bytes(
-                data[cursor + 8 : cursor + (16 if wide else 12)], "big"
-            )
-            value = _thin_macho_minimum_os(data, offset)
-            if value:
-                minimums.append(value)
-            cursor += entry_size
-    else:
-        value = _thin_macho_minimum_os(data, 0)
-        if value:
-            minimums.append(value)
-    return max(minimums, key=_version_key) if minimums else None
-
-
-def _version_key(value: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in value.split("."))
+is_macho = macho.is_macho
+macho_or_pe = macho.macho_or_pe
+macho_minimum_os = macho.minimum_os
+native_architectures = macho.native_architectures
+_version_key = macho.version_tuple
 
 
 def dylib_references(path: Path) -> list[str]:
@@ -336,12 +267,10 @@ def check_forbidden(bundle_root: Path, resources: Path, report: Report) -> None:
             report.fail(f"model weights are bundled: {path.relative_to(bundle_root)}")
         elif suffix == ".bin" and path.stat().st_size > 4 * 1024 * 1024:
             report.fail(f"possible model weights are bundled: {path.relative_to(bundle_root)}")
-        if (
-            suffix in USER_DATA_SUFFIXES
-            or name in {"transly.db"}
-            or name.endswith(("-wal", "-shm", "-journal"))
-        ):
+        if suffix in USER_DATA_SUFFIXES or name.endswith(USER_DATA_NAME_SUFFIXES):
             report.fail(f"user data is bundled: {path.relative_to(bundle_root)}")
+        if name.lower() in SENSITIVE_NAMES or suffix in SENSITIVE_SUFFIXES:
+            report.fail(f"credential or token file is bundled: {path.relative_to(bundle_root)}")
         if name in UPDATER_NAMES or suffix == ".sig":
             report.fail(f"updater artifact is bundled: {path.relative_to(bundle_root)}")
         if path.parent == resources and suffix in {".zip", ".tar", ".gz", ".dmg"}:
@@ -353,7 +282,9 @@ def check_forbidden(bundle_root: Path, resources: Path, report: Report) -> None:
             report.fail(f"forbidden directory in package: {directory.relative_to(bundle_root)}")
 
 
-def check_manifest(resources: Path, report: Report) -> dict | None:
+def check_manifest(
+    resources: Path, report: Report, *, expected_commit: str | None = None
+) -> dict | None:
     try:
         document = read_manifest(resources)
     except AuditError as error:
@@ -364,9 +295,12 @@ def check_manifest(resources: Path, report: Report) -> dict | None:
         "product": str,
         "version": str,
         "build_id": str,
+        "profile": str,
         "platform": str,
         "arch": str,
+        "source_commit": str,
         "minimum_os": str,
+        "minimum_os_measured": str,
         "protocol_version": int,
         "data_schema_version": int,
         "readable_schema_min": int,
@@ -381,7 +315,33 @@ def check_manifest(resources: Path, report: Report) -> dict | None:
             report.fail(f"build-manifest field {field!r} is missing or has the wrong type")
     report.require(document.get("product") == "Transly", "build-manifest product is not Transly")
     report.require(_semver(document.get("version")), "build-manifest version is not SemVer")
-    report.require(bool(document.get("build_id")), "build-manifest build_id is empty")
+    report.require(
+        document.get("profile") == "smoke",
+        f"build-manifest profile {document.get('profile')!r} is not the T04 smoke profile",
+    )
+    commit = document.get("source_commit")
+    build = document.get("build_id")
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        report.fail("build-manifest source_commit is not a full 40-character git commit")
+    if not isinstance(build, str) or not re.fullmatch(
+        r"[0-9a-f]{12}(?:-dirty)?-[a-z]+-\d{8}T\d{6}Z", build
+    ):
+        report.fail(
+            f"build-manifest build_id {build!r} is not '<commit>-<profile>-<UTC build stamp>'"
+        )
+    elif isinstance(commit, str) and not build.startswith(commit[:12]):
+        report.fail("build-manifest build_id does not name its source_commit")
+    if isinstance(commit, str):
+        if not expected_commit:
+            report.fail(
+                "cannot bind the package to source: pass --expect-commit or run the audit "
+                "inside the checkout it builds from"
+            )
+        elif not (commit.startswith(expected_commit) or expected_commit.startswith(commit)):
+            report.fail(
+                f"package was built from {commit}, not the reviewed commit {expected_commit}; "
+                "rebuild before treating this audit as evidence"
+            )
     report.require(
         document.get("protocol_version") == PROTOCOL_VERSION,
         f"build-manifest protocol_version {document.get('protocol_version')!r} "
@@ -405,17 +365,25 @@ def check_manifest(resources: Path, report: Report) -> dict | None:
     )
     if re.search(r'"(?:/[A-Za-z]|[A-Za-z]:\\\\)', json.dumps(document, ensure_ascii=False)):
         report.fail("build-manifest contains a local absolute path")
-    floor = "13.0" if platform_name == "darwin" else "10.0.19045"
+    floor = MINIMUM_OS_SCHEMA[platform_name]
     minimum = document.get("minimum_os")
-    if platform_name == "darwin" and isinstance(minimum, str) and _version_key(minimum) > _version_key(floor):
-        report.note(
-            f"package minimum_os is {minimum}, above the {floor} product floor; "
-            "this is a host smoke package, not release evidence"
+    report.require(
+        minimum == floor,
+        f"build-manifest minimum_os {minimum!r} is outside the declared schema "
+        f"({floor!r} for {platform_name})",
+    )
+    measured = document.get("minimum_os_measured")
+    if not isinstance(measured, str) or not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", measured):
+        report.fail("build-manifest minimum_os_measured is not a dotted version")
+    elif isinstance(minimum, str) and _version_key(measured) < _version_key(minimum):
+        report.fail(
+            f"build-manifest minimum_os_measured {measured} is below the declared floor {minimum}"
         )
-    if platform_name == "darwin":
-        requested = document.get("minimum_os_target") or floor
-        if isinstance(minimum, str) and _version_key(minimum) > _version_key(str(requested)):
-            report.note("manifest records the runtime's actual minimum OS instead of the floor")
+    elif _version_key(measured) > _version_key(floor):
+        report.note(
+            f"staged runtime needs {measured}; this smoke package does not claim the "
+            f"{floor} floor and is not release evidence"
+        )
     return document
 
 
@@ -480,7 +448,28 @@ def check_config(repo_root: Path, report: Report) -> None:
                 report.fail(f"capability {path.name} targets unexpected window {window}")
 
 
-def check_resources(package: Path, repo_root: Path, report: Report) -> dict | None:
+def verify_bundle_signature(package: Path, report: Report) -> None:
+    """An ad-hoc signature still has to verify; nothing here can prove a release identity."""
+    if sys.platform != "darwin" or not package.name.endswith(".app"):
+        return
+    result = subprocess.run(
+        ["codesign", "--verify", "--deep", "--strict", str(package)],
+        capture_output=True,
+        text=True,
+    )
+    report.require(
+        result.returncode == 0,
+        "app bundle signature does not verify: " + (result.stderr.strip() or "codesign failed"),
+    )
+
+
+def check_resources(
+    package: Path,
+    repo_root: Path,
+    report: Report,
+    *,
+    expected_commit: str | None = None,
+) -> dict | None:
     package = package.resolve()
     bundle_plist = None
     if package.name.endswith(".app"):
@@ -534,16 +523,16 @@ def check_resources(package: Path, repo_root: Path, report: Report) -> dict | No
                 any(internal.iterdir()),
                 "engine _internal is empty",
             )
-    document = check_manifest(resources, report)
+    document = check_manifest(resources, report, expected_commit=expected_commit)
     if document is not None:
         check_runtime(resources, document, report)
-        if bundle_plist is not None and isinstance(document.get("minimum_os"), str):
+        measured = document.get("minimum_os_measured")
+        if bundle_plist is not None and isinstance(measured, str):
             declared = bundle_plist.get("LSMinimumSystemVersion")
             if isinstance(declared, str):
                 report.require(
-                    _version_key(declared) >= _version_key(document["minimum_os"]),
-                    f"Info.plist claims macOS {declared} but the package needs "
-                    f"{document['minimum_os']}",
+                    _version_key(declared) >= _version_key(measured),
+                    f"Info.plist claims macOS {declared} but the staged runtime needs {measured}",
                 )
         if sys.platform == "darwin":
             actual = [
@@ -554,13 +543,14 @@ def check_resources(package: Path, repo_root: Path, report: Report) -> dict | No
                 if minimum
             ]
             actual_min = max(actual, key=_version_key) if actual else None
-            declared = document.get("minimum_os")
             report.require(
                 actual_min is None
-                or not isinstance(declared, str)
-                or _version_key(declared) >= _version_key(actual_min),
-                f"build-manifest minimum_os {declared!r} understates staged Mach-O minimum {actual_min!r}",
+                or not isinstance(measured, str)
+                or _version_key(measured) >= _version_key(actual_min),
+                f"build-manifest minimum_os_measured {measured!r} understates staged Mach-O "
+                f"minimum {actual_min!r}",
             )
+    verify_bundle_signature(package, report)
     check_forbidden(resolve_bundle_root(package, resources), resources, report)
     check_config(repo_root, report)
     return resources
@@ -617,17 +607,46 @@ def clean_environment() -> dict[str, str]:
     return env
 
 
+def windows_process_tree(pid: int) -> list[str]:
+    """Descendants of a Windows engine, including children orphaned by its exit.
+
+    Windows keeps the creator's PID in ``ParentProcessId`` after the parent
+    exits, so one CIM query plus a transitive walk covers a child that outlives
+    the engine. ``tasklist`` on the original PID alone would miss it.
+    """
+    script = (
+        f"$root = {int(pid)}; "
+        "$procs = Get-CimInstance Win32_Process | "
+        "Select-Object ProcessId, ParentProcessId, Name; "
+        "$ids = New-Object System.Collections.Generic.HashSet[int]; [void]$ids.Add($root); "
+        "do { $added = $false; "
+        "foreach ($p in $procs) { "
+        "if ($ids.Contains([int]$p.ParentProcessId) -and "
+        "-not $ids.Contains([int]$p.ProcessId)) { "
+        "[void]$ids.Add([int]$p.ProcessId); $added = $true } } } while ($added); "
+        "$procs | Where-Object { $ids.Contains([int]$_.ProcessId) } | "
+        'ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.Name)" }'
+    )
+    result = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        return [f"process tree query failed: {result.stderr.strip() or result.stdout.strip()}"]
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
 def process_group_members(pid: int) -> list[str]:
+    """Every process still owned by an engine generation.
+
+    POSIX uses the engine's own process group; Windows walks the process tree
+    because a Job object is not observable from outside the app.
+    """
     if sys.platform == "win32":
-        result = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-            capture_output=True,
-            text=True,
-        )
-        text = result.stdout.strip()
-        if not pid or not text or text.startswith("INFO:") or "No tasks" in text:
+        if not pid:
             return []
-        return [text]
+        return windows_process_tree(pid)
     result = subprocess.run(
         ["ps", "-axo", "pid=,ppid=,pgid=,command="],
         capture_output=True,
@@ -780,12 +799,9 @@ class EngineProcess:
             raise AuditError("engine did not exit within its shutdown deadline") from error
 
     def close(self) -> None:
-        for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
-            try:
-                if stream is not None:
-                    stream.close()
-            except OSError:
-                pass
+        # Terminate before closing pipes: closing a pipe whose reader thread sits
+        # in ``readline`` blocks on the buffered reader lock, so a still-running
+        # engine would deadlock the audit instead of reporting it.
         if self.process.poll() is None:
             if sys.platform == "win32":
                 subprocess.run(
@@ -801,15 +817,23 @@ class EngineProcess:
                 self.process.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 pass
+        for thread in (self._stdout_thread, self._stderr_thread):
+            thread.join(timeout=1.0)
+        for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except OSError:
+                pass
 
 
-def no_python_in_group(pid: int, report: Report) -> None:
+def no_foreign_python(pid: int, report: Report) -> None:
     members = process_group_members(pid)
     for member in members:
         lowered = member.lower()
         if "python" in lowered and "transly-engine" not in lowered:
-            report.fail(f"system Python is in the engine process group: {member}")
-    report.note(f"engine process group {pid}: {len(members)} process(es)")
+            report.fail(f"system Python is in the engine process tree: {member}")
+    report.note(f"engine process {pid}: {len(members)} process(es)")
 
 
 def check_handshake(resources: Path, report: Report) -> None:
@@ -825,7 +849,7 @@ def check_handshake(resources: Path, report: Report) -> None:
         probe.hello()
         state = probe.ping()
         report.note(f"engine.hello and engine.ping succeeded (state={state})")
-        no_python_in_group(probe.process.pid, report)
+        no_foreign_python(probe.process.pid, report)
         for line in probe.stderr:
             if "Traceback" in line:
                 report.fail("engine wrote a traceback to stderr")
@@ -866,20 +890,29 @@ def check_exit(resources: Path, report: Report) -> None:
     finally:
         probe.close()
 
-    # EOF is the macOS parent-death path: no explicit shutdown frame.
+    # EOF is the macOS parent-death path: no explicit shutdown frame, and the
+    # contract gives the control thread 3s from EOF to process exit.
     eof = EngineProcess(engine, engine.parent)
     eof_pid = eof.process.pid
     try:
         eof.hello()
+        assert eof.process.stdin is not None
+        started = time.monotonic()
         eof.process.stdin.close()
-        code = eof.wait(8)
+        code = eof.wait(EOF_EXIT_OBSERVATION)
+        elapsed = time.monotonic() - started
         report.require(code == 0, f"stdin EOF exited with {code}, expected 0")
+        report.require(
+            elapsed <= EOF_EXIT_DEADLINE,
+            f"engine exited {elapsed:.2f}s after stdin EOF, above the "
+            f"{EOF_EXIT_DEADLINE:.0f}s contract deadline",
+        )
         time.sleep(0.2)
         members = process_group_members(eof_pid)
         if members:
             report.fail(f"stdin EOF left {len(members)} owned process(es): {members}")
         else:
-            report.note("stdin EOF exited within 8s with no owned process")
+            report.note(f"stdin EOF exited in {elapsed:.2f}s with no owned process")
     except AuditError as error:
         report.fail(f"EOF exit verification failed: {error}")
     finally:
@@ -901,14 +934,33 @@ def parse_checks(value: str) -> list[str]:
     return names
 
 
+def git_head(repo_root: Path) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return None
+    commit = result.stdout.strip()
+    return commit if result.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", commit) else None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", required=True, type=Path, help=".app bundle or staged resource dir")
     parser.add_argument("--checks", default="resources,handshake,exit")
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
+    parser.add_argument(
+        "--expect-commit",
+        help="reviewed commit the package must have been built from (default: repo HEAD)",
+    )
     parser.add_argument("--json", action="store_true", help="emit the report as JSON")
     args = parser.parse_args(argv)
     report = Report()
+    expected_commit = args.expect_commit or git_head(args.repo_root)
     try:
         checks = parse_checks(args.checks)
         package = args.package
@@ -916,7 +968,12 @@ def main(argv: list[str] | None = None) -> int:
             raise AuditError(f"package path does not exist: {package}")
         resources = resolve_resource_dir(package)
         if "resources" in checks:
-            resources = check_resources(package, args.repo_root, report) or resources
+            resources = (
+                check_resources(
+                    package, args.repo_root, report, expected_commit=expected_commit
+                )
+                or resources
+            )
         if "handshake" in checks:
             check_handshake(resources, report)
         if "exit" in checks:
@@ -927,6 +984,7 @@ def main(argv: list[str] | None = None) -> int:
     document = {
         "package": str(args.package),
         "checks": checks,
+        "expected_commit": expected_commit,
         "ok": not report.failures,
         "failures": report.failures,
         "notes": report.notes,

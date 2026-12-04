@@ -177,23 +177,28 @@ def backend_name(platform_name: str) -> str:
     return "metal" if platform_name == "darwin" else "vulkan"
 
 
-def authorize_release(profile: str) -> None:
-    if profile != "smoke":
-        raise build.PrerequisiteError("T04 only builds smoke packages; release packaging is unavailable")
+def tauri_bundles(platform_name: str) -> str:
+    """The Tauri bundle target the acceptance path installs.
+
+    macOS ships the ``.app``; Windows acceptance installs the NSIS currentUser
+    installer, so ``--bundles app`` would produce an artifact ``find_package``
+    never accepts.
+    """
+    return "app" if platform_name == "darwin" else "nsis"
 
 
 def validate_backend_set(runtime: build.RuntimeInfo, platform_name: str, profile: str) -> None:
-    expected = {"darwin": {"metal", "cpu"}, "windows": {"vulkan", "cpu"}}[platform_name]
-    if profile == "release" and not expected.issubset(set(runtime.backend_names)):
-        raise build.BuildError(
-            f"release packaging needs backend directories {sorted(expected)}; "
-            f"found {list(runtime.backend_names)}"
-        )
     if not runtime.backend_names:
         raise build.BuildError("no llama backend was staged")
+    primary = backend_name(platform_name)
+    if primary not in runtime.backend_names:
+        raise build.BuildError(
+            f"the {profile} package needs the {primary} backend next to cpu; "
+            f"found {list(runtime.backend_names)}"
+        )
 
 
-def tauri_build(root: Path) -> None:
+def tauri_build(root: Path, platform_name: str) -> None:
     env = os.environ.copy()
     for key in (
         "APPLE_CERTIFICATE",
@@ -208,13 +213,16 @@ def tauri_build(root: Path) -> None:
     ):
         env.pop(key, None)
     local_tauri = root / "frontend" / "node_modules" / ".bin" / "tauri"
+    bundles = tauri_bundles(platform_name)
     attempts = []
     if local_tauri.is_file():
-        attempts.append(([str(local_tauri), "--version"], [str(local_tauri), "build", "--bundles", "app"]))
+        attempts.append(
+            ([str(local_tauri), "--version"], [str(local_tauri), "build", "--bundles", bundles])
+        )
     attempts += [
-        (["pnpm", "tauri", "--version"], ["pnpm", "tauri", "build", "--bundles", "app"]),
-        (["cargo", "tauri", "--version"], ["cargo", "tauri", "build", "--bundles", "app"]),
-        (["tauri", "--version"], ["tauri", "build", "--bundles", "app"]),
+        (["pnpm", "tauri", "--version"], ["pnpm", "tauri", "build", "--bundles", bundles]),
+        (["cargo", "tauri", "--version"], ["cargo", "tauri", "build", "--bundles", bundles]),
+        (["tauri", "--version"], ["tauri", "build", "--bundles", bundles]),
     ]
     for probe, command in attempts:
         try:
@@ -308,7 +316,7 @@ def align_app_minimum_os(app: Path, document: dict) -> None:
         return
     plist = plistlib.loads(info.read_bytes())
     declared = str(plist.get("LSMinimumSystemVersion", ""))
-    actual = document["minimum_os"]
+    actual = document["minimum_os_measured"]
     if not declared or tuple(int(part) for part in declared.split(".")) < tuple(
         int(part) for part in actual.split(".")
     ):
@@ -326,7 +334,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
-        authorize_release(args.profile)
         target, platform_name, arch = build.resolve_target(args.target)
         verify_frontend_layout(ROOT)
         interpreter = python_312(args.python)
@@ -352,11 +359,11 @@ def main(argv: list[str] | None = None) -> int:
         if not runtime.compatible_with_floor:
             print(
                 f"warning: staged llama runtime needs macOS {runtime.minimum_os}, "
-                f"above the {document['minimum_os_target']} product floor; "
-                "the manifest records the actual minimum and this is not a release package",
+                f"above the {document['minimum_os']} schema floor; "
+                "the manifest records the measured minimum and this is not a release package",
                 file=sys.stderr,
             )
-        tauri_build(ROOT)
+        tauri_build(ROOT, platform_name)
         package = find_package(ROOT, platform_name, document["version"])
         if platform_name == "darwin":
             align_app_minimum_os(package, document)
@@ -365,6 +372,9 @@ def main(argv: list[str] | None = None) -> int:
         summary = {
             "target": target,
             "profile": args.profile,
+            "source_commit": document["source_commit"],
+            "minimum_os": document["minimum_os"],
+            "minimum_os_measured": document["minimum_os_measured"],
             "package": str(package),
             "manifest": str(committed),
             "staged_manifest": str(staged),

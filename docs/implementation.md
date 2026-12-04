@@ -870,7 +870,10 @@ SQLite 完整 schema v1 由单写线程提交，读连接启用外键。迁移�
 
 ### T04 onedir smoke
 
-本机 `package-desktop.py --target aarch64-apple-darwin --profile smoke` 生成完整 PyInstaller onedir 与 Tauri App。`audit-package.py --checks resources,handshake,exit` 通过；清空 PATH 后包内 engine 完成 hello/ping、正常 shutdown 与 stdin EOF 退出，未依赖系统 Python。实际 App 由 canonical 路径启动后观测到 `engine_ready` 与所属 engine 子进程，正常退出无残留。17 项包审计故障测试与 6 项 App bootstrap 测试通过。
+本机 `package-desktop.py --target aarch64-apple-darwin --profile smoke` 生成完整 PyInstaller onedir 与 Tauri App。Tauri `--bundles` 按目标平台取值：macOS 用 `app`，Windows 用 `nsis`，与 `find_package` 唯一接受的产物一致；`--profile` 只接受 smoke，不可达的 release 分支已删除而不是留在代码里。host Homebrew 运行时按 `brew --prefix` 与 host 架构解析前缀（Apple Silicon `/opt/homebrew`，Intel `/usr/local`），没有证据时报前置缺失，不落到另一架构；`llama-server --version` 探针有 15s 超时边界并转成受控构建错误。
 
-仅执行用户明确放行的本机 ad-hoc 签名，无证书、公证、上传或发布。host Homebrew llama 的 Mach-O 最低版本是 macOS 26，清单如实记录，不能当 macOS 13 或 Windows 安装验收。CLI 仅接受 smoke，T29 发布流程未实现或执行。
+`audit-package.py --checks resources,handshake,exit` 对本次构建通过：清空 PATH 后包内 engine 完成 hello/ping、正常 shutdown，stdin EOF 后在 3s 契约内退出且无归属进程残留（POSIX 查进程组，Windows 查进程树，覆盖父进程已退出的子进程）。资源检查拒绝模型权重、用户数据、token/profile 等凭据文件、updater 产物与无法通过 `codesign --verify --deep --strict` 的包。manifest 绑定源码：`source_commit` 为完整提交、`build_id` 为 `<commit>-smoke-<UTC stamp>`，审计默认要求等于当前 head（`--expect-commit` 可显式指定），过期包不能靠非空字段通过。`minimum_os` 只允许 schema 的 `13.0`／`10.0.19045`，越界即失败；host 运行时的实测值单独写入 `minimum_os_measured`，Rust 与审计都要求它不低于声明值。
 
+包审计与 App bootstrap 测试覆盖上述故障：`python3 -m pytest packaging/tests` 36 项通过（含 stdin EOF 超时与遗留子进程两项真实退出测试），`cargo test --locked -p transly-app --lib` 覆盖 manifest schema、实测 minOS 下界、SemVer 与本机路径拒绝。实际 App 由 canonical `/private/tmp` 路径启动后观测到 `engine_ready` 与窗口，正常退出后无 engine 残留。
+
+仅执行用户明确放行的本机 ad-hoc 签名，无证书、公证、上传或发布。host Homebrew llama 的 Mach-O 最低版本是 macOS 26：清单 `minimum_os` 保持 schema 声明值 13.0，`minimum_os_measured` 记录 26.0，Info.plist 抬到实测值，因此不能当 macOS 13 安装验收。Windows 与 Intel macOS 只实现了目标感知路径，均无本机运行证据。CLI 仅接受 smoke，T29 发布流程未实现或执行。

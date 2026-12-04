@@ -56,6 +56,7 @@ pub struct BuildManifest {
     pub platform: String,
     pub arch: String,
     pub minimum_os: String,
+    pub minimum_os_measured: Option<String>,
     pub protocol_version: u32,
     pub data_schema_version: u32,
     pub readable_schema_min: u32,
@@ -83,6 +84,44 @@ fn host_arch() -> &'static str {
     } else {
         "unsupported"
     }
+}
+
+/// The manifest schema declares exactly one minimum OS per platform
+/// (`docs/design/20-desktop-integration.md` §5). The measured value of the
+/// staged runtime is disclosed separately and never replaces this field.
+fn minimum_os_schema(platform: &str) -> &'static str {
+    if platform == "windows" {
+        "10.0.19045"
+    } else {
+        "13.0"
+    }
+}
+
+fn version_tuple(value: &str) -> Option<Vec<u64>> {
+    value
+        .split('.')
+        .map(|part| part.parse::<u64>().ok())
+        .collect()
+}
+
+fn is_semver(value: &str) -> bool {
+    let core = value.split(['-', '+']).next().unwrap_or("");
+    let parts: Vec<&str> = core.split('.').collect();
+    parts.len() == 3
+        && parts
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+/// Mirror of the packager's local-path check: no `/x` or `C:\` in a string field.
+fn contains_local_path(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes
+        .windows(2)
+        .any(|pair| pair[0] == b'/' && pair[1].is_ascii_alphabetic())
+        || bytes
+            .windows(3)
+            .any(|window| window[0].is_ascii_alphabetic() && window[1] == b':' && window[2] == b'\\')
 }
 
 fn engine_file_name() -> &'static str {
@@ -116,7 +155,8 @@ fn read_manifest(path: &Path) -> Result<BuildManifest, BootstrapError> {
             actual: manifest.protocol_version,
         });
     }
-    if manifest.platform != host_platform()? {
+    let platform = host_platform()?;
+    if manifest.platform != platform {
         return Err(BootstrapError::InvalidManifest(format!(
             "platform {} does not match this host",
             manifest.platform
@@ -146,6 +186,53 @@ fn read_manifest(path: &Path) -> Result<BuildManifest, BootstrapError> {
     {
         return Err(BootstrapError::InvalidManifest(
             "one or more required manifest fields are empty".to_owned(),
+        ));
+    }
+    if !is_semver(&manifest.version) {
+        return Err(BootstrapError::InvalidManifest(
+            "version is not SemVer".to_owned(),
+        ));
+    }
+    if manifest.minimum_os != minimum_os_schema(platform) {
+        return Err(BootstrapError::InvalidManifest(format!(
+            "minimum_os {} is outside the declared schema ({})",
+            manifest.minimum_os,
+            minimum_os_schema(platform)
+        )));
+    }
+    if let Some(measured) = manifest.minimum_os_measured.as_deref() {
+        match (version_tuple(measured), version_tuple(&manifest.minimum_os)) {
+            (Some(measured), Some(floor)) if measured >= floor => {}
+            _ => {
+                return Err(BootstrapError::InvalidManifest(format!(
+                    "minimum_os_measured {measured} is below minimum_os {}",
+                    manifest.minimum_os
+                )));
+            }
+        }
+    }
+    let fields = [
+        &manifest.product,
+        &manifest.version,
+        &manifest.build_id,
+        &manifest.platform,
+        &manifest.arch,
+        &manifest.minimum_os,
+        &manifest.engine_version,
+        &manifest.llama_build,
+    ];
+    let has_path = fields.iter().any(|value| contains_local_path(value))
+        || manifest
+            .backend_names
+            .iter()
+            .any(|name| contains_local_path(name))
+        || manifest
+            .minimum_os_measured
+            .as_deref()
+            .is_some_and(contains_local_path);
+    if has_path {
+        return Err(BootstrapError::InvalidManifest(
+            "manifest contains a local absolute path".to_owned(),
         ));
     }
     Ok(manifest)
@@ -322,8 +409,10 @@ mod tests {
             "profile": "smoke",
             "platform": platform,
             "arch": arch,
-            "minimum_os": if platform == "darwin" { "26.0" } else { "10.0.19045" },
-            "minimum_os_target": if platform == "darwin" { "13.0" } else { "10.0.19045" },
+            "minimum_os": if platform == "darwin" { "13.0" } else { "10.0.19045" },
+            "minimum_os_measured": if platform == "darwin" { "26.0" } else { "10.0.19045" },
+            "source_commit": "0".repeat(40),
+            "source_dirty": false,
             "protocol_version": protocol,
             "data_schema_version": 1,
             "readable_schema_min": 1,
@@ -422,7 +511,7 @@ mod tests {
     }
 
     #[test]
-    fn manifest_roundtrips_without_local_paths() {
+    fn parses_a_manifest_with_a_trailing_newline() {
         let (platform, arch) = host();
         let root = fixture(&manifest(PROTOCOL_VERSION, platform, arch));
         let mut file = fs::OpenOptions::new()
@@ -433,5 +522,53 @@ mod tests {
         let layout = PackageLayout::resolve(root.path()).expect("layout");
         assert_eq!(layout.manifest().protocol_version, PROTOCOL_VERSION);
         assert_eq!(layout.manifest().backend_names, vec!["metal".to_owned()]);
+    }
+
+    #[test]
+    fn rejects_a_manifest_with_a_local_path() {
+        let (platform, arch) = host();
+        let mut document = manifest(PROTOCOL_VERSION, platform, arch);
+        document["llama_build"] = serde_json::json!("/Users/someone/llama.cpp");
+        let root = fixture(&document);
+        assert!(matches!(
+            PackageLayout::resolve(root.path()),
+            Err(BootstrapError::InvalidManifest(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_a_measured_minimum_below_the_schema_floor() {
+        let (platform, arch) = host();
+        let mut document = manifest(PROTOCOL_VERSION, platform, arch);
+        document["minimum_os_measured"] = serde_json::json!("12.0");
+        let root = fixture(&document);
+        assert!(matches!(
+            PackageLayout::resolve(root.path()),
+            Err(BootstrapError::InvalidManifest(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_minimum_os_outside_the_declared_schema() {
+        let (platform, arch) = host();
+        let mut document = manifest(PROTOCOL_VERSION, platform, arch);
+        document["minimum_os"] = serde_json::json!("26.0");
+        let root = fixture(&document);
+        assert!(matches!(
+            PackageLayout::resolve(root.path()),
+            Err(BootstrapError::InvalidManifest(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_a_non_semver_version() {
+        let (platform, arch) = host();
+        let mut document = manifest(PROTOCOL_VERSION, platform, arch);
+        document["version"] = serde_json::json!("0.1");
+        let root = fixture(&document);
+        assert!(matches!(
+            PackageLayout::resolve(root.path()),
+            Err(BootstrapError::InvalidManifest(_))
+        ));
     }
 }
