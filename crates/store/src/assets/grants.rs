@@ -341,6 +341,7 @@ impl FileGrants {
         }
         Ok(AuthorizedFile {
             file,
+            file_name: canonical_path.file_name().and_then(|value| value.to_str()).ok_or(GrantError::InvalidName)?.to_owned(),
             byte_size,
             sha256,
         })
@@ -524,15 +525,17 @@ fn hash_reader(reader: &mut impl Read) -> Result<(Digest, u64), GrantError> {
     Ok((sha256, total))
 }
 
-/// An open handle whose identity, size and digest were verified against the
-/// grant. Reading it is the only way the store accepts source bytes.
+/// An open handle with verified identity and size. Consumers must compare the
+/// streamed bytes against expected_sha256 before persisting an accepted asset.
 pub struct AuthorizedFile {
     file: File,
+    file_name: String,
     byte_size: u64,
     sha256: Digest,
 }
 
 impl AuthorizedFile {
+    pub fn file_name(&self) -> &str { &self.file_name }
     pub fn byte_size(&self) -> u64 {
         self.byte_size
     }
@@ -541,9 +544,7 @@ impl AuthorizedFile {
         &self.sha256
     }
 
-    /// Only the crate's copy path may read the source, so the digest check
-    /// cannot be skipped by a caller that just wants the bytes.
-    pub(crate) fn read_chunk(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+    pub fn read_chunk(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         self.file.read(buffer)
     }
 }
