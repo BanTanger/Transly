@@ -13,7 +13,7 @@ mod write;
 use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -31,6 +31,8 @@ use write::WriterTx as Tx;
 
 const DEFAULT_READ_CONNECTIONS: usize = 4;
 const BUSY_TIMEOUT_MS: u64 = 5_000;
+const MIGRATION_RESERVE_BYTES: u64 = 128 * 1024 * 1024;
+const IDLE_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Storage failures. `code()` maps them onto the frozen `ErrorCode` boundary
 /// contract; transport-only codes never appear here.
@@ -210,7 +212,8 @@ impl Database {
 
         // Re-check under the open/migration lock: another process may have
         // migrated between the first preflight and the lock.
-        if let Some(found) = migrations::read_committed_user_version(database_path)? {
+        let existing_version = migrations::read_committed_user_version(database_path)?;
+        if let Some(found) = existing_version {
             if found > target {
                 return Err(StoreError::DatabaseTooNew {
                     found,
@@ -218,6 +221,8 @@ impl Database {
                 });
             }
         }
+        let needs_migration = existing_version.map_or(true, |version| version < target);
+        preflight_space(database_path, parent, needs_migration)?;
 
         let mut connection = Connection::open(database_path)?;
         let previous_version = user_version(&connection)?;
@@ -228,8 +233,10 @@ impl Database {
             });
         }
         configure_writer(&connection)?;
-        let backup_path =
-            migrations::migrate(&mut connection, previous_version, target, migrations, database_path)?;
+        let backup_path = migrations::migrate(
+            &mut connection, previous_version, target, migrations, database_path,
+            existing_version.is_some(),
+        )?;
         let current_version = user_version(&connection)?;
         // Touch the schema once so SQLite creates the WAL shared-memory file
         // before the read-only pool opens it.
@@ -326,6 +333,35 @@ impl Drop for Database {
     }
 }
 
+fn preflight_space(database_path: &Path, parent: &Path, needs_migration: bool) -> Result<(), StoreError> {
+    let mut required = MIGRATION_RESERVE_BYTES;
+    if needs_migration {
+        let mut wal = database_path.as_os_str().to_os_string();
+        wal.push("-wal");
+        for path in [database_path, Path::new(&wal)] {
+            let size = match std::fs::metadata(path) {
+                Ok(metadata) => metadata.len(),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+                Err(error) => return Err(error.into()),
+            };
+            required = required.checked_add(size).ok_or(StoreError::StorageFull)?;
+        }
+    }
+    if fs2::available_space(parent)? < required {
+        return Err(StoreError::StorageFull);
+    }
+    Ok(())
+}
+
+fn passive_checkpoint(connection: &Connection) -> rusqlite::Result<bool> {
+    connection.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+        let busy: i64 = row.get(0)?;
+        let frames: i64 = row.get(1)?;
+        let copied: i64 = row.get(2)?;
+        Ok(busy == 0 && frames == copied)
+    })
+}
+
 fn user_version(connection: &Connection) -> Result<i64, StoreError> {
     Ok(connection.query_row("PRAGMA user_version", [], |row| row.get(0))?)
 }
@@ -350,17 +386,25 @@ fn configure_reader(connection: &Connection) -> Result<(), StoreError> {
 }
 
 fn writer_loop(mut connection: Connection, receiver: Receiver<WriterMessage>) {
-    while let Ok(message) = receiver.recv() {
-        match message {
-            WriterMessage::Stop => break,
-            WriterMessage::Run { task, respond } => {
+    let mut dirty = true;
+    loop {
+        match receiver.recv_timeout(IDLE_CHECKPOINT_INTERVAL) {
+            Ok(WriterMessage::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+            Ok(WriterMessage::Run { task, respond }) => {
                 let result = run_task(&mut connection, task);
+                dirty = true;
                 if respond.send(result).is_err() {
                     break;
                 }
             }
+            Err(RecvTimeoutError::Timeout) => {
+                if dirty {
+                    dirty = !matches!(passive_checkpoint(&connection), Ok(true));
+                }
+            }
         }
     }
+    let _ = passive_checkpoint(&connection);
 }
 
 fn run_task(connection: &mut Connection, task: WriterTask) -> WriterResult {

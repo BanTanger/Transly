@@ -860,5 +860,7 @@ SQLite 完整 schema v1 由单写线程提交，读连接启用外键。迁移�
 
 已运行 `cargo test -p transly-store --test database`，15 项通过，另有 3 项迁移单测及 4 项执行失效回归通过；实际 `pagination --segments 100000` 写入并读取十万 Segment，输出 1000 页、最大页 36505 字节，101 个 text_ref 经 202 个范围块重建，Document revision 从 101 更新到 102 后旧游标拒绝。单页同时受 100 条与 768KiB 编码预算约束。
 
+后续实际复验发现 `user_version=0` 的已有数据库也必须保留迁移前备份；启动前还要按数据文件、WAL 和 128MiB 工程预留做空间预检，写线程空闲与正常退出执行 passive checkpoint。修补后同一临时数据库回归通过：失败初始迁移返回可打开的 backup_path，原库仍可读；另一个连接持有期间提交的 Document 在 31 秒 idle 后已从 WAL checkpoint 到主库。现有 17 项 store database 测试、3 项 store 单测、100000 Segment driver 与 dependency gate 均通过。该证据仍不代表 Windows、打包 App 或真实用户数据目录通过。
+
 独立公共 API 复验补齐编码后 TextBlock 预算、每事务一次结构 revision、warning event_seq、Settings compare-and-swap 与按 quality override 选择的 requested execution fingerprint。人工译文不因运行配置变化被覆盖，Provider 删除后的历史快照仍可读。
 

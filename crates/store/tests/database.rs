@@ -1435,3 +1435,68 @@ fn settings_writes_are_compare_and_swap_and_validate_overrides() {
         2
     );
 }
+
+#[test]
+fn existing_version_zero_database_keeps_an_openable_backup_on_migration_failure() {
+    let directory = TempDir::new().expect("temporary directory");
+    let path = directory.path().join("existing.sqlite3");
+    let original = rusqlite::Connection::open(&path).expect("original database");
+    original.execute_batch(
+        "CREATE TABLE original(value TEXT); INSERT INTO original VALUES('preserve me'); PRAGMA user_version=0;",
+    ).expect("original content");
+    drop(original);
+    let migrations = [Migration::new(1, "failing_initial",
+        "CREATE TABLE partial(id INTEGER); SELECT missing FROM no_such_table;")];
+    let error = match Database::open_with_migrations(&path, &migrations) {
+        Ok(_) => panic!("migration unexpectedly succeeded"),
+        Err(error) => error,
+    };
+    let backup = error.backup_path().expect("existing v0 requires a recovery backup");
+    for database_path in [path.as_path(), backup] {
+        let connection = rusqlite::Connection::open(database_path).expect("open recovery source");
+        let text: String = connection.query_row("SELECT value FROM original", [], |row| row.get(0)).expect("original row");
+        assert_eq!(text, "preserve me");
+        let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0)).expect("version");
+        assert_eq!(version, 0);
+        let partial: i64 = connection.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='partial'", [], |row| row.get(0)).expect("rollback schema");
+        assert_eq!(partial, 0);
+    }
+}
+
+#[test]
+fn idle_checkpoint_flushes_wal_before_shutdown_path() {
+    let directory = TempDir::new().expect("temporary directory");
+    let database = Database::open(directory.path()).expect("store");
+    let path = directory.path().join("transly.sqlite3");
+    let observer = rusqlite::Connection::open(&path).expect("observer");
+    let _: i64 = observer.query_row("SELECT COUNT(*) FROM sqlite_master", [], |row| row.get(0)).expect("open observer fully");
+    database.insert_document(document("idle-checkpoint")).expect("commit document");
+    std::thread::sleep(std::time::Duration::from_secs(31));
+    let immutable = rusqlite::Connection::open_with_flags(
+        format!("file:{}?immutable=1", path.display()),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    ).expect("main database after idle checkpoint");
+    let title: String = immutable.query_row("SELECT title FROM document", [], |row| row.get(0)).expect("checkpointed document");
+    assert_eq!(title, "idle-checkpoint");
+    drop(immutable);
+    drop(observer);
+    drop(database);
+}
+
+#[test]
+fn normal_shutdown_checkpoints_committed_content_with_another_connection_open() {
+    let directory = TempDir::new().expect("temporary directory");
+    let database = Database::open(directory.path()).expect("store");
+    let path = directory.path().join("transly.sqlite3");
+    let observer = rusqlite::Connection::open(&path).expect("observer");
+    let _: i64 = observer.query_row("SELECT COUNT(*) FROM sqlite_master", [], |row| row.get(0)).expect("open observer fully");
+    database.insert_document(document("checkpointed")).expect("commit document");
+    drop(database);
+    let immutable = rusqlite::Connection::open_with_flags(
+        format!("file:{}?immutable=1", path.display()),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    ).expect("main database without WAL");
+    let title: String = immutable.query_row("SELECT title FROM document", [], |row| row.get(0)).expect("checkpointed document");
+    assert_eq!(title, "checkpointed");
+    drop(observer);
+}
