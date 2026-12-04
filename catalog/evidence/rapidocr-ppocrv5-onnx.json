@@ -1,0 +1,43 @@
+{
+  "entry": "rapidocr-ppocrv5-onnx",
+  "retrieved_at": "2026-12-04T16:35:57Z",
+  "tree_api": "https://huggingface.co/api/models/PaddlePaddle/PP-OCRv5_mobile_det_onnx/tree/e6f4fa85f00e168c862bc462aebca69eef9b3d3d?recursive=true",
+  "commit": "e6f4fa85f00e168c862bc462aebca69eef9b3d3d",
+  "members": {
+    "det/inference.onnx": {
+      "size_bytes": 4826518,
+      "sha256": "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d",
+      "digest_source": "hf_lfs_oid",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/det/inference.onnx",
+      "git_blob_sha1": null
+    },
+    "det/inference.yml": {
+      "size_bytes": 903,
+      "sha256": "98069072e1b6b37d727fd9d9f11725faa46d6ea0de012f2ed26caea011c37699",
+      "digest_source": "pinned_download",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.yml",
+      "git_blob_sha1": "579d10695d2dd6e85c5ecba02d151ae5c077aa49"
+    },
+    "rec/inference.onnx": {
+      "size_bytes": 16534782,
+      "sha256": "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092",
+      "digest_source": "hf_lfs_oid",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/ed152b8b495f84de93cda5709d768548a9127622/inference.onnx",
+      "git_blob_sha1": null
+    },
+    "rec/inference.yml": {
+      "size_bytes": 148345,
+      "sha256": "5dfeb2777f6d0db8177d8128a8acfcf6e6276dc4ac73ea3bf0dc06d6a5e85d8e",
+      "digest_source": "pinned_download",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/ed152b8b495f84de93cda5709d768548a9127622/inference.yml",
+      "git_blob_sha1": "176f6d552a120e6fa0a812089fb36c1bb983ce28"
+    },
+    "LICENSE": {
+      "size_bytes": 11376,
+      "sha256": "3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e",
+      "digest_source": "pinned_download",
+      "url": "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/5cf92330404ea5860077b488557bdce2268e980e/LICENSE",
+      "git_blob_sha1": null
+    }
+  }
+}

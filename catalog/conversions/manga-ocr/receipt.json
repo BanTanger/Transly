@@ -1,0 +1,187 @@
+{
+  "schema": "transly.t07.conversion/1",
+  "model_id": "manga-ocr-base",
+  "created_at": "2026-12-04T16:35:25.335332+00:00",
+  "origin": {
+    "kind": "huggingface",
+    "repo": "kha-white/manga-ocr-base",
+    "revision": "aa6573bd10b0d446cbf622e29c3e084914df9741"
+  },
+  "rights": {
+    "code_id": "Apache-2.0",
+    "weights_id": "Apache-2.0",
+    "basis": "model card declares apache-2.0 (README.md front matter); code repository LICENSE is the Apache-2.0 text",
+    "license_text": {
+      "path": "LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "source_url": "https://raw.githubusercontent.com/kha-white/manga-ocr/c333b5d36e88d539d6b040b4c4cf90ad5ecd4f69/LICENSE"
+    },
+    "model_card": "https://huggingface.co/kha-white/manga-ocr-base/blob/aa6573bd10b0d446cbf622e29c3e084914df9741/README.md"
+  },
+  "source_members": [
+    {
+      "path": "pytorch_model.bin",
+      "kind": "weights",
+      "size_bytes": 444135475,
+      "sha256": "c63e0bb5b3ff798c5991de18a8e0956c7ee6d1563aca6729029815eda6f5c2eb"
+    },
+    {
+      "path": "config.json",
+      "kind": "config",
+      "size_bytes": 77546,
+      "sha256": "8c0e395de8fa699daaac21aee33a4ba9bd1309cfbff03147813d2a025f39f349"
+    },
+    {
+      "path": "preprocessor_config.json",
+      "kind": "config",
+      "size_bytes": 228,
+      "sha256": "af4eb4d79cf61b47010fc0bc9352ee967579c417423b4917188d809b7e048948"
+    },
+    {
+      "path": "special_tokens_map.json",
+      "kind": "config",
+      "size_bytes": 112,
+      "sha256": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3"
+    },
+    {
+      "path": "tokenizer_config.json",
+      "kind": "tokenizer",
+      "size_bytes": 486,
+      "sha256": "d775ad1deac162dc56b84e9b8638f95ed8a1f263d0f56f4f40834e26e205e266"
+    },
+    {
+      "path": "vocab.txt",
+      "kind": "vocabulary",
+      "size_bytes": 24072,
+      "sha256": "344fbb6b8bf18c57839e924e2c9365434697e0227fac00b88bb4899b78aa594d"
+    }
+  ],
+  "source_state_dict_sha256": "5726befc6da974fd22bee35d4ad155005370a185884cce7fb4772f9618b59578",
+  "output_members": [
+    {
+      "path": "model.safetensors",
+      "kind": "weights",
+      "size_bytes": 444055680,
+      "sha256": "0258ed554abde341ef9568c05e6de145a2c3cb480170dee7b5fddc48aa3e2859"
+    },
+    {
+      "path": "LICENSE",
+      "kind": "license",
+      "size_bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
+      "path": "config.json",
+      "kind": "config",
+      "size_bytes": 77546,
+      "sha256": "8c0e395de8fa699daaac21aee33a4ba9bd1309cfbff03147813d2a025f39f349"
+    },
+    {
+      "path": "preprocessor_config.json",
+      "kind": "config",
+      "size_bytes": 228,
+      "sha256": "af4eb4d79cf61b47010fc0bc9352ee967579c417423b4917188d809b7e048948"
+    },
+    {
+      "path": "special_tokens_map.json",
+      "kind": "config",
+      "size_bytes": 112,
+      "sha256": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3"
+    },
+    {
+      "path": "tokenizer_config.json",
+      "kind": "tokenizer",
+      "size_bytes": 486,
+      "sha256": "d775ad1deac162dc56b84e9b8638f95ed8a1f263d0f56f4f40834e26e205e266"
+    },
+    {
+      "path": "vocab.txt",
+      "kind": "vocabulary",
+      "size_bytes": 24072,
+      "sha256": "344fbb6b8bf18c57839e924e2c9365434697e0227fac00b88bb4899b78aa594d"
+    }
+  ],
+  "conversion": {
+    "loader": "torch.load(weights_only=True)",
+    "target": "safetensors.torch.save_file (sorted keys, one copy per shared storage)",
+    "pickle_vs_transformers_compare": {
+      "tensor_count": 264,
+      "element_count": 115730688,
+      "exact_equal": true,
+      "ignored": [
+        "decoder.bert.embeddings.position_ids"
+      ]
+    },
+    "stored_tensor_compare": {
+      "tensor_count": 262,
+      "element_count": 111005952,
+      "exact_equal": true,
+      "ignored": []
+    },
+    "tied_weight_groups_stored_once": [
+      [
+        "decoder.bert.embeddings.word_embeddings.weight",
+        "decoder.cls.predictions.decoder.weight"
+      ],
+      [
+        "decoder.cls.predictions.bias",
+        "decoder.cls.predictions.decoder.bias"
+      ]
+    ],
+    "tied_aliases_skipped": [
+      {
+        "stored_as": "decoder.cls.predictions.bias",
+        "alias": "decoder.cls.predictions.decoder.bias"
+      },
+      {
+        "stored_as": "decoder.bert.embeddings.word_embeddings.weight",
+        "alias": "decoder.cls.predictions.decoder.weight"
+      }
+    ],
+    "loaded_state_dict_compare": {
+      "tensor_count": 264,
+      "element_count": 115730688,
+      "exact_equal": true,
+      "ignored": []
+    },
+    "offline_forward": {
+      "input": "seeded torch.rand (1,3,224,224)",
+      "logits_shape": [
+        1,
+        1,
+        6144
+      ],
+      "logits_max_abs_diff": 0.0,
+      "greedy_ids_equal": true,
+      "greedy_ids": [
+        [
+          2,
+          2,
+          28,
+          28,
+          28,
+          3
+        ]
+      ],
+      "tokenizer_class": "BertJapaneseTokenizer",
+      "tokenizer_sample_ids": [
+        3365,
+        3700
+      ]
+    }
+  },
+  "build": {
+    "recipe": "catalog/conversions/manga-ocr/convert_manga_ocr.py",
+    "recipe_sha256": "47e1c2fe46f1bd3feec5f941ee1f831ca54881db0154dcef3dbe854eb3f6e39e"
+  },
+  "toolchain": {
+    "python": "3.12.13",
+    "platform": "macOS-26.3-arm64-arm-64bit",
+    "torch": "2.8.0",
+    "transformers": "4.57.1",
+    "safetensors": "0.6.2"
+  },
+  "commands": {
+    "convert": "python convert_manga_ocr.py --source-dir <source> --out-dir <out> --license <apache text> --receipt <receipt>"
+  }
+}

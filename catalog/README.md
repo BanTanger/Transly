@@ -1,0 +1,53 @@
+# Bundled model catalog
+
+Read-only model metadata for the local model manager (`docs/design/16-model-manager.md` §2-§3). Weight bytes are never committed; only manifests, license texts, chat templates and the evidence that produced each digest.
+
+| path | role |
+|---|---|
+| `schema.json` | normative Draft 2020-12 schema, copied verbatim from design §2 |
+| `models.json` | published array of complete manifests, generated; this is what the binary embeds |
+| `blocked.json` | required design rows that cannot be published yet, with the exact missing artifact |
+| `sources/entries.json` | authored pin list: origin, members, license/template bundles, hardware rows, required ids |
+| `evidence/<id>.json` | per-member digest provenance (`hf_lfs_oid`, `pinned_download`, `controlled_build`) |
+| `conversions/<model>/` | checked-in conversion recipe, rights evidence and build receipt; weight artifacts stay outside git |
+| `licenses/` | the exact license text the manifest references and installs |
+| `templates/` | bundled Qwen3 and Hunyuan chat templates |
+
+## Trust model
+
+No digest is authored by hand. `evidence/` records where each one came from:
+
+* `hf_lfs_oid` — the SHA-256 published by the upstream LFS pointer at a full commit SHA. Weights use this; no weight file is downloaded by the builder or by this ticket.
+* `pinned_download` — a small text member (license, config, tokenizer, vocabulary, template) downloaded once from a pinned URL and hashed. The evidence records the URL and, when upstream exposes it, the git blob SHA-1 cross-check.
+* `controlled_build` — an artifact produced by the controlled conversion build and kept outside git. A fresh checkout verifies the checked-in receipt (`transly.t07.conversion/1`: pinned origin, toolchain, source members, output member digests, conversion evidence) plus the evidence `build` block, whose `recipe_sha256` pins the checked-in conversion script. The artifact bytes are hashed by the controlled builder when it runs, and by `--verify` too when the artifact happens to be present locally. A missing artifact is not a fresh-checkout failure; a receipt or recipe that disagrees with `evidence/` is.
+
+`--verify --offline` rebuilds `models.json` and `blocked.json` in memory from sources + evidence + bundles and fails on a missing or mutated member, digest, license, template, minimum-hardware row, floating revision, unsafe path, shard gap, case-fold duplicate, unpinned/non-HTTPS source, dependency gap or cycle, or a stale checked-in artifact. Exit codes: `0` complete, `1` invalid, `2` published rows valid but required coverage incomplete (`blocked.json` non-empty).
+
+```
+python3 scripts/build-model-catalog.py               # regenerate
+python3 scripts/build-model-catalog.py --verify --offline
+```
+
+## Built-in offline packages
+
+A non-GGUF model that needs conversion is published as a local built-in offline package, not hosted: `origin.kind = "local"`, `repo = null`, `revision` is the computed `aggregate_sha256`, and every member has an empty `sources` list. The conversion recipe and receipt are committed; the weight artifact is not. T08 imports the package only through the explicit verified offline-package path, applying the same catalog digest, license and receipt checks as a download. There is no general unknown non-GGUF import.
+
+## Runtime use
+
+```rust
+let catalog = transly_runtime::catalog::Catalog::embedded()?;      // Result, never panics
+let manifest = catalog.get(id).ok_or(/* surface MANIFEST_INVALID */)?;
+let admission = transly_runtime::catalog::admit(
+    manifest, catalog, &hardware_snapshot, acceptance.as_ref(),
+)?;
+```
+
+`get(id) == None` means the id is not published; callers must report it, never synthesize an entry. `admit` validates the manifest, requires the license acceptance to match `license.text_sha256`, checks the hardware rows and the dependency graph, and returns the matched row. Hunyuan entries always return `DisabledByDefault`.
+
+## Published license corrections
+
+* SenseVoice weights are `FunASR-Model-License-1.1`, not MIT; the design table's "MIT" applies to FunASR code only.
+* `comic-text-detector-onnx` is an explicit private-use entry. The weights have no redistribution grant: `weights_id` is `LicenseRef-CTD-PrivateUse`, the license member is the author README at a pinned commit, and the conditional Apache grant plus restrictions are quoted in the manifest. It is not Apache-2.0 or GPL-3.0 weight licensed and must not be bundled or released. Activation requires `LicenseDeclaration::PrivateUse`.
+* Hunyuan is published for completeness but is always disabled in this catalog version.
+* Whisper CT2 `quant` is `fp16`, the on-disk format; `int8_float16` is a runtime compute type.
+* Silero VAD ships one variant per manifest; alternate quant files are not shards.
