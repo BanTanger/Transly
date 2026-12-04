@@ -15,6 +15,7 @@ use crate::database::Database;
 use crate::StoreError;
 
 use super::layout::Assets;
+use super::stage::PublishGate;
 
 const MAX_SWEEP_DEPTH: usize = 6;
 
@@ -27,8 +28,12 @@ pub struct OrphanReport {
 
 impl Database {
     /// Remove crash leftovers that no row references. The caller may run this on
-    /// startup; it is idempotent and never touches a referenced file.
+    /// startup; it is idempotent and never touches a referenced file. The
+    /// exclusive publish gate makes the sweep mutually exclusive with every
+    /// publication, so a directory cannot disappear between `rename` and its
+    /// commit transaction and an active `.part` is never removed.
     pub fn cleanup_orphans(&self, assets: &Assets) -> Result<OrphanReport, StoreError> {
+        let _gate = PublishGate::exclusive(assets)?;
         let root = assets.root();
         let mut report = OrphanReport::default();
         report.part_files_removed = sweep_parts(&root.join("assets"), 0)?

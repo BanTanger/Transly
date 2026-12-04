@@ -7,20 +7,31 @@
 //! passes as the authorized one (`docs/tech-proposal.md` §9).
 
 use std::collections::BTreeMap;
-use std::fs::{self, File, Metadata, OpenOptions};
+use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
+#[cfg(unix)]
+use std::sync::Arc;
 
 use sha2::{Digest as _, Sha256};
 use transly_core::{Digest, ErrorCode, Id};
 use uuid::Uuid;
 
-use super::stage::{finish_digest, sync_parent};
+use super::stage::finish_digest;
 
 const COPY_BUFFER: usize = 64 * 1024;
 #[cfg(windows)]
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+/// The opened grant directory. All export writes resolve names *inside this
+/// handle*, so replacing the directory path with a symbolic link after the grant
+/// cannot redirect a write outside the authorized directory.
+#[cfg(unix)]
+type DirectoryHandle = Arc<File>;
+
+#[cfg(not(unix))]
+type DirectoryHandle = ();
 
 #[derive(Debug, thiserror::Error)]
 pub enum GrantError {
@@ -174,6 +185,7 @@ enum GrantRecord {
     Directory {
         canonical_root: PathBuf,
         identity: FileIdentity,
+        handle: DirectoryHandle,
     },
 }
 
@@ -217,7 +229,7 @@ impl FileGrants {
         let picked = picked.as_ref();
         require_absolute(picked)?;
         reject_traversal(picked)?;
-        reject_symlink_path(picked)?;
+        reject_symlink_ancestors(picked)?;
         let canonical_path = fs::canonicalize(picked).map_err(source_error)?;
         let canonical_root = match root {
             Some(root) => {
@@ -243,6 +255,7 @@ impl FileGrants {
         if !canonical_path.starts_with(&canonical_root) || canonical_path == canonical_root {
             return Err(GrantError::OutsideRoot);
         }
+        reject_symlinks_below(&canonical_root, &canonical_path)?;
 
         let link_metadata = fs::symlink_metadata(&canonical_path).map_err(source_error)?;
         reject_link(&link_metadata)?;
@@ -283,13 +296,14 @@ impl FileGrants {
         let picked = picked.as_ref();
         require_absolute(picked)?;
         reject_traversal(picked)?;
-        reject_symlink_path(picked)?;
-        let metadata = fs::metadata(picked).map_err(source_error)?;
+        reject_symlink_ancestors(picked)?;
+        let canonical_root = fs::canonicalize(picked).map_err(source_error)?;
+        let metadata = fs::metadata(&canonical_root).map_err(source_error)?;
         if !metadata.is_dir() {
             return Err(GrantError::NotDirectory);
         }
-        let canonical_root = fs::canonicalize(picked).map_err(source_error)?;
         let identity = FileIdentity::of(&metadata)?;
+        let handle = open_directory_handle(&canonical_root)?;
         let grant = GrantId::issue();
         self.insert(
             job_id,
@@ -297,6 +311,7 @@ impl FileGrants {
             GrantRecord::Directory {
                 canonical_root,
                 identity,
+                handle,
             },
         );
         Ok(grant)
@@ -347,8 +362,10 @@ impl FileGrants {
         })
     }
 
-    /// Write bytes atomically into the granted directory. The `.part` file lives
-    /// in that same directory, is fsynced, then renamed onto the target name.
+    /// Write bytes atomically into the granted directory. The `.part` file is
+    /// created *inside the opened directory handle*, fsynced, then renamed onto
+    /// the target name through the same handle. Replacing the directory path with
+    /// a symbolic link after the grant cannot redirect the write.
     pub fn write_export(
         &self,
         job_id: &Id,
@@ -357,14 +374,18 @@ impl FileGrants {
         bytes: &[u8],
     ) -> Result<ExportFile, GrantError> {
         let record = self.lookup(job_id, grant)?;
-        let (canonical_root, identity) = match record {
+        let (canonical_root, identity, handle) = match record {
             GrantRecord::Directory {
                 canonical_root,
                 identity,
-            } => (canonical_root, identity),
+                handle,
+            } => (canonical_root, identity, handle),
             GrantRecord::File { .. } => return Err(GrantError::NotDirectory),
         };
         let name = single_name(file_name)?;
+        // Diagnostic re-check only. The directory handle is the security
+        // boundary: a replacement after this check still writes into the
+        // directory that was authorized.
         reject_symlink_path(&canonical_root)?;
         let canonical_again = fs::canonicalize(&canonical_root).map_err(source_error)?;
         if canonical_again != canonical_root {
@@ -382,21 +403,9 @@ impl FileGrants {
                 return Err(GrantError::InvalidName);
             }
         }
-        let part = canonical_root.join(format!(".{name}.{}.part", GrantId::issue().as_str()));
-        {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&part)
-                .map_err(storage_error)?;
-            file.write_all(bytes).map_err(storage_error)?;
-            file.sync_all().map_err(storage_error)?;
-        }
-        if let Err(error) = fs::rename(&part, &target) {
-            let _ = fs::remove_file(&part);
-            return Err(storage_error(error));
-        }
-        sync_parent(&target).map_err(|error| GrantError::Storage(error.to_string()))?;
+        let part_name = format!(".{name}.{}.part", GrantId::issue().as_str());
+        write_export_at(&handle, &canonical_root, &part_name, name, bytes)?;
+
         let mut hasher = Sha256::new();
         hasher.update(bytes);
         let sha256 = finish_digest(hasher).map_err(|error| GrantError::Storage(error.to_string()))?;
@@ -478,6 +487,95 @@ fn single_name(name: &str) -> Result<&str, GrantError> {
 fn reject_symlink_path(path: &Path) -> Result<(), GrantError> {
     let metadata = fs::symlink_metadata(path).map_err(source_error)?;
     reject_link(&metadata)?;
+    Ok(())
+}
+
+/// Reject a symbolic link or reparse point on the path itself or any ancestor.
+/// Used when the picker hands us a file or directory without an explicit root:
+/// a path that reaches its target through a link was not produced by the native
+/// picker and must not be treated as authorized.
+fn reject_symlink_ancestors(path: &Path) -> Result<(), GrantError> {
+    for ancestor in path.ancestors() {
+        let metadata = fs::symlink_metadata(ancestor).map_err(source_error)?;
+        reject_link(&metadata)?;
+    }
+    Ok(())
+}
+
+/// Reject a symbolic link or reparse point on any component below `root` down to
+/// `path`. The authorized root itself is trusted; everything under it is not.
+fn reject_symlinks_below(root: &Path, path: &Path) -> Result<(), GrantError> {
+    let mut current = path;
+    while current != root {
+        let metadata = fs::symlink_metadata(current).map_err(source_error)?;
+        reject_link(&metadata)?;
+        current = current.parent().ok_or(GrantError::OutsideRoot)?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn open_directory_handle(path: &Path) -> Result<DirectoryHandle, GrantError> {
+    Ok(Arc::new(File::open(path).map_err(source_error)?))
+}
+
+#[cfg(not(unix))]
+fn open_directory_handle(_: &Path) -> Result<DirectoryHandle, GrantError> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn write_export_at(
+    handle: &DirectoryHandle,
+    _canonical_root: &Path,
+    part_name: &str,
+    target_name: &str,
+    bytes: &[u8],
+) -> Result<(), GrantError> {
+    use rustix::fs::{openat, renameat, unlinkat, AtFlags, Mode, OFlags};
+
+    let fd = openat(
+        &**handle,
+        part_name,
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL,
+        Mode::from_raw_mode(0o600),
+    )
+    .map_err(|error| storage_error(error.into()))?;
+    let mut file = File::from(fd);
+    file.write_all(bytes).map_err(storage_error)?;
+    file.sync_all().map_err(storage_error)?;
+    drop(file);
+    if let Err(error) = renameat(&**handle, part_name, &**handle, target_name) {
+        let _ = unlinkat(&**handle, part_name, AtFlags::empty());
+        return Err(storage_error(error.into()));
+    }
+    handle.sync_all().map_err(storage_error)?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn write_export_at(
+    _handle: &DirectoryHandle,
+    canonical_root: &Path,
+    part_name: &str,
+    target_name: &str,
+    bytes: &[u8],
+) -> Result<(), GrantError> {
+    let part = canonical_root.join(part_name);
+    let target = canonical_root.join(target_name);
+    {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&part)
+            .map_err(storage_error)?;
+        file.write_all(bytes).map_err(storage_error)?;
+        file.sync_all().map_err(storage_error)?;
+    }
+    if let Err(error) = fs::rename(&part, &target) {
+        let _ = fs::remove_file(&part);
+        return Err(storage_error(error));
+    }
     Ok(())
 }
 

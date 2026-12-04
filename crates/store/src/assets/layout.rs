@@ -5,8 +5,8 @@
 //! cache/jobs/{job_id}/{generation}/...  # job_temp, disposable
 //! ```
 //!
-//! Every path handed to the filesystem goes through `validate_relative_path`
-//! and is joined to an absolute data root, so no caller can leave the root.
+//! Relative file paths are checked before joining the absolute data root.
+//! Job and Asset directory components use already validated canonical IDs.
 
 use std::fs;
 use std::path::{Path, PathBuf};

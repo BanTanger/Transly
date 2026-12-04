@@ -15,7 +15,7 @@ use crate::StoreError;
 
 use super::grants::{AuthorizedFile, GrantError};
 use super::layout::Assets;
-use super::stage::{finish_digest, part_path, sync_parent};
+use super::stage::{finish_digest, part_path, publish_part, PublishGate};
 use super::AssetError;
 
 const COPY_BUFFER: usize = 64 * 1024;
@@ -35,11 +35,16 @@ pub struct InputAssetSpec {
 }
 
 impl Assets {
+    /// Copy the granted source into a persistent Asset and insert its row while
+    /// the publish gate is held, so orphan cleanup can never remove the copied
+    /// directory between `rename` and the row insert.
     pub fn persist_input(
         &self,
+        database: &crate::Database,
         source: &mut AuthorizedFile,
         spec: InputAssetSpec,
     ) -> Result<Asset, AssetError> {
+        let gate = PublishGate::shared(self).map_err(AssetError::Store)?;
         let relative_path = Assets::asset_relative_path(&spec.id, &spec.file_name)?;
         let final_path = self.absolute(&relative_path)?;
         if let Some(parent) = final_path.parent() {
@@ -54,10 +59,10 @@ impl Assets {
                 return Err(error);
             }
         };
-        fs::rename(&part, &final_path)?;
-        sync_parent(&final_path)?;
+        publish_part(&part, &final_path, &sha256, byte_size, self.root())
+            .map_err(AssetError::Store)?;
 
-        Ok(Asset {
+        let asset = Asset {
             id: spec.id,
             document_id: spec.document_id,
             job_id: spec.job_id,
@@ -74,7 +79,10 @@ impl Assets {
             duration_ms: None,
             metadata: spec.metadata,
             created_at: spec.created_at,
-        })
+        };
+        database.insert_asset(asset.clone()).map_err(AssetError::Store)?;
+        drop(gate);
+        Ok(asset)
     }
 }
 
