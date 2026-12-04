@@ -326,7 +326,8 @@
         "path": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 180
+          "maxLength": 180,
+          "pattern": "^[\\u0020-\\u007E]+$"
         },
         "kind": {
           "enum": [

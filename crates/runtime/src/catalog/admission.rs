@@ -8,8 +8,10 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use transly_core::values::Time;
+
 use super::model::{
-    Arch, Backend, CpuFeature, DeviceBudgets, Digest, HardwareRequirement, License, Manifest, Os,
+    Arch, Backend, CpuFeature, DeviceBudgets, Digest, HardwareRequirement, Manifest, Os,
 };
 use super::{Catalog, ManifestError};
 
@@ -71,12 +73,17 @@ pub enum LicenseDeclaration {
 }
 
 /// A stored acceptance receipt, bound to the exact license text digest.
+///
+/// `accepted_at` is part of the record, not decoration: the design's receipt
+/// stores `{license_text_sha256, accepted_at, declaration}`, and a hash alone
+/// cannot show when the user accepted the text that is now published.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LicenseAcceptance {
     pub catalog_id: String,
     #[serde(with = "super::model::hex_digest")]
     pub license_text_sha256: Digest,
+    pub accepted_at: Time,
     pub declaration: LicenseDeclaration,
 }
 
@@ -150,7 +157,7 @@ pub fn admit<'a>(
         )?;
     }
 
-    gate_license(&manifest.license, &manifest.family, &manifest.id, acceptance)?;
+    gate_license(manifest, acceptance)?;
 
     let matched = manifest
         .minimum_hardware
@@ -191,7 +198,7 @@ fn collect_dependency<'a>(
         collect_dependency(dependency, catalog, hardware, acceptance, stack, resolved)?;
     }
     stack.pop();
-    gate_license(&manifest.license, &manifest.family, &manifest.id, acceptance)?;
+    gate_license(manifest, acceptance)?;
     if !manifest
         .minimum_hardware
         .iter()
@@ -204,22 +211,26 @@ fn collect_dependency<'a>(
 }
 
 fn gate_license(
-    license: &License,
-    family: &str,
-    entry: &str,
+    manifest: &Manifest,
     acceptance: Option<&LicenseAcceptance>,
 ) -> Result<(), AdmissionError> {
-    if license.requires_acceptance {
+    let license = &manifest.license;
+    let private_use = is_private_use_license(&license.weights_id);
+    // A private-use grant is a permission the user must declare, so it needs
+    // the acceptance record even when `requires_acceptance` is false. Nesting
+    // this under that flag let a manifest admit the detector with no
+    // declaration at all.
+    if license.requires_acceptance || private_use {
         let acceptance = acceptance.ok_or(AdmissionError::LicenseAcceptanceRequired)?;
-        if acceptance.catalog_id != entry {
+        if acceptance.catalog_id != manifest.id {
             return Err(AdmissionError::LicenseAcceptanceMismatch {
                 accepted: acceptance.catalog_id.clone(),
-                entry: entry.to_string(),
+                entry: manifest.id.clone(),
             });
         }
         if acceptance.license_text_sha256 != license.text_sha256 {
             return Err(AdmissionError::LicenseTextChanged {
-                entry: entry.to_string(),
+                entry: manifest.id.clone(),
                 accepted: acceptance.license_text_sha256.to_string(),
                 manifest: license.text_sha256.to_string(),
             });
@@ -227,20 +238,31 @@ fn gate_license(
         if acceptance.declaration == LicenseDeclaration::RegionRestricted {
             return Err(AdmissionError::RegionRestricted);
         }
-        if is_private_use_license(&license.weights_id)
-            && acceptance.declaration != LicenseDeclaration::PrivateUse
-        {
+        if private_use && acceptance.declaration != LicenseDeclaration::PrivateUse {
             return Err(AdmissionError::PrivateUseDeclarationRequired);
         }
     }
-    // Hunyuan is always disabled in T07: acceptance and a territory declaration
-    // are necessary but not sufficient, and no enable API exists yet.
-    if license.weights_id == HUNYUAN_COMMUNITY_LICENSE {
+    // Disablement follows the entry's identity, not a license field the same
+    // manifest can rewrite: T07 has no enable path for Hunyuan at all, so an
+    // edited `weights_id` must not turn it on, and a Hunyuan license on some
+    // other entry must not either.
+    if is_always_disabled(manifest) {
         return Err(AdmissionError::DisabledByDefault {
-            family: family.to_string(),
+            family: manifest.family.clone(),
         });
     }
     Ok(())
+}
+
+/// Hunyuan-MT is published but never activatable in this catalog version.
+fn is_always_disabled(manifest: &Manifest) -> bool {
+    manifest.license.weights_id == HUNYUAN_COMMUNITY_LICENSE
+        || manifest.family.to_ascii_lowercase().contains("hunyuan")
+        || manifest
+            .id
+            .split('-')
+            .next()
+            .is_some_and(|first| first.eq_ignore_ascii_case("hunyuan"))
 }
 
 /// Resolves a dependency set ahead of download so T08 can reject a manifest

@@ -1,8 +1,8 @@
 {
   "entry": "lama-onnx",
   "retrieved_at": "2026-12-04T16:35:57Z",
-  "tree_api": "https://huggingface.co/api/models/None/tree/?recursive=true",
-  "commit": "",
+  "tree_api": "https://huggingface.co/api/models/smartywu/big-lama/tree/05cb2be7f8dbe6ca7c6e78f4fc827a4b2baaa4a9?recursive=true",
+  "commit": "05cb2be7f8dbe6ca7c6e78f4fc827a4b2baaa4a9",
   "members": {
     "model.onnx": {
       "size_bytes": 205672470,
@@ -33,6 +33,9 @@
   "build": {
     "receipt": "catalog/conversions/lama/receipt.json",
     "recipe": "catalog/conversions/lama/convert_lama.py",
-    "recipe_sha256": "7640be312503e26cc0df9acc3bca5be2b1408edeac11d3696d9b56f04f22d8ce"
+    "recipe_sha256": "13a88fea8bc548f747a7429824c5be1df3eb60acee9cb3f4fdae800d01dcc9dc",
+    "receipt_sha256": "443e14eb6c9083c772fa98933fa2af8366b689ebf31ebb24e61c1b1eb461ab37",
+    "fetch_script": "catalog/conversions/lama/fetch_sources.sh",
+    "fetch_script_sha256": "ec2d59b59fdf6e45392b66069e328ca023c59c6ddfb67405be170396b7b8a8e6"
   }
 }

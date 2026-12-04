@@ -46,7 +46,7 @@
       "weights_id": "LicenseRef-CTD-PrivateUse",
       "text_path": "NOTICE-CTD.md",
       "text_sha256": "b5fc14e37dacaf0bba0256c4f76cb5f8089b46e9246451af6d980690871271e9",
-      "source_url": "https://github.com/dmMaze/comic-text-detector/issues/16#issuecomment-5420752692",
+      "source_url": "https://raw.githubusercontent.com/dmMaze/comic-text-detector/440b978563c71b758e31aaa315d100faba1efa2f/README.md",
       "requires_acceptance": true,
       "restrictions": [
         "Private, non-commercial local use by the operator is permitted by the checkpoint author README (pinned at 440b978563c71b758e31aaa315d100faba1efa2f): \"you can use the models this repo provided to generate labels for comics/manga\".",
@@ -955,7 +955,7 @@
         "shard_index": 1,
         "shard_count": 1,
         "sources": [
-          "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/det/inference.onnx"
+          "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx"
         ]
       },
       {

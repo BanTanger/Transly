@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Controlled ONNX export of the official LaMa big-lama checkpoint.
 
-No fine-tuning and no substitute model. The checkpoint shipped in
-smartywu/big-lama@05cb2be7 (big-lama.zip) is loaded with weights_only=True and
-loaded into the original advimman/lama FFCResNetGenerator architecture at the
+No fine-tuning and no substitute model. The pinned official checkpoint is read
+through a restricted tensor-rebuild unpickler with inert metadata classes,
+then loaded into the original advimman/lama FFCResNetGenerator at the
 pinned commit. The FourierUnit is rewritten for export in exact real/imaginary
 arithmetic; the export maps the rfft2/irfft2 pair onto ONNX DFT (opset 17),
 including the Hermitian full-spectrum reconstruction needed because ONNX DFT
@@ -153,13 +153,7 @@ def make_exportable_ffc(torch):
 
 
 def make_restricted_pickle():
-    """Pickle module that only rebuilds torch tensors; metadata classes become inert stubs.
-
-    The official checkpoint stores Lightning/OmegaConf metadata objects. They are
-    never instantiated: find_class returns a stub for those modules and records the
-    name, so no constructor or __setstate__ from the checkpoint runs. Everything
-    outside the allowlist raises.
-    """
+    """Allow tensor rebuilds, safe builtins/collections/typing, and inert metadata stubs."""
     import builtins
     import collections
     import pickle
@@ -394,7 +388,7 @@ def main():
         ],
         "checkpoint": {
             "loader": "torch.load(weights_only=False, pickle_module=<restricted>)",
-            "loader_policy": "torch tensor rebuild allowlist only; metadata classes in the checkpoint are mapped to inert stubs and never instantiated",
+            "loader_policy": "tensor rebuilds and safe builtin/collection/typing globals only; model metadata classes map to inert stubs without executing their code",
             "stubbed_globals": sorted(set(stubbed_globals)),
             "top_level_keys": sorted(ckpt.keys()),
             "state_dict_tensor_count": len(sd),

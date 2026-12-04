@@ -67,9 +67,9 @@ Artifacts in `/tmp/transly-controlled-models/manga-ocr/out`:
 
 `convert_lama.py` checks the archive hash, extracts `config.yaml` + `models/best.ckpt`,
 and does not use the unsafe default pickle path. The checkpoint carries Lightning and
-OmegaConf metadata objects, so it is read with a restricted unpickler: only torch
-tensor rebuild globals are allowed; metadata classes are mapped to inert stubs and
-never instantiated. 2185 state tensors load, 989 of them the generator. No
+OmegaConf metadata objects, so it is read with an explicit allowlist of tensor
+rebuilds, safe builtins, collections and typing globals. Metadata classes map to
+inert stubs without executing their code. 2185 state tensors load, 989 for the generator. No
 fine-tuning, no other weights.
 
 The FourierUnit is rewritten for export in exact real/imaginary arithmetic. Eager
@@ -100,7 +100,7 @@ Artifacts in `/tmp/transly-controlled-models/lama/out`:
 ## Run
 
 ```bash
-# fetch once (network)
+# fetch once (network); each script takes [destination] [rights directory]
 bash manga-ocr/fetch_sources.sh
 bash lama/fetch_sources.sh
 
@@ -130,5 +130,8 @@ Per `docs/design/16-model-manager.md` §5 these are local built-in catalog entri
 `origin.kind=local`, revision = aggregate digest computed by the catalog builder,
 empty sources, consumed by explicit offline import. There is no external host and no
 release action here. Receipts are `transly.t07.conversion/1` and carry a `build` block
-pinning each recipe by sha256; the artifact hashes above are to be re-hashed by the
-builder, not trusted from prose.
+pinning each recipe by sha256. `catalog/evidence/*.json` pins the receipt and the
+`fetch_sources.sh` that produced the license text, and the builder requires the
+fetch script to download the same license URL the receipt and manifest declare.
+The artifact hashes above are re-hashed by `verify_receipts.py`, not trusted from
+prose.

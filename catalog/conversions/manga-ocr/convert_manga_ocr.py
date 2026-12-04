@@ -10,7 +10,7 @@ Usage:
   python convert_manga_ocr.py \
     --source-dir /tmp/transly-controlled-models/manga-ocr/source \
     --out-dir    /tmp/transly-controlled-models/manga-ocr/out \
-    --license    /tmp/transly-controlled-models/rights/manga-ocr-LICENSE@686bd5b.txt \
+    --license    /tmp/transly-controlled-models/rights/manga-ocr-LICENSE@c333b5d.txt \
     --receipt    /tmp/transly-backend-t07/catalog/conversions/manga-ocr/receipt.json
 """
 import argparse
@@ -36,6 +36,13 @@ CONFIG_MEMBERS = [
     "tokenizer_config.json",
     "vocab.txt",
 ]
+CONFIG_DIGESTS = {
+    "config.json": (77546, "8c0e395de8fa699daaac21aee33a4ba9bd1309cfbff03147813d2a025f39f349"),
+    "preprocessor_config.json": (228, "af4eb4d79cf61b47010fc0bc9352ee967579c417423b4917188d809b7e048948"),
+    "special_tokens_map.json": (112, "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3"),
+    "tokenizer_config.json": (486, "d775ad1deac162dc56b84e9b8638f95ed8a1f263d0f56f4f40834e26e205e266"),
+    "vocab.txt": (24072, "344fbb6b8bf18c57839e924e2c9365434697e0227fac00b88bb4899b78aa594d"),
+}
 LICENSE_SHA256 = "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
 LICENSE_URL = (
     "https://raw.githubusercontent.com/kha-white/manga-ocr/"
@@ -144,6 +151,9 @@ def main():
         p = os.path.join(src, name)
         if not os.path.exists(p):
             raise SystemExit(f"missing pinned member {name}")
+        expected_size, expected_hash = CONFIG_DIGESTS[name]
+        if os.path.getsize(p) != expected_size or sha256_file(p) != expected_hash:
+            raise SystemExit(f"pinned source member changed: {name}")
         kind = "config"
         if name == "vocab.txt":
             kind = "vocabulary"

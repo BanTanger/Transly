@@ -125,7 +125,7 @@ PID、socket、port、GPU 租约不存数据库。进程注册只写用户私有
 			"type": "object", "additionalProperties": false,
 			"required": ["path", "kind", "sha256", "size_bytes", "shard_index", "shard_count", "sources"],
 			"properties": {
-				"path": {"type": "string", "minLength": 1, "maxLength": 180},
+				"path": {"type": "string", "minLength": 1, "maxLength": 180, "pattern": "^[\\u0020-\\u007E]+$"},
 				"kind": {"enum": ["weights", "config", "tokenizer", "vocabulary", "license", "template"]},
 				"sha256": {"$ref": "#/$defs/hash"},
 				"size_bytes": {"type": "integer", "minimum": 1},
@@ -140,11 +140,11 @@ PID、socket、port、GPU 租约不存数据库。进程注册只写用户私有
 
 Schema 之外的安装入口必须执行以下交叉校验，失败为 `MANIFEST_INVALID`。
 
-1. `path` 是规范化 UTF-8 相对路径，以 `/` 分隔。拒绝绝对路径、盘符、反斜杠、空段、`.`、`..`、NUL、Windows 保留名、符号链接、大小写折叠后重复路径。所有文件必须仍处于 staging 根内。
+1. `path` 是可打印 ASCII 相对路径，以 `/` 分隔。拒绝绝对路径、盘符、反斜杠、空段、`.`、`..`、NUL、非 ASCII 字符、Windows 保留名、符号链接、大小写折叠后重复路径。非 ASCII 路径在不同文件系统上的归一化与折叠规则不一致，构建器与运行时无法给出一致判定，因此直接拒绝；限定 ASCII 后，折叠重复即 ASCII 小写后重复。所有文件必须仍处于 staging 根内。
 2. `size_bytes = sum(files.size_bytes)`。`entrypoint` 和 `license.text_path` 必须引用已有成员。许可证摘要必须与成员一致。非分片文件的 index/count 都是 1。GGUF 分片的 index 必须完整覆盖 1..count，模型名、架构、量化与 GGUF split 元数据必须一致，不拼接分片为一个大文件。
 3. `aggregate_sha256 = SHA256(UTF8(按 path 字节序排序后，每文件拼接 path + NUL + 十进制 size_bytes + NUL + sha256 + LF))`。Asset.sha256 存此值，receipt 另存单文件原始 SHA-256；来源校验始终比较原始文件摘要，不能混用。
 4. 远程 catalog 必须固定不可变 revision，HF 使用完整 commit SHA，不接受 `main`、`latest`；镜像与原站使用同一 file SHA-256。远程成员的 `sources` 至少一个且仅 HTTPS；local 导入为空。local revision 为导入内容 aggregate_sha256。离线 manifest 不含用户原路径。
-5. `role=translate` 只接受 `llama.cpp + gguf`，模板必须为 bundled 或 embedded_verified，有非空 ID、摘要和 ctx 上限；Qwen 关闭 thinking。其他角色模板 mode=none、ID/hash=null、thinking=not_applicable、ctx=0。
+5. `role=translate` 只接受 `llama.cpp + gguf`，模板必须为 bundled 或 embedded_verified，有非空 ID、摘要和 ctx 上限；摘要必须等于 `catalog/templates/<template_id>.jinja` 已审核模板字节的 SHA-256，bundled 表示随包发送这些字节，embedded_verified 表示模型内嵌的模板与已审核字节一致；Qwen 关闭 thinking。其他角色模板 mode=none、ID/hash=null、thinking=not_applicable、ctx=0。
 6. runtime、format、architecture、quant 组合必须出现在随包兼容表。无 Python `trust_remote_code`，不加载下载来的 `.py`，不接受手动 pickle checkpoint。catalog 中需转换的模型在受控构建中转换并固定摘要，用户机器不做转换。
 7. `minimum_hardware` 至少有一个当前平台可满足条目；CPU 的 device_budget_bytes=0。物理最低值与当前可用预算都要满足。dependencies 是其他 manifest.id，构建时检查存在且无环，包含 VAD 等辅助权重，不能在运行时偷下载。
 
@@ -166,7 +166,7 @@ Schema 之外的安装入口必须执行以下交叉校验，失败为 `MANIFEST
 
 Whisper 的 CT2 与 ggml 文件不互转、不共用摘要。选定平台只下载该平台要用的 variant。中文、粤语优先 SenseVoice CPU，其余语种优先 turbo；字幕存在则不获取 ASR 租约。manga-ocr、comic-text-detector 是漫画流水线必需模型，缺任一即暂停，不用 VLM 假装具备定位能力。LaMa 只在取色不满足条件时申请。常规图片、PDF 的 RapidOCR 同样通过此 schema 登记，不能在 Python 包里首次推理时自动联网取权重。
 
-Hunyuan 下载和离线导入都先展示完整许可、地域和用途限制。用户声明适用地域且同意后存 `{license_text_sha256, accepted_at, declaration}`，不采集地理位置。声明在受限地域则拒绝启用并推荐 Qwen3。许可文本变化使接受记录失效。手动导入不绕过此门禁；未知许可只可作为 `LicenseRef-UserProvided` 记录，由用户提供文本并声明有权自用，不冒充许可证审核结论。
+Hunyuan-MT 始终禁用：禁用判定基于 manifest 身份（id/family），改写 `license` 字段不能解除。Hunyuan 下载和离线导入都先展示完整许可、地域和用途限制。用户声明适用地域且同意后存 `{license_text_sha256, accepted_at, declaration}`，不采集地理位置。声明在受限地域则拒绝启用并推荐 Qwen3。许可文本变化使接受记录失效。手动导入不绕过此门禁；未知许可只可作为 `LicenseRef-UserProvided` 记录，由用户提供文本并声明有权自用，不冒充许可证审核结论。
 
 ### 4. 下载、续传与磁盘
 

@@ -1,8 +1,8 @@
 {
   "entry": "manga-ocr-base",
   "retrieved_at": "2026-12-04T16:35:57Z",
-  "tree_api": "https://huggingface.co/api/models/None/tree/?recursive=true",
-  "commit": "",
+  "tree_api": "https://huggingface.co/api/models/kha-white/manga-ocr-base/tree/aa6573bd10b0d446cbf622e29c3e084914df9741?recursive=true",
+  "commit": "aa6573bd10b0d446cbf622e29c3e084914df9741",
   "members": {
     "model.safetensors": {
       "size_bytes": 444055680,
@@ -61,6 +61,9 @@
   "build": {
     "receipt": "catalog/conversions/manga-ocr/receipt.json",
     "recipe": "catalog/conversions/manga-ocr/convert_manga_ocr.py",
-    "recipe_sha256": "47e1c2fe46f1bd3feec5f941ee1f831ca54881db0154dcef3dbe854eb3f6e39e"
+    "recipe_sha256": "3d272c149a6b3789f3aa7497dc751a0642b7280319ee8562ea580d60c3b63d6c",
+    "receipt_sha256": "32d58f63744c641a1a37ce1c12fe7314322a27bfe6c5b51c3e7baf18d3387dd0",
+    "fetch_script": "catalog/conversions/manga-ocr/fetch_sources.sh",
+    "fetch_script_sha256": "8e330e99b8c034b62d390086f0a6b7cb7ad1f3627716b5e1ab287ab6c1f5ee7c"
   }
 }

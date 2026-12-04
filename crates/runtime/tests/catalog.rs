@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use transly_runtime::catalog::{
     admit, aggregate_hex, AdmissionError, Arch, Backend, Catalog, CatalogError, Digest,
     HardwareSnapshot, LicenseAcceptance, LicenseDeclaration, Manifest, ManifestError, OriginKind, Os,
-    TemplateMode, Thinking,
+    TemplateMode, Thinking, Time,
 };
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -50,6 +50,10 @@ fn reject(mutated: Manifest) -> ManifestError {
 
 fn zero_digest() -> Digest {
     Digest::of_hex(&"00".repeat(32)).expect("valid digest")
+}
+
+fn accepted_at() -> Time {
+    Time::try_from("2026-12-05T00:00:00.000Z").expect("RFC3339 UTC timestamp")
 }
 
 fn cpu_snapshot(physical: u64, available: u64) -> HardwareSnapshot {
@@ -235,6 +239,12 @@ fn unsafe_or_non_normalized_paths_are_rejected() {
         "aux.txt",
         "trailing. /model.gguf",
         "nul",
+        // Non-ASCII paths fold and normalise differently per platform, so the
+        // catalog forbids them instead of guessing.
+        "ß.gguf",
+        "模型.gguf",
+        "café.gguf",
+        "Ａ.gguf",
     ];
     for path in cases {
         let mut manifest = entry("qwen3-8b-q4_k_m");
@@ -465,6 +475,7 @@ fn hunyuan_is_always_disabled_and_acceptance_is_hash_bound() {
     let accepted = LicenseAcceptance {
         catalog_id: manifest.id.clone(),
         license_text_sha256: manifest.license.text_sha256.clone(),
+        accepted_at: accepted_at(),
         declaration: LicenseDeclaration::RegionApplicable,
     };
     assert!(matches!(
@@ -475,6 +486,7 @@ fn hunyuan_is_always_disabled_and_acceptance_is_hash_bound() {
     let stale = LicenseAcceptance {
         catalog_id: manifest.id.clone(),
         license_text_sha256: zero_digest(),
+        accepted_at: accepted_at(),
         declaration: LicenseDeclaration::RegionApplicable,
     };
     assert!(matches!(
@@ -485,11 +497,71 @@ fn hunyuan_is_always_disabled_and_acceptance_is_hash_bound() {
     let restricted = LicenseAcceptance {
         catalog_id: manifest.id.clone(),
         license_text_sha256: manifest.license.text_sha256.clone(),
+        accepted_at: accepted_at(),
         declaration: LicenseDeclaration::RegionRestricted,
     };
     assert!(matches!(
         admit(manifest, catalog, &hardware, Some(&restricted)),
         Err(AdmissionError::RegionRestricted)
+    ));
+}
+
+#[test]
+fn hunyuan_disablement_survives_a_rewritten_license_field() {
+    let catalog = catalog();
+    let hardware = gpu_snapshot(Backend::Metal, 8 * GIB, 16 * GIB, 8 * GIB);
+
+    // Rewrite every license field a manifest author controls, including the
+    // weights id and the acceptance requirement, and keep the text member.
+    let mut manifest = entry("hunyuan-mt-7b-q4_k_m");
+    manifest.license.code_id = "Apache-2.0".into();
+    manifest.license.weights_id = "Apache-2.0".into();
+    manifest.license.requires_acceptance = false;
+    manifest.license.restrictions.clear();
+    manifest.validate().expect("the rewritten license is still well formed");
+
+    assert!(
+        matches!(
+            admit(&manifest, catalog, &hardware, None),
+            Err(AdmissionError::DisabledByDefault { .. })
+        ),
+        "identity, not the license field, must keep Hunyuan disabled"
+    );
+    let accepted = LicenseAcceptance {
+        catalog_id: manifest.id.clone(),
+        license_text_sha256: manifest.license.text_sha256.clone(),
+        accepted_at: accepted_at(),
+        declaration: LicenseDeclaration::RegionApplicable,
+    };
+    assert!(matches!(
+        admit(&manifest, catalog, &hardware, Some(&accepted)),
+        Err(AdmissionError::DisabledByDefault { .. })
+    ));
+
+    // Any entry that carries the Hunyuan license is disabled too, even when
+    // its id and family claim otherwise.
+    let mut renamed = entry("hunyuan-mt-7b-q4_k_m");
+    renamed.id = "mt-7b-q4_k_m".into();
+    renamed.family = "MT".into();
+    let mut catalog_entries = catalog.manifests().to_vec();
+    let position = catalog_entries
+        .iter()
+        .position(|item| item.id == "hunyuan-mt-7b-q4_k_m")
+        .expect("published");
+    catalog_entries[position] = renamed;
+    let renamed_catalog = parse(&catalog_entries).expect("renamed catalog validates");
+    let renamed = renamed_catalog
+        .require("mt-7b-q4_k_m")
+        .expect("renamed entry");
+    let renamed_acceptance = LicenseAcceptance {
+        catalog_id: renamed.id.clone(),
+        license_text_sha256: renamed.license.text_sha256.clone(),
+        accepted_at: accepted_at(),
+        declaration: LicenseDeclaration::RegionApplicable,
+    };
+    assert!(matches!(
+        admit(renamed, &renamed_catalog, &hardware, Some(&renamed_acceptance)),
+        Err(AdmissionError::DisabledByDefault { .. })
     ));
 }
 
@@ -540,6 +612,7 @@ fn private_use_detector_needs_the_private_use_declaration() {
     let region_only = LicenseAcceptance {
         catalog_id: manifest.id.clone(),
         license_text_sha256: manifest.license.text_sha256.clone(),
+        accepted_at: accepted_at(),
         declaration: LicenseDeclaration::RegionApplicable,
     };
     assert!(matches!(
@@ -550,6 +623,7 @@ fn private_use_detector_needs_the_private_use_declaration() {
     let private_use = LicenseAcceptance {
         catalog_id: manifest.id.clone(),
         license_text_sha256: manifest.license.text_sha256.clone(),
+        accepted_at: accepted_at(),
         declaration: LicenseDeclaration::PrivateUse,
     };
     let admission = admit(manifest, catalog, &hardware, Some(&private_use))
@@ -596,4 +670,169 @@ fn lama_offline_package_admits_on_cpu() {
         .expect("LaMa admits on its CPU row");
     assert_eq!(admission.matched.backend, Backend::Cpu);
     assert_eq!(admission.matched.ctx_limit, 0);
+}
+
+#[test]
+fn private_use_gate_ignores_the_requires_acceptance_flag() {
+    let catalog = catalog();
+    let mut manifest = entry("comic-text-detector-onnx");
+    manifest.license.requires_acceptance = false;
+    manifest.validate().expect("the mutated manifest is well formed");
+    let hardware = cpu_snapshot(4 * GIB, GIB);
+
+    assert!(
+        matches!(
+            admit(&manifest, catalog, &hardware, None),
+            Err(AdmissionError::LicenseAcceptanceRequired)
+        ),
+        "a private-use grant needs an acceptance record whatever the flag says"
+    );
+
+    let region_only = LicenseAcceptance {
+        catalog_id: manifest.id.clone(),
+        license_text_sha256: manifest.license.text_sha256.clone(),
+        accepted_at: accepted_at(),
+        declaration: LicenseDeclaration::RegionApplicable,
+    };
+    assert!(matches!(
+        admit(&manifest, catalog, &hardware, Some(&region_only)),
+        Err(AdmissionError::PrivateUseDeclarationRequired)
+    ));
+
+    let private_use = LicenseAcceptance {
+        catalog_id: manifest.id.clone(),
+        license_text_sha256: manifest.license.text_sha256.clone(),
+        accepted_at: accepted_at(),
+        declaration: LicenseDeclaration::PrivateUse,
+    };
+    admit(&manifest, catalog, &hardware, Some(&private_use))
+        .expect("the private-use declaration still admits the detector");
+}
+
+#[test]
+fn translate_template_digest_must_match_the_reviewed_bytes() {
+    let mut forged = entry("qwen3-8b-q4_k_m");
+    forged.chat_template.sha256 = Some(zero_digest());
+    assert!(matches!(
+        reject(forged),
+        ManifestError::TemplateDigestMismatch(_)
+    ));
+
+    let mut unknown = entry("qwen3-8b-q4_k_m");
+    unknown.chat_template.template_id = Some("some-other-template".into());
+    assert!(matches!(
+        reject(unknown),
+        ManifestError::TemplateDigestMismatch(_)
+    ));
+
+    // `embedded_verified` is only verified when the model carries the reviewed
+    // template for that id, which is exactly the bundled digest.
+    let mut embedded = entry("qwen3-8b-q4_k_m");
+    embedded.chat_template.mode = TemplateMode::EmbeddedVerified;
+    with_entry(embedded).expect("an embedded copy of the reviewed template is accepted");
+
+    let mut embedded_forged = entry("qwen3-8b-q4_k_m");
+    embedded_forged.chat_template.mode = TemplateMode::EmbeddedVerified;
+    embedded_forged.chat_template.sha256 = Some(zero_digest());
+    assert!(matches!(
+        reject(embedded_forged),
+        ManifestError::TemplateDigestMismatch(_)
+    ));
+}
+
+#[test]
+fn the_embedded_template_registry_matches_the_checked_in_files() {
+    use std::collections::BTreeMap;
+    use transly_runtime::catalog::templates;
+
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../catalog/templates");
+    let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for entry in std::fs::read_dir(&directory).expect("templates directory") {
+        let path = entry.expect("directory entry").path();
+        if path.extension().and_then(|extension| extension.to_str()) != Some("jinja") {
+            continue;
+        }
+        let id = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .expect("utf-8 stem")
+            .to_string();
+        files.insert(id, std::fs::read(&path).expect("template bytes"));
+    }
+    assert!(!files.is_empty());
+
+    let registered: Vec<&str> = templates::ids().collect();
+    let expected: Vec<&str> = files.keys().map(String::as_str).collect();
+    assert_eq!(registered, expected);
+
+    for (id, bytes) in &files {
+        assert_eq!(templates::bytes(id), Some(bytes.as_slice()), "{id} bytes");
+        assert_eq!(templates::digest(id), Some(raw_sha256(bytes)), "{id} digest");
+    }
+}
+
+fn raw_sha256(bytes: &[u8]) -> Digest {
+    use sha2::Digest as _;
+    let digest = sha2::Sha256::digest(bytes);
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    Digest::of_hex(&hex).expect("digest")
+}
+
+#[test]
+fn acceptance_receipts_require_a_utc_timestamp() {
+    let manifest = entry("hunyuan-mt-7b-q4_k_m");
+    let digest = manifest
+        .license
+        .text_sha256
+        .as_str()
+        .trim_start_matches("sha256:");
+
+    let missing = format!(
+        r#"{{"catalog_id":"{}","license_text_sha256":"{digest}","declaration":"region_applicable"}}"#,
+        manifest.id
+    );
+    assert!(
+        serde_json::from_str::<LicenseAcceptance>(&missing).is_err(),
+        "an acceptance without accepted_at is not a receipt"
+    );
+
+    let local_offset = format!(
+        r#"{{"catalog_id":"{}","license_text_sha256":"{digest}","accepted_at":"2026-12-05T02:00:00.000+02:00","declaration":"region_applicable"}}"#,
+        manifest.id
+    );
+    assert!(
+        serde_json::from_str::<LicenseAcceptance>(&local_offset).is_err(),
+        "accepted_at is UTC, not a local offset"
+    );
+
+    let utc = format!(
+        r#"{{"catalog_id":"{}","license_text_sha256":"{digest}","accepted_at":"2026-12-05T00:00:00.000Z","declaration":"region_applicable"}}"#,
+        manifest.id
+    );
+    let acceptance: LicenseAcceptance =
+        serde_json::from_str(&utc).expect("a UTC acceptance deserializes");
+    assert_eq!(acceptance.accepted_at, accepted_at());
+    let round_trip = serde_json::to_value(&acceptance).expect("acceptance serializes");
+    assert_eq!(
+        round_trip.get("accepted_at").and_then(|value| value.as_str()),
+        Some("2026-12-05T00:00:00.000Z")
+    );
+}
+
+#[test]
+fn ascii_case_fold_collisions_are_rejected() {
+    let mut manifest = entry("qwen3-8b-q4_k_m");
+    let mut member = manifest
+        .files
+        .iter()
+        .find(|member| member.path == "LICENSE")
+        .expect("license member")
+        .clone();
+    member.path = "license".into();
+    manifest.files.push(member);
+    assert!(matches!(
+        reject(manifest),
+        ManifestError::CaseFoldDuplicate { .. }
+    ));
 }

@@ -106,6 +106,31 @@ WINDOWS_RESERVED = {
 }
 FLOATING_REVISIONS = {"main", "master", "latest", "dev", "head"}
 PLACEHOLDERS = {"tbd", "todo", "placeholder", "unknown", "pending", "fixme", "n/a", "na"}
+HUNYUAN_LICENSE = "Tencent-Hunyuan-Community-License"
+
+# The evidence file has a fixed shape: a drift in keys is a build failure, not
+# a field the builder silently ignores.
+EVIDENCE_REQUIRED = {"entry", "retrieved_at", "tree_api", "commit", "members"}
+EVIDENCE_OPTIONAL = {"template", "rights", "origin", "build"}
+EVIDENCE_MEMBER = {"size_bytes", "sha256", "digest_source", "url", "git_blob_sha1"}
+EVIDENCE_BUILD = {
+    "receipt",
+    "recipe",
+    "recipe_sha256",
+    "fetch_script",
+    "fetch_script_sha256",
+    "receipt_sha256",
+}
+EVIDENCE_TEMPLATE = {"bundle", "source", "field", "note"}
+EVIDENCE_RIGHTS = {
+    "weights_id",
+    "permission_url",
+    "conditional_grant_url",
+    "publisher_sha256",
+    "transport_note",
+    "scope",
+}
+TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)$")
 
 
 class Invalid(Exception):
@@ -164,17 +189,24 @@ def check_member_path(entry_id: str, path: str) -> None:
             raise Invalid(f"{where}: '.' or '..' segment")
         if segment[-1] in {" ", "."}:
             raise Invalid(f"{where}: segment ends with space or dot")
-        if any(ord(char) < 32 or char in '<>:"|?*' for char in segment):
+        if any(ord(char) < 0x20 or ord(char) > 0x7E for char in segment):
+            # Non-ASCII names fold and normalise differently per platform, so
+            # the runtime and this builder cannot agree on duplicates.
+            raise Invalid(f"{where}: only printable ASCII is allowed")
+        if any(char in '<>:"|?*' for char in segment):
             raise Invalid(f"{where}: character illegal on Windows")
         stem = segment.split(".", 1)[0].lower()
         if stem in WINDOWS_RESERVED:
             raise Invalid(f"{where}: Windows reserved name {segment!r}")
 
 
-def check_casefold(paths: list[str], entry_id: str) -> None:
+def check_duplicate_paths(paths: list[str], entry_id: str) -> None:
+    """Paths are printable ASCII (`check_member_path`), so the case-fold hazard
+    on APFS/NTFS is exactly ASCII lowercasing. The runtime applies the same
+    rule; `str.casefold()` here disagreed with it on ß/SS and similar."""
     seen: dict[str, str] = {}
     for path in paths:
-        folded = path.casefold()
+        folded = path.lower()
         if folded in seen:
             raise Invalid(f"{entry_id}: case-fold duplicate {seen[folded]!r} vs {path!r}")
         seen[folded] = path
@@ -185,10 +217,128 @@ def check_not_placeholder(value: str, field: str) -> None:
         raise Invalid(f"{field} is a placeholder {value!r}")
 
 
-def is_pinned_url(url: str) -> bool:
-    if not url.startswith("https://"):
+def is_pinned_url(source: str) -> bool:
+    from urllib.parse import urlsplit
+    url = urlsplit(source)
+    if url.scheme != "https" or url.username or url.password:
         return False
-    return any(HEX40.match(part) for part in url.split("/"))
+    # Same segment normalisation as Rust's `Url::path_segments`: empty segments
+    # are dropped, so `host//owner/resolve/<sha>/file` is not "five segments".
+    parts = [part for part in url.path.split("/") if part]
+    if url.hostname == "huggingface.co":
+        return len(parts) >= 5 and parts[2] in {"resolve", "raw"} and bool(HEX40.fullmatch(parts[3]))
+    if url.hostname == "raw.githubusercontent.com":
+        return len(parts) >= 4 and bool(HEX40.fullmatch(parts[2]))
+    return False
+
+
+def is_private_use_license(weights_id: str) -> bool:
+    return weights_id.startswith("LicenseRef-") and weights_id.endswith("PrivateUse")
+
+
+def validate_evidence(entry: dict, evidence: dict) -> None:
+    """The evidence file a published manifest is rebuilt from.
+
+    Keys are exact: an extra or missing block used to pass silently, which is
+    how a placeholder `tree_api` with an empty commit shipped once already.
+    """
+    entry_id = entry["id"]
+    keys = set(evidence)
+    if not EVIDENCE_REQUIRED <= keys or keys - (EVIDENCE_REQUIRED | EVIDENCE_OPTIONAL):
+        raise Invalid(f"{entry_id}: evidence keys {sorted(keys)} are not the documented shape")
+    if evidence["entry"] != entry_id:
+        raise Invalid(f"{entry_id}: evidence is labelled {evidence['entry']!r}")
+    if not isinstance(evidence["retrieved_at"], str) or not TIMESTAMP.match(evidence["retrieved_at"]):
+        raise Invalid(f"{entry_id}: evidence retrieved_at must be an RFC3339 UTC timestamp")
+    member_paths = {member["path"] for member in entry["members"]}
+    if set(evidence["members"]) != member_paths:
+        raise Invalid(
+            f"{entry_id}: evidence members {sorted(set(evidence['members']) ^ member_paths)} "
+            "do not match the source member list"
+        )
+
+    controlled = {
+        path
+        for path, record in evidence["members"].items()
+        if record.get("digest_source") == "controlled_build"
+    }
+    has_build = "build" in evidence
+    has_origin = "origin" in evidence
+    if has_build != has_origin:
+        raise Invalid(f"{entry_id}: evidence build and origin blocks come together")
+    if controlled and not has_build:
+        raise Invalid(f"{entry_id}: controlled members need a build block")
+    if has_build and controlled != member_paths:
+        raise Invalid(f"{entry_id}: a controlled build entry has a non-controlled member")
+
+    upstream = evidence.get("origin") or entry["origin"]
+    if "origin" in evidence:
+        if set(evidence["origin"]) != {"repo", "revision"}:
+            raise Invalid(f"{entry_id}: evidence origin keys {sorted(evidence['origin'])}")
+    elif upstream.get("kind") != "huggingface":
+        raise Invalid(f"{entry_id}: evidence provenance must name a Hugging Face source")
+    repo = upstream.get("repo")
+    revision = upstream.get("revision")
+    if not isinstance(repo, str) or repo.count("/") != 1 or not isinstance(revision, str):
+        raise Invalid(f"{entry_id}: evidence provenance repo/revision")
+    if not HEX40.match(revision):
+        raise Invalid(f"{entry_id}: evidence provenance revision is not a full commit")
+    expected_tree = f"https://huggingface.co/api/models/{repo}/tree/{revision}?recursive=true"
+    if evidence["tree_api"] != expected_tree:
+        raise Invalid(f"{entry_id}: tree_api {evidence['tree_api']!r} != {expected_tree!r}")
+    if evidence["commit"] != revision:
+        raise Invalid(f"{entry_id}: commit {evidence['commit']!r} != {revision!r}")
+
+    for path, record in evidence["members"].items():
+        where = f"{entry_id}:{path}"
+        if set(record) != EVIDENCE_MEMBER:
+            raise Invalid(f"{where}: evidence record keys {sorted(record)}")
+        if not isinstance(record["size_bytes"], int) or record["size_bytes"] < 1:
+            raise Invalid(f"{where}: evidence size_bytes")
+        if not isinstance(record["sha256"], str) or not HEX64.match(record["sha256"]):
+            raise Invalid(f"{where}: evidence digest is not 64 hex")
+        blob = record["git_blob_sha1"]
+        if blob is not None and not (isinstance(blob, str) and re.fullmatch(r"[a-f0-9]{40}", blob)):
+            raise Invalid(f"{where}: git_blob_sha1 must be null or a 40-hex SHA-1")
+        if record["digest_source"] == "controlled_build":
+            if record["url"] is not None:
+                raise Invalid(f"{where}: a controlled build member has no URL")
+        elif record["digest_source"] in {"hf_lfs_oid", "pinned_download"}:
+            if not isinstance(record["url"], str) or not record["url"].startswith("https://"):
+                raise Invalid(f"{where}: {record['digest_source']} needs an HTTPS evidence URL")
+        else:
+            raise Invalid(f"{where}: unknown digest_source {record['digest_source']!r}")
+
+    build = evidence.get("build")
+    if build is not None:
+        if set(build) != EVIDENCE_BUILD:
+            raise Invalid(f"{entry_id}: build block keys {sorted(build)}")
+        for key in ("receipt", "recipe", "fetch_script"):
+            if not isinstance(build[key], str) or not build[key]:
+                raise Invalid(f"{entry_id}: build.{key} is empty")
+        for key in ("receipt_sha256", "recipe_sha256", "fetch_script_sha256"):
+            if not isinstance(build[key], str) or not HEX64.match(build[key]):
+                raise Invalid(f"{entry_id}: build.{key} is not a digest")
+
+    template = evidence.get("template")
+    if template is not None:
+        if set(template) != EVIDENCE_TEMPLATE:
+            raise Invalid(f"{entry_id}: template evidence keys {sorted(template)}")
+        if template["field"] != "chat_template":
+            raise Invalid(f"{entry_id}: template evidence must name the chat_template field")
+        if not is_pinned_url(template["source"]):
+            raise Invalid(f"{entry_id}: template evidence URL is not pinned")
+
+    rights = evidence.get("rights")
+    if rights is not None:
+        if set(rights) != EVIDENCE_RIGHTS:
+            raise Invalid(f"{entry_id}: rights evidence keys {sorted(rights)}")
+        if rights["weights_id"] != entry["license"]["weights_id"]:
+            raise Invalid(f"{entry_id}: rights evidence weights id differs from the manifest")
+        if not is_pinned_url(rights["permission_url"]):
+            raise Invalid(f"{entry_id}: rights permission URL is not pinned")
+        if not HEX64.match(rights["publisher_sha256"]):
+            raise Invalid(f"{entry_id}: rights publisher digest is not 64 hex")
 
 
 def validate_manifest(manifest: dict, evidence: dict, catalog_root: Path) -> None:
@@ -246,7 +396,7 @@ def validate_manifest(manifest: dict, evidence: dict, catalog_root: Path) -> Non
 
     files = manifest.get("files")
     require(isinstance(files, list) and files, "files must be non-empty")
-    check_casefold([member.get("path", "") for member in files], entry_id)
+    check_duplicate_paths([member.get("path", "") for member in files], entry_id)
     for member in files:
         path = member.get("path")
         check_member_path(entry_id, path)
@@ -322,13 +472,35 @@ def validate_manifest(manifest: dict, evidence: dict, catalog_root: Path) -> Non
         require(isinstance(license_info.get(key), str) and license_info[key], f"license.{key} is empty")
     for key in ("code_id", "weights_id"):
         check_not_placeholder(license_info[key], f"{entry_id}.license.{key}")
-    require(license_info["source_url"].startswith("https://"), "license.source_url must be HTTPS")
+    require(is_pinned_url(license_info["source_url"]), "license.source_url must be a pinned HTTPS URL")
     text_path = license_info.get("text_path")
     require(text_path in paths, "license.text_path must reference a member")
     text_member = next(member for member in files if member["path"] == text_path)
     require(text_member["kind"] == "license", "license.text_path must reference a license member")
     require(license_info.get("text_sha256") == text_member["sha256"], "license.text_sha256 != member digest")
     require(isinstance(license_info.get("requires_acceptance"), bool), "license.requires_acceptance")
+    if kind != "local":
+        require(
+            license_info["source_url"] in text_member["sources"],
+            "license.source_url must be one of the license member's sources",
+        )
+    # A local entry's license source is bound to the checked-in receipt and its
+    # fetch script by `load_controlled_build`.
+    if is_private_use_license(license_info["weights_id"]):
+        require(
+            license_info["requires_acceptance"] is True,
+            "a private-use grant must require acceptance",
+        )
+    hunyuan_identity = entry_id.startswith("hunyuan") or "hunyuan" in family.lower()
+    require(
+        hunyuan_identity == (license_info["weights_id"] == HUNYUAN_LICENSE),
+        "Hunyuan identity and the Hunyuan license must agree",
+    )
+    if hunyuan_identity:
+        require(
+            license_info["requires_acceptance"] is True,
+            "Hunyuan must require acceptance before its territory declaration",
+        )
     restrictions = license_info.get("restrictions")
     require(
         isinstance(restrictions, list)
@@ -372,13 +544,25 @@ def validate_manifest(manifest: dict, evidence: dict, catalog_root: Path) -> Non
         require(isinstance(template.get("template_id"), str) and template["template_id"], "template_id is required")
         check_not_placeholder(template["template_id"], f"{entry_id}.chat_template.template_id")
         require(bool(HEX64.match(str(template.get("sha256")))), "template sha256 is required")
+        reviewed = catalog_root / "templates" / f"{template['template_id']}.jinja"
+        require(reviewed.is_file(), f"template {template['template_id']!r} has no reviewed bundle")
+        require(
+            template["sha256"] == sha256_file(reviewed),
+            "template digest does not match the reviewed snippet in catalog/templates",
+        )
         require(template["thinking"] == "off", "translate thinking must be off")
         require(template["max_context_tokens"] > 0, "translate max_context_tokens must be positive")
+        evidence_template = evidence.get("template") or {}
+        require(
+            evidence_template.get("bundle") == f"templates/{template['template_id']}.jinja",
+            "template evidence names a different bundle",
+        )
     else:
         require(template["mode"] == "none", "non-translate template mode must be none")
         require(template.get("template_id") is None and template.get("sha256") is None, "non-translate template id/hash must be null")
         require(template["thinking"] == "not_applicable", "non-translate thinking must be not_applicable")
         require(template["max_context_tokens"] == 0, "non-translate max_context_tokens must be 0")
+        require("template" not in evidence, "a non-translate entry carries no template evidence")
 
     dependencies = manifest.get("dependencies")
     require(isinstance(dependencies, list) and len(dependencies) == len(set(dependencies)), "dependencies")
@@ -411,6 +595,81 @@ def check_dependencies(published: dict[str, dict]) -> None:
         walk(entry_id)
 
 
+RECEIPT_REQUIRED = {"schema", "model_id", "created_at", "origin", "toolchain", "rights", "build"}
+
+
+def load_controlled_build(entry: dict, evidence: dict) -> tuple[dict, list[dict]]:
+    """Validate the checked-in receipt, recipe and fetch script once per entry.
+
+    A fresh checkout cannot hash the weight artifacts, so this is what it can
+    prove: the receipt is the pinned file, it belongs to this entry and this
+    upstream commit, it was produced by the pinned recipe, and the pinned fetch
+    script downloads the license text the receipt and manifest declare.
+    """
+    entry_id = entry["id"]
+    build = evidence["build"]
+    receipt_path = (ROOT / build["receipt"]).resolve()
+    if ROOT.resolve() not in receipt_path.parents or not receipt_path.is_file():
+        raise Invalid(f"{entry_id}: controlled receipt is missing")
+    if sha256_file(receipt_path) != build["receipt_sha256"]:
+        raise Invalid(f"{entry_id}: controlled receipt provenance digest mismatch")
+    receipt = load_json(receipt_path)
+    if not RECEIPT_REQUIRED <= set(receipt):
+        raise Invalid(f"{entry_id}: receipt is missing {sorted(RECEIPT_REQUIRED - set(receipt))}")
+    if receipt["schema"] != "transly.t07.conversion/1":
+        raise Invalid(f"{entry_id}: unknown receipt schema {receipt['schema']!r}")
+    if receipt["model_id"] != entry_id:
+        raise Invalid(f"{entry_id}: receipt belongs to {receipt['model_id']!r}")
+    if not isinstance(receipt["created_at"], str) or not TIMESTAMP.match(receipt["created_at"]):
+        raise Invalid(f"{entry_id}: receipt created_at is not an RFC3339 UTC timestamp")
+    receipt_origin = receipt["origin"]
+    if (
+        not isinstance(receipt_origin, dict)
+        or set(receipt_origin) != {"kind", "repo", "revision"}
+        or receipt_origin["kind"] != "huggingface"
+        or receipt_origin["repo"] != evidence["origin"]["repo"]
+        or receipt_origin["revision"] != evidence["origin"]["revision"]
+    ):
+        raise Invalid(f"{entry_id}: receipt origin disagrees with the evidence")
+    if not isinstance(receipt["toolchain"], dict) or not receipt["toolchain"]:
+        raise Invalid(f"{entry_id}: receipt has no toolchain")
+    receipt_build = receipt["build"]
+    if (
+        not isinstance(receipt_build, dict)
+        or receipt_build.get("recipe") != build["recipe"]
+        or receipt_build.get("recipe_sha256") != build["recipe_sha256"]
+    ):
+        raise Invalid(f"{entry_id}: receipt build block disagrees with the evidence")
+    rights = receipt["rights"]
+    license_text = (rights or {}).get("license_text") or {}
+    if set(license_text) != {"path", "sha256", "source_url"}:
+        raise Invalid(f"{entry_id}: receipt rights.license_text keys {sorted(license_text)}")
+    if not is_pinned_url(license_text["source_url"]):
+        raise Invalid(f"{entry_id}: receipt license text source is not pinned")
+    if rights.get("weights_id") != entry["license"]["weights_id"]:
+        raise Invalid(f"{entry_id}: receipt weights license differs from the manifest")
+    if license_text["sha256"] != entry["license"]["text_sha256"]:
+        raise Invalid(f"{entry_id}: receipt license digest differs from the manifest")
+
+    recipe_path = (ROOT / build["recipe"]).resolve()
+    if ROOT.resolve() not in recipe_path.parents or not recipe_path.is_file():
+        raise Invalid(f"{entry_id}: conversion recipe {build['recipe']!r} is missing")
+    if sha256_file(recipe_path) != build["recipe_sha256"]:
+        raise Invalid(f"{entry_id}: conversion recipe digest mismatch")
+    fetch_path = (ROOT / build["fetch_script"]).resolve()
+    if ROOT.resolve() not in fetch_path.parents or not fetch_path.is_file():
+        raise Invalid(f"{entry_id}: fetch script is missing")
+    if sha256_file(fetch_path) != build["fetch_script_sha256"]:
+        raise Invalid(f"{entry_id}: fetch script digest mismatch")
+    if license_text["source_url"] not in fetch_path.read_text(encoding="utf-8"):
+        raise Invalid(f"{entry_id}: the fetch script does not download the declared license text")
+
+    outputs = receipt.get("output_members") or receipt.get("members")
+    if not isinstance(outputs, list) or not outputs:
+        raise Invalid(f"{entry_id}: receipt has no output member list")
+    return receipt, outputs
+
+
 def build_models(sources: dict, catalog_root: Path) -> tuple[list[dict], list[dict]]:
     published: list[dict] = []
     blocked: list[dict] = []
@@ -423,6 +682,9 @@ def build_models(sources: dict, catalog_root: Path) -> tuple[list[dict], list[di
         seen.add(entry_id)
         evidence_path = EVIDENCE_DIR / f"{entry_id}.json"
         evidence = load_json(evidence_path)
+        validate_evidence(entry, evidence)
+        controlled = load_controlled_build(entry, evidence) if evidence.get("build") else None
+        outputs = controlled[1] if controlled is not None else []
 
         members = []
         for member in entry["members"]:
@@ -440,36 +702,6 @@ def build_models(sources: dict, catalog_root: Path) -> tuple[list[dict], list[di
             if not isinstance(sha, str) or not HEX64.match(sha):
                 raise Invalid(f"{entry_id}:{member['path']}: evidence digest is not 64 hex")
             if digest_source == "controlled_build":
-                # The artifact is a build output outside git. A fresh checkout
-                # verifies the checked-in receipt and the reproducible recipe;
-                # the controlled builder proves the bytes when it runs.
-                build = evidence.get("build")
-                if not isinstance(build, dict):
-                    raise Invalid(f"{entry_id}:{member['path']}: evidence has no controlled build block")
-                receipt_ref = build.get("receipt")
-                if not isinstance(receipt_ref, str) or not receipt_ref:
-                    raise Invalid(f"{entry_id}:{member['path']}: controlled build has no receipt")
-                receipt_path = (ROOT / receipt_ref).resolve()
-                if ROOT.resolve() not in receipt_path.parents:
-                    raise Invalid(f"{entry_id}:{member['path']}: receipt escapes the repository")
-                receipt = load_json(receipt_path)
-                if receipt.get("schema") != "transly.t07.conversion/1":
-                    raise Invalid(f"{entry_id}:{member['path']}: unknown receipt schema")
-                if receipt.get("model_id") != entry_id:
-                    raise Invalid(f"{entry_id}:{member['path']}: receipt belongs to {receipt.get('model_id')!r}")
-                if not isinstance(receipt.get("origin"), dict) or not receipt["origin"]:
-                    raise Invalid(f"{entry_id}:{member['path']}: receipt has no pinned origin")
-                if not isinstance(receipt.get("toolchain"), dict) or not receipt["toolchain"]:
-                    raise Invalid(f"{entry_id}:{member['path']}: receipt has no toolchain")
-                receipt_build = receipt.get("build")
-                if receipt_build is not None:
-                    if (
-                        not isinstance(receipt_build, dict)
-                        or receipt_build.get("recipe") != build.get("recipe")
-                        or receipt_build.get("recipe_sha256") != build.get("recipe_sha256")
-                    ):
-                        raise Invalid(f"{entry_id}:{member['path']}: receipt build block disagrees with evidence")
-                outputs = receipt.get("output_members") or receipt.get("members") or []
                 recorded = next(
                     (item for item in outputs if item.get("path") == member["path"]),
                     None,
@@ -480,28 +712,6 @@ def build_models(sources: dict, catalog_root: Path) -> tuple[list[dict], list[di
                     or recorded.get("size_bytes") != record.get("size_bytes")
                 ):
                     raise Invalid(f"{entry_id}:{member['path']}: receipt does not match the evidence digest")
-                if member["kind"] == "license":
-                    rights = receipt.get("rights") or {}
-                    license_text = rights.get("license_text") or {}
-                    if license_text.get("sha256") != sha:
-                        raise Invalid(f"{entry_id}:{member['path']}: receipt license digest mismatch")
-                    if rights.get("weights_id") != entry["license"]["weights_id"]:
-                        raise Invalid(f"{entry_id}:{member['path']}: receipt weights license differs from the manifest")
-                recipe = build.get("recipe")
-                if not isinstance(recipe, str) or not recipe:
-                    raise Invalid(f"{entry_id}:{member['path']}: evidence has no conversion recipe")
-                recipe_path = (ROOT / recipe).resolve()
-                if ROOT.resolve() not in recipe_path.parents or not recipe_path.is_file():
-                    raise Invalid(f"{entry_id}:{member['path']}: conversion recipe {recipe!r} is missing")
-                if sha256_file(recipe_path) != build.get("recipe_sha256"):
-                    raise Invalid(f"{entry_id}:{member['path']}: conversion recipe digest mismatch")
-                artifact = record.get("artifact")
-                if isinstance(artifact, str) and artifact:
-                    artifact_path = (ROOT / artifact).resolve()
-                    if ROOT.resolve() not in artifact_path.parents:
-                        raise Invalid(f"{entry_id}:{member['path']}: artifact path escapes the repository")
-                    if artifact_path.is_file() and sha256_file(artifact_path) != sha:
-                        raise Invalid(f"{entry_id}:{member['path']}: local artifact digest mismatch")
             else:
                 if record.get("url") not in member["sources"]:
                     raise Invalid(f"{entry_id}:{member['path']}: evidence URL is not a member source")
@@ -529,6 +739,8 @@ def build_models(sources: dict, catalog_root: Path) -> tuple[list[dict], list[di
             raise Invalid(f"{entry_id}: license.text_path does not reference a member")
         if license_member["sha256"] != bundle_sha:
             raise Invalid(f"{entry_id}: bundled license digest {bundle_sha} != member digest {license_member['sha256']}")
+        if license_source["text_sha256"] != bundle_sha:
+            raise Invalid(f"{entry_id}: authored license.text_sha256 disagrees with the bundled license text")
 
         template_source = entry["chat_template"]
         template = {
@@ -538,15 +750,29 @@ def build_models(sources: dict, catalog_root: Path) -> tuple[list[dict], list[di
             "thinking": template_source["thinking"],
             "max_context_tokens": template_source["max_context_tokens"],
         }
-        if template_source["mode"] == "bundled":
-            template_path = catalog_root / template_source["file"]
-            if not template_path.is_file():
-                raise Invalid(f"{entry_id}: template bundle {template_source['file']!r} is missing")
-            if template_path.stat().st_size == 0:
-                raise Invalid(f"{entry_id}: template bundle is empty")
-            template["sha256"] = sha256_file(template_path)
-        elif template_source["mode"] == "embedded_verified":
-            template["sha256"] = template_source.get("sha256")
+        if template_source["mode"] in {"bundled", "embedded_verified"}:
+            template_id = template_source.get("template_id")
+            if not isinstance(template_id, str) or not template_id:
+                raise Invalid(f"{entry_id}: template_id is required")
+            reviewed = catalog_root / "templates" / f"{template_id}.jinja"
+            if not reviewed.is_file() or reviewed.stat().st_size == 0:
+                raise Invalid(f"{entry_id}: template {template_id!r} has no reviewed bundle")
+            reviewed_sha = sha256_file(reviewed)
+            declared = template_source.get("sha256")
+            if template_source["mode"] == "bundled":
+                # The bundled bytes are the artifact; the authored digest must
+                # be the same value, never silently replaced.
+                if template_source.get("file") != f"templates/{template_id}.jinja":
+                    raise Invalid(f"{entry_id}: bundled template file must be templates/{template_id}.jinja")
+                if declared != reviewed_sha:
+                    raise Invalid(f"{entry_id}: declared template digest differs from the reviewed bundle")
+            elif declared != reviewed_sha:
+                # `embedded_verified` means the model carries exactly the
+                # reviewed template; an unknown digest is not verification.
+                raise Invalid(
+                    f"{entry_id}: embedded_verified template digest must equal the reviewed template"
+                )
+            template["sha256"] = reviewed_sha
         elif template_source["mode"] == "none":
             template["sha256"] = None
 
