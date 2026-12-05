@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 import { mountBarView } from "../../src/features/speech/bar-view";
 import type { SpeechMountContext } from "../../src/features/speech/mount";
@@ -313,6 +315,18 @@ describe("subtitle bar view", () => {
     expect(root.querySelector<HTMLElement>(".speech-bar-controls")!.hidden).toBe(true);
   });
 
+  it("scopes [hidden] over the flex surfaces so idle controls really disappear", () => {
+    // jsdom never applies the stylesheet, so guard the CSS rule directly: the
+    // cue and controls set `display:flex`, which would otherwise override the
+    // UA `[hidden]` rule and leave the idle controls visible.
+    const css = readFileSync(
+      resolve(process.cwd(), "src", "features", "speech", "speech.css"),
+      "utf8",
+    );
+    expect(css).toContain(".speech-bar [hidden]");
+    expect(css).toMatch(/\.speech-bar \[hidden\]\s*\{[^}]*display:\s*none\s*!important/);
+  });
+
   it("resizes the window to fit a two-line cue", async () => {
     const transport = new FakeTransport();
     transport.on("settings_get", () => data(defaultSettings));
@@ -332,6 +346,30 @@ describe("subtitle bar view", () => {
     const heightCalls = resizeCalls.filter((call) => call.height !== undefined);
     expect(heightCalls.length).toBeGreaterThan(0);
     expect(heightCalls[0]?.height).toBe(140);
+  });
+
+  it("measures the content box, not the flex-stretched window, for height", async () => {
+    const transport = new FakeTransport();
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("speech_bar_get_state", () => activeBarState("第一行\n第二行"));
+    const resizeCalls: Array<Record<string, unknown>> = [];
+    transport.on("speech_bar_resize", (args) => {
+      resizeCalls.push(args);
+      return data(null);
+    });
+    const root = mount(transport);
+    const bar = root.querySelector<HTMLElement>(".speech-bar");
+    expect(bar).not.toBeNull();
+    // Model the flex-shrink bug: the `#app` shell stretches the bar to the
+    // 96px window height while the content still needs 200px. The bar must
+    // measure the content (scrollHeight), not the window-echoed offsetHeight.
+    Object.defineProperty(bar, "offsetHeight", { configurable: true, get: () => 96 });
+    Object.defineProperty(bar, "scrollHeight", { configurable: true, get: () => 200 });
+    await settle();
+
+    const heightCalls = resizeCalls.filter((call) => call.height !== undefined);
+    expect(heightCalls.length).toBeGreaterThan(0);
+    expect(heightCalls[0]?.height).toBe(200);
   });
 
   it("applies a width change immediately", async () => {

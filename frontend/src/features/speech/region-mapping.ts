@@ -54,14 +54,27 @@ export function mapRegionToDisplay(
     centerY < display.bounds.y + display.bounds.height;
   const target = displays.find(contains) ?? displays.find((d) => d.primary) ?? displays[0]!;
 
-  // Global logical → the display's local physical pixel space.
-  const rect: BarRegion = {
-    x: Math.round((global.x - target.bounds.x) * target.scale),
-    y: Math.round((global.y - target.bounds.y) * target.scale),
-    width: Math.round(global.width * target.scale),
-    height: Math.round(global.height * target.scale),
+  // Global logical → the display's local physical pixel space, then trim the
+  // rect to the target display's physical bounds. A drag that straddles a
+  // display seam resolves to its center's display, but the part of the box
+  // that crosses the seam must not produce a negative origin or an edge past
+  // the display, or the capture layer's `Region::is_valid` rejects every
+  // sample and calibration silently never starts.
+  const displayWidth = target.bounds.width * target.scale;
+  const displayHeight = target.bounds.height * target.scale;
+  const rawX = Math.round((global.x - target.bounds.x) * target.scale);
+  const rawY = Math.round((global.y - target.bounds.y) * target.scale);
+  const rawRight = rawX + Math.round(global.width * target.scale);
+  const rawBottom = rawY + Math.round(global.height * target.scale);
+  const x = Math.max(0, rawX);
+  const y = Math.max(0, rawY);
+  const width = Math.max(0, Math.min(rawRight, displayWidth) - x);
+  const height = Math.max(0, Math.min(rawBottom, displayHeight) - y);
+  if (width < 1 || height < 1) return null;
+  return {
+    display_id: target.id,
+    rect: { x, y, width, height },
   };
-  return { display_id: target.id, rect };
 }
 
 /**

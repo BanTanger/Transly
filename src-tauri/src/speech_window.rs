@@ -177,10 +177,12 @@ struct BarSession {
     calibration_started_at: Option<Instant>,
     /// Consecutive OCR samples that had text but matched no cue.
     consecutive_mismatch: u32,
-    /// The last sampled OCR text, and how long it has stayed unchanged, for
-    /// the 2-second stillness pause.
-    last_sample_text: Option<String>,
-    text_unchanged_since: Option<Instant>,
+    /// The last sampled frame hash, and how long it has stayed unchanged, for
+    /// the 2-second stillness pause. A hash of the captured pixels is used, not
+    /// the OCR text, so a frame that moves but reads the same text still
+    /// resumes the clock.
+    last_frame_hash: Option<u64>,
+    frame_unchanged_since: Option<Instant>,
     /// Whether the clock was paused by stillness (not by the user), so a
     /// frame that moves again can resume it (§22 §6 rule 3).
     stillness_paused: bool,
@@ -196,8 +198,8 @@ impl BarSession {
             last_hit_at: None,
             calibration_started_at: None,
             consecutive_mismatch: 0,
-            last_sample_text: None,
-            text_unchanged_since: None,
+            last_frame_hash: None,
+            frame_unchanged_since: None,
             stillness_paused: false,
         }
     }
@@ -1212,6 +1214,18 @@ fn set_calibration(host: &Host, arguments: Value) -> Result<Value, ApiError> {
     Ok(state(host))
 }
 
+/// A deterministic 64-bit FNV-1a hash of the captured frame bytes. Stillness
+/// compares two consecutive hashes, so only within-process stability matters,
+/// and FNV-1a is cheap enough for a low-frequency sample.
+fn hash_frame(frame: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &byte in frame {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
 /// One calibration sample: capture the region, run a low-frequency OCR and
 /// match against the cues. The frame is written to a temp file and removed
 /// immediately, so no Asset, Document or DB row is created; the region and any
@@ -1241,6 +1255,7 @@ fn sample(host: &Host) -> Result<Value, ApiError> {
     };
 
     let frame = crate::commands::capture::capture_region_png(&host.capture, display_id, rect, &[])?;
+    let frame_hash = hash_frame(&frame.png);
     let temp_path = std::env::temp_dir().join(format!("transly-bar-frame-{}.png", new_id()));
     std::fs::write(&temp_path, &frame.png).map_err(|_| {
         api_error(ErrorCode::StorageError, "speech_bar.capture_failed", true)
@@ -1277,23 +1292,23 @@ fn sample(host: &Host) -> Result<Value, ApiError> {
     }
     let has_text = !ocr_text.trim().is_empty();
 
-    // Stillness: pause once the sampled text has stayed unchanged for two
-    // seconds, measured from when it last changed — not from the previous
+    // Stillness: pause once the sampled frame has stayed pixel-identical for
+    // two seconds, measured from when it last changed — not from the previous
     // sample, which would never reach two seconds under a faster poll. A frame
     // that changes again resumes a stillness-paused clock (§22 §6 rule 3).
     let now = Instant::now();
-    if session.last_sample_text.as_deref() != Some(ocr_text.as_str()) {
-        session.text_unchanged_since = Some(now);
+    if session.last_frame_hash != Some(frame_hash) {
+        session.frame_unchanged_since = Some(now);
         session.resume_after_stillness();
     }
     let unchanged_for = session
-        .text_unchanged_since
+        .frame_unchanged_since
         .map(|since| now.duration_since(since))
         .unwrap_or_default();
     if unchanged_for.as_millis() >= 2000 {
         session.pause_for_stillness();
     }
-    session.last_sample_text = Some(ocr_text);
+    session.last_frame_hash = Some(frame_hash);
 
     // The 10-second reference is the last hit, or the calibration start before
     // the first hit, so "仅按时间" only appears after a real gap.
@@ -1632,5 +1647,40 @@ mod tests {
         session.resume_after_stillness();
         assert!(session.clock.playing);
         assert!(!session.stillness_paused);
+    }
+
+    #[test]
+    fn frame_hash_is_deterministic_and_content_sensitive() {
+        assert_eq!(hash_frame(b"same frame"), hash_frame(b"same frame"));
+        assert_ne!(hash_frame(b"frame a"), hash_frame(b"frame b"));
+        assert_ne!(hash_frame(b""), hash_frame(b"\0"));
+    }
+
+    #[test]
+    fn speech_bar_capability_grants_exactly_drag_and_listen() {
+        // The bar drags its own window (`data-tauri-drag-region`) and listens
+        // for the `moved` event to persist its resting position. Without a
+        // matching capability those two IPC calls are denied at runtime, so a
+        // test pins the exact permission set and rejects an over-grant.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
+        let text =
+            std::fs::read_to_string(dir.join("speech-bar.json")).expect("speech-bar capability");
+        let value: serde_json::Value = serde_json::from_str(&text).expect("valid capability json");
+        assert_eq!(value["windows"], json!(["speech-bar"]));
+        let permissions: Vec<&str> = value["permissions"]
+            .as_array()
+            .expect("permissions array")
+            .iter()
+            .map(|permission| permission.as_str().expect("string permission"))
+            .collect();
+        assert!(
+            permissions.contains(&"core:window:allow-start-dragging"),
+            "missing drag permission: {permissions:?}"
+        );
+        assert!(
+            permissions.contains(&"core:event:allow-listen"),
+            "missing moved-listener permission: {permissions:?}"
+        );
+        assert_eq!(permissions.len(), 2, "unexpected over-grant: {permissions:?}");
     }
 }

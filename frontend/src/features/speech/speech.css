@@ -60,6 +60,13 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  /* `#app` is a `display:flex; flex-direction:column; height:100%` shell, so
+   * the bar is its flex child. Without `flex:none` the shell stretches the bar
+   * to the window height, `offsetHeight` echoes the window instead of the
+   * content, and the cue is squeezed to 0 px. The bar lays out at its own
+   * content height (bounded by the §22 floor and ceiling) and the view mirrors
+   * that height onto the window. */
+  flex: none;
   min-height: 96px;
   max-height: 320px;
   padding: 8px;
@@ -78,6 +85,14 @@
   min-height: 14px;
   cursor: grab;
   border-radius: 6px;
+}
+
+/* The cue and the play/nudge/calibrate controls set `display:flex`, which
+ * overrides the UA `[hidden] { display:none }` rule by author-origin
+ * precedence. Scope `[hidden]` back over the bar's flex surfaces so the idle
+ * controls really disappear and the cue really collapses before a session. */
+.speech-bar [hidden] {
+  display: none !important;
 }
 
 .speech-bar-cue {

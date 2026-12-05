@@ -246,11 +246,18 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     );
   };
 
-  // The bar is content-driven: its own layout height (already clamped by the
-  // CSS `min-height`/`max-height`) becomes the window height, so a two-line cue
-  // grows the window instead of clipping.
+  // The bar is content-driven: measure the content box (`scrollHeight`), which
+  // reflects the laid-out cue and import surface regardless of how the window
+  // shell stretches the flex child, then mirror that height onto the window
+  // within the §22 floor and ceiling. jsdom never lays out, so `scrollHeight`
+  // reports 0 and tests model the content with `offsetHeight`.
+  const contentHeight = (): number => {
+    const scrolled = bar.scrollHeight;
+    return scrolled > 0 ? scrolled : bar.offsetHeight;
+  };
+
   const syncHeight = (): void => {
-    const desired = bar.offsetHeight;
+    const desired = Math.min(Math.max(contentHeight(), 96), 320);
     if (desired <= 0 || desired === lastHeight) return;
     lastHeight = desired;
     void speech.barApplyGeometry({ height: desired }).catch(() => {

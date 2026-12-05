@@ -35,6 +35,28 @@ describe("region mapping", () => {
     expect(mapRegionToDisplay([], { x: 0, y: 0, width: 10, height: 10 })).toBeNull();
   });
 
+  it("trims a seam-crossing box to the primary display's bounds", () => {
+    // A drag whose center lands on the primary but whose left edge crosses the
+    // seam into the left monitor must not map to a negative origin: the part
+    // outside the primary is trimmed, keeping the rect valid for capture.
+    const target = mapRegionToDisplay([left, primary], { x: 1870, y: 0, width: 200, height: 100 });
+    expect(target).toEqual({ display_id: 0, rect: { x: 0, y: 0, width: 300, height: 200 } });
+  });
+
+  it("trims a seam-crossing box to the left display's bounds", () => {
+    // Center resolves to the left display; the part crossing into the primary
+    // is trimmed so the right edge never passes the left display's width.
+    const target = mapRegionToDisplay([left, primary], { x: 1890, y: 0, width: 40, height: 100 });
+    expect(target).toEqual({ display_id: 1, rect: { x: 1890, y: 0, width: 30, height: 100 } });
+  });
+
+  it("keeps a flush-edge drag as the full display", () => {
+    // A box exactly covering the primary stays flush, not trimmed, even at the
+    // full physical width.
+    const target = mapRegionToDisplay([left, primary], { x: 1920, y: 0, width: 1920, height: 1080 });
+    expect(target).toEqual({ display_id: 0, rect: { x: 0, y: 0, width: 3840, height: 2160 } });
+  });
+
   it("computes the union frame across every display", () => {
     expect(displayUnion([left, primary])).toEqual({ width: 3840, height: 1080, x: -1920, y: 0 });
     expect(displayUnion([])).toEqual({ width: 1440, height: 900, x: 0, y: 0 });
