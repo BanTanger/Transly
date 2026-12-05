@@ -1,4 +1,9 @@
-"""Reuse the T26 corpus tooling: load ``build-fixtures.py`` as a module."""
+"""Reuse the T26 corpus tooling: load ``build-fixtures.py`` as a module.
+
+The corpus content (``eval/corpus/``) and its validator are T26's frozen scope;
+this thin bridge only re-exports them so the T27 orchestrator and adapters can
+resolve manifests without owning the corpus itself.
+"""
 
 from __future__ import annotations
 

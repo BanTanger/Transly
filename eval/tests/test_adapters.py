@@ -153,3 +153,118 @@ def test_cloud_standin_requires_key(monkeypatch):
 def test_corpus_validates_clean_in_worktree():
     errors, _gaps, manifests = FIXTURES.validate_corpus(CORPUS)
     assert errors == []
+
+
+# --------------------------------------------------------------------------
+# Export stages actually execute (finding 2)
+# --------------------------------------------------------------------------
+
+def _candidate():
+    return {
+        "provider_profile_snapshot": {"provider": "local", "local": True},
+        "sampling": {"temperature": 0.0, "max_tokens": 64},
+        "engine_versions": {"llm": "unavailable"},
+        "model_files": [],
+        "chat_template_sha256": "unavailable",
+        "glossary_sha256": "0" * 64,
+        "source_revision": "1",
+    }
+
+
+def _fake_translations(segments, **kwargs):
+    return [
+        {
+            "segment_id": s["segment_id"],
+            "text": "译文",
+            "quality": kwargs["quality"],
+            "source_language": kwargs["source_lang"],
+            "target_language": kwargs["target_lang"],
+            "input_fingerprint": "x" * 64,
+            "execution_fingerprint": "y" * 64,
+            "provider": "local",
+            "local": True,
+            "test_override": False,
+        }
+        for s in segments
+    ]
+
+
+def test_pdf_execute_runs_typeset_and_export(monkeypatch, tmp_path):
+    from adapters.pdf import PdfAdapter
+
+    monkeypatch.setattr("adapters.pdf.translate_segments", _fake_translations)
+    manifest = _manifest("pdf", "pdf-01")
+    adapter = PdfAdapter()
+    prepared = adapter.prepare(manifest, tmp_path)
+    execution = adapter.execute(prepared, _candidate(), "standard", "end_to_end", tmp_path)
+    assert execution["routes"] == ["render", "extract", "translate", "typeset", "export"]
+    actual = adapter.project(execution, tmp_path)
+    assert actual["regions"], "PDF adapter must project placement regions"
+    assert any(a["media_type"] == "application/pdf" for a in actual["artifacts"])
+
+
+def test_comic_execute_runs_repair_typeset_export(monkeypatch, tmp_path):
+    from adapters.comic import ComicAdapter
+    from transly_engine.ocr.types import OcrBlock
+
+    class _Result:
+        pass
+
+    result = _Result()
+    result.blocks = [
+        OcrBlock(
+            source_text="おはよう。",
+            polygon=((0.1, 0.1), (0.4, 0.1), (0.4, 0.2), (0.1, 0.2)),
+            bbox=(0.1, 0.1, 0.4, 0.2),
+            writing_mode="horizontal_ltr",
+            confidence=0.95,
+            locator="com-01-b01",
+            ordinal=0,
+        ),
+        OcrBlock(
+            source_text="早いね。",
+            polygon=((0.5, 0.1), (0.8, 0.1), (0.8, 0.2), (0.5, 0.2)),
+            bbox=(0.5, 0.1, 0.8, 0.2),
+            writing_mode="horizontal_ltr",
+            confidence=0.95,
+            locator="com-01-b02",
+            ordinal=1,
+        ),
+    ]
+    monkeypatch.setattr("adapters.comic.run_ocr", lambda *a, **k: result)
+    monkeypatch.setattr("adapters.comic.translate_segments", _fake_translations)
+
+    import numpy as np
+
+    from transly_engine.image import run_repair_image as _real_repair
+
+    def _repair_with_inpainter(page, **kwargs):
+        # A synthetic inpainter stands in for the absent LaMa weights, exactly as
+        # the engine's own image tests do; the repair/typeset/export stages still
+        # run for real.
+        return _real_repair(
+            page, inpainter=lambda im, m: np.where(m[..., None], 128, im), **kwargs
+        )
+
+    monkeypatch.setattr("adapters.comic.run_repair_image", _repair_with_inpainter)
+    manifest = _manifest("comic", "com-01")
+    adapter = ComicAdapter()
+    prepared = adapter.prepare(manifest, tmp_path)
+    execution = adapter.execute(prepared, _candidate(), "standard", "end_to_end", tmp_path)
+    assert execution["routes"] == ["ocr", "translate", "repair", "typeset", "export"]
+    assert execution["artifacts"], "comic adapter must write the exported image"
+    assert execution["regions"], "comic adapter must project repair regions"
+    assert any(a["sha256"] and len(a["sha256"]) == 64 for a in execution["artifacts"])
+
+
+def test_subtitle_export_artifacts_carry_sha256(monkeypatch, tmp_path):
+    from adapters.subtitle import SubtitleAdapter
+
+    monkeypatch.setattr("adapters.subtitle.translate_segments", _fake_translations)
+    manifest = _manifest("subtitle", "sub-01")
+    adapter = SubtitleAdapter()
+    prepared = adapter.prepare(manifest, tmp_path)
+    execution = adapter.execute(prepared, _candidate(), "standard", "end_to_end", tmp_path)
+    actual = adapter.project(execution, tmp_path)
+    assert actual["artifacts"]
+    assert all(a["sha256"] and len(a["sha256"]) == 64 for a in actual["artifacts"])

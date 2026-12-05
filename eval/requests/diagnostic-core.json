@@ -1,6 +1,7 @@
 {
   "version": 1,
   "run_id": "diagnostic-core",
+  "note": "Cloud stand-in diagnostic (NOT an offline run): translation POSTs to the authorised DeepSeek tokenhub endpoint, declared by provider_profile_snapshot.local=false, test_override=true and runtime.network=allow.",
   "purpose": "diagnostic",
   "suite": "core",
   "features": ["subtitle", "comic", "web", "pdf"],

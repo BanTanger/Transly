@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -200,7 +201,11 @@ class SubtitleAdapter:
                 path = work_dir / f"export.{fmt}"
                 write_export(path, reflowed, fmt, settings)
                 artifacts.append(
-                    {"path": path.name, "media_type": f"text/{fmt}", "sha256": None}
+                    {
+                        "path": path.name,
+                        "media_type": f"text/{fmt}",
+                        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                    }
                 )
             except Exception:  # noqa: BLE001 - one format failing is not fatal
                 continue

@@ -2,7 +2,23 @@
 
 from pathlib import Path
 
-from metrics import proper_noun, region, subtitle, text, web
+from metrics import evaluate_gate, proper_noun, region, subtitle, text, web
+from policy import load_policy
+
+POLICY = load_policy(Path(__file__).resolve().parents[1] / "policy" / "v1.json")
+
+
+def _sample(feature, sample_id, metrics, quality="standard", language="ja", tags=None, required=None):
+    return {
+        "feature": feature,
+        "sample_id": sample_id,
+        "quality": quality,
+        "language": language,
+        "tags": tags or [],
+        "required_metrics": required or [],
+        "status": "complete",
+        "metrics": metrics,
+    }
 
 
 def test_chrf_identical_is_hundred():
@@ -201,3 +217,93 @@ def test_fill_iou_missing_prediction_penalized():
     ]
     result = region.fill_iou(predicted, golden)
     assert result["value"] == 0.5
+
+
+# --------------------------------------------------------------------------
+# Gate aggregation (finding 4)
+# --------------------------------------------------------------------------
+
+def _region_sample(pixel_rate=0.0, fill_iou=1.0, required=("fill_iou", "overflow")):
+    metrics = {
+        "fill_iou": {
+            "metric": "fill_iou", "value": fill_iou, "per_sample_pass": True,
+        },
+        "overflow": {
+            "metric": "overflow", "pixel_rate": pixel_rate, "block_rate": 0.0,
+            "value": pixel_rate, "per_sample_pass": True,
+            "protected_intrusion": 0, "missing_glyph": 0,
+            "truncated_glyph": 0, "below_min_font": 0,
+        },
+    }
+    return _sample("comic", "com-01", metrics, required=list(required))
+
+
+def test_overflow_ceiling_zero_passes():
+    result = evaluate_gate([_region_sample(pixel_rate=0.0)], POLICY, None)
+    assert result["gate"] == "pass"
+
+
+def test_overflow_ceiling_high_fails():
+    # 1% pixel overflow exceeds the 0.5% ceiling, and it must fail even though
+    # the value is small (the ceiling, not floor, direction).
+    result = evaluate_gate([_region_sample(pixel_rate=0.01)], POLICY, None)
+    assert result["gate"] == "fail"
+
+
+def test_ocr_cer_ceiling_born_digital_floor():
+    metrics = {"ocr_cer": {"metric": "ocr_cer", "value": 0.9, "page_class": "born_digital"}}
+    sample = _sample("pdf", "pdf-01", metrics, required=["ocr_cer"])
+    result = evaluate_gate([sample], POLICY, None)
+    assert result["gate"] == "fail"
+
+
+def test_ocr_cer_ceiling_below_floor_passes():
+    metrics = {"ocr_cer": {"metric": "ocr_cer", "value": 0.005, "page_class": "born_digital"}}
+    sample = _sample("pdf", "pdf-01", metrics, required=["ocr_cer"])
+    result = evaluate_gate([sample], POLICY, None)
+    assert result["gate"] == "pass"
+
+
+def test_required_metric_missing_fails():
+    # A sample that declares ocr_cer but never computed it must not pass.
+    sample = _sample("pdf", "pdf-01", {}, required=["ocr_cer"])
+    result = evaluate_gate([sample], POLICY, None)
+    assert result["gate"] == "fail"
+
+
+def test_drift_computed_against_baseline():
+    metrics = {
+        "fill_iou": {"metric": "fill_iou", "value": 0.80, "per_sample_pass": True},
+        "overflow": {
+            "metric": "overflow", "pixel_rate": 0.0, "block_rate": 0.0, "value": 0.0,
+            "per_sample_pass": True, "protected_intrusion": 0, "missing_glyph": 0,
+            "truncated_glyph": 0, "below_min_font": 0,
+        },
+    }
+    sample = _sample("comic", "com-01", metrics, required=["fill_iou", "overflow"])
+    baseline = {
+        "groups": [
+            {
+                "feature": "comic", "language": "ja", "quality": "standard",
+                "metric": "fill_iou", "stratum": None, "value": 0.90,
+            }
+        ]
+    }
+    result = evaluate_gate([sample], POLICY, baseline)
+    # 0.80 vs 0.90 baseline: fill_iou dropped 0.10 > 0.02 drift ceiling.
+    assert result["gate"] == "fail"
+    group = next(g for g in result["groups"] if g["metric"] == "fill_iou")
+    assert group["baseline_value"] == 0.90
+    assert abs(group["delta"] - (-0.10)) < 1e-9
+    assert group["drift_pass"] is False
+
+
+def test_proper_noun_preferred_target_hit_rate_enforced():
+    metrics = {
+        "proper_noun": {
+            "metric": "proper_noun", "value": 0.95, "forced_term_hit_rate": 0.5,
+        }
+    }
+    sample = _sample("comic", "com-01", metrics, required=["proper_noun"])
+    result = evaluate_gate([sample], POLICY, None)
+    assert result["gate"] == "fail"

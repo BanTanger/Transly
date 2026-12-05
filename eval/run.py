@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import signal
 import sys
 from pathlib import Path
 
@@ -42,6 +43,8 @@ from adapters import (  # noqa: E402
     EXIT_OK,
     EXIT_REVIEW_REQUIRED,
     EvalError,
+    block_network,
+    unblock_network,
 )
 from metrics import compute_sample_metrics, evaluate_gate  # noqa: E402
 
@@ -53,6 +56,7 @@ FEATURES = ("subtitle", "comic", "web", "pdf")
 PURPOSES = ("diagnostic", "release", "bootstrap")
 QUALITIES = ("fast", "standard", "refined")
 SUITES = ("core", "full")
+NETWORK_MODES = ("none", "allow")
 
 BANNED_REVIEWER = re.compile(
     r"(?i)\b(tts|synthetic|model|judge|llm|gpt|claude|qwen|gemma|deepseek|machine|auto)\b"
@@ -120,6 +124,34 @@ def validate_request(request: dict) -> list[str]:
     runtime = request.get("runtime")
     if not isinstance(runtime, dict):
         errors.append("request.runtime must be an object")
+    else:
+        network = runtime.get("network")
+        if network not in NETWORK_MODES:
+            errors.append(f"request.runtime.network must be one of {NETWORK_MODES}")
+    if isinstance(candidate, dict) and isinstance(runtime, dict):
+        provider = candidate.get("provider_profile_snapshot") or {}
+        local = provider.get("local", True)
+        test_override = bool(provider.get("test_override", False))
+        network = runtime.get("network")
+        if network == "allow" and (local or not test_override):
+            errors.append(
+                "request.runtime.network=allow requires the declared cloud stand-in "
+                "(provider_profile_snapshot.local=false, test_override=true)"
+            )
+        if network == "none" and not local:
+            errors.append(
+                "request.runtime.network=none is an offline local run; a cloud stand-in "
+                "must declare network=allow"
+            )
+    # release/bootstrap run the full corpus at every quality tier.
+    if request.get("purpose") == "release":
+        if request.get("samples"):
+            errors.append("release must run the whole suite; a samples filter is invalid")
+        if set(request.get("qualities", [])) != set(QUALITIES):
+            errors.append("release must select all quality tiers")
+    elif request.get("purpose") == "bootstrap":
+        if set(request.get("qualities", [])) != set(QUALITIES):
+            errors.append("bootstrap must select all quality tiers")
     return errors
 
 
@@ -159,7 +191,9 @@ def load_policy_for(request: dict) -> dict:
 # Sample resolution
 # --------------------------------------------------------------------------
 
-def resolve_manifests(request: dict) -> dict[str, list[dict]]:
+def resolve_manifests(request: dict) -> tuple[dict[str, list[dict]], list[str]]:
+    """Resolve the selected manifests; return (selected, unknown_sample_ids)."""
+
     manifests, errors = FIXTURES.collect_manifests(CORPUS_ROOT)
     if errors:
         raise SystemExit(_fail(EXIT_INPUT, "corpus invalid: " + "; ".join(errors)))
@@ -169,14 +203,18 @@ def resolve_manifests(request: dict) -> dict[str, list[dict]]:
             if request["suite"] == "core" and "core" not in manifest.get("suite", []):
                 continue
             selected.setdefault(feature, []).append(manifest)
-    if "samples" in request and request["samples"]:
-        wanted = set(request["samples"])
+    unknown: list[str] = []
+    samples_filter = request.get("samples") or []
+    if samples_filter:
+        wanted = set(samples_filter)
+        all_ids = {m["id"] for items in selected.values() for m in items}
+        unknown = sorted(wanted - all_ids)
         selected = {
             feature: [m for m in items if m["id"] in wanted]
             for feature, items in selected.items()
         }
         selected = {f: m for f, m in selected.items() if m}
-    return selected
+    return selected, unknown
 
 
 # --------------------------------------------------------------------------
@@ -186,6 +224,7 @@ def resolve_manifests(request: dict) -> dict[str, list[dict]]:
 def run(request_path: Path) -> int:
     request = load_request(request_path)
     policy = load_policy_for(request)
+    _install_signal_handlers()
     run_dir = RUNS_ROOT / request["run_id"]
     if run_dir.exists():
         return _fail(EXIT_INPUT, f"run dir already exists: {run_dir}")
@@ -194,7 +233,87 @@ def run(request_path: Path) -> int:
     if corpus_errors:
         return _fail(EXIT_INPUT, "corpus invalid: " + "; ".join(corpus_errors[:5]))
 
-    selected = resolve_manifests(request)
+    selected, unknown = resolve_manifests(request)
+    if unknown:
+        return _fail(
+            EXIT_EXECUTION,
+            "sample filter references unknown sample ids: " + ", ".join(unknown),
+        )
+    if not selected:
+        return _fail(EXIT_EXECUTION, "sample filter matched no samples")
+
+    # Baseline loading and compatibility for a release run (bogus id → mismatch).
+    baseline_report = _load_baseline_for(request, policy)
+    if isinstance(baseline_report, int):
+        return baseline_report
+
+    # An offline run proves itself by blocking any socket attempt; a cloud
+    # stand-in declares network=allow and must be able to reach the network.
+    offline = request["runtime"].get("network") == "none"
+    if offline:
+        block_network()
+    try:
+        exit_code = _run_selected(
+            request, policy, selected, run_dir, baseline_report
+        )
+    finally:
+        if offline:
+            unblock_network()
+    return exit_code
+
+
+def _load_baseline_for(request: dict, policy: dict) -> dict | None | int:
+    """Load and compatibility-check the baseline for a release run.
+
+    Returns the baseline report dict, or an exit code when it is missing or
+    incompatible. Diagnostic/bootstrap runs (no baseline_id) return ``None``.
+    """
+
+    baseline_id = request.get("baseline_id")
+    if request.get("purpose") != "release":
+        return None
+    if not baseline_id:
+        return _fail(EXIT_BASELINE_MISMATCH, "release requires a baseline_id")
+    baseline_dir = BASELINES_ROOT / baseline_id
+    if not baseline_dir.is_dir():
+        return _fail(
+            EXIT_BASELINE_MISMATCH,
+            f"baseline not found: {baseline_id}",
+        )
+    try:
+        baseline_report = json.loads(
+            (baseline_dir / "report.json").read_text(encoding="utf-8")
+        )
+    except (OSError, json.JSONDecodeError) as error:
+        return _fail(EXIT_BASELINE_MISMATCH, f"baseline report unreadable: {error}")
+    if baseline_report.get("policy_sha256") != policy["_sha256"]:
+        return _fail(EXIT_BASELINE_MISMATCH, "baseline policy is incompatible")
+    if baseline_report.get("corpus_sha256") != FIXTURES.corpus_fingerprint(CORPUS_ROOT):
+        return _fail(EXIT_BASELINE_MISMATCH, "baseline corpus is incompatible")
+    return baseline_report
+
+
+_CANCELLED = False
+
+
+def _install_signal_handlers() -> None:
+    def _handle(signum, frame):  # noqa: ARG001 - signal signature
+        global _CANCELLED
+        _CANCELLED = True
+
+    try:
+        signal.signal(signal.SIGINT, _handle)
+    except (ValueError, OSError):
+        pass  # not installable outside the main thread
+
+
+def _run_selected(
+    request: dict,
+    policy: dict,
+    selected: dict[str, list[dict]],
+    run_dir: Path,
+    baseline_report: dict | None,
+) -> int:
     run_dir.mkdir(parents=True, exist_ok=False)
     (run_dir / "request.json").write_text(
         json.dumps(request, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -203,6 +322,7 @@ def run(request_path: Path) -> int:
     samples: list[dict] = []
     errors: list[dict] = []
     execution_failed = False
+    input_error = False
     cancelled = False
 
     variants = request.get("variants") or ["end_to_end"]
@@ -211,6 +331,9 @@ def run(request_path: Path) -> int:
         for manifest in manifests:
             for variant in variants:
                 for quality in request["qualities"]:
+                    if _CANCELLED:
+                        cancelled = True
+                        break
                     sample_key = f"{feature}/{manifest['id']}/{quality}"
                     work_dir = run_dir / "samples" / feature / manifest["id"] / quality
                     work_dir.mkdir(parents=True, exist_ok=True)
@@ -230,6 +353,8 @@ def run(request_path: Path) -> int:
                             break
                         if error.exit_code == EXIT_EXECUTION:
                             execution_failed = True
+                        if error.exit_code == EXIT_INPUT:
+                            input_error = True
                         errors.append(
                             {
                                 "sample": sample_key,
@@ -243,6 +368,8 @@ def run(request_path: Path) -> int:
                                 "sample_id": manifest["id"],
                                 "quality": quality,
                                 "language": manifest["source_language"],
+                                "tags": manifest.get("tags", []),
+                                "required_metrics": manifest.get("required_metrics", []),
                                 "status": "incomplete",
                                 "error": error.reason,
                                 "metrics": {},
@@ -265,6 +392,8 @@ def run(request_path: Path) -> int:
                                 "sample_id": manifest["id"],
                                 "quality": quality,
                                 "language": manifest["source_language"],
+                                "tags": manifest.get("tags", []),
+                                "required_metrics": manifest.get("required_metrics", []),
                                 "status": "incomplete",
                                 "error": str(error),
                                 "metrics": {},
@@ -293,31 +422,43 @@ def run(request_path: Path) -> int:
                             "sample_id": manifest["id"],
                             "quality": quality,
                             "language": manifest["source_language"],
+                            "tags": manifest.get("tags", []),
+                            "required_metrics": manifest.get("required_metrics", []),
                             "status": "complete",
                             "actual_sha256": _sha256_bytes(actual_path.read_bytes()),
                             "routes": actual.get("routes", []),
+                            "artifacts": actual.get("artifacts", []),
                             "metrics": metrics,
                         }
                     )
+                if cancelled:
+                    break
             if cancelled:
                 break
         if cancelled:
             break
 
     if cancelled:
-        _write_report(run_dir, request, policy, samples, errors, "incomplete", "invalid", EXIT_CANCELLED, [])
+        _write_report(
+            run_dir, request, policy, samples, errors, "incomplete", "invalid",
+            EXIT_CANCELLED, [],
+        )
         return EXIT_CANCELLED
 
-    gate = evaluate_gate(samples, policy, None)
-    status = "complete" if not execution_failed and not errors else "incomplete"
-    report_gate = gate["gate"] if not execution_failed else "invalid"
+    gate = evaluate_gate(samples, policy, baseline_report)
+    status = "complete" if not execution_failed and not input_error and not errors else "incomplete"
+    report_gate = gate["gate"] if not (execution_failed or input_error) else "invalid"
     exit_code = _resolve_exit_code(
-        input_error=False,
+        input_error=input_error,
         baseline_mismatch=False,
         execution_failed=execution_failed,
         gate=report_gate,
     )
-    _write_report(run_dir, request, policy, samples, errors, status, report_gate, exit_code, gate["groups"])
+    _write_report(
+        run_dir, request, policy, samples, errors, status, report_gate, exit_code,
+        gate["groups"],
+    )
+    print(_result_json(run_dir, exit_code, report_gate, status, request))
     return exit_code
 
 
@@ -339,6 +480,25 @@ def _resolve_exit_code(
     if gate == "review_required":
         return EXIT_REVIEW_REQUIRED
     return EXIT_OK
+
+
+def _result_json(run_dir: Path, exit_code: int, gate: str, status: str, request: dict) -> str:
+    report = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
+    return json.dumps(
+        {
+            "status": status,
+            "exit_code": exit_code,
+            "gate": gate,
+            "run_id": request["run_id"],
+            "network": request["runtime"].get("network"),
+            "provider_override": report.get("provider_override"),
+            "counts": report.get("counts"),
+            "executed_routes": sorted(
+                {route for s in report.get("samples", []) for route in s.get("routes", [])}
+            ),
+        },
+        ensure_ascii=False,
+    )
 
 
 # --------------------------------------------------------------------------
@@ -413,6 +573,7 @@ def _write_report(
         "exit_code": exit_code,
         "suite": request["suite"],
         "purpose": request["purpose"],
+        "network": request.get("runtime", {}).get("network"),
         "corpus_sha256": FIXTURES.corpus_fingerprint(CORPUS_ROOT),
         "policy_sha256": policy["_sha256"],
         "candidate_sha256": _sha256_bytes(_canonical(request["candidate"])),
@@ -449,22 +610,60 @@ def _summary(report: dict) -> str:
         f"- status: {report['status']}",
         f"- gate: {report['gate']}",
         f"- exit_code: {report['exit_code']}",
-        f"- suite: {report['suite']}",
-        f"- counts: {report['counts']}",
+        f"- suite: {report.get('suite')}",
+        f"- network: {report.get('network')}",
+        f"- counts: {report.get('counts')}",
     ]
     if report.get("provider_override"):
         lines.append(f"- provider override: {report['provider_override']}")
-    if report["errors"]:
+    if report.get("groups"):
+        lines.append("")
+        lines.append("## Group scores")
+        for group in report["groups"]:
+            drift = ""
+            if group.get("delta") is not None:
+                drift = f", baseline={group['baseline_value']:.4f}, delta={group['delta']:+.4f}, drift={'pass' if group['drift_pass'] else 'FAIL'}"
+            stratum = f", stratum={group['stratum']}" if group.get("stratum") else ""
+            lines.append(
+                f"- {group['feature']}/{group['language']}/{group['quality']}"
+                f"/{group['metric']}{stratum}: {group['value']:.4f}"
+                f" ({'pass' if group['absolute_pass'] else 'FAIL'}){drift}"
+            )
+    if report.get("errors"):
         lines.append("")
         lines.append("## Errors")
         for error in report["errors"]:
             lines.append(f"- `{error.get('sample')}`: {error.get('reason')}")
-    if report["samples"]:
+    missing_human = [
+        s["feature"] + "/" + s["sample_id"] + "/" + s["quality"]
+        for s in report.get("samples", [])
+        if s.get("metrics", {}).get("rubric", {}).get("missing_human")
+    ]
+    if missing_human:
+        lines.append("")
+        lines.append("## Missing human review")
+        for key in missing_human:
+            lines.append(f"- {key}")
+    if report.get("samples"):
         lines.append("")
         lines.append("## Samples")
         for sample in report["samples"]:
             lines.append(
-                f"- {sample['feature']}/{sample['sample_id']}/{sample['quality']}: {sample['status']}"
+                f"- {sample['feature']}/{sample['sample_id']}/{sample['quality']}: "
+                f"{sample['status']} (routes: {', '.join(sample.get('routes', []))})"
+            )
+    artifacts = [
+        artifact
+        for sample in report.get("samples", [])
+        for artifact in sample.get("artifacts", [])
+    ]
+    if artifacts:
+        lines.append("")
+        lines.append("## Artifacts")
+        for artifact in artifacts:
+            lines.append(
+                f"- {artifact.get('path')} ({artifact.get('media_type')}, "
+                f"sha256={artifact.get('sha256')})"
             )
     return "\n".join(lines) + "\n"
 
@@ -514,10 +713,15 @@ def finalize(run_dir: Path, human_path: Path) -> int:
     if isinstance(records, int):
         return records
 
-    # Bind human records to samples and recompute rubric.
-    report = _bind_human(report, records, request["run_id"])
+    baseline_report = _load_baseline_for(request, policy)
+    if isinstance(baseline_report, int):
+        return baseline_report
 
-    gate = evaluate_gate(report["samples"], policy, None)
+    # Bind human records to samples and recompute rubric. The authoritative
+    # sample hash is re-computed from actual.json, never trusted from the report.
+    report = _bind_human(report, records, request["run_id"], run_dir)
+
+    gate = evaluate_gate(report["samples"], policy, baseline_report)
     report["gate"] = gate["gate"]
     report["groups"] = gate["groups"]
     exit_code = _resolve_exit_code(
@@ -566,7 +770,7 @@ def _load_human(path: Path):
     return records
 
 
-def _bind_human(report: dict, records: list[dict], run_id: str) -> dict:
+def _bind_human(report: dict, records: list[dict], run_id: str, run_dir: Path) -> dict:
     by_key: dict[tuple, list[dict]] = {}
     for record in records:
         if record["run_id"] != run_id:
@@ -576,9 +780,22 @@ def _bind_human(report: dict, records: list[dict], run_id: str) -> dict:
     for sample in report["samples"]:
         key = (sample["feature"], sample["sample_id"], sample["quality"])
         matching = by_key.get(key, [])
-        valid = [r for r in matching if r["actual_sha256"] == sample.get("actual_sha256")]
+        # Re-hash the actual.json artifact; never trust the report's stored digest.
+        actual_path = (
+            run_dir / "samples" / sample["feature"] / sample["sample_id"]
+            / sample["quality"] / "actual.json"
+        )
+        authoritative = (
+            _sha256_bytes(actual_path.read_bytes()) if actual_path.is_file() else None
+        )
+        valid = [
+            r
+            for r in matching
+            if authoritative is not None and r["actual_sha256"] == authoritative
+        ]
         if not valid:
             continue
+        sample["actual_sha256"] = authoritative
         from metrics import rubric
 
         sample["metrics"]["rubric"] = rubric.rubric_metrics(valid)
@@ -605,7 +822,7 @@ def baseline(run_dir: Path, baseline_id: str) -> int:
     if target.exists():
         return _fail(EXIT_BASELINE_MISMATCH, f"baseline already exists: {baseline_id}")
     target.mkdir(parents=True, exist_ok=False)
-    for name in ("report.json", "summary.md", "request.json"):
+    for name in ("report.json", "summary.md", "request.json", "human.jsonl"):
         source = run_dir / name
         if source.is_file():
             (target / name).write_bytes(source.read_bytes())

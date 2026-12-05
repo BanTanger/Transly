@@ -34,11 +34,13 @@ __all__ = [
     "EInputError",
     "EReviewRequired",
     "EvalError",
+    "block_network",
     "canonical_json",
     "corpus_sample_dir",
     "execution_fingerprint",
     "input_fingerprint",
     "translate_segments",
+    "unblock_network",
 ]
 
 EXIT_OK = 0
@@ -85,6 +87,47 @@ class EGateFailed(EvalError):
 
 
 EVAL_CORPUS_ROOT = Path(__file__).resolve().parents[1] / "corpus"
+
+_saved_socket: tuple | None = None
+
+
+def block_network() -> None:
+    """Block every socket creation so an offline run cannot reach the network.
+
+    Replaces ``socket.socket`` and ``socket.create_connection`` with a raising
+    stub. ``urllib``/``http.client`` resolve sockets through these entry points,
+    so a declared-offline run cannot secretly POST to a cloud provider.
+    """
+
+    import socket
+
+    global _saved_socket
+    if _saved_socket is not None:
+        return
+    _saved_socket = (socket.socket, getattr(socket, "create_connection", None))
+
+    def _forbidden(*args: Any, **kwargs: Any) -> None:
+        raise EExecutionError(
+            "network access blocked: run declared offline (runtime.network=none)"
+        )
+
+    socket.socket = _forbidden  # type: ignore[assignment]
+    if _saved_socket[1] is not None:
+        socket.create_connection = _forbidden  # type: ignore[assignment]
+
+
+def unblock_network() -> None:
+    """Restore the real socket functions after :func:`block_network`."""
+
+    import socket
+
+    global _saved_socket
+    if _saved_socket is None:
+        return
+    socket.socket, create_connection = _saved_socket
+    if create_connection is not None:
+        socket.create_connection = create_connection
+    _saved_socket = None
 
 
 def corpus_sample_dir(manifest: dict[str, Any]) -> Path:

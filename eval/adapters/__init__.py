@@ -9,6 +9,8 @@ from .base import (
     EXIT_OK,
     EXIT_REVIEW_REQUIRED,
     EvalError,
+    block_network,
+    unblock_network,
 )
 from .comic import ComicAdapter
 from .pdf import PdfAdapter

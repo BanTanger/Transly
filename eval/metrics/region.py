@@ -118,6 +118,10 @@ def _as_points(poly: Any) -> list[tuple[float, float]]:
         return []
     if isinstance(poly, dict) and "points" in poly:
         poly = poly["points"]
+    if poly and not isinstance(poly[0], (list, tuple)):
+        # Flat coordinate list [x0, y0, x1, y0, ...] as used by the golden layout.
+        flat = list(poly)
+        return [(float(flat[i]), float(flat[i + 1])) for i in range(0, len(flat) - 1, 2)]
     return [(float(x), float(y)) for x, y in poly]
 
 
@@ -183,12 +187,21 @@ def overflow_metrics(
 
     pixel_rate = total_overflow / total_glyph if total_glyph else 0.0
     block_rate = blocks_with_overflow / total_blocks if total_blocks else 0.0
+    zero_flags = {
+        "protected_intrusion": sum(
+            1 for r in predicted_regions if r.get("protected_intrusion")
+        ),
+        "missing_glyph": sum(1 for r in predicted_regions if r.get("missing_glyph")),
+        "truncated_glyph": sum(1 for r in predicted_regions if r.get("truncated_glyph")),
+        "below_min_font": sum(1 for r in predicted_regions if r.get("below_min_font")),
+    }
     return {
         "metric": "overflow",
         "pixel_rate": pixel_rate,
         "block_rate": block_rate,
         "value": pixel_rate,
         "per_sample_pass": pixel_rate <= 0.005 and block_rate <= 0.02,
+        **zero_flags,
     }
 
 

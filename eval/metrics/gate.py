@@ -2,9 +2,10 @@
 
 :func:`compute_sample_metrics` runs every metric in the sample's
 ``required_metrics`` against the adapter's ``actual`` projection and the frozen
-golden. :func:`evaluate_gate` aggregates sample values per
-(feature, language, quality, metric), compares each to its policy threshold and
-baseline, and returns the terminal gate.
+golden. :func:`evaluate_gate` applies every Q01-Q07 threshold at the correct
+scope — per sample, per feature/language/quality group, and against the baseline
+drift — with the correct direction (a floor is a ``>=`` pass, a ceiling a ``<=``
+pass), and returns the terminal gate.
 """
 
 from __future__ import annotations
@@ -74,7 +75,7 @@ def compute_sample_metrics(
         results["subtitle_compliance"] = sub["compliance"]
         results["subtitle_alignment"] = sub["alignment"]
         if "asr_cer" in required:
-            results["asr_cer_wer"] = _asr_cer_wer(actual, golden_content)
+            results["asr_cer_wer"] = _asr_cer_wer(actual, golden_content, manifest)
 
     elif feature == "web":
         results["web_pr"] = web.web_metrics(
@@ -88,18 +89,25 @@ def compute_sample_metrics(
         results["fill_iou"] = reg["fill_iou"]
         results["overflow"] = reg["overflow"]
         if "ocr_cer" in required:
-            results["ocr_cer"] = _ocr_cer(actual, golden_content)
+            results["ocr_cer"] = _ocr_cer(actual, golden_content, manifest)
 
     results["comet"] = comet.comet_metric("", [], policy=policy)
     return results
 
 
-def _asr_cer_wer(actual: dict[str, Any], golden_content: dict[str, Any]) -> dict[str, Any]:
+def _asr_stratum(manifest: dict[str, Any]) -> str:
+    tags = set(manifest.get("tags", []))
+    return "noisy" if "noisy_audio" in tags else "clean"
+
+
+def _asr_cer_wer(
+    actual: dict[str, Any], golden_content: dict[str, Any], manifest: dict[str, Any]
+) -> dict[str, Any]:
     asr = actual.get("asr") or {}
     golden_asr = golden_content.get("asr") or {}
     hypothesis = asr.get("transcript", "")
     reference = golden_asr.get("transcript", "")
-    lang = golden_asr.get("language", "")
+    lang = golden_asr.get("language") or manifest.get("source_language", "")
     if not reference:
         return {
             "metric": "asr_cer_wer",
@@ -111,10 +119,30 @@ def _asr_cer_wer(actual: dict[str, Any], golden_content: dict[str, Any]) -> dict
         value = text.cer(hypothesis, reference)
     else:
         value = text.wer(hypothesis, reference)
-    return {"metric": "asr_cer_wer", "value": value, "language": lang}
+    return {
+        "metric": "asr_cer_wer",
+        "value": value,
+        "language": lang,
+        "stratum": _asr_stratum(manifest),
+    }
 
 
-def _ocr_cer(actual: dict[str, Any], golden_content: dict[str, Any]) -> dict[str, Any]:
+def _ocr_page_class(feature: str, manifest: dict[str, Any]) -> str:
+    if feature == "comic":
+        return "comic"
+    tags = set(manifest.get("tags", []))
+    if "born_digital" in tags:
+        return "born_digital"
+    if "scanned" in tags:
+        return "scanned"
+    if "mixed_text_scan" in tags:
+        return "mixed"
+    return "scanned"
+
+
+def _ocr_cer(
+    actual: dict[str, Any], golden_content: dict[str, Any], manifest: dict[str, Any]
+) -> dict[str, Any]:
     hypothesis = "".join(
         seg.get("source_text", "") for seg in actual.get("segments", [])
     )
@@ -124,6 +152,7 @@ def _ocr_cer(actual: dict[str, Any], golden_content: dict[str, Any]) -> dict[str
     return {
         "metric": "ocr_cer",
         "value": text.cer(hypothesis, reference) if reference else None,
+        "page_class": _ocr_page_class(manifest.get("feature", "pdf"), manifest),
     }
 
 
@@ -131,35 +160,102 @@ def _ocr_cer(actual: dict[str, Any], golden_content: dict[str, Any]) -> dict[str
 # Gate aggregation
 # --------------------------------------------------------------------------
 
-# granular metric name -> (gate_id, feature-specific threshold selector)
-_ABSOLUTE_THRESHOLD = {
-    "rubric_adequacy": ("Q01", "rubric"),
-    "rubric_fluency": ("Q01", "rubric"),
-    "rubric_terminology": ("Q01", "rubric"),
-    "proper_noun": ("Q02", "proper_noun"),
-    "subtitle_compliance": ("Q03", "subtitle"),
-    "subtitle_alignment": ("Q03", "subtitle"),
-    "asr_cer_wer": ("Q04", "asr"),
-    "web_pr": ("Q05", "web"),
-    "ocr_cer": ("Q06", "ocr"),
-    "fill_iou": ("Q07", "region"),
-    "overflow": ("Q07", "region"),
+# Coarse manifest ``required_metrics`` name -> computed metric keys it obligates.
+# ``visual`` and ``structure`` are human/structural checks with no single
+# automatic scalar; they are enforced through the human rubric path, not here.
+_REQUIRED_TO_KEYS = {
+    "rubric": ["rubric"],
+    "proper_noun": ["proper_noun"],
+    "chrf": ["chrf"],
+    "ocr_cer": ["ocr_cer"],
+    "fill_iou": ["fill_iou"],
+    "overflow": ["overflow"],
+    "cps": ["subtitle_compliance"],
+    "line_length": ["subtitle_compliance"],
+    "timing": ["subtitle_alignment"],
+    "asr_cer": ["asr_cer_wer"],
+    "web_pr": ["web_pr"],
 }
+
+# Metrics whose ``not_applicable`` is a legitimate sample state, not a gap.
+_LEGIT_NA = {"proper_noun", "comet"}
 
 _RUBRIC_AXES = ("adequacy", "fluency", "terminology")
 
-# Metrics with no absolute pass threshold: chrF (drift-only warning) and comet
-# (uncalibrated appendix).
-_DRIFT_ONLY = {"chrf", "comet"}
+# Direction a gate compares in. A floor fails when value < threshold; a ceiling
+# fails when value > threshold. This fixes the inverted overflow/CER comparison.
+_FLOOR = "floor"
+_CEILING = "ceiling"
 
 
-def _metric_value(metric_result: dict[str, Any]) -> float | None:
-    if metric_result.get("not_applicable"):
-        return None
-    value = metric_result.get("value")
-    if isinstance(value, (int, float)):
-        return float(value)
-    return None
+def _below(value: float, threshold: float) -> bool:
+    return value < threshold
+
+
+def _above(value: float, threshold: float) -> bool:
+    return value > threshold
+
+
+def _absolute(absolute: dict[str, Any], key: str, default: float = 0.0) -> float:
+    value = absolute.get(key, default)
+    return float(value) if isinstance(value, (int, float)) else default
+
+
+def _proper_noun_floor(policy: dict[str, Any], feature: str) -> float:
+    absolute = policy_gate(policy, "Q02")["absolute"]
+    return _absolute(absolute, f"{feature}_per_sample", 0.85)
+
+
+def _asr_floor(policy: dict[str, Any], language: str, stratum: str) -> float:
+    absolute = policy_gate(policy, "Q04")["absolute"]
+    if language in ("ja", "zh", "zh-Hans"):
+        return _absolute(absolute, "ja_clean_cer" if stratum == "clean" else "ja_noisy_cer")
+    return _absolute(absolute, "en_clean_wer" if stratum == "clean" else "en_noisy_wer")
+
+
+def _ocr_floors(policy: dict[str, Any], page_class: str) -> tuple[float, float]:
+    """Return (group floor, per-sample floor) for an OCR page class."""
+
+    absolute = policy_gate(policy, "Q06")["absolute"]
+    if page_class == "comic":
+        return _absolute(absolute, "comic_cer"), _absolute(absolute, "comic_per_page_cer")
+    if page_class == "born_digital":
+        return (
+            _absolute(absolute, "born_digital_pdf_cer"),
+            _absolute(absolute, "born_digital_pdf_per_doc_cer"),
+        )
+    return (
+        _absolute(absolute, "scanned_pdf_cer"),
+        _absolute(absolute, "scanned_pdf_per_doc_cer"),
+    )
+
+
+def _group_threshold(
+    policy: dict[str, Any],
+    metric_name: str,
+    quality: str,
+    stratum: str | None,
+) -> tuple[str, float | None]:
+    """Return (direction, threshold) for a group-level aggregate, or ``None``."""
+
+    if metric_name.startswith("rubric_"):
+        absolute = policy_gate(policy, "Q01")["absolute"]
+        return _FLOOR, _absolute(absolute, f"{quality}_feature_mean")
+    if metric_name == "subtitle_compliance":
+        return _FLOOR, _absolute(policy_gate(policy, "Q03")["absolute"], "compliance_overall")
+    if metric_name == "asr_cer_wer":
+        # stratum is encoded in the group key; the floor is derived in _asr_floor
+        return _CEILING, None
+    if metric_name in ("web_precision", "web_recall", "web_f1"):
+        absolute = policy_gate(policy, "Q05")["absolute"]
+        return _FLOOR, _absolute(absolute, f"macro_{metric_name[len('web_'):]}")
+    if metric_name == "ocr_cer":
+        return _CEILING, None
+    if metric_name == "fill_iou":
+        return _FLOOR, _absolute(policy_gate(policy, "Q07")["absolute"], "fill_iou_feature_mean")
+    if metric_name == "overflow":
+        return _CEILING, _absolute(policy_gate(policy, "Q07")["absolute"], "overflow_pixel_rate")
+    return _FLOOR, None
 
 
 def evaluate_gate(
@@ -167,65 +263,287 @@ def evaluate_gate(
     policy: dict[str, Any],
     baseline: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Aggregate sample metrics into groups and decide the gate.
+    """Apply every Q01-Q07 gate and return the terminal gate.
 
-    ``samples`` is a list of per-sample dicts, each carrying ``metrics`` (the
-    :func:`compute_sample_metrics` result), ``feature``, ``language`` and
-    ``quality``.
+    ``samples`` carry ``feature``, ``sample_id``, ``language``, ``quality``,
+    ``tags``, ``required_metrics`` and ``metrics``. Per-sample floors/ceilings are
+    checked individually; group aggregates are checked per
+    (feature, language, quality, metric, stratum). Drift is computed against the
+    baseline's group values when supplied.
     """
 
     groups: list[dict[str, Any]] = []
     missing_human: list[str] = []
     hard_failures: list[dict[str, Any]] = []
-    by_group: dict[tuple[str, str, str, str], list[float]] = {}
-    critical_total = 0
-    low_faithfulness: list[str] = []
+    group_values: dict[tuple, list[float]] = {}
 
     for sample in samples:
         feature = sample["feature"]
         language = sample["language"]
         quality = sample["quality"]
-        for metric_name, result in sample["metrics"].items():
-            if metric_name == "rubric":
-                if result.get("missing_human"):
-                    missing_human.append(
-                        f"{feature}/{sample['sample_id']}/{quality}"
-                    )
-                    continue
-                critical_total += result.get("critical", 0)
-                for axis in _RUBRIC_AXES:
-                    axis_value = result.get(axis)
-                    if not isinstance(axis_value, (int, float)):
-                        continue
-                    if axis == "adequacy" and axis_value < 3.0:
-                        low_faithfulness.append(
-                            f"{feature}/{sample['sample_id']}/{quality}"
-                        )
-                    key = (feature, language, quality, f"rubric_{axis}")
-                    by_group.setdefault(key, []).append(float(axis_value))
-                continue
-            value = _metric_value(result)
-            if value is None:
-                continue
-            key = (feature, language, quality, metric_name)
-            by_group.setdefault(key, []).append(value)
+        sample_id = f"{feature}/{sample['sample_id']}/{quality}"
+        metrics = sample.get("metrics", {})
+        tags = set(sample.get("tags", []))
+        required = sample.get("required_metrics", [])
 
-    for (feature, language, quality, metric_name), values in sorted(by_group.items()):
-        value = sum(values) / len(values)
-        threshold_entry = _ABSOLUTE_THRESHOLD.get(metric_name)
-        absolute_pass = True
-        threshold = None
-        if threshold_entry is not None:
-            threshold = _resolve_threshold(
-                policy, *threshold_entry, feature, metric_name, quality
+        if sample.get("status") == "incomplete":
+            hard_failures.append(
+                {"metric": "sample", "sample": sample_id, "reason": "sample incomplete"}
             )
-            if threshold is not None and value < threshold:
-                absolute_pass = False
+            continue
+
+        # Manifest required metrics must be computed and valid.
+        for req in required:
+            for key in _REQUIRED_TO_KEYS.get(req, []):
+                result = metrics.get(key)
+                if result is None:
+                    hard_failures.append(
+                        {
+                            "metric": key,
+                            "sample": sample_id,
+                            "reason": f"required metric {req!r} not computed",
+                        }
+                    )
+                elif result.get("not_applicable") and key not in _LEGIT_NA:
+                    hard_failures.append(
+                        {
+                            "metric": key,
+                            "sample": sample_id,
+                            "reason": f"required metric {req!r} not applicable",
+                        }
+                    )
+
+        # Q01 rubric: per-sample faithfulness, critical zero-tolerance, axes.
+        rubric_result = metrics.get("rubric")
+        if rubric_result:
+            if rubric_result.get("missing_human"):
+                missing_human.append(sample_id)
+            else:
+                critical = rubric_result.get("critical", 0) or 0
+                if critical > 0:
+                    hard_failures.append(
+                        {"metric": "rubric", "sample": sample_id, "critical_errors": critical}
+                    )
+                faithfulness = _absolute(
+                    policy_gate(policy, "Q01")["absolute"], "per_sample_faithfulness", 3.0
+                )
+                adequacy = rubric_result.get("adequacy")
+                if isinstance(adequacy, (int, float)) and adequacy < faithfulness:
+                    hard_failures.append(
+                        {
+                            "metric": "rubric_adequacy",
+                            "sample": sample_id,
+                            "value": adequacy,
+                            "threshold": faithfulness,
+                        }
+                    )
+                for axis in _RUBRIC_AXES:
+                    axis_value = rubric_result.get(axis)
+                    if isinstance(axis_value, (int, float)):
+                        group_values.setdefault(
+                            (feature, language, quality, f"rubric_{axis}", None), []
+                        ).append(float(axis_value))
+
+        # Q02 proper noun: per-sample floor + forced-term hit rate.
+        pn = metrics.get("proper_noun")
+        if pn and not pn.get("not_applicable"):
+            value = pn.get("value")
+            floor = _proper_noun_floor(policy, feature)
+            if isinstance(value, (int, float)):
+                if value < floor:
+                    hard_failures.append(
+                        {
+                            "metric": "proper_noun",
+                            "sample": sample_id,
+                            "value": value,
+                            "threshold": floor,
+                        }
+                    )
+                group_values.setdefault(
+                    (feature, language, quality, "proper_noun", None), []
+                ).append(float(value))
+            hit_rate = pn.get("forced_term_hit_rate")
+            if hit_rate is not None and hit_rate < 1.0:
+                hard_failures.append(
+                    {
+                        "metric": "preferred_target_hit_rate",
+                        "sample": sample_id,
+                        "value": hit_rate,
+                        "threshold": 1.0,
+                    }
+                )
+
+        # Q03 subtitle readability + structure/timing.
+        compliance = metrics.get("subtitle_compliance")
+        if compliance:
+            value = compliance.get("value")
+            per_sample = _absolute(
+                policy_gate(policy, "Q03")["absolute"], "compliance_per_sample", 0.95
+            )
+            if isinstance(value, (int, float)):
+                if value < per_sample:
+                    hard_failures.append(
+                        {
+                            "metric": "subtitle_compliance",
+                            "sample": sample_id,
+                            "value": value,
+                            "threshold": per_sample,
+                        }
+                    )
+                group_values.setdefault(
+                    (feature, language, quality, "subtitle_compliance", None), []
+                ).append(float(value))
+        alignment = metrics.get("subtitle_alignment")
+        if alignment:
+            q03 = policy_gate(policy, "Q03")["absolute"]
+            if not alignment.get("structure_compliant"):
+                hard_failures.append({"metric": "subtitle_structure", "sample": sample_id})
+            if (alignment.get("boundary_p95_ms") or 0) > _absolute(
+                q03, "sentence_boundary_p95_ms"
+            ):
+                hard_failures.append({"metric": "subtitle_boundary_p95", "sample": sample_id})
+            if (alignment.get("boundary_max_ms") or 0) > _absolute(
+                q03, "sentence_boundary_max_ms"
+            ):
+                hard_failures.append({"metric": "subtitle_boundary_max", "sample": sample_id})
+
+        # Q04 ASR CER/WER: per-sample ceiling + silence hallucination.
+        asr = metrics.get("asr_cer_wer")
+        if asr and not asr.get("not_applicable"):
+            value = asr.get("value")
+            if isinstance(value, (int, float)):
+                stratum = asr.get("stratum") or _asr_stratum(sample)
+                lang = asr.get("language") or language
+                group_floor = _asr_floor(policy, lang, stratum)
+                slack = _absolute(policy_gate(policy, "Q04")["absolute"], "per_sample_slack_pp")
+                per_sample = group_floor + slack
+                if value > per_sample:
+                    hard_failures.append(
+                        {
+                            "metric": "asr_cer_wer",
+                            "sample": sample_id,
+                            "value": value,
+                            "threshold": per_sample,
+                        }
+                    )
+                group_values.setdefault(
+                    (feature, language, quality, "asr_cer_wer", stratum), []
+                ).append(float(value))
+
+        # Q05 web body precision/recall/F1 + order.
+        web_pr = metrics.get("web_pr")
+        if web_pr:
+            if not web_pr.get("per_page_pass"):
+                hard_failures.append({"metric": "web_per_page", "sample": sample_id})
+            if (web_pr.get("order_inversions") or 0) > 0:
+                hard_failures.append({"metric": "web_order", "sample": sample_id})
+            for sub in ("precision", "recall", "f1"):
+                value = web_pr.get(sub)
+                if isinstance(value, (int, float)):
+                    group_values.setdefault(
+                        (feature, language, quality, f"web_{sub}", None), []
+                    ).append(float(value))
+
+        # Q06 OCR CER: per-sample ceiling by page class.
+        ocr = metrics.get("ocr_cer")
+        if ocr and not ocr.get("not_applicable"):
+            value = ocr.get("value")
+            if isinstance(value, (int, float)):
+                page_class = ocr.get("page_class") or _ocr_page_class(feature, sample)
+                _group_floor, per_floor = _ocr_floors(policy, page_class)
+                if value > per_floor:
+                    hard_failures.append(
+                        {
+                            "metric": "ocr_cer",
+                            "sample": sample_id,
+                            "value": value,
+                            "threshold": per_floor,
+                        }
+                    )
+                group_values.setdefault(
+                    (feature, language, quality, "ocr_cer", page_class), []
+                ).append(float(value))
+
+        # Q07 region: fill IoU per-sample floor + overflow ceilings + zero tolerance.
+        fill_iou = metrics.get("fill_iou")
+        if fill_iou and not fill_iou.get("not_applicable"):
+            value = fill_iou.get("value")
+            per_sample = _absolute(policy_gate(policy, "Q07")["absolute"], "fill_iou_per_sample")
+            if isinstance(value, (int, float)):
+                if value < per_sample:
+                    hard_failures.append(
+                        {
+                            "metric": "fill_iou",
+                            "sample": sample_id,
+                            "value": value,
+                            "threshold": per_sample,
+                        }
+                    )
+                group_values.setdefault(
+                    (feature, language, quality, "fill_iou", None), []
+                ).append(float(value))
+        overflow = metrics.get("overflow")
+        if overflow and not overflow.get("not_applicable"):
+            q07 = policy_gate(policy, "Q07")["absolute"]
+            pixel_rate = overflow.get("pixel_rate")
+            block_rate = overflow.get("block_rate")
+            if isinstance(pixel_rate, (int, float)) and pixel_rate > _absolute(
+                q07, "overflow_pixel_rate"
+            ):
+                hard_failures.append(
+                    {
+                        "metric": "overflow",
+                        "sample": sample_id,
+                        "value": pixel_rate,
+                        "threshold": _absolute(q07, "overflow_pixel_rate"),
+                    }
+                )
+            if isinstance(block_rate, (int, float)) and block_rate > _absolute(
+                q07, "overflow_block_rate"
+            ):
+                hard_failures.append(
+                    {
+                        "metric": "overflow_block_rate",
+                        "sample": sample_id,
+                        "value": block_rate,
+                        "threshold": _absolute(q07, "overflow_block_rate"),
+                    }
+                )
+            for zero_key in (
+                "protected_intrusion",
+                "missing_glyph",
+                "truncated_glyph",
+                "below_min_font",
+            ):
+                if (overflow.get(zero_key) or 0) > 0:
+                    hard_failures.append(
+                        {"metric": zero_key, "sample": sample_id, "zero_tolerance": True}
+                    )
+            group_values.setdefault(
+                (feature, language, quality, "overflow", None), []
+            ).append(float(pixel_rate) if isinstance(pixel_rate, (int, float)) else 0.0)
+
+    # Group-level aggregates.
+    for (feature, language, quality, metric_name, stratum), values in sorted(group_values.items()):
+        value = sum(values) / len(values)
+        direction, threshold = _group_threshold(policy, metric_name, quality, stratum)
+        if threshold is None and metric_name in ("asr_cer_wer", "ocr_cer"):
+            # Stratum-derived thresholds need the group's stratum.
+            if metric_name == "asr_cer_wer":
+                direction, threshold = _CEILING, _asr_floor(policy, language, stratum or "clean")
+            else:
+                direction, threshold = _CEILING, _ocr_floors(policy, stratum or "comic")[0]
+        absolute_pass = True
+        if threshold is not None:
+            if direction == _CEILING:
+                absolute_pass = not _above(value, threshold)
+            else:
+                absolute_pass = not _below(value, threshold)
         group = {
             "feature": feature,
             "language": language,
             "quality": quality,
-            "stratum": None,
+            "stratum": stratum,
             "metric": metric_name,
             "value": value,
             "numerator": sum(values),
@@ -249,19 +567,9 @@ def evaluate_gate(
             )
         groups.append(group)
 
-    # drift against baseline (chrF regression trigger + per-gate drift) is
-    # computed here when a baseline is supplied; without one it is vacuously true.
     if baseline is not None:
-        groups = _apply_drift(groups, baseline, policy)
-
-    if critical_total > 0:
-        hard_failures.append(
-            {"metric": "rubric", "critical_errors": critical_total}
-        )
-    if low_faithfulness:
-        hard_failures.append(
-            {"metric": "rubric_adequacy", "below_3_samples": low_faithfulness}
-        )
+        groups, drift_failures = _apply_drift(groups, baseline, policy)
+        hard_failures.extend(drift_failures)
 
     if hard_failures:
         gate = "fail"
@@ -275,60 +583,90 @@ def evaluate_gate(
         "groups": groups,
         "missing_human": missing_human,
         "hard_failures": hard_failures,
-        "critical_errors": critical_total,
         "comet_calibrated": is_comet_calibrated(policy),
     }
 
 
-def _resolve_threshold(
-    policy: dict[str, Any],
-    gate_id: str,
-    selector: str,
-    feature: str,
-    metric_name: str,
-    quality: str,
-) -> float | None:
-    absolute = policy_gate(policy, gate_id)["absolute"]
-    if gate_id == "Q01":
-        return absolute.get(f"{quality}_feature_mean")
-    if gate_id == "Q02":
-        return absolute.get(f"{feature}_per_sample", 0.85)
-    if gate_id == "Q03":
-        if metric_name == "subtitle_compliance":
-            return absolute.get("compliance_overall", 0.99)
-        return None  # alignment is structure/ms based, not a scalar floor
-    if gate_id == "Q04":
-        return None  # ASR threshold depends on language/noise stratum
-    if gate_id == "Q05":
-        return None  # P/R/F1 are three separate floors
-    if gate_id == "Q06":
-        return None  # OCR threshold depends on page class
-    if gate_id == "Q07":
-        if metric_name == "fill_iou":
-            return absolute.get("fill_iou_feature_mean", 0.85)
-        if metric_name == "overflow":
-            return absolute.get("overflow_pixel_rate", 0.005)
-        return None
-    return None
+def _drift_direction_threshold(
+    policy: dict[str, Any], metric_name: str
+) -> tuple[str, float]:
+    """Return (drift_kind, threshold) for a group's drift against the baseline.
+
+    ``drift_kind`` is ``"drop"`` (a floor metric getting worse) or ``"increase"``
+    (a ceiling metric getting worse). The threshold is the tolerated magnitude.
+    """
+
+    if metric_name.startswith("rubric_"):
+        return "drop", _absolute(policy_gate(policy, "Q01")["drift"], "feature_mean_drop")
+    if metric_name == "proper_noun":
+        return "drop", _absolute(
+            policy_gate(policy, "Q02")["drift"], "feature_macro_mean_drop_pp"
+        )
+    if metric_name == "subtitle_compliance":
+        return "drop", _absolute(policy_gate(policy, "Q03")["drift"], "compliance_drop_pp")
+    if metric_name == "asr_cer_wer":
+        return "increase", _absolute(policy_gate(policy, "Q04")["drift"], "group_increase_pp")
+    if metric_name in ("web_precision", "web_recall", "web_f1"):
+        return "drop", _absolute(policy_gate(policy, "Q05")["drift"], "prf1_drop_pp")
+    if metric_name == "ocr_cer":
+        return "increase", _absolute(policy_gate(policy, "Q06")["drift"], "feature_increase_pp")
+    if metric_name == "fill_iou":
+        return "drop", _absolute(
+            policy_gate(policy, "Q07")["drift"], "fill_iou_feature_mean_drop"
+        )
+    if metric_name == "overflow":
+        return "increase", _absolute(
+            policy_gate(policy, "Q07")["drift"], "overflow_pixel_increase_pp"
+        )
+    if metric_name == "chrf":
+        return "drop", float(policy.get("chrf", {}).get("drift_trigger", 2.0))
+    return "drop", 0.0
 
 
 def _apply_drift(
     groups: list[dict[str, Any]],
     baseline: dict[str, Any],
     policy: dict[str, Any],
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Compute per-group drift against the baseline and mark drift failures.
+
+    Returns the groups with ``baseline_value``/``delta``/``drift_pass`` populated
+    and the list of drift hard-failures.
+    """
+
     baseline_groups = {
-        (g["feature"], g["language"], g["quality"], g["metric"]): g["value"]
+        (g["feature"], g["language"], g["quality"], g["metric"], g.get("stratum")): g["value"]
         for g in baseline.get("groups", [])
     }
+    failures: list[dict[str, Any]] = []
     for group in groups:
-        key = (group["feature"], group["language"], group["quality"], group["metric"])
+        key = (
+            group["feature"],
+            group["language"],
+            group["quality"],
+            group["metric"],
+            group.get("stratum"),
+        )
         if key not in baseline_groups:
             continue
         baseline_value = baseline_groups[key]
         group["baseline_value"] = baseline_value
         group["delta"] = group["value"] - baseline_value
-        if group["metric"] == "chrf":
-            drift_trigger = policy.get("chrf", {}).get("drift_trigger", 2.0)
-            group["drift_pass"] = group["delta"] > -drift_trigger
-    return groups
+        drift_kind, threshold = _drift_direction_threshold(policy, group["metric"])
+        delta = group["delta"]
+        worse = (drift_kind == "increase" and delta > threshold) or (
+            drift_kind == "drop" and -delta > threshold
+        )
+        if worse:
+            group["drift_pass"] = False
+            failures.append(
+                {
+                    "feature": group["feature"],
+                    "language": group["language"],
+                    "quality": group["quality"],
+                    "metric": group["metric"],
+                    "delta": delta,
+                    "threshold": threshold,
+                }
+            )
+    return groups, failures
