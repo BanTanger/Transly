@@ -116,12 +116,16 @@ class MediaInfo:
 
 @dataclass(frozen=True, slots=True)
 class SubtitleChoice:
-    """One selected subtitle language and format, ready to download."""
+    """One selected subtitle language and format, ready to download or extract.
+
+    ``url`` is the signed download URL for the link path, or ``None`` for a
+    local container text track that the worker extracts by ``track_index``.
+    """
 
     language: str
     source: str
     format: str
-    url: str
+    url: str | None = None
     track_index: int | None = None
 
 

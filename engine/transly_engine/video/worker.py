@@ -169,7 +169,11 @@ def _choose_in_language(info: MediaInfo, language: str) -> SubtitleChoice | None
     candidates.sort(key=lambda item: (0 if item[2].source == MANUAL else 1, item[0], item[1]))
     for _level, _tag, track in candidates:
         fmt = _best_format(track)
-        if fmt is None or track.url is None:
+        if fmt is None:
+            continue
+        # A local container track has no URL but carries a track index; a link
+        # track must carry a download URL. Either way the choice is actionable.
+        if track.url is None and track.track_index is None:
             continue
         return SubtitleChoice(
             language=track.language,

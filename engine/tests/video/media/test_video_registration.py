@@ -36,7 +36,17 @@ def video_context(stage: str, *, url: str = "https://fixture.test/single_manual"
     return FakeContext(
         stage=stage,
         payload={},
-        input_refs=({"type": "video", "url": url, "browser": "none", "profile_ref": "p"},),
+        input_refs=({"type": "video", "url": url, "browser": "none", "profile_ref": "p", "media_path": None},),
+        options={"output_format": "none"},
+        job_id=job_id,
+    )
+
+
+def local_video_context(stage: str, *, media_path: str = "local.mp4", job_id: str = "test-job") -> FakeContext:
+    return FakeContext(
+        stage=stage,
+        payload={},
+        input_refs=({"type": "video", "url": "", "browser": "none", "profile_ref": "p", "media_path": media_path},),
         options={"output_format": "none"},
         job_id=job_id,
     )
@@ -132,6 +142,39 @@ def test_dispatcher_no_subtitle_falls_back_to_audio_download(monkeypatch, tmp_pa
     assert dispatcher.dispatch(video_context("select_subtitle", job_id=job)) == {}
     # The audio fallback downloads audio instead of producing no audio.
     assert dispatcher.dispatch(video_context("download_audio", job_id=job)) == {}
+
+
+def test_dispatcher_local_file_routes_to_video_link(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    dispatcher = build_dispatcher()
+    job = "local-file"
+    # A local media path on the video ref must resolve to the video_link
+    # pipeline (not the audio pipeline), and select its local text track.
+    assert dispatcher.dispatch(local_video_context("probe_media", job_id=job)) == {}
+    assert dispatcher.dispatch(local_video_context("select_subtitle", job_id=job)) == {}
+
+
+def test_dispatcher_no_bitmap_track_falls_through(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    dispatcher = build_dispatcher()
+    job = "no-bitmap"
+    dispatcher.dispatch(video_context("probe_media", url="https://fixture.test/single_manual", job_id=job))
+    # A link has no bitmap track: the graphic branch falls through, not fail.
+    assert dispatcher.dispatch(video_context("extract_bitmap_subtitle", job_id=job)) == {}
+
+
+def test_dispatcher_graphic_only_falls_through_to_asr(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    dispatcher = build_dispatcher()
+    job = "graphic-only"
+    assert dispatcher.dispatch(local_video_context("probe_media", media_path="graphic_only.mp4", job_id=job)) == {}
+    assert dispatcher.dispatch(local_video_context("extract_bitmap_subtitle", media_path="graphic_only.mp4", job_id=job)) == {}
+    # No granted OCR model: the graphic branch is unsupported and falls through
+    # to ASR instead of fabricating a cue.
+    assert dispatcher.dispatch(local_video_context("ocr_bitmap_subtitle", media_path="graphic_only.mp4", job_id=job)) == {}
 
 
 def test_dispatcher_playlist_is_classified_failure(monkeypatch, tmp_path):

@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from transly_engine.ocr import DependencyError, MissingModelError
 from transly_engine.pipelines.registry import Route
 from transly_engine.protocol.errors import CapabilityFailure, CapabilityUnavailable
 from transly_engine.subtitle import parse_document
@@ -90,6 +91,7 @@ class _Job:
     choice: SubtitleChoice | None = None
     subtitle_path: Path | None = None
     audio_path: Path | None = None
+    bitmap_frames: tuple[Path, ...] = ()
 
 
 _JOBS: dict[str, _Job] = {}
@@ -102,18 +104,32 @@ def _job(context: Any) -> _Job:
     return state
 
 
-def _link_ref(context: Any) -> tuple[str, str]:
+def _video_ref(context: Any) -> Mapping[str, Any] | None:
     refs = getattr(context, "input_refs", ())
     first = refs[0] if refs else None
     if isinstance(first, Mapping) and first.get("type") == "video":
-        url = first.get("url")
-        browser = first.get("browser", "none")
+        return first
+    return None
+
+
+def _link_ref(context: Any) -> tuple[str, str]:
+    ref = _video_ref(context)
+    if ref is not None:
+        url = ref.get("url")
+        browser = ref.get("browser", "none")
         if isinstance(url, str) and url:
             return url, str(browser)
     raise CapabilityUnavailable("video link identity is not granted by the runtime")
 
 
 def _media_path(context: Any) -> str:
+    # A local-file input carries its granted path on the video ref; the ASR
+    # audio reuse path carries it on the payload.
+    ref = _video_ref(context)
+    if ref is not None:
+        media_path = ref.get("media_path")
+        if isinstance(media_path, str) and media_path:
+            return media_path
     payload = getattr(context, "payload", None)
     if isinstance(payload, Mapping):
         media_path = payload.get("media_path")
@@ -157,9 +173,13 @@ def probe_media(context: Any) -> Mapping[str, Any]:
     cancel = getattr(context, "cancel", None)
     adapters = _fixture_adapters()
     try:
-        refs = getattr(context, "input_refs", ())
-        first = refs[0] if refs else None
-        if isinstance(first, Mapping) and first.get("type") == "video":
+        ref = _video_ref(context)
+        if ref is not None and isinstance(ref.get("media_path"), str) and ref["media_path"]:
+            # A local-file video input: probe the container, never a link.
+            info = probe_local_file(
+                ref["media_path"], cancel, prober=adapters["prober"]
+            )
+        elif ref is not None:
             url, browser = _link_ref(context)
             info = resolve_link(
                 url, browser, cancel,
@@ -239,18 +259,22 @@ def parse_subtitle(context: Any) -> Mapping[str, Any]:
 
 
 def extract_bitmap_subtitle(context: Any) -> Mapping[str, Any]:
-    """Extract a bitmap subtitle track's frames (local files only)."""
+    """Extract a bitmap subtitle track's frames (local files only).
 
+    The absence of a bitmap track is a fall-through to the next source, never a
+    failure: a link or a text-track container simply has no graphic track.
+    """
+
+    job = _job(context)
+    tracks = job.info.bitmap_subtitle_tracks
+    if not tracks:
+        job.bitmap_frames = ()
+        return {}
     cancel = getattr(context, "cancel", None)
     adapters = _fixture_adapters()
     work_dir = _workspace() / "media"
     try:
-        # The bitmap track index travels with the job; a link has none.
-        job = _job(context)
-        tracks = job.info.bitmap_subtitle_tracks
-        if not tracks:
-            raise MediaError(VideoLinkError.NO_AUDIO_TRACK, detail="no bitmap subtitle track")
-        worker_extract_bitmap_subtitle(
+        job.bitmap_frames = worker_extract_bitmap_subtitle(
             _media_path(context), tracks[0], work_dir, adapters["ffmpeg"]
         )
     except MediaError as error:
@@ -259,11 +283,52 @@ def extract_bitmap_subtitle(context: Any) -> Mapping[str, Any]:
 
 
 def ocr_bitmap_subtitle(context: Any) -> Mapping[str, Any]:
-    """OCR the extracted bitmap frames; delegates to the OCR capability."""
+    """OCR the extracted bitmap frames via the OCR capability, or fall through.
 
-    # The real OCR adapter is exercised by the OCR ticket; this stage is a
-    # classified unavailable in a fixture-only engine rather than a fake cue.
-    raise CapabilityUnavailable("bitmap subtitle OCR is delivered by the OCR capability")
+    A graphic-track video with no OCR capability (no granted model root) is
+    classified as unsupported and falls through to ASR; it never fabricates a
+    cue. With a granted model, each frame is recognized and its text becomes an
+    ordered cue.
+    """
+
+    job = _job(context)
+    frames = job.bitmap_frames
+    if not frames:
+        return {}
+    try:
+        cues = _ocr_bitmap_frames(frames)
+    except (MissingModelError, DependencyError):
+        # The OCR image route is not ready in this engine; the graphic branch is
+        # unsupported and the caller continues to the next source (ASR).
+        return {}
+    if not cues:
+        return {}
+    _write_cues(context, "ocr_bitmap_subtitle", cues)
+    return {}
+
+
+def _ocr_bitmap_frames(frames: tuple[Path, ...]) -> list[Mapping[str, Any]]:
+    """Recognize each bitmap frame and fold the text into ordered cues."""
+
+    from transly_engine.ocr import resolve_model_assets, run_ocr
+
+    root = _env("TRANSLY_MODEL_ASSETS")
+    model_assets = resolve_model_assets(Path(root) if root else Path("."))
+    cues: list[Mapping[str, Any]] = []
+    for ordinal, frame in enumerate(frames):
+        result = run_ocr(frame, model_assets=model_assets)
+        text = " ".join(block.source_text for block in result.blocks).strip()
+        if not text:
+            continue
+        cues.append(
+            {
+                "text": text,
+                "start_ms": ordinal * 1000,
+                "end_ms": (ordinal + 1) * 1000,
+                "locator": f"subtitle:v1:bitmap:{ordinal}:{ordinal * 1000}-{(ordinal + 1) * 1000}",
+            }
+        )
+    return cues
 
 
 def download_audio(context: Any) -> Mapping[str, Any]:

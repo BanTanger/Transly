@@ -118,6 +118,17 @@ def test_select_subtitle_no_candidate_falls_through():
     assert not selection.required_languages
 
 
+def test_select_subtitle_picks_a_local_track_without_a_url():
+    info = _media_info(
+        language="en",
+        subtitles=(SubtitleTrack("en", "manual", ("srt",), url=None, track_index=2),),
+    )
+    selection = select_subtitle(info, "en")
+    assert selection.choice is not None
+    assert selection.choice.url is None
+    assert selection.choice.track_index == 2
+
+
 def test_download_subtitle_writes_file(tmp_path):
     store = _store()
     info = _media_info(
