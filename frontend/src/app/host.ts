@@ -16,6 +16,7 @@ import { createPortableClient } from "../ipc/portable-client";
 import { createProviderClient } from "../ipc/provider-client";
 import { createQuickResultClient } from "../ipc/quick-result-client";
 import { createSettingsClient } from "../ipc/settings-client";
+import { createSpeechClient } from "../ipc/speech-client";
 import type { IpcChannel, IpcTransport } from "../ipc/subscription";
 import backup from "../features/backup/mount";
 import { createModelsClient } from "../ipc/models-client";
@@ -23,6 +24,7 @@ import { mountFloatingBall } from "../features/preferences/desktop/ball";
 import launcher from "../features/launcher/mount";
 import preferences from "../features/preferences/mount";
 import quickResult from "../features/quick-result/mount";
+import speech from "../features/speech/mount";
 import { launcherOverlays } from "./launcher-overlays";
 import { MountRegistry } from "./mount-registry";
 
@@ -34,6 +36,9 @@ export const QUICK_RESULT_LABEL = "quick-result";
 
 /** Label of the floating-ball window (T22). Default off. */
 export const FLOATING_BALL_LABEL = "floating-ball";
+
+/** Label of the subtitle-bar window (T33). */
+export const SPEECH_BAR_LABEL = "speech-bar";
 
 /** Transport primitives that are their own Tauri commands. */
 const DIRECT_COMMANDS: ReadonlySet<string> = new Set([
@@ -48,6 +53,8 @@ const DIRECT_COMMANDS: ReadonlySet<string> = new Set([
   "tray_status",
   "quick_result_trigger",
   "quick_result_close_window",
+  "speech_bar_open",
+  "speech_bar_close",
   "ui_status",
   "ui_commands",
 ]);
@@ -95,6 +102,7 @@ export async function startHost(
   const history = createHistoryClient(transport);
   const portable = createPortableClient(transport);
   const backupClient = createBackupClient(transport);
+  const speechClient = createSpeechClient(transport);
   let status: HostHandle["status"] = "unknown";
   try {
     const reported = await invoke<string>("ui_status");
@@ -124,6 +132,10 @@ export async function startHost(
     });
   } else if (windowLabel === QUICK_RESULT_LABEL) {
     registry.register(quickResult);
+  } else if (windowLabel === SPEECH_BAR_LABEL) {
+    // The subtitle bar is its own always-on-top surface; the speech feature
+    // mounts the bar view for this label.
+    registry.register(speech);
   } else if (windowLabel === FLOATING_BALL_LABEL) {
     // The ball is its own tiny surface, not the launcher. It exists only when
     // Rust created the window from Settings; nothing here creates one.
@@ -140,6 +152,19 @@ export async function startHost(
     });
   } else {
     registry.register(launcher);
+    // The recording view is the speech mode of the launcher; it mounts into
+    // its own container below the launcher's translation surface. T21 re-homes
+    // it as one of the six entries.
+    registry.register({
+      id: "speech",
+      version: 1,
+      mount: (mountContext) => {
+        const speechRoot = document.createElement("div");
+        speechRoot.className = "speech-surface";
+        mountContext.root.appendChild(speechRoot);
+        return speech.mount({ ...mountContext, root: speechRoot });
+      },
+    });
   }
   const openPreferences = async (): Promise<void> => {
     await invoke("open_preferences");
@@ -160,6 +185,7 @@ export async function startHost(
     overlays: launcherOverlays({ glossary, history, portable }),
     desktop,
     models,
+    speech: speechClient,
   };
   registry.mountAll(context);
   return {

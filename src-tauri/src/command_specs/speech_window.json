@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "surface": "speech",
+  "commands": [
+    {"name": "speech_bar_open", "implementation": "transly_app::speech_window::speech_bar_open"},
+    {"name": "speech_bar_close", "implementation": "transly_app::speech_window::speech_bar_close"},
+    {"name": "speech_bar_import_srt", "implementation": "transly_app::speech_window::invoke"},
+    {"name": "speech_bar_play", "implementation": "transly_app::speech_window::invoke"},
+    {"name": "speech_bar_pause", "implementation": "transly_app::speech_window::invoke"},
+    {"name": "speech_bar_toggle", "implementation": "transly_app::speech_window::invoke"},
+    {"name": "speech_bar_nudge", "implementation": "transly_app::speech_window::invoke"},
+    {"name": "speech_bar_seek", "implementation": "transly_app::speech_window::invoke"},
+    {"name": "speech_bar_set_calibration", "implementation": "transly_app::speech_window::invoke"},
+    {"name": "speech_bar_sample", "implementation": "transly_app::speech_window::invoke"},
+    {"name": "speech_bar_get_state", "implementation": "transly_app::speech_window::invoke"},
+    {"name": "speech_bar_close_session", "implementation": "transly_app::speech_window::invoke"}
+  ]
+}

@@ -16,6 +16,7 @@ import type { SettingsClient } from "../ipc/settings-client";
 import type { BackupClient } from "../ipc/backup-client";
 import type { DesktopClient } from "../ipc/desktop-client";
 import type { ModelsClient } from "../ipc/models-client";
+import type { SpeechClient } from "../ipc/speech-client";
 
 export interface MountContext {
   readonly root: HTMLElement;
@@ -36,6 +37,9 @@ export interface MountContext {
   /** T22 model install/runtime surface. A build without the model commands
    *  injects it anyway and the section shows an actionable failure. */
   readonly models?: ModelsClient;
+  /** T33 speech surface: recording capture/stop/save and the subtitle-bar
+   *  session. Injected into the launcher and the speech-bar window. */
+  readonly speech?: SpeechClient;
 }
 
 export type Unmount = () => void;

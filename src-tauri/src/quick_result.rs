@@ -517,8 +517,10 @@ impl StageObserver for QuietObserver {
 }
 
 /// Run the delivered `ocr` route through the fixed dispatcher. Missing model or
-/// engine is the handler's classified failure, not a Rust fallback.
-fn run_ocr(
+/// engine is the handler's classified failure, not a Rust fallback. Shared with
+/// the subtitle bar's calibration sample (T33), which passes a temp frame and a
+/// fresh, uncommitted asset id.
+pub(crate) fn run_ocr(
     host: &Host,
     asset_id: &Id,
     image: &std::path::Path,

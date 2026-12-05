@@ -1,0 +1,133 @@
+/* Speech recording view and subtitle bar (T33). */
+
+.speech-recorder {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.speech-recorder-title {
+  margin: 0;
+  font-size: 16px;
+}
+
+.speech-recorder-sources {
+  display: flex;
+  gap: 8px;
+}
+
+.speech-recorder-error {
+  color: var(--color-danger, #d64545);
+}
+
+.speech-recorder-indicator {
+  color: var(--color-accent, #2f6fed);
+  font-weight: 600;
+}
+
+.speech-recorder-timer {
+  font-variant-numeric: tabular-nums;
+  font-size: 24px;
+  margin: 0;
+}
+
+.speech-recorder-task {
+  border: 1px solid var(--color-border, #d8d8d8);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.speech-recorder-status {
+  margin: 0;
+}
+
+.speech-recorder-saved {
+  color: var(--color-success, #2e8b57);
+}
+
+.speech-recorder button {
+  padding: 8px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+/* The subtitle bar: an always-on-top, transparent, non-focus-stealing window. */
+.speech-bar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 96px;
+  max-height: 320px;
+  padding: 8px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: rgba(18, 18, 18, 0.85);
+  color: #ffffff;
+  font-size: calc(17px * var(--speech-font-scale, 1));
+  user-select: none;
+}
+
+.speech-bar-cue {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.speech-bar-line {
+  font-size: calc(17px * var(--speech-font-scale, 1));
+  line-height: 1.25;
+}
+
+.speech-bar-status {
+  font-size: 12px;
+  color: #e8c15a;
+  min-height: 16px;
+}
+
+.speech-bar[data-text-color="black"] {
+  background: rgba(255, 255, 255, 0.9);
+  color: #1a1a1a;
+}
+
+.speech-bar[data-text-color="warm_yellow"] {
+  color: #f5d76e;
+}
+
+.speech-bar-controls {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.speech-bar-controls button {
+  padding: 4px 8px;
+  font-size: 12px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+/* The persistent exit handle: a click area no smaller than 28 px. */
+.speech-bar-exit {
+  min-width: 28px;
+  min-height: 28px;
+  border: none;
+  background: #b33030;
+  color: #fff;
+}
+
+.speech-bar-style {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.speech-bar-import-label {
+  font-size: 12px;
+}
+
+.speech-bar-import {
+  width: 100%;
+  resize: vertical;
+}

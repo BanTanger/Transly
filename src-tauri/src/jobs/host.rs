@@ -201,6 +201,10 @@ pub(crate) struct Host {
     pub(crate) capture: crate::commands::capture::CaptureState,
     pub(crate) workspace: Option<PathBuf>,
     pub(crate) speech: crate::speech::SpeechState,
+    /// The in-memory subtitle-bar session (T33). It never reaches SQLite; the
+    /// cue table, clock and calibration region live here while the bar window
+    /// is open.
+    pub(crate) speech_window: crate::speech_window::BarState,
     /// The in-memory quick-result session. It never reaches SQLite; the Job it
     /// points at is canonical and survives the window.
     pub(crate) quick_result: Mutex<crate::quick_result::Session>,
@@ -461,6 +465,7 @@ impl JobHost {
             capture: crate::commands::capture::CaptureState::new(config.capture),
             workspace: config.workspace,
             speech: crate::speech::SpeechState::default(),
+            speech_window: crate::speech_window::BarState::default(),
             quick_result: Mutex::new(crate::quick_result::Session::default()),
             video_refs: Mutex::new(HashMap::new()),
             models,
