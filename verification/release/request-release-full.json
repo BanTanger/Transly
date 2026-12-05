@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "run_id": "release-full-001",
+  "note": "T30 release full request. purpose=release, suite=full, all four features, all three quality tiers, offline local. candidate pins the controlled fingerprints at creation time; model_files is empty because the real weights are not present on this host, so eval/run.py run returns E_BASELINE_MISMATCH (no baseline) or E_EXECUTION (no weights) and release-gate.py refuses with model_weights_missing / missing_baseline / corpus_gap.",
+  "purpose": "release",
+  "suite": "full",
+  "features": ["subtitle", "comic", "web", "pdf"],
+  "qualities": ["fast", "standard", "refined"],
+  "variants": ["end_to_end"],
+  "policy": {
+    "path": "eval/policy/v1.json",
+    "sha256": "6357373efcf0212774c07b0155d45850aaf7f7754b81eedaea20c24223d5dd73"
+  },
+  "baseline_id": "release-baseline-001",
+  "candidate": {
+    "git_revision": "60cdc4b",
+    "working_tree_sha256": "2fe97559dd9893264eba2674d0e8da92ae8b84a3a54282049f30e7f805328bb6",
+    "provider_profile_snapshot": {
+      "provider": "local",
+      "local": true,
+      "test_override": false
+    },
+    "model_files": [],
+    "quantization": "q4_k_m",
+    "kv_quantization": "q8_0",
+    "context_tokens": 16384,
+    "chat_template_sha256": "924276ce59d56a2852baac45db0991a58c715429b819e099005980b9a390bf20",
+    "prompt_sha256": "750df93cf190979fab03be26c91f4e29f02869cbc61818f0714ddd013807bd70",
+    "prompt_template_version": "transly.translate.v1",
+    "thinking": false,
+    "glossary_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "source_revision": "1",
+    "sampling": {
+      "seed": 17,
+      "temperature": 0.0,
+      "top_p": 1.0,
+      "top_k": 1,
+      "max_tokens": 512
+    },
+    "engine_versions": {
+      "llm": "qwen3-8b-q4_k_m (metal)",
+      "ocr": "manga-ocr-base + rapidocr-ppocrv5-onnx",
+      "asr": "sensevoice-small-int8 + silero-vad-ggml",
+      "pdf": "pypdfium2+pdfplumber+pypdf",
+      "extractor": "trafilatura",
+      "fonts": "bundled OFL"
+    }
+  },
+  "metric_versions": {
+    "chrf": "sacreBLEU-compatible chrF (char_order=6, word_order=0, beta=2, lowercase=false)",
+    "comet": "uncalibrated (ja→zh calibration corpus unavailable)",
+    "normalization": "Unicode NFC, strip punctuation/whitespace, English casefold for WER",
+    "tokenizer": "grapheme-cluster counter"
+  },
+  "runtime": {
+    "network": "none",
+    "gpu_concurrency": 1,
+    "sample_timeout_seconds": 1800
+  }
+}

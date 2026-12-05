@@ -350,6 +350,7 @@ fn verify_bundle(
         "updater_artifacts_absent": updater_absent,
         "bundled_build_id": bundled_build,
         "expected_build_id": variant.build_id,
+        "build_id": variant.build_id,
         "build_id_matches": build_matches,
         "manifest_digest": variant.manifest_digest,
         "manifest_digest_ok": manifest_digest_ok,
