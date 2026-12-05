@@ -156,6 +156,9 @@ def _input_subtype_of(context: Any) -> str | None:
             return "page"
         if tag == "web":
             return "web"
+        if tag == "video":
+            # A video link ref runs the video_link probe/select/download stages.
+            return "video"
     return None
 
 

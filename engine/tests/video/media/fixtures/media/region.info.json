@@ -1,0 +1,5 @@
+{
+  "kind": "video",
+  "title": "Redirect to private",
+  "redirect_to": "10.0.0.1"
+}

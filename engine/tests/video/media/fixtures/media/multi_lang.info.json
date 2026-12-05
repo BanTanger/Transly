@@ -1,0 +1,30 @@
+{
+  "kind": "video",
+  "title": "Multiple languages",
+  "duration_ms": 60000,
+  "language": null,
+  "subtitles": [
+    {
+      "language": "zh-Hans",
+      "formats": [
+        "srt"
+      ],
+      "url": "https://fixture.test/multi_lang.zh.srt"
+    },
+    {
+      "language": "en",
+      "formats": [
+        "srt"
+      ],
+      "url": "https://fixture.test/multi_lang.en.srt"
+    }
+  ],
+  "automatic_captions": [],
+  "audio_formats": [
+    {
+      "url": "https://fixture.test/multi_lang.m4a",
+      "abr": 128,
+      "filesize": 4096
+    }
+  ]
+}

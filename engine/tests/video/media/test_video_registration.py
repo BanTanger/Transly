@@ -1,0 +1,153 @@
+"""Video registration: only the `video_link` routes, no fabricated success."""
+
+from __future__ import annotations
+
+import json
+import types
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from transly_engine.pipelines.registry import (
+    PipelineRegistry,
+    RegistryError,
+    Route,
+    load_builtin_registry,
+)
+from transly_engine.pipelines.dispatch import build_dispatcher
+from transly_engine.protocol.errors import CapabilityUnavailable
+from transly_engine.video import fixtures
+
+FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures"
+
+
+@dataclass
+class FakeContext:
+    stage: str
+    payload: dict
+    input_refs: tuple
+    options: dict
+    job_id: str = "test-job"
+    cancel: object = None
+
+
+def video_context(stage: str, *, url: str = "https://fixture.test/single_manual", job_id: str = "test-job") -> FakeContext:
+    return FakeContext(
+        stage=stage,
+        payload={},
+        input_refs=({"type": "video", "url": url, "browser": "none", "profile_ref": "p"},),
+        options={"output_format": "none"},
+        job_id=job_id,
+    )
+
+
+def test_builtin_registry_advertises_delivered_video_routes():
+    registry = load_builtin_registry()
+    for stage in (
+        "probe_media", "select_subtitle", "download_subtitle", "parse_subtitle",
+        "extract_bitmap_subtitle", "ocr_bitmap_subtitle", "download_audio",
+        "extract_audio", "cleanup",
+    ):
+        route = registry.resolve(
+            pipeline="video_link", stage=stage, input_subtype="video", output_format="none"
+        )
+        assert route is not None, stage
+        assert route.handler.__name__ == stage
+
+
+def test_text_subtype_does_not_answer_for_video_stage():
+    registry = load_builtin_registry()
+    assert registry.resolve(
+        pipeline="video_link", stage="probe_media", input_subtype="text", output_format="none"
+    ) is None
+
+
+def _route(**overrides) -> Route:
+    fields = {
+        "pipeline": "video_link",
+        "stage": "probe_media",
+        "input_subtype": "video",
+        "output_format": "none",
+        "handler": _handler,
+    }
+    fields.update(overrides)
+    return Route(**fields)
+
+
+def _handler(context):
+    return {}
+
+
+def _module(name, routes):
+    module = types.ModuleType(name)
+    module.__name__ = name
+    module.ROUTES = tuple(routes)
+    module._handler = _handler
+    return module
+
+
+def test_duplicate_video_route_is_rejected():
+    module = _module("duplicate-video", [_route(), _route()])
+    with pytest.raises(RegistryError, match="duplicate route"):
+        PipelineRegistry.from_modules([module])
+
+
+def test_unknown_video_input_subtype_is_rejected():
+    module = _module("bad-video-subtype", [_route(input_subtype="bubble")])
+    with pytest.raises(RegistryError, match="unknown input subtype"):
+        PipelineRegistry.from_modules([module])
+
+
+def test_dispatcher_routes_probe_through_real_handler(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    dispatcher = build_dispatcher()
+    output = dispatcher.dispatch(video_context("probe_media", job_id="probe-1"))
+    assert output == {}
+
+
+def test_dispatcher_manual_subtitle_path_produces_cues(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    dispatcher = build_dispatcher()
+    job = "subtitle-path"
+    assert dispatcher.dispatch(video_context("probe_media", job_id=job)) == {}
+    assert dispatcher.dispatch(video_context("select_subtitle", job_id=job)) == {}
+    assert dispatcher.dispatch(video_context("download_subtitle", job_id=job)) == {}
+    assert dispatcher.dispatch(video_context("parse_subtitle", job_id=job)) == {}
+
+    artifact = tmp_path / f"parse_subtitle-{job}.json"
+    cues = json.loads(artifact.read_text(encoding="utf-8"))["cues"]
+    assert cues[0]["text"] == "Hello world"
+    assert cues[1]["text"] == "Second line"
+
+
+def test_dispatcher_no_subtitle_falls_back_to_audio_download(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    dispatcher = build_dispatcher()
+    job = "no-subtitle"
+    dispatcher.dispatch(video_context("probe_media", url="https://fixture.test/no_subtitle", job_id=job))
+    assert dispatcher.dispatch(video_context("select_subtitle", job_id=job)) == {}
+    # The audio fallback downloads audio instead of producing no audio.
+    assert dispatcher.dispatch(video_context("download_audio", job_id=job)) == {}
+
+
+def test_dispatcher_playlist_is_classified_failure(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    dispatcher = build_dispatcher()
+    with pytest.raises(CapabilityUnavailable) as exc:
+        dispatcher.dispatch(
+            video_context("probe_media", url="https://fixture.test/playlist", job_id="playlist")
+        )
+    assert "VL_NOT_SINGLE_MEDIA" in str(exc.value)
+
+
+def test_dispatcher_unconfigured_fixture_is_capability_unavailable(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(None)
+    dispatcher = build_dispatcher()
+    with pytest.raises(CapabilityUnavailable):
+        dispatcher.dispatch(video_context("probe_media"))

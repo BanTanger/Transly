@@ -1,0 +1,402 @@
+"""Delivered video routes for the `video_link` pipeline (T19).
+
+The frozen unit contract carries no video payload, so the link identity (URL and
+browser) travels through the ``video`` input ref and the local-file media path
+travels through the optional ``media_path`` payload field; every stage reads and
+writes only its own piece of workspace state. The worker keeps ``MediaInfo`` and
+the selected ``SubtitleChoice`` in this process's memory (they may hold signed
+URLs) and never serializes them into IPC, options, checkpoints or error text.
+
+The source order is ``text track -> graphic track -> hardsub -> audio`` and the
+handlers stop at the first source that yields cues. Hardsub sampling/merge are
+delegated to T35 and ASR to the ``audio`` registration; this module calls the
+existing subtitle/ASR capabilities instead of writing a second subtitle or ASR
+pipeline. Real yt-dlp, browsers and model weights are unavailable, so the probe
+and downloads route through the fixture seam enabled by ``--test-fixtures``; the
+real adapters are ``NOT VERIFIED``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from transly_engine.pipelines.registry import Route
+from transly_engine.protocol.errors import CapabilityUnavailable
+from transly_engine.subtitle import parse_document
+from transly_engine.video.cookies.errors import VideoLinkError
+from transly_engine.video.resolve import MediaError, MediaInfo, SubtitleChoice, probe_local_file, resolve_link
+from transly_engine.video.worker import (
+    cleanup as worker_cleanup,
+    download_audio as worker_download_audio,
+    download_subtitle as worker_download_subtitle,
+    extract_audio as worker_extract_audio,
+    extract_bitmap_subtitle as worker_extract_bitmap_subtitle,
+    select_subtitle as worker_select_subtitle,
+)
+
+__all__ = [
+    "ROUTES",
+    "download_audio",
+    "download_subtitle",
+    "extract_audio",
+    "extract_bitmap_subtitle",
+    "ocr_bitmap_subtitle",
+    "parse_subtitle",
+    "probe_media",
+    "select_subtitle",
+    "transcribe",
+    "vad",
+]
+
+
+def _env(name: str) -> str | None:
+    value = os.environ.get(name)
+    return value if value else None
+
+
+def _workspace() -> Path:
+    workspace = _env("TRANSLY_WORKSPACE")
+    if not workspace:
+        raise CapabilityUnavailable("video workspace is not granted by the runtime")
+    path = Path(workspace)
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _fixture_adapters() -> Mapping[str, Any]:
+    from transly_engine.video import fixtures
+
+    root = fixtures.test_fixtures_dir()
+    if root is None:
+        raise CapabilityUnavailable("video fixture seam is not configured")
+    store = fixtures.FixtureMediaStore(root)
+    return {
+        "extractor": fixtures.fixture_extractor(store),
+        "downloader": fixtures.fixture_downloader(store),
+        "prober": fixtures.fixture_prober(store),
+        "ffmpeg": fixtures.fixture_ffmpeg(store),
+        "space": lambda _dir: 10 * 1024 * 1024 * 1024,
+    }
+
+
+@dataclass
+class _Job:
+    info: MediaInfo
+    choice: SubtitleChoice | None = None
+    subtitle_path: Path | None = None
+    audio_path: Path | None = None
+
+
+_JOBS: dict[str, _Job] = {}
+
+
+def _job(context: Any) -> _Job:
+    state = _JOBS.get(context.job_id)
+    if state is None:
+        raise CapabilityUnavailable("video probe has not run for this job")
+    return state
+
+
+def _link_ref(context: Any) -> tuple[str, str]:
+    refs = getattr(context, "input_refs", ())
+    first = refs[0] if refs else None
+    if isinstance(first, Mapping) and first.get("type") == "video":
+        url = first.get("url")
+        browser = first.get("browser", "none")
+        if isinstance(url, str) and url:
+            return url, str(browser)
+    raise CapabilityUnavailable("video link identity is not granted by the runtime")
+
+
+def _media_path(context: Any) -> str:
+    payload = getattr(context, "payload", None)
+    if isinstance(payload, Mapping):
+        media_path = payload.get("media_path")
+        if isinstance(media_path, str) and media_path:
+            return media_path
+    raise CapabilityUnavailable("video media path is not granted by the runtime")
+
+
+def _write_cues(context: Any, stage: str, cues: list[Mapping[str, Any]]) -> None:
+    workspace = _workspace()
+    target = workspace / f"{stage}-{context.job_id}.json"
+    target.write_text(
+        json.dumps({"cues": cues}, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def _failure(error: Exception) -> None:
+    raise CapabilityUnavailable(str(error)) from error
+
+
+def probe_media(context: Any) -> Mapping[str, Any]:
+    """Resolve one link or probe one local container into in-memory media info."""
+
+    cancel = getattr(context, "cancel", None)
+    adapters = _fixture_adapters()
+    try:
+        refs = getattr(context, "input_refs", ())
+        first = refs[0] if refs else None
+        if isinstance(first, Mapping) and first.get("type") == "video":
+            url, browser = _link_ref(context)
+            info = resolve_link(
+                url, browser, cancel,
+                extractor=adapters["extractor"],
+            )
+        else:
+            info = probe_local_file(
+                _media_path(context), cancel, prober=adapters["prober"]
+            )
+    except MediaError as error:
+        _failure(error)
+    _JOBS[context.job_id] = _Job(info)
+    return {}
+
+
+def select_subtitle(context: Any) -> Mapping[str, Any]:
+    """Select one allowed subtitle track, or fall through to the next source."""
+
+    job = _job(context)
+    options = getattr(context, "options", None)
+    source_language = (
+        options.get("source_lang", "auto")
+        if isinstance(options, Mapping)
+        else "auto"
+    )
+    selection = worker_select_subtitle(job.info, source_language)
+    if selection.choice is None and selection.required_languages:
+        raise CapabilityUnavailable(
+            "source language is required: " + ",".join(selection.required_languages)
+        )
+    if selection.choice is None:
+        return {}
+    job.choice = selection.choice
+    return {}
+
+
+def download_subtitle(context: Any) -> Mapping[str, Any]:
+    """Download the selected subtitle track into the workspace."""
+
+    job = _job(context)
+    if job.choice is None:
+        raise CapabilityUnavailable("no subtitle track was selected")
+    cancel = getattr(context, "cancel", None)
+    adapters = _fixture_adapters()
+    work_dir = _workspace() / "media"
+    try:
+        job.subtitle_path = worker_download_subtitle(
+            job.choice, work_dir, cancel, adapters["downloader"]
+        )
+    except MediaError as error:
+        _failure(error)
+    return {}
+
+
+def parse_subtitle(context: Any) -> Mapping[str, Any]:
+    """Parse the downloaded subtitle into ordered cues (subtitle capability)."""
+
+    job = _job(context)
+    if job.subtitle_path is None:
+        raise CapabilityUnavailable("no subtitle was downloaded")
+    try:
+        text = job.subtitle_path.read_text(encoding="utf-8")
+        document = parse_document(text, source_language=job.choice.language if job.choice else None)
+        cues = [
+            {
+                "text": cue.text,
+                "start_ms": cue.start_ms,
+                "end_ms": cue.end_ms,
+                "locator": f"subtitle:v1:{document.format}:{cue.ordinal}:{cue.start_ms}-{cue.end_ms}",
+            }
+            for cue in document.cues
+        ]
+    except (OSError, ValueError) as error:
+        _failure(error)
+    _write_cues(context, "parse_subtitle", cues)
+    return {}
+
+
+def extract_bitmap_subtitle(context: Any) -> Mapping[str, Any]:
+    """Extract a bitmap subtitle track's frames (local files only)."""
+
+    cancel = getattr(context, "cancel", None)
+    adapters = _fixture_adapters()
+    work_dir = _workspace() / "media"
+    try:
+        # The bitmap track index travels with the job; a link has none.
+        job = _job(context)
+        tracks = job.info.bitmap_subtitle_tracks
+        if not tracks:
+            raise MediaError(VideoLinkError.NO_AUDIO_TRACK, detail="no bitmap subtitle track")
+        worker_extract_bitmap_subtitle(
+            _media_path(context), tracks[0], work_dir, adapters["ffmpeg"]
+        )
+    except MediaError as error:
+        _failure(error)
+    return {}
+
+
+def ocr_bitmap_subtitle(context: Any) -> Mapping[str, Any]:
+    """OCR the extracted bitmap frames; delegates to the OCR capability."""
+
+    # The real OCR adapter is exercised by the OCR ticket; this stage is a
+    # classified unavailable in a fixture-only engine rather than a fake cue.
+    raise CapabilityUnavailable("bitmap subtitle OCR is delivered by the OCR capability")
+
+
+def download_audio(context: Any) -> Mapping[str, Any]:
+    """Download the best pure-audio format, guarded by the fixed budgets."""
+
+    job = _job(context)
+    cancel = getattr(context, "cancel", None)
+    adapters = _fixture_adapters()
+    work_dir = _workspace() / "media"
+    try:
+        job.audio_path = worker_download_audio(
+            job.info, work_dir, cancel, adapters["downloader"], adapters["space"]
+        )
+    except MediaError as error:
+        _failure(error)
+    return {}
+
+
+def extract_audio(context: Any) -> Mapping[str, Any]:
+    """Extract a local container's audio into a WAV."""
+
+    adapters = _fixture_adapters()
+    work_dir = _workspace() / "media"
+    try:
+        worker_extract_audio(_media_path(context), work_dir, adapters["ffmpeg"])
+    except MediaError as error:
+        _failure(error)
+    return {}
+
+
+def _audio_context(context: Any) -> Any:
+    """Build the ASR payload from the job's downloaded/extracted audio path."""
+
+    from dataclasses import replace
+
+    job = _job(context)
+    if job.audio_path is None:
+        raise CapabilityUnavailable("no audio was downloaded or extracted for this job")
+    source_lang = job.info.language or "auto"
+    return replace(
+        context,
+        payload={
+            "media_path": str(job.audio_path),
+            "source_lang": source_lang,
+            "resume_from_ms": 0,
+        },
+    )
+
+
+def vad(context: Any) -> Mapping[str, Any]:
+    """Delegate VAD to the ASR capability for the video pipeline."""
+
+    from transly_engine.pipelines.registrations import asr
+
+    return asr.vad(_audio_context(context))
+
+
+def transcribe(context: Any) -> Mapping[str, Any]:
+    """Delegate transcription to the ASR capability for the video pipeline."""
+
+    from transly_engine.pipelines.registrations import asr
+
+    return asr.transcribe(_audio_context(context))
+
+
+def cleanup(context: Any) -> Mapping[str, Any]:
+    """Remove the job's temporary media and drop its in-memory worker."""
+
+    _JOBS.pop(context.job_id, None)
+    work_dir = _workspace() / "media"
+    worker_cleanup(work_dir)
+    return {}
+
+
+ROUTES = (
+    Route(
+        pipeline="video_link",
+        stage="probe_media",
+        input_subtype="video",
+        output_format="none",
+        handler=probe_media,
+    ),
+    Route(
+        pipeline="video_link",
+        stage="select_subtitle",
+        input_subtype="video",
+        output_format="none",
+        handler=select_subtitle,
+    ),
+    Route(
+        pipeline="video_link",
+        stage="download_subtitle",
+        input_subtype="video",
+        output_format="none",
+        handler=download_subtitle,
+    ),
+    Route(
+        pipeline="video_link",
+        stage="parse_subtitle",
+        input_subtype="video",
+        output_format="none",
+        handler=parse_subtitle,
+    ),
+    Route(
+        pipeline="video_link",
+        stage="extract_bitmap_subtitle",
+        input_subtype="video",
+        output_format="none",
+        handler=extract_bitmap_subtitle,
+    ),
+    Route(
+        pipeline="video_link",
+        stage="ocr_bitmap_subtitle",
+        input_subtype="video",
+        output_format="none",
+        handler=ocr_bitmap_subtitle,
+    ),
+    Route(
+        pipeline="video_link",
+        stage="download_audio",
+        input_subtype="video",
+        output_format="none",
+        handler=download_audio,
+    ),
+    Route(
+        pipeline="video_link",
+        stage="extract_audio",
+        input_subtype="video",
+        output_format="none",
+        handler=extract_audio,
+    ),
+    Route(
+        pipeline="video_link",
+        stage="vad",
+        input_subtype="audio",
+        output_format="none",
+        handler=vad,
+    ),
+    Route(
+        pipeline="video_link",
+        stage="transcribe",
+        input_subtype="audio",
+        output_format="none",
+        handler=transcribe,
+    ),
+    Route(
+        pipeline="video_link",
+        stage="cleanup",
+        input_subtype="video",
+        output_format="none",
+        handler=cleanup,
+    ),
+)
