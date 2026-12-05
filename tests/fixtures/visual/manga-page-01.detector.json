@@ -1,0 +1,47 @@
+{
+  "page": {"width": 1125, "height": 1635},
+  "reading_direction": "rtl",
+  "source_lang": "ja",
+  "regions": [
+    {
+      "panel": 0,
+      "bubble": 0,
+      "line": 0,
+      "polygon": [[960, 160], [1050, 160], [1050, 560], [960, 560]],
+      "confidence": 0.98,
+      "text": "こんにちは"
+    },
+    {
+      "panel": 0,
+      "bubble": 0,
+      "line": 1,
+      "polygon": [[830, 160], [920, 160], [920, 560], [830, 560]],
+      "confidence": 0.97,
+      "text": "世界"
+    },
+    {
+      "panel": 0,
+      "bubble": 1,
+      "line": 0,
+      "polygon": [[900, 720], [990, 720], [990, 1120], [900, 1120]],
+      "confidence": 0.96,
+      "text": "漫画"
+    },
+    {
+      "panel": 1,
+      "bubble": 0,
+      "line": 0,
+      "polygon": [[380, 160], [470, 160], [470, 560], [380, 560]],
+      "confidence": 0.99,
+      "text": "よろしく"
+    },
+    {
+      "panel": 1,
+      "bubble": 1,
+      "line": 0,
+      "polygon": [[320, 720], [410, 720], [410, 1120], [320, 1120]],
+      "confidence": 0.95,
+      "text": "終わり"
+    }
+  ]
+}

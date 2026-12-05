@@ -1,0 +1,139 @@
+"""Verified model-asset resolution from the runtime, never a download.
+
+The runtime grants a directory that already contains the admitted models (the
+Rust catalog and installer are the sole owners of fetching and admission, see
+``docs/design/16-model-manager.md`` §1). The adapter only checks that the files
+the recognition/detection runtimes need are present and match their catalog
+SHA-256; it never fetches, extracts or imports an untrusted path.
+
+Layout under the granted root: ``<root>/<model_id>/<relative file path>``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from .errors import MissingModelError
+
+__all__ = ["MODEL_IDS", "ModelAssets", "ModelRequirement", "resolve_model_assets"]
+
+
+@dataclass(frozen=True, slots=True)
+class ModelRequirement:
+    """One admitted model and the files (with SHA-256) a runtime needs."""
+
+    model_id: str
+    files: tuple[tuple[str, str], ...]  # (relative path, sha256)
+
+    def directory(self, root: Path) -> Path:
+        return root / self.model_id
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _verify(requirement: ModelRequirement, root: Path) -> None:
+    directory = requirement.directory(root)
+    for relative, expected in requirement.files:
+        candidate = directory / relative
+        if not candidate.is_file():
+            raise MissingModelError(requirement.model_id)
+        if _sha256(candidate) != expected:
+            raise MissingModelError(requirement.model_id)
+
+
+# Catalog hashes from catalog/models.json; the adapter never downloads, it only
+# proves the granted bytes match the admitted catalog.
+COMIC_DETECTOR = ModelRequirement(
+    model_id="comic-text-detector-onnx",
+    files=(
+        (
+            "comic-text-detector.onnx",
+            "1a86ace74961413cbd650002e7bb4dcec4980ffa21b2f19b86933372071d718f",
+        ),
+    ),
+)
+MANGA_OCR = ModelRequirement(
+    model_id="manga-ocr-base",
+    files=(
+        (
+            "model.safetensors",
+            "0258ed554abde341ef9568c05e6de145a2c3cb480170dee7b5fddc48aa3e2859",
+        ),
+        (
+            "config.json",
+            "8c0e395de8fa699daaac21aee33a4ba9bd1309cfbff03147813d2a025f39f349",
+        ),
+        (
+            "tokenizer_config.json",
+            "d775ad1deac162dc56b84e9b8638f95ed8a1f263d0f56f4f40834e26e205e266",
+        ),
+    ),
+)
+RAPID_OCR = ModelRequirement(
+    model_id="rapidocr-ppocrv5-onnx",
+    files=(
+        (
+            "det/inference.onnx",
+            "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d",
+        ),
+        (
+            "rec/inference.onnx",
+            "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092",
+        ),
+    ),
+)
+
+MODEL_IDS = frozenset(
+    {COMIC_DETECTOR.model_id, MANGA_OCR.model_id, RAPID_OCR.model_id}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ModelAssets:
+    """The verified asset set for one OCR run."""
+
+    root: Path
+    detector: ModelRequirement = COMIC_DETECTOR
+    manga_ocr: ModelRequirement = MANGA_OCR
+    rapid_ocr: ModelRequirement = RAPID_OCR
+
+    @property
+    def has_manga(self) -> bool:
+        """True when the manga recognition weight is present and verified."""
+
+        return all(
+            (self.root / MANGA_OCR.model_id / relative).is_file()
+            for relative, _ in MANGA_OCR.files
+        )
+
+    def require_manga(self) -> None:
+        _verify(MANGA_OCR, self.root)
+
+    def require_detector(self) -> None:
+        _verify(COMIC_DETECTOR, self.root)
+
+    def require_rapid_ocr(self) -> None:
+        _verify(RAPID_OCR, self.root)
+
+
+def resolve_model_assets(root: Path) -> ModelAssets:
+    """Build the verified asset view for a granted directory.
+
+    An empty or missing directory still resolves: the per-model ``require_*``
+    checks then raise ``MissingModelError``, which the caller maps to a pause.
+    """
+
+    if not isinstance(root, Path):
+        root = Path(root)
+    if not os.path.isabs(root):
+        root = root.resolve()
+    return ModelAssets(root=root)
