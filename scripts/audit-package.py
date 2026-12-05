@@ -1721,12 +1721,17 @@ def freeze_package(
     return frozen
 
 
-def validate_frozen_manifest(frozen_path: Path, repo_root: Path) -> list[str]:
-    """Validate that every frozen A/B artifact exists and hashes to its record.
+FROZEN_VARIANTS: tuple[str, ...] = ("A", "B")
 
-    Returns a list of human-readable failures (empty when the manifest is sound).
-    T28/T30 consume only this manifest, so a missing or hand-edited hash must be
-    rejected before any permission/privacy evidence rides on it.
+
+def validate_frozen_manifest(frozen_path: Path, repo_root: Path) -> list[str]:
+    """Validate that every frozen platform carries both A/B artifacts.
+
+    Each variant must name a non-empty artifact whose SHA-256 matches both the
+    record and the file on disk. Returns a list of human-readable failures
+    (empty when the manifest is sound). T28/T30 consume only this manifest, so a
+    dropped variant, a missing artifact or a hand-edited hash must be rejected
+    before any permission/privacy evidence rides on it.
     """
     failures: list[str] = []
     if not frozen_path.is_file():
@@ -1744,12 +1749,29 @@ def validate_frozen_manifest(frozen_path: Path, repo_root: Path) -> list[str]:
             continue
         variants = entry.get("variants")
         if variants is None:
+            if entry.get("status") == "frozen":
+                failures.append(
+                    f"{key}: frozen entry has no variants object; "
+                    f"a freeze requires both {' and '.join(FROZEN_VARIANTS)}"
+                )
             # A not-verified entry carries reasons, not frozen artifacts, so it
             # has nothing to validate.
             continue
         if not isinstance(variants, dict):
             failures.append(f"{key}: no variants object")
             continue
+        missing = [variant for variant in FROZEN_VARIANTS if variant not in variants]
+        if missing:
+            failures.append(
+                f"{key}: frozen entry is missing variant(s) {', '.join(missing)}; "
+                f"a freeze requires both {' and '.join(FROZEN_VARIANTS)}"
+            )
+        unexpected = sorted(set(variants) - set(FROZEN_VARIANTS))
+        if unexpected:
+            failures.append(
+                f"{key}: unexpected variant(s) {', '.join(unexpected)}; "
+                f"only {' and '.join(FROZEN_VARIANTS)} are frozen"
+            )
         for variant, record in variants.items():
             prefix = f"{key}/{variant}"
             if not isinstance(record, dict):
@@ -1816,7 +1838,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--validate-frozen", type=Path,
-        help="validate a frozen-packages.json (every A/B artifact exists and hashes); "
+        help="validate a frozen-packages.json (both A and B artifacts exist and hash); "
         "exits non-zero on any mismatch, no other checks run",
     )
     parser.add_argument("--variant", choices=("A", "B"), default="A")

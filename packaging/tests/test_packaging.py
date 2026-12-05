@@ -872,63 +872,94 @@ class SeparationGuardTests(unittest.TestCase):
 
 
 class FrozenManifestValidatorTests(unittest.TestCase):
+    def frozen_manifest(self, root: Path, packages: dict) -> Path:
+        frozen_path = root / "frozen-packages.json"
+        frozen_path.write_text(
+            json.dumps({"schema_version": 1, "packages": packages}), encoding="utf-8"
+        )
+        return frozen_path
+
+    def frozen_variant(self, root: Path, variant: str) -> dict:
+        artifact = root / f"Transly-{variant}.zip"
+        artifact.write_bytes(f"real {variant} archive bytes".encode())
+        return {
+            "variant": variant,
+            "artifact": artifact.name,
+            "artifact_sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+        }
+
     def test_a_hand_edited_hash_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            artifact = root / "Transly-A.zip"
-            artifact.write_bytes(b"real archive bytes")
-            digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
-            frozen_path = root / "frozen-packages.json"
-            frozen_path.write_text(
-                json.dumps(
-                    {
-                        "schema_version": 1,
-                        "packages": {
-                            "darwin-aarch64": {
-                                "status": "frozen",
-                                "variants": {
-                                    "A": {
-                                        "artifact": "Transly-A.zip",
-                                        "artifact_sha256": "0" * 64,
-                                    }
-                                },
-                            }
-                        },
-                    }
-                ),
-                encoding="utf-8",
+            variants = {variant: self.frozen_variant(root, variant) for variant in ("A", "B")}
+            variants["A"]["artifact_sha256"] = "0" * 64
+            frozen_path = self.frozen_manifest(
+                root, {"darwin-aarch64": {"status": "frozen", "variants": variants}}
             )
             failures = audit.validate_frozen_manifest(frozen_path, root)
             self.assertTrue(any("hashes to" in failure for failure in failures), failures)
 
+    def test_a_frozen_entry_without_variants_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            frozen_path = self.frozen_manifest(root, {"darwin-aarch64": {"status": "frozen"}})
+            failures = audit.validate_frozen_manifest(frozen_path, root)
+            self.assertTrue(any("no variants object" in failure for failure in failures), failures)
+
+    def test_an_emptied_variants_object_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            frozen_path = self.frozen_manifest(
+                root, {"darwin-aarch64": {"status": "frozen", "variants": {}}}
+            )
+            failures = audit.validate_frozen_manifest(frozen_path, root)
+            self.assertTrue(
+                any("missing variant(s) A, B" in failure for failure in failures), failures
+            )
+
+    def test_a_single_variant_freeze_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            frozen_path = self.frozen_manifest(
+                root,
+                {
+                    "darwin-aarch64": {
+                        "status": "frozen",
+                        "variants": {"A": self.frozen_variant(root, "A")},
+                    }
+                },
+            )
+            failures = audit.validate_frozen_manifest(frozen_path, root)
+            self.assertTrue(
+                any("missing variant(s) B" in failure for failure in failures), failures
+            )
+
+    def test_an_unexpected_variant_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            variants = {variant: self.frozen_variant(root, variant) for variant in ("A", "B")}
+            variants["C"] = self.frozen_variant(root, "C")
+            frozen_path = self.frozen_manifest(
+                root, {"darwin-aarch64": {"status": "frozen", "variants": variants}}
+            )
+            failures = audit.validate_frozen_manifest(frozen_path, root)
+            self.assertTrue(
+                any("unexpected variant(s) C" in failure for failure in failures), failures
+            )
+
     def test_a_valid_manifest_validates_clean(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            artifact = root / "Transly-A.zip"
-            artifact.write_bytes(b"real archive bytes")
-            frozen_path = root / "frozen-packages.json"
-            frozen_path.write_text(
-                json.dumps(
-                    {
-                        "schema_version": 1,
-                        "packages": {
-                            "darwin-aarch64": {
-                                "status": "frozen",
-                                "variants": {
-                                    "A": {
-                                        "artifact": "Transly-A.zip",
-                                        "artifact_sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
-                                    }
-                                },
-                            },
-                            "windows-x86_64": {
-                                "status": "not-verified",
-                                "reasons": ["no Windows host"],
-                            },
-                        },
-                    }
-                ),
-                encoding="utf-8",
+            variants = {variant: self.frozen_variant(root, variant) for variant in ("A", "B")}
+            frozen_path = self.frozen_manifest(
+                root,
+                {
+                    "darwin-aarch64": {"status": "frozen", "variants": variants},
+                    "windows-x86_64": {
+                        "status": "not-verified",
+                        "reasons": ["no Windows host"],
+                    },
+                },
             )
             self.assertEqual(audit.validate_frozen_manifest(frozen_path, root), [])
 

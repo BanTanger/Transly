@@ -75,8 +75,10 @@ Validate the frozen manifest before trusting it:
 python3 scripts/audit-package.py --validate-frozen verification/packaging/frozen-packages.json
 ```
 
-Every frozen A/B artifact must exist and hash to its recorded SHA-256; a missing
-or hand-edited hash fails the validator (exit non-zero).
+Every frozen platform must carry both the `A` and `B` variants, and each
+artifact must exist and hash to its recorded SHA-256. A dropped or emptied
+`variants` object, a single-variant freeze, or a missing/hand-edited hash fails
+the validator (exit non-zero).
 
 ## Inputs
 
