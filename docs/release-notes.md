@@ -28,9 +28,12 @@
 - `windows-x86_64`、`darwin-x86_64`：NOT VERIFIED（无宿主，见
   `verification/packaging/frozen-packages.json`）。
 
-## 场景证据（T28，964ef30 variant-A）
+## 场景证据（T28，964ef30）
 
-`verification/desktop/e2e/*-report.json`（解锁桌面会话 `IOConsoleLocked=No`）：
+发布门读取 T28 冻结包证据 `verification/desktop/<device>/evidence.json`（由
+`desktop-acceptance` 场景与 `audit-evidence.py` 生成，绑定当前 `source_commit` 与
+逐包 build_id/SHA-256，含 D01–D18 矩阵）。`e2e/` 下的 T21–T23 UI 冒烟套件不是发布
+证据，仅供参考（解锁桌面会话 `IOConsoleLocked=No`）：
 
 | 套件 | 报告 | 结果 |
 |---|---|---|

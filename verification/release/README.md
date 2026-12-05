@@ -9,13 +9,20 @@
 python3 scripts/release-gate.py \
   --frozen-packages verification/packaging/frozen-packages.json \
   --package artifacts/Transly-A.zip --package artifacts/Transly-B.zip \
-  --eval-run eval/eval-runs/<release-full run_id> \
+  --eval-run eval/eval-runs/<darwin-aarch64 run_id> \
+  --eval-run eval/eval-runs/<windows-x86_64 run_id> \
   --desktop-evidence verification/desktop \
   --packaging-evidence verification/packaging \
   --json
 ```
 
 退出码：`0` 放行并打印可放行清单；`1` 拒绝并分类打印缺项 / 不匹配项。
+
+`--eval-run` 可重复：每个冻结的 platform/arch/backend 都要有自己的评测报告；
+缺一个后端即拒绝。桌面证据读取 T28 的
+`verification/desktop/<device>/evidence.json`（`e2e/` 下的 T21–T23 套件不是发布
+证据），要求证据绑定当前 `source_commit`、每个冻结变体 `ok: true`、且无
+`not-verified` 场景；旧证据（如绑定 `f43c0f6`）会以 stale 拒绝。
 
 ## 发布请求 fixture
 

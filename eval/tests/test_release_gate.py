@@ -37,6 +37,19 @@ F_PROMPT = "d" * 64
 F_TEMPLATE = "e" * 64
 F_MODEL = "f" * 64
 
+# One corpus sample per feature is enough to prove the coverage matrix: the
+# gate must require all four features × three tiers × the expected sample IDs,
+# and a report missing any of them is refused.
+TEST_CORPUS_IDS = {
+    "subtitle": {"sub-01"},
+    "comic": {"com-01"},
+    "web": {"web-01"},
+    "pdf": {"pdf-01"},
+}
+
+FEATURES = ("subtitle", "comic", "web", "pdf")
+QUALITIES = ("fast", "standard", "refined")
+
 
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -52,6 +65,10 @@ def _pin_fingerprints(monkeypatch, *, corpus=F_CORPUS, policy=F_POLICY, tree=F_T
         lambda root, name: {"prompt": prompt, "template": template}[name],
     )
     monkeypatch.setattr(gate_mod, "check_corpus_gaps", lambda root: [])
+    monkeypatch.setattr(
+        gate_mod, "corpus_sample_ids",
+        lambda root: {k: set(v) for k, v in TEST_CORPUS_IDS.items()},
+    )
 
 
 # --------------------------------------------------------------------------
@@ -77,14 +94,22 @@ def test_fingerprint_files_changes_on_rename(tmp_path):
 
 def test_check_fingerprints_passes_when_all_match(tmp_path, monkeypatch):
     _pin_fingerprints(monkeypatch)
-    report = {"corpus_sha256": F_CORPUS, "policy_sha256": F_POLICY}
+    candidate = {
+        "working_tree_sha256": F_TREE,
+        "model_files": [{"path": "w.bin", "sha256": _sha(b"weights")}],
+        "prompt_sha256": F_PROMPT,
+        "chat_template_sha256": F_TEMPLATE,
+    }
+    report = {
+        "run_id": "r1",
+        "corpus_sha256": F_CORPUS,
+        "policy_sha256": F_POLICY,
+        "candidate_sha256": _sha(gate_mod._canonical(candidate)),
+    }
     request = {
-        "candidate": {
-            "working_tree_sha256": F_TREE,
-            "model_files": [{"path": "w.bin", "sha256": _sha(b"weights")}],
-            "prompt_sha256": F_PROMPT,
-            "chat_template_sha256": F_TEMPLATE,
-        }
+        "run_id": "r1",
+        "policy": {"path": "eval/policy/v1.json", "sha256": F_POLICY},
+        "candidate": candidate,
     }
     (tmp_path / "w.bin").write_bytes(b"weights")
     refusals, _ = gate_mod.check_fingerprints(tmp_path, report, request)
@@ -93,7 +118,7 @@ def test_check_fingerprints_passes_when_all_match(tmp_path, monkeypatch):
 
 def test_check_fingerprints_refuses_corpus_mismatch(tmp_path, monkeypatch):
     _pin_fingerprints(monkeypatch)
-    report = {"corpus_sha256": "0" * 64, "policy_sha256": F_POLICY}
+    report = {"corpus_sha256": "9" * 64, "policy_sha256": F_POLICY}
     request = {"candidate": {"working_tree_sha256": F_TREE}}
     refusals, _ = gate_mod.check_fingerprints(tmp_path, report, request)
     assert any(r["category"] == "fingerprint_mismatch" and r["item"] == "corpus"
@@ -102,7 +127,7 @@ def test_check_fingerprints_refuses_corpus_mismatch(tmp_path, monkeypatch):
 
 def test_check_fingerprints_refuses_policy_mismatch(tmp_path, monkeypatch):
     _pin_fingerprints(monkeypatch)
-    report = {"corpus_sha256": F_CORPUS, "policy_sha256": "0" * 64}
+    report = {"corpus_sha256": F_CORPUS, "policy_sha256": "9" * 64}
     request = {"candidate": {"working_tree_sha256": F_TREE}}
     refusals, _ = gate_mod.check_fingerprints(tmp_path, report, request)
     assert any(r["category"] == "fingerprint_mismatch" and r["item"] == "policy"
@@ -134,6 +159,86 @@ def test_check_fingerprints_refuses_unpinned_prompt_template(tmp_path, monkeypat
     assert any(r["category"] == "missing_item" and r["item"] == "template" for r in refusals)
 
 
+def test_check_fingerprints_refuses_missing_report_hashes(tmp_path, monkeypatch):
+    _pin_fingerprints(monkeypatch)
+    candidate = {"working_tree_sha256": F_TREE}
+    report = {
+        "run_id": "r1",
+        "candidate_sha256": _sha(gate_mod._canonical(candidate)),
+    }
+    request = {"run_id": "r1", "candidate": candidate}
+    refusals, _ = gate_mod.check_fingerprints(tmp_path, report, request)
+    assert any(r["category"] == "missing_item" and r["item"] == "corpus" for r in refusals)
+    assert any(r["category"] == "missing_item" and r["item"] == "policy" for r in refusals)
+    assert any(r["category"] == "missing_item" and r["item"] == "request.policy.sha256"
+               for r in refusals)
+
+
+def test_check_fingerprints_refuses_request_policy_mismatch(tmp_path, monkeypatch):
+    _pin_fingerprints(monkeypatch)
+    candidate = {
+        "working_tree_sha256": F_TREE,
+        "model_files": [{"path": "w.bin", "sha256": _sha(b"w")}],
+        "prompt_sha256": F_PROMPT,
+        "chat_template_sha256": F_TEMPLATE,
+    }
+    report = {
+        "run_id": "r1",
+        "corpus_sha256": F_CORPUS,
+        "policy_sha256": F_POLICY,
+        "candidate_sha256": _sha(gate_mod._canonical(candidate)),
+    }
+    request = {
+        "run_id": "r1",
+        "policy": {"path": "eval/policy/v1.json", "sha256": "9" * 64},
+        "candidate": candidate,
+    }
+    (tmp_path / "w.bin").write_bytes(b"w")
+    refusals, _ = gate_mod.check_fingerprints(tmp_path, report, request)
+    assert any(r["category"] == "fingerprint_mismatch"
+               and r["item"] == "request.policy.sha256" for r in refusals)
+
+
+def test_check_fingerprints_refuses_rebound_request(tmp_path, monkeypatch):
+    # A re-pinned request (candidate edited) over an old report must refuse.
+    _pin_fingerprints(monkeypatch)
+    candidate = {
+        "working_tree_sha256": F_TREE,
+        "model_files": [{"path": "w.bin", "sha256": _sha(b"w")}],
+        "prompt_sha256": F_PROMPT,
+        "chat_template_sha256": F_TEMPLATE,
+    }
+    report = {
+        "run_id": "r1",
+        "corpus_sha256": F_CORPUS,
+        "policy_sha256": F_POLICY,
+        "candidate_sha256": _sha(gate_mod._canonical(candidate)),
+    }
+    repinned = dict(candidate, working_tree_sha256="0" * 64)
+    request = {
+        "run_id": "r1",
+        "policy": {"path": "eval/policy/v1.json", "sha256": F_POLICY},
+        "candidate": repinned,
+    }
+    (tmp_path / "w.bin").write_bytes(b"w")
+    refusals, _ = gate_mod.check_fingerprints(tmp_path, report, request)
+    assert any(r["category"] == "fingerprint_mismatch"
+               and r["item"] == "candidate_sha256" for r in refusals)
+
+
+def test_check_fingerprints_refuses_run_id_mismatch(tmp_path, monkeypatch):
+    _pin_fingerprints(monkeypatch)
+    candidate = {"working_tree_sha256": F_TREE}
+    report = {
+        "run_id": "r1",
+        "candidate_sha256": _sha(gate_mod._canonical(candidate)),
+    }
+    request = {"run_id": "r2", "candidate": candidate}
+    refusals, _ = gate_mod.check_fingerprints(tmp_path, report, request)
+    assert any(r["category"] == "fingerprint_mismatch" and r["item"] == "run_id"
+               for r in refusals)
+
+
 # --------------------------------------------------------------------------
 # Eval run refusal classes
 # --------------------------------------------------------------------------
@@ -144,6 +249,8 @@ def _release_report(overrides=None):
         "status": "complete",
         "gate": "pass",
         "exit_code": 0,
+        "network": "none",
+        "provider_override": None,
         "platform": {"backend": "metal"},
     }
     if overrides:
@@ -153,11 +260,14 @@ def _release_report(overrides=None):
 
 def _release_request(overrides=None):
     request = {
+        "run_id": "release-full-001",
         "purpose": "release",
         "features": ["subtitle", "comic", "web", "pdf"],
         "qualities": ["fast", "standard", "refined"],
         "variants": ["end_to_end"],
         "baseline_id": "b1",
+        "policy": {"path": "eval/policy/v1.json", "sha256": F_POLICY},
+        "runtime": {"network": "none"},
     }
     if overrides:
         request.update(overrides)
@@ -202,6 +312,71 @@ def test_check_eval_run_refuses_single_quality():
         _release_report(), _release_request({"qualities": ["standard"]})
     )
     assert any(r["category"] == "missing_item" and r["item"] == "qualities"
+               for r in refusals)
+
+
+def test_check_eval_run_refuses_cloud_override():
+    refusals = gate_mod.check_eval_run(
+        _release_report(
+            {"provider_override": {"provider": "hunyuan", "local": False,
+                                   "test_override": True}}
+        ),
+        _release_request(),
+    )
+    assert any(r["category"] == "cloud_override" and r["item"] == "provider_override"
+               for r in refusals)
+
+
+def test_check_eval_run_refuses_network_allow():
+    refusals = gate_mod.check_eval_run(
+        _release_report({"network": "allow"}), _release_request()
+    )
+    assert any(r["category"] == "cloud_override" and r["item"] == "network"
+               for r in refusals)
+
+
+# --------------------------------------------------------------------------
+# Coverage
+# --------------------------------------------------------------------------
+
+def test_check_coverage_passes_full(tmp_path, monkeypatch):
+    _pin_fingerprints(monkeypatch)
+    samples = [
+        {"feature": feature, "sample_id": sample_id, "quality": quality,
+         "status": "complete"}
+        for feature, ids in TEST_CORPUS_IDS.items()
+        for sample_id in ids
+        for quality in QUALITIES
+    ]
+    refusals = gate_mod.check_coverage(tmp_path, {"samples": samples})
+    assert refusals == []
+
+
+def test_check_coverage_refuses_partial_samples(tmp_path, monkeypatch):
+    _pin_fingerprints(monkeypatch)
+    report = {"samples": [
+        {"feature": "subtitle", "sample_id": "sub-01", "quality": "standard",
+         "status": "complete"},
+    ]}
+    refusals = gate_mod.check_coverage(tmp_path, report)
+    assert any(r["item"] == "comic/com-01/fast" for r in refusals)
+    assert any(r["item"] == "subtitle/sub-01/refined" for r in refusals)
+
+
+def test_check_coverage_refuses_incomplete_sample(tmp_path, monkeypatch):
+    _pin_fingerprints(monkeypatch)
+    samples = [
+        {"feature": feature, "sample_id": sample_id, "quality": quality,
+         "status": "complete"}
+        for feature, ids in TEST_CORPUS_IDS.items()
+        for sample_id in ids
+        for quality in QUALITIES
+    ]
+    samples[0]["status"] = "incomplete"
+    refusals = gate_mod.check_coverage(tmp_path, {"samples": samples})
+    assert any(r["category"] == "missing_item"
+               and r["item"] == f"{samples[0]['feature']}/{samples[0]['sample_id']}/"
+                                f"{samples[0]['quality']}"
                for r in refusals)
 
 
@@ -275,6 +450,7 @@ def _write_frozen_manifest(repo_root, *, windows="not-verified"):
     sha_b = _sha(b"B-package")
     manifest = {
         "schema_version": 1,
+        "source_commit": "test-commit",
         "packages": {
             "darwin-aarch64": {
                 "status": "frozen",
@@ -334,13 +510,42 @@ def test_check_package_accepts_frozen_artifact(tmp_path):
 # Full gate integration: refusal and pass paths
 # --------------------------------------------------------------------------
 
-def _write_release_run(repo_root, run_id, *, gate="pass", status="complete"):
+def _candidate():
+    return {
+        "working_tree_sha256": F_TREE,
+        "model_files": [{"path": "weights.bin", "sha256": _sha(b"weights")}],
+        "prompt_sha256": F_PROMPT,
+        "chat_template_sha256": F_TEMPLATE,
+    }
+
+
+def _write_release_run(repo_root, run_id, *, gate="pass", status="complete",
+                       platform=None, baseline_id="b1", candidate=None):
+    platform = platform or {"os": "macos", "arch": "arm64", "backend": "metal"}
+    candidate = candidate if candidate is not None else _candidate()
     run = repo_root / "eval" / "eval-runs" / run_id
-    sample_dir = run / "samples" / "subtitle" / "sub-01" / "standard"
-    sample_dir.mkdir(parents=True)
-    actual = sample_dir / "actual.json"
-    actual.write_text('{"segments": []}', encoding="utf-8")
-    authoritative = _sha(b'{"segments": []}')
+    samples = []
+    for feature, ids in TEST_CORPUS_IDS.items():
+        for sample_id in sorted(ids):
+            for quality in QUALITIES:
+                sample_dir = run / "samples" / feature / sample_id / quality
+                sample_dir.mkdir(parents=True)
+                actual = sample_dir / "actual.json"
+                actual.write_text(
+                    json.dumps({"feature": feature, "sample_id": sample_id,
+                                "quality": quality}),
+                    encoding="utf-8",
+                )
+                samples.append(
+                    {
+                        "feature": feature,
+                        "sample_id": sample_id,
+                        "quality": quality,
+                        "status": "complete",
+                        "actual_sha256": _sha(actual.read_bytes()),
+                        "metrics": {"rubric": {"missing_human": False}},
+                    }
+                )
     report = {
         "schema_version": 1,
         "run_id": run_id,
@@ -348,46 +553,42 @@ def _write_release_run(repo_root, run_id, *, gate="pass", status="complete"):
         "status": status,
         "gate": gate,
         "exit_code": 0 if gate == "pass" else 4,
+        "network": "none",
+        "provider_override": None,
         "corpus_sha256": F_CORPUS,
         "policy_sha256": F_POLICY,
-        "baseline_id": "b1",
-        "platform": {"os": "macos", "arch": "arm64", "backend": "metal"},
+        "candidate_sha256": _sha(gate_mod._canonical(candidate)),
+        "baseline_id": baseline_id,
+        "platform": platform,
         "counts": {"missing_human": 0},
         "human": {"sha256": None},
-        "samples": [
-            {
-                "feature": "subtitle",
-                "sample_id": "sub-01",
-                "quality": "standard",
-                "status": "complete",
-                "actual_sha256": authoritative,
-                "metrics": {"rubric": {"missing_human": False}},
-            }
-        ],
+        "samples": samples,
     }
     request = {
+        "version": 1,
+        "run_id": run_id,
         "purpose": "release",
         "suite": "full",
-        "features": ["subtitle", "comic", "web", "pdf"],
-        "qualities": ["fast", "standard", "refined"],
+        "features": list(FEATURES),
+        "qualities": list(QUALITIES),
         "variants": ["end_to_end"],
-        "baseline_id": "b1",
-        "candidate": {
-            "working_tree_sha256": F_TREE,
-            "model_files": [{"path": "weights.bin", "sha256": _sha(b"weights")}],
-            "prompt_sha256": F_PROMPT,
-            "chat_template_sha256": F_TEMPLATE,
-        },
+        "policy": {"path": "eval/policy/v1.json", "sha256": F_POLICY},
+        "baseline_id": baseline_id,
+        "candidate": candidate,
+        "runtime": {"network": "none"},
     }
     (run / "report.json").write_text(json.dumps(report), encoding="utf-8")
     (run / "request.json").write_text(json.dumps(request), encoding="utf-8")
-    human = {"feature": "subtitle", "sample_id": "sub-01", "quality": "standard",
-             "actual_sha256": authoritative}
-    (run / "human.jsonl").write_text(json.dumps(human) + "\n", encoding="utf-8")
+    human_lines = [
+        json.dumps({"feature": s["feature"], "sample_id": s["sample_id"],
+                    "quality": s["quality"], "actual_sha256": s["actual_sha256"]})
+        for s in samples
+    ]
+    (run / "human.jsonl").write_text("\n".join(human_lines) + "\n", encoding="utf-8")
     (repo_root / "weights.bin").write_bytes(b"weights")
     # Baseline matching current corpus/policy/backend.
-    baseline = repo_root / "eval" / "baselines" / "b1"
-    baseline.mkdir(parents=True)
+    baseline = repo_root / "eval" / "baselines" / baseline_id
+    baseline.mkdir(parents=True, exist_ok=True)
     (baseline / "report.json").write_text(
         json.dumps(
             {
@@ -395,35 +596,68 @@ def _write_release_run(repo_root, run_id, *, gate="pass", status="complete"):
                 "status": "complete",
                 "corpus_sha256": F_CORPUS,
                 "policy_sha256": F_POLICY,
-                "platform": {"backend": "metal"},
+                "platform": {"backend": platform["backend"]},
             }
         ),
         encoding="utf-8",
     )
-    return run, authoritative
+    return run, samples
 
 
-def _write_desktop_evidence(repo_root, build_id):
-    e2e = repo_root / "verification" / "desktop" / "e2e"
-    e2e.mkdir(parents=True)
-    (e2e / "host-report.json").write_text(
-        json.dumps({"build_id": build_id, "results": [{"name": "H0", "ok": True}]}),
-        encoding="utf-8",
+def _write_t28_evidence(repo_root, manifest, *, commit=None, scenarios=None,
+                        device="darwin-aarch64"):
+    commit = commit if commit is not None else manifest.get("source_commit", "test-commit")
+    device_dir = repo_root / "verification" / "desktop" / device
+    device_dir.mkdir(parents=True, exist_ok=True)
+    packages = {}
+    for platform, entry in manifest["packages"].items():
+        if entry.get("status") == "frozen":
+            variants = {
+                variant: {"ok": True, "build_id": record.get("build_id"),
+                          "source_commit": commit}
+                for variant, record in entry["variants"].items()
+            }
+            packages[platform] = {"status": "frozen", "variants": variants}
+        else:
+            packages[platform] = {
+                "status": entry.get("status"),
+                "reasons": entry.get("reasons", []),
+            }
+    if scenarios is None:
+        scenarios = {"D01": {"status": "pass", "detail": "verified on device"}}
+    evidence = {
+        "ticket": "T28",
+        "frozen_packages": {"source_commit": commit, "schema_version": 1},
+        "packages": packages,
+        "scenarios": scenarios,
+    }
+    (device_dir / "evidence.json").write_text(json.dumps(evidence), encoding="utf-8")
+    return device_dir / "evidence.json"
+
+
+def _gate_call(gate_mod, frozen, tmp_path, runs):
+    return gate_mod.gate(
+        frozen_path=frozen,
+        package_paths=[tmp_path / "artifacts" / "Transly-A.zip"],
+        eval_runs=runs,
+        desktop_evidence=tmp_path / "verification" / "desktop",
+        repo_root=tmp_path,
     )
 
 
 def test_gate_pass_path_with_complete_fixture(tmp_path, monkeypatch):
     _pin_fingerprints(monkeypatch)
     manifest, frozen, sha_a, sha_b = _write_frozen_manifest(tmp_path, windows="frozen")
-    run, _ = _write_release_run(tmp_path, "release-full-001")
-    _write_desktop_evidence(tmp_path, "build-A")
-    decision = gate_mod.gate(
-        frozen_path=frozen,
-        package_paths=[tmp_path / "artifacts" / "Transly-A.zip"],
-        eval_run=run,
-        desktop_evidence=tmp_path / "verification" / "desktop",
-        repo_root=tmp_path,
+    run_darwin, _ = _write_release_run(
+        tmp_path, "release-darwin", platform={"os": "macos", "arch": "arm64",
+                                              "backend": "metal"}, baseline_id="b1-metal",
     )
+    run_windows, _ = _write_release_run(
+        tmp_path, "release-windows", platform={"os": "windows", "arch": "x86_64",
+                                               "backend": "cuda"}, baseline_id="b1-cuda",
+    )
+    _write_t28_evidence(tmp_path, manifest)
+    decision = _gate_call(gate_mod, frozen, tmp_path, [run_darwin, run_windows])
     assert decision["gate"] == "pass"
     assert decision["release_list"] is not None
     assert decision["release_list"]["packages"]
@@ -433,14 +667,8 @@ def test_gate_refuses_incomplete_run_and_never_lists(tmp_path, monkeypatch):
     _pin_fingerprints(monkeypatch)
     manifest, frozen, sha_a, sha_b = _write_frozen_manifest(tmp_path, windows="frozen")
     run, _ = _write_release_run(tmp_path, "release-full-001", gate="review_required")
-    _write_desktop_evidence(tmp_path, "build-A")
-    decision = gate_mod.gate(
-        frozen_path=frozen,
-        package_paths=[tmp_path / "artifacts" / "Transly-A.zip"],
-        eval_run=run,
-        desktop_evidence=tmp_path / "verification" / "desktop",
-        repo_root=tmp_path,
-    )
+    _write_t28_evidence(tmp_path, manifest)
+    decision = _gate_call(gate_mod, frozen, tmp_path, [run])
     assert decision["gate"] == "refused"
     assert decision["release_list"] is None
     assert any(r["category"] == "review_required" for r in decision["refusals"])
@@ -452,17 +680,55 @@ def test_gate_refuses_fingerprint_change_invalidates_old_report(tmp_path, monkey
     _pin_fingerprints(monkeypatch, policy=F_POLICY)
     manifest, frozen, sha_a, sha_b = _write_frozen_manifest(tmp_path, windows="frozen")
     run, _ = _write_release_run(tmp_path, "release-full-001")
-    _write_desktop_evidence(tmp_path, "build-A")
+    _write_t28_evidence(tmp_path, manifest)
     # The run still records the old policy; the working tree now differs.
     monkeypatch.setattr(gate_mod, "policy_fingerprint", lambda root: "1" * 64)
-    decision = gate_mod.gate(
-        frozen_path=frozen,
-        package_paths=[tmp_path / "artifacts" / "Transly-A.zip"],
-        eval_run=run,
-        desktop_evidence=tmp_path / "verification" / "desktop",
-        repo_root=tmp_path,
-    )
+    decision = _gate_call(gate_mod, frozen, tmp_path, [run])
     assert decision["gate"] == "refused"
     assert decision["release_list"] is None
     assert any(r["category"] == "fingerprint_mismatch" and r["item"] == "policy"
                for r in decision["refusals"])
+
+
+def test_gate_refuses_missing_backend_evidence(tmp_path, monkeypatch):
+    # Both platforms frozen, but only a darwin metal eval run: the Windows
+    # packages must not be authorized without their own eval evidence.
+    _pin_fingerprints(monkeypatch)
+    manifest, frozen, sha_a, sha_b = _write_frozen_manifest(tmp_path, windows="frozen")
+    run_darwin, _ = _write_release_run(tmp_path, "release-darwin")
+    _write_t28_evidence(tmp_path, manifest)
+    decision = _gate_call(gate_mod, frozen, tmp_path, [run_darwin])
+    assert decision["gate"] == "refused"
+    assert decision["release_list"] is None
+    assert any(r["category"] == "not_verified_backend" and r["item"] == "windows-x86_64"
+               for r in decision["refusals"])
+
+
+def test_check_desktop_evidence_refuses_stale(tmp_path):
+    manifest, frozen, _, _ = _write_frozen_manifest(tmp_path, windows="frozen")
+    _write_t28_evidence(tmp_path, manifest, commit="f43c0f6")
+    refusals = gate_mod.check_desktop_evidence(
+        tmp_path / "verification" / "desktop", manifest
+    )
+    assert any(r["category"] == "desktop_evidence" and "stale" in r["reason"]
+               for r in refusals)
+
+
+def test_check_desktop_evidence_refuses_not_verified_scenario(tmp_path):
+    manifest, frozen, _, _ = _write_frozen_manifest(tmp_path, windows="frozen")
+    _write_t28_evidence(tmp_path, manifest, scenarios={
+        "D01": {"status": "not-verified", "reason": "no real device"},
+    })
+    refusals = gate_mod.check_desktop_evidence(
+        tmp_path / "verification" / "desktop", manifest
+    )
+    assert any(r["category"] == "desktop_evidence" and r["item"] == "scenario D01"
+               for r in refusals)
+
+
+def test_check_desktop_evidence_refuses_missing(tmp_path):
+    manifest, frozen, _, _ = _write_frozen_manifest(tmp_path, windows="frozen")
+    refusals = gate_mod.check_desktop_evidence(
+        tmp_path / "verification" / "desktop", manifest
+    )
+    assert any(r["category"] == "desktop_evidence" for r in refusals)

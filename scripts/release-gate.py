@@ -26,10 +26,25 @@ Checks (a missing, mismatched or incomplete item is always a refusal):
                      invalidates an old report.
 8. 评测运行           ``purpose=release``, ``suite=full``, all four features, all
                      three quality tiers, ``status=complete``, ``gate=pass``,
-                     no diagnostic variant, and a matching baseline.
+                     no diagnostic variant, and a matching baseline. A cloud
+                     stand-in (``report.provider_override`` set, or
+                     ``report.network != none``) is refused.
 9. 人工              every human record is bound to the real ``actual.json`` hash
                      and no sample is ``missing_human``.
-10. 桌面证据         the T28 evidence binds to a frozen build_id and records no FAIL.
+10. 覆盖             the report's ``samples`` cover all four features × every
+                     quality tier × every corpus sample id; a missing or
+                     incomplete sample is refused (the request's feature/quality
+                     lists alone are not enough).
+11. 绑定             ``report.run_id == request.run_id`` and the report's
+                     ``candidate_sha256`` matches the request's canonical
+                     candidate, so a re-pinned request cannot ride an old report.
+12. 后端             every frozen platform/arch/backend has its own eval report;
+                     a missing backend refuses (one ``metal`` run never
+                     authorizes Windows packages).
+13. 桌面证据         the T28 ``verification/desktop/<device>/evidence.json`` binds
+                     to the current frozen ``source_commit``, every frozen variant
+                     reports ``ok: true``, and no scenario is ``not-verified``;
+                     a stale evidence set fails.
 
 The result document (``--json``) is a single object:
 
@@ -110,6 +125,7 @@ REFUSAL_CATEGORIES = (
     "fingerprint_mismatch",
     "core_only",
     "diagnostic",
+    "cloud_override",
     "missing_human",
     "missing_baseline",
     "review_required",
@@ -121,6 +137,11 @@ REFUSAL_CATEGORIES = (
 
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _canonical(obj) -> bytes:
+    """Canonical JSON bytes (same algorithm as eval/run.py ``_canonical``)."""
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
 def _hash_file(path: Path) -> str:
@@ -183,6 +204,30 @@ def corpus_fingerprint(repo_root: Path) -> str:
             if manifest.is_file():
                 lines.append(f"{feature}/{sample_dir.name}/{_hash_file(manifest)}")
     return _sha256_bytes("\n".join(lines).encode("utf-8"))
+
+
+def corpus_sample_ids(repo_root: Path) -> dict[str, set[str]]:
+    """Expected corpus sample IDs per feature (full membership, T26 quota).
+
+    A release run must cover the whole corpus: every manifest id at every
+    quality tier. When the corpus bridge is unavailable the caller treats the
+    membership as unknown and falls back to the report's own feature coverage.
+    """
+    if FIXTURES is not None:
+        manifests, _errors = FIXTURES.collect_manifests(repo_root / "eval" / "corpus")
+        return {f: {m["id"] for m in manifests.get(f, [])} for f in FEATURES}
+    return {f: set() for f in FEATURES}
+
+
+def _platform_key(platform: dict) -> str | None:
+    """Map an eval report's ``platform`` to a frozen-manifest package key."""
+    os_name = (platform or {}).get("os") or (platform or {}).get("platform")
+    arch = (platform or {}).get("arch")
+    if not os_name or not arch:
+        return None
+    os_name = {"macos": "darwin"}.get(os_name, os_name)
+    arch = {"arm64": "aarch64", "amd64": "x86_64"}.get(arch, arch)
+    return f"{os_name}-{arch}"
 
 
 def controlled_fingerprint(repo_root: Path, name: str) -> str:
@@ -450,6 +495,87 @@ def check_eval_run(report: dict, request: dict) -> list[dict]:
                 "reason": f"exit_code={report.get('exit_code')!r}; release needs 0",
             }
         )
+    # A release proves itself on the offline local backend. A cloud stand-in
+    # (provider_profile_snapshot.local=false) or any network=allow run is a
+    # diagnostic, never a release proof; report.provider_override/network are
+    # the run's own declarations of that.
+    if report.get("provider_override"):
+        refusals.append(
+            {
+                "category": "cloud_override",
+                "item": "provider_override",
+                "reason": f"report declares a non-local provider override "
+                f"{report['provider_override']!r}; release needs the local backend",
+            }
+        )
+    if report.get("network") != "none":
+        refusals.append(
+            {
+                "category": "cloud_override",
+                "item": "network",
+                "reason": f"network={report.get('network')!r}; release needs an offline "
+                f"local run (network=none)",
+            }
+        )
+    return refusals
+
+
+def check_coverage(repo_root: Path, report: dict) -> list[dict]:
+    """Require every feature × quality tier × corpus sample to be complete.
+
+    The request's feature/quality lists are not enough: a report with a single
+    sample must not authorize a release. Coverage is checked against the real
+    report samples, not the request, so a run that only finished one sample (or
+    silently dropped the rest) is refused.
+    """
+    refusals: list[dict] = []
+    samples = report.get("samples") or []
+    if not samples:
+        refusals.append(
+            {
+                "category": "missing_item",
+                "item": "samples",
+                "reason": "report has no samples; release coverage cannot be verified",
+            }
+        )
+        return refusals
+
+    expected_ids = corpus_sample_ids(repo_root)
+    present: dict[tuple, str] = {}
+    for sample in samples:
+        feature = sample.get("feature")
+        sample_id = sample.get("sample_id")
+        quality = sample.get("quality")
+        if feature in FEATURES and sample_id and quality:
+            present[(feature, sample_id, quality)] = sample.get("status")
+
+    for feature in FEATURES:
+        ids = expected_ids.get(feature)
+        if not ids:
+            # Corpus bridge unavailable: fall back to the report's own
+            # membership for this feature, which still refuses a missing feature.
+            ids = {s.get("sample_id") for s in samples if s.get("feature") == feature}
+        if not ids:
+            refusals.append(
+                {
+                    "category": "core_only",
+                    "item": feature,
+                    "reason": f"feature {feature!r} has no samples; release needs all four",
+                }
+            )
+            continue
+        for quality in QUALITIES:
+            for sample_id in sorted(ids):
+                status = present.get((feature, sample_id, quality))
+                if status != "complete":
+                    refusals.append(
+                        {
+                            "category": "missing_item",
+                            "item": f"{feature}/{sample_id}/{quality}",
+                            "reason": f"sample is {status!r}, not complete; a missing or "
+                            f"incomplete sample blocks release",
+                        }
+                    )
     return refusals
 
 
@@ -629,7 +755,15 @@ def check_fingerprints(repo_root: Path, report: dict, request: dict) -> tuple[li
         computed[name] = controlled_fingerprint(repo_root, name)
 
     recorded_corpus = report.get("corpus_sha256")
-    if recorded_corpus and recorded_corpus != computed["corpus"]:
+    if not recorded_corpus or recorded_corpus in UNAVAILABLE:
+        refusals.append(
+            {
+                "category": "missing_item",
+                "item": "corpus",
+                "reason": "report did not record corpus_sha256",
+            }
+        )
+    elif recorded_corpus != computed["corpus"]:
         refusals.append(
             {
                 "category": "fingerprint_mismatch",
@@ -639,7 +773,15 @@ def check_fingerprints(repo_root: Path, report: dict, request: dict) -> tuple[li
             }
         )
     recorded_policy = report.get("policy_sha256")
-    if recorded_policy and recorded_policy != computed["policy"]:
+    if not recorded_policy or recorded_policy in UNAVAILABLE:
+        refusals.append(
+            {
+                "category": "missing_item",
+                "item": "policy",
+                "reason": "report did not record policy_sha256",
+            }
+        )
+    elif recorded_policy != computed["policy"]:
         refusals.append(
             {
                 "category": "fingerprint_mismatch",
@@ -649,7 +791,61 @@ def check_fingerprints(repo_root: Path, report: dict, request: dict) -> tuple[li
             }
         )
 
+    # The request's own policy digest must be present and equal the actual
+    # policy file; a request that never pinned it (or pinned a stale one) cannot
+    # release.
+    request_policy_sha = (request.get("policy") or {}).get("sha256")
+    if not request_policy_sha or request_policy_sha in UNAVAILABLE:
+        refusals.append(
+            {
+                "category": "missing_item",
+                "item": "request.policy.sha256",
+                "reason": "request did not pin policy.sha256",
+            }
+        )
+    elif str(request_policy_sha).removeprefix("sha256:") != computed["policy"]:
+        refusals.append(
+            {
+                "category": "fingerprint_mismatch",
+                "item": "request.policy.sha256",
+                "reason": f"request policy {str(request_policy_sha)[:16]}… != working tree "
+                f"{computed['policy'][:16]}…",
+            }
+        )
+
     candidate = request.get("candidate") or {}
+
+    # Report/request binding: an old report cannot authorize a re-pinned request.
+    # run_id and the canonical candidate digest must agree, so swapping the
+    # request's controlled fingerprints (or its run_id) invalidates the report.
+    if report.get("run_id") != request.get("run_id"):
+        refusals.append(
+            {
+                "category": "fingerprint_mismatch",
+                "item": "run_id",
+                "reason": f"report run_id {report.get('run_id')!r} != request run_id "
+                f"{request.get('run_id')!r}",
+            }
+        )
+    recorded_candidate = report.get("candidate_sha256")
+    expected_candidate = _sha256_bytes(_canonical(candidate))
+    if not recorded_candidate or recorded_candidate in UNAVAILABLE:
+        refusals.append(
+            {
+                "category": "missing_item",
+                "item": "candidate_sha256",
+                "reason": "report did not record candidate_sha256",
+            }
+        )
+    elif recorded_candidate != expected_candidate:
+        refusals.append(
+            {
+                "category": "fingerprint_mismatch",
+                "item": "candidate_sha256",
+                "reason": "report candidate digest != request candidate; the request was "
+                "re-pinned over an old report",
+            }
+        )
 
     # Working tree: a null/absent fingerprint means the run never pinned the
     # actual content, so the gate cannot trust it.
@@ -777,63 +973,117 @@ def check_corpus_gaps(repo_root: Path) -> list[dict]:
 # --------------------------------------------------------------------------
 
 def check_desktop_evidence(evidence_dir: Path, manifest: dict) -> list[dict]:
-    """Bind the T28 evidence to a frozen build_id and record any FAIL."""
+    """Bind the T28 frozen-package evidence to the current freeze.
+
+    The release evidence is ``verification/desktop/<device>/evidence.json`` (the
+    T21-T23 ``e2e/`` suites are UI smoke, not release evidence). Each set must be
+    bound to the frozen manifest's ``source_commit``, every frozen variant must
+    report ``ok: true``, and a ``not-verified`` scenario cell is a refusal: a
+    release never substitutes a driver/terminal run for a real device.
+    """
     refusals: list[dict] = []
-    e2e_dir = evidence_dir / "e2e"
-    if not e2e_dir.is_dir():
+    device_evidences = sorted(evidence_dir.glob("*/evidence.json"))
+    if not device_evidences:
         return [
             {
                 "category": "desktop_evidence",
-                "item": "e2e",
-                "reason": f"{e2e_dir} is missing; T28 evidence absent",
+                "item": "evidence.json",
+                "reason": f"no T28 <device>/evidence.json found under {evidence_dir}",
             }
         ]
-    reports = sorted(e2e_dir.glob("*-report.json"))
-    if not reports:
-        return [
-            {
-                "category": "desktop_evidence",
-                "item": "e2e",
-                "reason": "no T28 e2e reports found",
-            }
-        ]
-    frozen_build_ids = set()
+    manifest_commit = (manifest or {}).get("source_commit")
+    frozen_variants: dict[str, dict] = {}
     for platform, entry in (manifest.get("packages") or {}).items():
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or entry.get("status") != "frozen":
             continue
-        for record in (entry.get("variants") or {}).values():
-            if isinstance(record, dict) and record.get("build_id"):
-                frozen_build_ids.add(record["build_id"])
-    for report_path in reports:
+        for variant, record in (entry.get("variants") or {}).items():
+            if isinstance(record, dict):
+                frozen_variants[f"{platform}/{variant}"] = record
+
+    for evidence_path in device_evidences:
         try:
-            report = json.loads(report_path.read_text(encoding="utf-8"))
+            evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as error:
             refusals.append(
                 {
                     "category": "desktop_evidence",
-                    "item": report_path.name,
+                    "item": evidence_path.name,
                     "reason": f"unreadable: {error}",
                 }
             )
             continue
-        build_id = report.get("build_id")
-        if build_id and frozen_build_ids and build_id not in frozen_build_ids:
+        evidence_commit = (evidence.get("frozen_packages") or {}).get("source_commit")
+        if not evidence_commit:
             refusals.append(
                 {
                     "category": "desktop_evidence",
-                    "item": report_path.name,
-                    "reason": f"build_id {build_id!r} is not a frozen build_id",
+                    "item": evidence_path.name,
+                    "reason": "evidence is not bound to a frozen source_commit",
                 }
             )
-        fails = [r.get("name") for r in report.get("results", []) if r.get("ok") is False]
-        if fails:
+        elif manifest_commit and evidence_commit != manifest_commit:
             refusals.append(
                 {
                     "category": "desktop_evidence",
-                    "item": report_path.name,
-                    "reason": f"FAIL results: {', '.join(fails)}",
+                    "item": evidence_path.name,
+                    "reason": f"stale evidence bound to {evidence_commit!r}, current "
+                    f"freeze is {manifest_commit!r}",
                 }
             )
+
+        packages = evidence.get("packages") or {}
+        for key, expected in frozen_variants.items():
+            platform, variant = key.split("/", 1)
+            entry = packages.get(platform) or {}
+            if entry.get("status") != "frozen":
+                refusals.append(
+                    {
+                        "category": "desktop_evidence",
+                        "item": key,
+                        "reason": "frozen platform is missing from T28 evidence",
+                    }
+                )
+                continue
+            record = (entry.get("variants") or {}).get(variant)
+            if not isinstance(record, dict):
+                refusals.append(
+                    {
+                        "category": "desktop_evidence",
+                        "item": key,
+                        "reason": "frozen variant is missing from T28 evidence",
+                    }
+                )
+                continue
+            if record.get("ok") is not True:
+                refusals.append(
+                    {
+                        "category": "desktop_evidence",
+                        "item": key,
+                        "reason": f"ok={record.get('ok')!r}; a frozen variant must verify",
+                    }
+                )
+            build_id = record.get("build_id")
+            if build_id and expected.get("build_id") and build_id != expected["build_id"]:
+                refusals.append(
+                    {
+                        "category": "desktop_evidence",
+                        "item": key,
+                        "reason": f"evidence build_id {build_id!r} != frozen "
+                        f"{expected['build_id']!r}",
+                    }
+                )
+
+        scenarios = evidence.get("scenarios") or {}
+        for name, cell in scenarios.items():
+            if isinstance(cell, dict) and cell.get("status") == "not-verified":
+                refusals.append(
+                    {
+                        "category": "desktop_evidence",
+                        "item": f"scenario {name}",
+                        "reason": f"{name} is not-verified ({cell.get('reason', 'no real device')}); "
+                        f"release needs real device evidence",
+                    }
+                )
     return refusals
 
 
@@ -841,8 +1091,36 @@ def check_desktop_evidence(evidence_dir: Path, manifest: dict) -> list[dict]:
 # Release list and decision
 # --------------------------------------------------------------------------
 
+def check_backend_coverage(manifest: dict, reports: list[dict]) -> list[dict]:
+    """Require an eval report for every frozen platform/arch/backend.
+
+    One ``metal`` run must not authorize a release list that contains Windows
+    packages: a release ships every frozen platform, so each one needs its own
+    eval evidence.
+    """
+    refusals: list[dict] = []
+    if not manifest:
+        return refusals
+    frozen_platforms = {
+        platform
+        for platform, entry in (manifest.get("packages") or {}).items()
+        if isinstance(entry, dict) and entry.get("status") == "frozen"
+    }
+    covered = {key for r in reports if (key := _platform_key(r.get("platform")))}
+    for platform in sorted(frozen_platforms):
+        if platform not in covered:
+            refusals.append(
+                {
+                    "category": "not_verified_backend",
+                    "item": platform,
+                    "reason": "no eval report covers this frozen platform/arch/backend",
+                }
+            )
+    return refusals
+
+
 def build_release_list(
-    manifest: dict, report: dict, computed: dict, package_paths: list[Path]
+    manifest: dict, reports: list[dict], computed: dict, package_paths: list[Path]
 ) -> dict:
     """Assemble the authorized release list. Only called on a full pass."""
     packages = []
@@ -872,15 +1150,15 @@ def build_release_list(
         pass
     return {
         "schema_version": 1,
-        "run_id": report.get("run_id"),
-        "baseline_id": report.get("baseline_id"),
-        "platform": report.get("platform"),
+        "run_id": [r.get("run_id") for r in reports],
+        "baseline_id": [r.get("baseline_id") for r in reports],
+        "platform": [r.get("platform") for r in reports],
         "packages": packages,
         "package_files": [str(p) for p in package_paths],
         "corpus_sha256": computed["corpus"],
         "policy_sha256": computed["policy"],
         "working_tree_sha256": computed["working_tree"],
-        "scenario_evidence": "verification/desktop/e2e/*-report.json",
+        "scenario_evidence": "verification/desktop/*/evidence.json",
         "licenses": licenses,
         "replacement_instructions": "docs/release-notes.md §本地手动替换",
     }
@@ -890,7 +1168,7 @@ def gate(
     *,
     frozen_path: Path,
     package_paths: list[Path],
-    eval_run: Path,
+    eval_runs: list[Path],
     desktop_evidence: Path,
     packaging_evidence: Path | None = None,
     repo_root: Path | None = None,
@@ -920,25 +1198,40 @@ def gate(
         "ok": not any(r["category"] == "package_mismatch" for r in refusals),
     }
 
-    report, request, run_refusals = load_eval_run(eval_run)
-    refusals.extend(run_refusals)
-    if report is not None and request is not None:
-        run_check = check_eval_run(report, request)
-        refusals.extend(run_check)
-        refusals.extend(check_baseline(repo_root, report, request))
-        refusals.extend(check_human(eval_run, report))
-        fp_refusals, computed = check_fingerprints(repo_root, report, request)
-        refusals.extend(fp_refusals)
-        checks["fingerprints"] = {
-            "ok": not fp_refusals,
-            "computed": computed,
-            "refusals": fp_refusals,
-        }
-    else:
-        computed = {}
-    checks["eval_run"] = {"ok": report is not None and request is not None}
+    if not eval_runs:
+        refusals.append(
+            {
+                "category": "missing_item",
+                "item": "eval-run",
+                "reason": "no --eval-run given; no eval evidence to gate",
+            }
+        )
+
+    reports: list[dict] = []
+    computed: dict = {}
+    fp_refusals: list[dict] = []
+    for eval_run in eval_runs:
+        report, request, run_refusals = load_eval_run(eval_run)
+        refusals.extend(run_refusals)
+        if report is not None and request is not None:
+            reports.append(report)
+            run_check = check_eval_run(report, request)
+            refusals.extend(run_check)
+            refusals.extend(check_baseline(repo_root, report, request))
+            refusals.extend(check_human(eval_run, report))
+            refusals.extend(check_coverage(repo_root, report))
+            run_fp_refusals, computed = check_fingerprints(repo_root, report, request)
+            fp_refusals.extend(run_fp_refusals)
+            refusals.extend(run_fp_refusals)
+    checks["eval_run"] = {"ok": bool(reports)}
+    checks["fingerprints"] = {
+        "ok": bool(reports) and not fp_refusals,
+        "computed": computed,
+        "refusals": fp_refusals,
+    }
 
     if manifest is not None:
+        refusals.extend(check_backend_coverage(manifest, reports))
         desktop_refusals = check_desktop_evidence(desktop_evidence, manifest)
         refusals.extend(desktop_refusals)
         checks["desktop_evidence"] = {
@@ -963,7 +1256,7 @@ def gate(
             "checks": checks,
         }
 
-    release_list = build_release_list(manifest, report, computed, package_paths)
+    release_list = build_release_list(manifest, reports, computed, package_paths)
     return {
         "gate": "pass",
         "release_list": release_list,
@@ -991,7 +1284,13 @@ def _parser() -> argparse.ArgumentParser:
         default=[],
         help="frozen artifact whose bytes/SHA are cross-checked (repeatable)",
     )
-    parser.add_argument("--eval-run", type=Path, required=True, help="eval/eval-runs/<run_id>")
+    parser.add_argument(
+        "--eval-run",
+        type=Path,
+        action="append",
+        default=[],
+        help="eval/eval-runs/<run_id>, one per frozen platform/backend (repeatable)",
+    )
     parser.add_argument(
         "--desktop-evidence", type=Path, required=True, help="verification/desktop"
     )
@@ -1011,7 +1310,7 @@ def main(argv: list[str] | None = None) -> int:
     decision = gate(
         frozen_path=args.frozen_packages,
         package_paths=args.package,
-        eval_run=args.eval_run,
+        eval_runs=args.eval_run,
         desktop_evidence=args.desktop_evidence,
         packaging_evidence=args.packaging_evidence,
         repo_root=args.repo_root,
