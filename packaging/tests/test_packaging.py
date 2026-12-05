@@ -578,6 +578,22 @@ class AuditConfigTests(unittest.TestCase):
             )
             self.assertEqual(self.check(root).failures, [])
 
+    def test_the_delivered_speech_bar_window_is_accepted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_config(
+                root,
+                {
+                    "identifier": "speech-bar",
+                    "windows": ["speech-bar"],
+                    "permissions": [
+                        "core:window:allow-start-dragging",
+                        "core:event:allow-listen",
+                    ],
+                },
+            )
+            self.assertEqual(self.check(root).failures, [])
+
     def test_an_unknown_window_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -590,6 +606,11 @@ class AuditConfigTests(unittest.TestCase):
                 any("targets unexpected window evil-window" in failure for failure in failures),
                 failures,
             )
+
+    def test_the_checked_in_capabilities_pass(self) -> None:
+        # A new capability file is what broke the T33 package gate; this runs
+        # the allowlist over the real ``src-tauri/capabilities`` directory.
+        self.assertEqual(self.check(ROOT).failures, [])
 
 
 class ContractDeadlineTests(unittest.TestCase):
