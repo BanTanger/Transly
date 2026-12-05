@@ -5,6 +5,7 @@
 //! keys, stages and handler kinds again before serving a unit.
 
 pub(crate) static HANDLER_ROUTES: &[&[crate::pipeline_registry::RouteDescriptor]] = &[
+    crate::pipeline_registry::handlers::asr::ROUTES,
     crate::pipeline_registry::handlers::ocr::ROUTES,
     crate::pipeline_registry::handlers::subtitle::ROUTES,
     crate::pipeline_registry::handlers::text::ROUTES,

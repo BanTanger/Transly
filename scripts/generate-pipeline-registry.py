@@ -37,9 +37,10 @@ PYTHON_HANDLERS = Path("engine/transly_engine/pipelines/registrations")
 PYTHON_OUTPUT = Path("engine/transly_engine/pipelines/registry_generated.py")
 
 # Closed input-subtype whitelist. Text is the delivered capture input, cue is
-# the subtitle document and page is an image/comic/PDF page; a future capability
-# adds its value here together with its own registration.
-INPUT_SUBTYPES = frozenset({"text", "cue", "page"})
+# the subtitle document, page is an image/comic/PDF page and audio is a granted
+# media file that runs VAD and ASR; a future capability adds its value here
+# together with its own registration.
+INPUT_SUBTYPES = frozenset({"text", "cue", "page", "audio"})
 
 _RUST_ROUTE = re.compile(
     r"RouteDescriptor\s*\{\s*"

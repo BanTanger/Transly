@@ -9,7 +9,8 @@ A route key is ``(pipeline, stage, input_subtype, output_format)``:
 
 - ``pipeline`` and ``stage`` are the frozen core enums;
 - ``input_subtype`` is the closed set of input kinds this build can produce
-  (``text`` for a capture text block, ``cue`` for a subtitle document; a future
+  (``text`` for a capture text block, ``cue`` for a subtitle document, ``page``
+  for an image/comic/PDF page, ``audio`` for a granted media file; a future
   capability adds its value together with its own registration);
 - ``output_format`` is the core OutputFormat enum.
 
@@ -50,7 +51,7 @@ STAGES = frozenset(
     stage for paths in STAGE_PATHS.values() for path in paths for stage in path
 )
 OUTPUT_FORMATS = frozenset(SCHEMA["$defs"]["OutputFormat"]["enum"])
-INPUT_SUBTYPES = frozenset({"text", "cue", "page"})
+INPUT_SUBTYPES = frozenset({"text", "cue", "page", "audio"})
 
 StageHandler = Callable[[Any], Mapping[str, Any]]
 
