@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "surface": "preferences",
+  "commands": [
+    {"name": "provider_get", "implementation": "transly_app::commands::providers::invoke"},
+    {"name": "provider_set_secret", "implementation": "transly_app::commands::providers::invoke"},
+    {"name": "provider_clear_secret", "implementation": "transly_app::commands::providers::invoke"},
+    {"name": "provider_test", "implementation": "transly_app::commands::providers::invoke"}
+  ]
+}

@@ -20,6 +20,7 @@ use transly_runtime::engine::{
 use transly_runtime::llm::{
     CancelToken, LocalLlmRuntime, LlmError, ProviderCredential,
 };
+use transly_runtime::secrets::{default_store, SecretStore};
 use transly_store::{Assets, Database, StoreError};
 
 use crate::jobs::dispatch::{ModelCallOutcome, StageDispatch};
@@ -52,6 +53,9 @@ pub struct JobHostConfig {
     /// An engine already owned by the desktop bootstrap. When set, the host
     /// adopts it instead of starting a second engine.
     pub supervisor: Option<Arc<EngineSupervisor>>,
+    /// OS credential store for BYOK provider keys. The key never reaches the
+    /// database or the WebView; only this store holds it.
+    pub secrets: Arc<dyn SecretStore>,
 }
 
 impl JobHostConfig {
@@ -65,7 +69,13 @@ impl JobHostConfig {
             local_runtime: None,
             dispatcher: None,
             supervisor: None,
+            secrets: Arc::from(default_store()),
         }
+    }
+
+    pub fn with_secret_store(mut self, secrets: Arc<dyn SecretStore>) -> Self {
+        self.secrets = secrets;
+        self
     }
 
     pub fn with_supervisor(mut self, supervisor: Arc<EngineSupervisor>) -> Self {
@@ -156,6 +166,7 @@ pub(crate) struct Host {
     subscribers: Mutex<Vec<mpsc::Sender<JobHostEvent>>>,
     pub(crate) observations: Mutex<Vec<ModelCallObservation>>,
     pub(crate) stopping: AtomicBool,
+    pub(crate) secrets: Arc<dyn SecretStore>,
 }
 
 impl Host {
@@ -293,6 +304,7 @@ impl JobHost {
             subscribers: Mutex::new(Vec::new()),
             observations: Mutex::new(Vec::new()),
             stopping: AtomicBool::new(false),
+            secrets: config.secrets,
         });
 
         recover::interrupt_stale(&host)?;
