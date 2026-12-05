@@ -15,7 +15,12 @@ pub mod permissions;
 pub mod screenshot;
 pub mod selection;
 pub mod shortcuts;
+pub mod unsupported;
 
+#[cfg(target_os = "macos")]
+mod macos;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 pub use clipboard::{
@@ -82,4 +87,22 @@ pub trait Platform: ClipboardPlatform + PermissionPlatform + ShortcutPlatform {
 
     /// The focused control and its current selection.
     fn focused_control(&self) -> ControlInfo;
+}
+
+/// The production platform for the host OS.
+///
+/// On macOS this is the real CoreGraphics/AX/NSPasteboard/Carbon
+/// implementation. On an OS/build without one, it is
+/// [`unsupported::UnsupportedPlatform`], which classifies every capability as
+/// [`CaptureError::Unsupported`] instead of fabricating frames, selections or
+/// bind successes.
+pub fn product_platform() -> Arc<dyn Platform> {
+    #[cfg(target_os = "macos")]
+    {
+        Arc::new(macos::MacosPlatform::new())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Arc::new(unsupported::UnsupportedPlatform)
+    }
 }

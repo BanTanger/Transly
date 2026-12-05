@@ -73,6 +73,14 @@ impl ShortcutRegistry {
             if is_reserved(binding) {
                 return Err(CaptureError::HotkeyConflict);
             }
+            // Same-app overlap: one accelerator may only ever belong to one
+            // action (design §4). A second action claiming an already-bound
+            // accelerator is a conflict and leaves every binding unchanged.
+            if self.bindings.iter().any(|(&other_action, other_binding)| {
+                other_action != action && other_binding.as_ref() == Some(binding)
+            }) {
+                return Err(CaptureError::HotkeyConflict);
+            }
             // Register the new binding first; a conflict keeps the old one.
             platform.register(action, binding)?;
             if let Some(old) = &current {

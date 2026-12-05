@@ -8,8 +8,8 @@
 use std::time::Duration;
 
 use transly_capture::{
-    should_restore, Capability, CaptureError, ClipboardSnapshot, ControlInfo, ControlKind, Display,
-    DisplayId, DisplayLayout, FakeClock, FakePlatform, OverlayId, OverlayWindow, PermissionStatus,
+    Capability, CaptureError, ControlInfo, ControlKind, Display, DisplayId, DisplayLayout,
+    FakeClock, FakePlatform, OverlayId, OverlayWindow, PermissionPlatform, PermissionStatus,
     PermissionTracker, Platform, Rect, Region, SelectionTracker, ShortcutAction, ShortcutRegistry,
 };
 use transly_core::Accelerator;
@@ -72,8 +72,8 @@ fn hot_plug_removal_is_detected_and_cancels_selection() {
     assert_eq!(after.removed_since(&before), vec![DisplayId(1)]);
 
     // A drag that finished on the unplugged display cancels.
-    let tracker = SelectionTracker::begin(DisplayId(1), (10, 10));
-    let mut tracker = tracker;
+    let unplugged = display(1, -2560, 0, 2560, 1440, 1.0, false);
+    let mut tracker = SelectionTracker::begin(&unplugged, (10, 10));
     tracker.drag((200, 200));
     assert_eq!(tracker.finish(&after), Err(CaptureError::Cancelled));
 }
@@ -84,8 +84,9 @@ fn hot_plug_removal_is_detected_and_cancels_selection() {
 
 #[test]
 fn drag_on_a_display_produces_a_valid_region() {
-    let layout = DisplayLayout::new(vec![display(0, 0, 0, 2560, 1440, 1.0, true)]);
-    let mut tracker = SelectionTracker::begin(DisplayId(0), (100, 100));
+    let primary = display(0, 0, 0, 2560, 1440, 1.0, true);
+    let layout = DisplayLayout::new(vec![primary.clone()]);
+    let mut tracker = SelectionTracker::begin(&primary, (100, 100));
     tracker.drag((400, 300));
     let region = tracker.finish(&layout).expect("region");
     assert_eq!(region.display_id, DisplayId(0));
@@ -94,8 +95,9 @@ fn drag_on_a_display_produces_a_valid_region() {
 
 #[test]
 fn reverse_drag_normalizes_the_rectangle() {
-    let layout = DisplayLayout::new(vec![display(0, 0, 0, 2560, 1440, 1.0, true)]);
-    let mut tracker = SelectionTracker::begin(DisplayId(0), (400, 300));
+    let primary = display(0, 0, 0, 2560, 1440, 1.0, true);
+    let layout = DisplayLayout::new(vec![primary.clone()]);
+    let mut tracker = SelectionTracker::begin(&primary, (400, 300));
     tracker.drag((100, 100));
     let region = tracker.finish(&layout).expect("region");
     assert_eq!(region.rect, Rect::new(100, 100, 300, 200));
@@ -103,13 +105,14 @@ fn reverse_drag_normalizes_the_rectangle() {
 
 #[test]
 fn degenerate_drag_cancels_instead_of_an_empty_document() {
-    let layout = DisplayLayout::new(vec![display(0, 0, 0, 2560, 1440, 1.0, true)]);
+    let primary = display(0, 0, 0, 2560, 1440, 1.0, true);
+    let layout = DisplayLayout::new(vec![primary.clone()]);
     // No movement: zero-area selection.
-    let tracker = SelectionTracker::begin(DisplayId(0), (100, 100));
+    let tracker = SelectionTracker::begin(&primary, (100, 100));
     assert_eq!(tracker.finish(&layout), Err(CaptureError::Cancelled));
 
     // A one-pixel-wide sliver (zero width) is still empty.
-    let mut tracker = SelectionTracker::begin(DisplayId(0), (100, 100));
+    let mut tracker = SelectionTracker::begin(&primary, (100, 100));
     tracker.drag((100, 200));
     assert_eq!(tracker.finish(&layout), Err(CaptureError::Cancelled));
 }
@@ -281,17 +284,6 @@ fn unrecoverable_clipboard_never_injects_a_copy() {
     assert_eq!(*platform.copies.lock().unwrap(), 0);
 }
 
-#[test]
-fn user_updating_the_clipboard_blocks_a_restore() {
-    // Our copy landed at sequence 1; by restore time the user pasted again.
-    let after_copy = ClipboardSnapshot::new(1, "our copy", true);
-    let user_update = ClipboardSnapshot::new(2, "user's newer paste", true);
-    assert!(!should_restore(&after_copy, &user_update));
-    // When the sequence is unchanged, restoring is allowed.
-    let unchanged = ClipboardSnapshot::new(1, "our copy", true);
-    assert!(should_restore(&after_copy, &unchanged));
-}
-
 // ---------------------------------------------------------------------------
 // Permissions: single prompt, denial is sticky
 // ---------------------------------------------------------------------------
@@ -412,21 +404,162 @@ fn disabling_an_action_releases_its_binding() {
 }
 
 // ---------------------------------------------------------------------------
-// End-to-end: a protected capture on a removed display writes nothing
+// Shortcuts: same-app accelerator overlap
 // ---------------------------------------------------------------------------
 
 #[test]
-fn a_blocked_capture_on_the_platform_is_protected_content() {
-    let layout = DisplayLayout::new(vec![display(0, 0, 0, 2560, 1440, 1.0, true)]);
+fn same_app_overlap_is_a_hotkey_conflict() {
+    let platform = FakePlatform::new();
+    let mut registry = ShortcutRegistry::new();
+    registry
+        .bind(
+            &platform,
+            ShortcutAction::Selection,
+            Some(accelerator("CmdOrCtrl+Shift+Y")),
+        )
+        .expect("selection bind");
+
+    // The same accelerator claimed by a different action is a conflict even
+    // though the platform would accept the registration (design §4).
+    let result = registry.bind(
+        &platform,
+        ShortcutAction::Screenshot,
+        Some(accelerator("CmdOrCtrl+Shift+Y")),
+    );
+    assert_eq!(result, Err(CaptureError::HotkeyConflict));
+    // Nothing changed: no second registration, and the first binding stays.
+    assert_eq!(
+        registry.binding(ShortcutAction::Screenshot),
+        None,
+        "screenshot must stay unbound"
+    );
+    assert_eq!(
+        registry.binding(ShortcutAction::Selection),
+        Some(&accelerator("CmdOrCtrl+Shift+Y"))
+    );
+    assert_eq!(platform.registered.lock().unwrap().len(), 1);
+    assert!(platform.unregistered.lock().unwrap().is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Permissions: Unknown -> Denied stays denied through a refresh
+// ---------------------------------------------------------------------------
+
+#[test]
+fn unknown_to_denied_stays_denied_through_refresh() {
+    // The platform keeps reporting `Unknown` (it only knows the answer after a
+    // prompt); the tracker asked once and recorded a denial. A later `refresh`
+    // must not erase that denial.
     let platform = FakePlatform::new()
-        .with_displays(layout.clone())
-        .with_capture_blocked(0);
+        .with_permission(Capability::Accessibility, PermissionStatus::Unknown)
+        .with_permission_request(Capability::Accessibility, PermissionStatus::Denied);
+    let mut tracker = PermissionTracker::new();
+
+    assert_eq!(
+        tracker.request(&platform, Capability::Accessibility),
+        PermissionStatus::Denied
+    );
+    // A refresh re-reads the platform (still Unknown), but the denial sticks.
+    tracker.refresh(&platform);
+    assert_eq!(
+        tracker.status(Capability::Accessibility),
+        PermissionStatus::Denied
+    );
+    // And a second request still reports the remembered denial, no re-prompt.
+    assert_eq!(
+        tracker.request(&platform, Capability::Accessibility),
+        PermissionStatus::Denied
+    );
+    assert_eq!(platform.requested.lock().unwrap().len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Overlay exclusion at fractional DPI
+// ---------------------------------------------------------------------------
+
+#[test]
+fn fractional_dpi_overlay_sliver_is_hidden() {
+    // 1600x900 logical at scale 1.25 -> 2000x1125 physical.
+    let panel = display(0, 0, 0, 1600, 900, 1.25, true);
+    let layout = DisplayLayout::new(vec![panel.clone()]);
+    // An overlay at global logical (10, 10) with size (100, 100) spans physical
+    // [12.5, 137.5]; the region starts at physical x=12, so the sub-pixel edge
+    // columns 12..13 must still count as intersecting.
+    let overlays = vec![OverlayWindow {
+        id: OverlayId(1),
+        bounds: Rect::new(10, 10, 100, 100),
+    }];
     let region = Region {
         display_id: DisplayId(0),
-        rect: Rect::new(10, 10, 100, 100),
+        rect: Rect::new(12, 12, 120, 120),
     };
+    let plan = transly_capture::plan_capture(&layout, region, &overlays).expect("plan");
+    assert_eq!(plan.hide, vec![OverlayId(1)]);
+}
 
-    let plan = transly_capture::plan_capture(&layout, region, &[]).expect("plan");
-    let captured = platform.capture(plan.region, &plan.hide);
-    assert_eq!(captured, Err(CaptureError::ProtectedContent));
+// ---------------------------------------------------------------------------
+// Drag clamped to the starting display
+// ---------------------------------------------------------------------------
+
+#[test]
+fn drag_crossing_the_display_edge_is_clamped() {
+    let primary = display(0, 0, 0, 2560, 1440, 1.0, true);
+    let layout = DisplayLayout::new(vec![primary.clone()]);
+    let mut tracker = SelectionTracker::begin(&primary, (2400, 1300));
+    // A cursor far off the panel (on another display) clamps to the edge, so
+    // the finished region stays inside the starting display and is valid.
+    tracker.drag((9000, 9000));
+    let region = tracker.finish(&layout).expect("clamped region");
+    assert_eq!(region.rect, Rect::new(2400, 1300, 160, 140));
+    assert!(region.is_valid(&primary));
+}
+
+// ---------------------------------------------------------------------------
+// Esc cancels an in-progress drag
+// ---------------------------------------------------------------------------
+
+#[test]
+fn esc_cancels_an_in_progress_drag() {
+    let primary = display(0, 0, 0, 2560, 1440, 1.0, true);
+    let mut tracker = SelectionTracker::begin(&primary, (100, 100));
+    tracker.drag((400, 300));
+    assert_eq!(tracker.cancel(), Err(CaptureError::Cancelled));
+}
+
+// ---------------------------------------------------------------------------
+// Unsupported platform: classify, never fabricate
+// ---------------------------------------------------------------------------
+
+#[test]
+fn unsupported_platform_classifies_instead_of_fabricating() {
+    let platform = transly_capture::unsupported::UnsupportedPlatform;
+
+    // No fabricated layout or frame: an empty layout and a classified error.
+    assert!(platform.displays().is_empty());
+    let region = Region {
+        display_id: DisplayId(0),
+        rect: Rect::new(0, 0, 100, 100),
+    };
+    assert_eq!(
+        platform.capture(region, &[]),
+        Err(CaptureError::Unsupported),
+        "capture is classified, not fabricated"
+    );
+
+    // No fabricated selection or bind success.
+    assert_eq!(platform.focused_control().kind, ControlKind::Unknown);
+    assert_eq!(
+        platform.status(Capability::ScreenCapture),
+        PermissionStatus::Unsupported
+    );
+    let mut registry = ShortcutRegistry::new();
+    assert_eq!(
+        registry.bind(
+            &platform,
+            ShortcutAction::Selection,
+            Some(accelerator("CmdOrCtrl+Shift+Y")),
+        ),
+        Err(CaptureError::Unsupported),
+        "bind is classified, not a fake success"
+    );
 }

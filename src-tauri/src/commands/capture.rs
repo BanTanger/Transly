@@ -9,15 +9,13 @@
 //! `HOTKEY_CONFLICT` or `CLIPBOARD_CHANGED` reaches the WebView as data.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use transly_capture::{
-    assist, auto_selection_allowed, plan_capture, read_selection, Capability, CaptureError,
-    Clock, Display, PermissionStatus, PermissionTracker, Platform, Rect, Region, ShortcutAction,
-    ShortcutRegistry, SystemClock,
+    auto_selection_allowed, plan_capture, read_selection, Capability, CaptureError, Display,
+    PermissionStatus, PermissionTracker, Platform, Rect, Region, ShortcutAction, ShortcutRegistry,
 };
 use transly_core::{Accelerator, ApiError, ErrorCode};
 
@@ -30,7 +28,6 @@ pub(crate) struct CaptureState {
     platform: Arc<dyn Platform>,
     permissions: Mutex<PermissionTracker>,
     shortcuts: Mutex<ShortcutRegistry>,
-    clock: Arc<dyn Clock>,
 }
 
 impl CaptureState {
@@ -39,7 +36,6 @@ impl CaptureState {
             platform,
             permissions: Mutex::new(PermissionTracker::new()),
             shortcuts: Mutex::new(ShortcutRegistry::new()),
-            clock: Arc::new(SystemClock::new()),
         }
     }
 }
@@ -72,38 +68,105 @@ struct SelectionArgs {
     auto: bool,
 }
 
-/// Handle one `capture_*` command. Names are the frozen command table.
+/// The capture kinds the `desktop_start_capture` surface accepts. T12 owns the
+/// visual kinds (`selection`, `screen_region`, `region_image`); the audio kinds
+/// are delivered by T20 and are rejected here until then.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CaptureKind {
+    Selection,
+    ScreenRegion,
+    RegionImage,
+    SystemAudio,
+    Microphone,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartCaptureArgs {
+    kind: CaptureKind,
+    #[serde(default)]
+    options: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StopCaptureArgs {
+    capture_id: String,
+}
+
+/// Handle one `desktop_*` capture command. Names are the frozen command table
+/// (`docs/design/20-desktop-integration.md` §2); the internal `capture_*`
+/// helpers stay private.
 pub(crate) fn invoke(
     state: &CaptureState,
     command: &str,
     arguments: Value,
+    auto_selection_enabled: bool,
 ) -> Result<Value, ApiError> {
     match command {
-        "capture_get_state" => Ok(get_state(state)),
-        "capture_request_permission" => {
+        "desktop_get_state" => Ok(get_state(state)),
+        "desktop_request_permission" => {
             let args: PermissionArgs = decode(arguments)?;
-            let status = request_permission(state, args.capability);
+            let status = request_permission(state, args.capability)?;
             Ok(json!({ "capability": args.capability, "status": status }))
         }
-        "capture_bind_shortcut" => {
+        "desktop_bind_shortcut" => {
             let args: BindShortcutArgs = decode(arguments)?;
             bind_shortcut(state, args.action, args.accelerator)
         }
-        "capture_screenshot" => {
-            let args: ScreenshotArgs = decode(arguments)?;
-            screenshot(state, args)
+        "desktop_start_capture" => {
+            let args: StartCaptureArgs = decode(arguments)?;
+            start_capture(state, args, auto_selection_enabled)
         }
-        "capture_read_selection" => {
-            let args: SelectionArgs = decode(arguments)?;
-            read_selection_command(state, args.auto)
+        "desktop_stop_capture" => {
+            let args: StopCaptureArgs = decode(arguments)?;
+            stop_capture(args.capture_id)
         }
-        "capture_translate_clipboard" => translate_clipboard(state),
         _ => Err(api_error(
             ErrorCode::InvalidArgument,
             "command.unknown",
             false,
         )),
     }
+}
+
+/// Dispatch one `desktop_start_capture` kind. The visual kinds are T12's;
+/// the audio kinds are T20's and are refused until they are implemented.
+fn start_capture(
+    state: &CaptureState,
+    args: StartCaptureArgs,
+    auto_selection_enabled: bool,
+) -> Result<Value, ApiError> {
+    match args.kind {
+        CaptureKind::Selection => {
+            let options: SelectionArgs = decode(args.options)?;
+            read_selection_command(state, options.auto, auto_selection_enabled)
+        }
+        CaptureKind::ScreenRegion | CaptureKind::RegionImage => {
+            let options: ScreenshotArgs = decode(args.options)?;
+            screenshot(state, options)
+        }
+        CaptureKind::SystemAudio | CaptureKind::Microphone => {
+            Err(capture_error(CaptureError::Unsupported))
+        }
+    }
+}
+
+/// Explicit cancel (Esc). T12 captures complete synchronously, so this is an
+/// idempotent acknowledgement; T20 gives `capture_id` a live, cancellable
+/// meaning for audio.
+fn stop_capture(capture_id: String) -> Result<Value, ApiError> {
+    Ok(json!({ "capture_id": capture_id, "cancelled": true }))
+}
+
+/// The capabilities the capture surface may request: the first three of the
+/// `Capability` enum. `system_audio` and `microphone` belong to T20.
+fn is_capture_capability(capability: Capability) -> bool {
+    matches!(
+        capability,
+        Capability::ScreenCapture | Capability::Accessibility | Capability::InputMonitoring
+    )
 }
 
 /// The display layout, permission statuses and shortcut bindings.
@@ -121,12 +184,21 @@ fn get_state(state: &CaptureState) -> Value {
 }
 
 /// Ask for one capability, at most once per session.
-fn request_permission(state: &CaptureState, capability: Capability) -> PermissionStatus {
-    state
+///
+/// The capture surface only ever requests the first three capabilities;
+/// `system_audio` and `microphone` (T20) are refused as [`CaptureError::Unsupported`].
+fn request_permission(
+    state: &CaptureState,
+    capability: Capability,
+) -> Result<PermissionStatus, ApiError> {
+    if !is_capture_capability(capability) {
+        return Err(capture_error(CaptureError::Unsupported));
+    }
+    Ok(state
         .permissions
         .lock()
         .unwrap()
-        .request(&*state.platform, capability)
+        .request(&*state.platform, capability))
 }
 
 /// Transactionally (re)bind one shortcut.
@@ -168,7 +240,18 @@ fn screenshot(state: &CaptureState, args: ScreenshotArgs) -> Result<Value, ApiEr
 }
 
 /// Read the focused control's selection, refusing passwords and secure windows.
-fn read_selection_command(state: &CaptureState, auto: bool) -> Result<Value, ApiError> {
+///
+/// The automatic path (`auto`) additionally requires the persisted explicit
+/// opt-in (`Settings.desktop.auto_selection_enabled`): a caller-supplied `auto`
+/// flag is never trusted on its own.
+fn read_selection_command(
+    state: &CaptureState,
+    auto: bool,
+    auto_selection_enabled: bool,
+) -> Result<Value, ApiError> {
+    if auto && !auto_selection_enabled {
+        return Err(capture_error(CaptureError::SelectionUnavailable));
+    }
     let info = state.platform.focused_control();
     if auto && !auto_selection_allowed(&info) {
         return Err(capture_error(CaptureError::SelectionUnavailable));
@@ -177,17 +260,9 @@ fn read_selection_command(state: &CaptureState, auto: bool) -> Result<Value, Api
     Ok(json!({ "text": text }))
 }
 
-/// Read text through clipboard copy assist, restoring the original only while
-/// the user has not pasted over it.
-fn translate_clipboard(state: &CaptureState) -> Result<Value, ApiError> {
-    let text = assist(&*state.platform, &*state.clock, Duration::from_millis(500))
-        .map_err(capture_error)?;
-    Ok(json!({ "text": text }))
-}
-
 /// A capability may proceed only when granted (or not required).
 fn ensure_permission(state: &CaptureState, capability: Capability) -> Result<(), ApiError> {
-    let status = request_permission(state, capability);
+    let status = request_permission(state, capability)?;
     match status {
         PermissionStatus::Granted | PermissionStatus::NotRequired => Ok(()),
         PermissionStatus::Unsupported => Err(capture_error(CaptureError::Unsupported)),
@@ -222,8 +297,8 @@ fn decode<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, ApiError>
 mod tests {
     use super::*;
     use transly_capture::{
-        ControlInfo, ControlKind, Display, DisplayId, DisplayLayout, FakeClock, FakePlatform,
-        PermissionTracker, Rect,
+        ControlInfo, ControlKind, Display, DisplayId, DisplayLayout, FakePlatform, PermissionTracker,
+        Rect,
     };
 
     fn state(platform: FakePlatform) -> CaptureState {
@@ -231,8 +306,12 @@ mod tests {
             platform: Arc::new(platform),
             permissions: Mutex::new(PermissionTracker::new()),
             shortcuts: Mutex::new(ShortcutRegistry::new()),
-            clock: Arc::new(FakeClock::new(0)),
         }
+    }
+
+    /// The shipped command layer with the persisted auto-selection opt-in off.
+    fn invoke(state: &CaptureState, command: &str, arguments: Value) -> Result<Value, ApiError> {
+        super::invoke(state, command, arguments, false)
     }
 
     fn primary() -> Display {
@@ -251,7 +330,7 @@ mod tests {
             .with_permission(Capability::ScreenCapture, PermissionStatus::Granted);
         let state = state(platform);
 
-        let out = invoke(&state, "capture_get_state", json!({})).expect("get_state");
+        let out = invoke(&state, "desktop_get_state", json!({})).expect("get_state");
         assert_eq!(out["displays"].as_array().expect("displays").len(), 1);
         assert_eq!(out["displays"][0]["bounds"]["width"], 2560);
         assert_eq!(out["permissions"]["screen_capture"], "granted");
@@ -261,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn screenshot_captures_a_region_after_permission() {
+    fn start_capture_screen_region_after_permission() {
         let platform = FakePlatform::new()
             .with_displays(DisplayLayout::new(vec![primary()]))
             .with_permission(Capability::ScreenCapture, PermissionStatus::Unknown)
@@ -270,8 +349,11 @@ mod tests {
 
         let out = invoke(
             &state,
-            "capture_screenshot",
-            json!({ "display_id": 0, "rect": { "x": 10, "y": 20, "width": 100, "height": 50 } }),
+            "desktop_start_capture",
+            json!({
+                "kind": "screen_region",
+                "options": { "display_id": 0, "rect": { "x": 10, "y": 20, "width": 100, "height": 50 } }
+            }),
         )
         .expect("screenshot");
         assert_eq!(out["width"], 100);
@@ -280,7 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn screenshot_denied_permission_is_permission_denied() {
+    fn start_capture_denied_permission_is_permission_denied() {
         let platform = FakePlatform::new()
             .with_displays(DisplayLayout::new(vec![primary()]))
             .with_permission(Capability::ScreenCapture, PermissionStatus::Denied);
@@ -288,52 +370,95 @@ mod tests {
 
         let error = invoke(
             &state,
-            "capture_screenshot",
-            json!({ "display_id": 0, "rect": { "x": 0, "y": 0, "width": 100, "height": 100 } }),
+            "desktop_start_capture",
+            json!({
+                "kind": "screen_region",
+                "options": { "display_id": 0, "rect": { "x": 0, "y": 0, "width": 100, "height": 100 } }
+            }),
         )
         .expect_err("denied screenshot");
         assert_eq!(error.code, ErrorCode::PermissionDenied);
     }
 
     #[test]
-    fn screenshot_on_a_removed_display_cancels() {
+    fn start_capture_on_a_removed_display_cancels() {
         let platform = FakePlatform::new()
             .with_permission(Capability::ScreenCapture, PermissionStatus::Granted);
         let state = state(platform);
 
         let error = invoke(
             &state,
-            "capture_screenshot",
-            json!({ "display_id": 9, "rect": { "x": 0, "y": 0, "width": 100, "height": 100 } }),
+            "desktop_start_capture",
+            json!({
+                "kind": "screen_region",
+                "options": { "display_id": 9, "rect": { "x": 0, "y": 0, "width": 100, "height": 100 } }
+            }),
         )
         .expect_err("removed display");
         assert_eq!(error.code, ErrorCode::Cancelled);
     }
 
     #[test]
-    fn read_selection_refuses_a_password_control() {
+    fn start_capture_selection_refuses_a_password_control() {
         let platform = FakePlatform::new().with_control(ControlInfo::new(
             ControlKind::Password,
             Some("hunter2".to_owned()),
         ));
         let state = state(platform);
 
-        let error = invoke(&state, "capture_read_selection", json!({ "auto": false }))
-            .expect_err("password read");
+        let error = invoke(
+            &state,
+            "desktop_start_capture",
+            json!({ "kind": "selection", "options": { "auto": false } }),
+        )
+        .expect_err("password read");
         assert_eq!(error.code, ErrorCode::SourceUnavailable);
         assert_eq!(error.message_key.as_str(), "capture.protected_content");
     }
 
     #[test]
-    fn read_selection_returns_editable_text() {
+    fn start_capture_selection_returns_editable_text() {
         let platform = FakePlatform::new().with_control(ControlInfo::new(
             ControlKind::TextField,
             Some("hello".to_owned()),
         ));
         let state = state(platform);
 
-        let out = invoke(&state, "capture_read_selection", json!({ "auto": false }))
-            .expect("selection");
+        let out = invoke(
+            &state,
+            "desktop_start_capture",
+            json!({ "kind": "selection", "options": { "auto": false } }),
+        )
+        .expect("selection");
+        assert_eq!(out["text"], "hello");
+    }
+
+    #[test]
+    fn auto_selection_requires_the_persisted_opt_in() {
+        let platform = FakePlatform::new().with_control(ControlInfo::new(
+            ControlKind::TextField,
+            Some("hello".to_owned()),
+        ));
+        let state = state(platform);
+
+        // The caller's `auto` flag alone is not enough: the persisted
+        // `Settings.desktop.auto_selection_enabled` must be on.
+        let error = invoke(
+            &state,
+            "desktop_start_capture",
+            json!({ "kind": "selection", "options": { "auto": true } }),
+        )
+        .expect_err("auto without opt-in");
+        assert_eq!(error.code, ErrorCode::InputRequired);
+
+        // With the explicit opt-in recorded, the same auto read succeeds.
+        let out = super::invoke(
+            &state,
+            "desktop_start_capture",
+            json!({ "kind": "selection", "options": { "auto": true } }),
+            true,
+        )
+        .expect("auto with opt-in");
         assert_eq!(out["text"], "hello");
     }
 
@@ -345,9 +470,31 @@ mod tests {
         ));
         let state = state(platform);
 
-        let error = invoke(&state, "capture_read_selection", json!({ "auto": true }))
-            .expect_err("auto unknown");
+        let error = super::invoke(
+            &state,
+            "desktop_start_capture",
+            json!({ "kind": "selection", "options": { "auto": true } }),
+            true,
+        )
+        .expect_err("auto unknown");
         assert_eq!(error.code, ErrorCode::InputRequired);
+    }
+
+    #[test]
+    fn request_permission_rejects_unsupported_capabilities() {
+        let platform = FakePlatform::new();
+        let state = state(platform);
+
+        for capability in ["system_audio", "microphone"] {
+            let error = invoke(
+                &state,
+                "desktop_request_permission",
+                json!({ "capability": capability }),
+            )
+            .expect_err("unsupported capability");
+            assert_eq!(error.code, ErrorCode::PermissionDenied, "{capability}");
+            assert_eq!(error.message_key.as_str(), "capture.unsupported");
+        }
     }
 
     #[test]
@@ -357,39 +504,37 @@ mod tests {
 
         invoke(
             &state,
-            "capture_bind_shortcut",
+            "desktop_bind_shortcut",
             json!({ "action": "selection", "accelerator": "CmdOrCtrl+Shift+Y" }),
         )
         .expect("initial bind");
 
         let error = invoke(
             &state,
-            "capture_bind_shortcut",
+            "desktop_bind_shortcut",
             json!({ "action": "selection", "accelerator": "CmdOrCtrl+Shift+Z" }),
         )
         .expect_err("conflict");
         assert_eq!(error.code, ErrorCode::InvalidArgument);
         assert_eq!(error.message_key.as_str(), "capture.hotkey_conflict");
 
-        let out = invoke(&state, "capture_get_state", json!({})).expect("state");
+        let out = invoke(&state, "desktop_get_state", json!({})).expect("state");
         assert_eq!(out["shortcuts"]["selection"], "CmdOrCtrl+Shift+Y");
     }
 
     #[test]
-    fn translate_clipboard_reads_and_restores() {
-        let platform = FakePlatform::new()
-            .with_clipboard(0, "original", true)
-            .with_copy_result(1, "copied");
-        let state = state(platform);
-
-        let out = invoke(&state, "capture_translate_clipboard", json!({})).expect("clipboard");
-        assert_eq!(out["text"], "copied");
+    fn stop_capture_acknowledges_the_cancel() {
+        let state = state(FakePlatform::new());
+        let out = invoke(&state, "desktop_stop_capture", json!({ "capture_id": "c1" }))
+            .expect("stop capture");
+        assert_eq!(out["capture_id"], "c1");
+        assert_eq!(out["cancelled"], true);
     }
 
     #[test]
     fn unknown_capture_command_is_refused() {
         let state = state(FakePlatform::new());
-        let error = invoke(&state, "capture_not_real", json!({})).expect_err("unknown");
+        let error = invoke(&state, "desktop_not_real", json!({})).expect_err("unknown");
         assert_eq!(error.code, ErrorCode::InvalidArgument);
         assert_eq!(error.message_key.as_str(), "command.unknown");
     }
@@ -397,12 +542,11 @@ mod tests {
     #[test]
     fn every_capture_command_is_registered() {
         for name in [
-            "capture_get_state",
-            "capture_request_permission",
-            "capture_bind_shortcut",
-            "capture_screenshot",
-            "capture_read_selection",
-            "capture_translate_clipboard",
+            "desktop_get_state",
+            "desktop_request_permission",
+            "desktop_bind_shortcut",
+            "desktop_start_capture",
+            "desktop_stop_capture",
         ] {
             assert!(
                 crate::ui_registry::is_registered(name),

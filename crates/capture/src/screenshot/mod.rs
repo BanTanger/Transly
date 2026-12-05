@@ -48,8 +48,9 @@ pub struct CapturePlan {
 /// Which overlays intersect a capture region, in that display's physical space.
 ///
 /// Overlays are reported in global logical coordinates; each is converted into
-/// the target display's physical space before the overlap test, so a Retina
-/// scale or a negative origin never shifts the comparison.
+/// the target display's physical space with outward rounding before the overlap
+/// test, so a Retina scale, a negative origin or a fractional DPI (e.g. 1.25)
+/// never leaves a sub-pixel sliver of the overlay un-hidden.
 pub fn overlays_in_region(
     display: &crate::geometry::Display,
     region: &Region,
@@ -58,7 +59,7 @@ pub fn overlays_in_region(
     overlays
         .iter()
         .filter(|overlay| {
-            let physical = display.logical_rect_to_physical(&overlay.bounds);
+            let physical = display.logical_rect_to_physical_outer(&overlay.bounds);
             physical.intersection(&region.rect).is_some()
         })
         .map(|overlay| overlay.id)
@@ -91,15 +92,18 @@ pub fn plan_capture(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SelectionTracker {
     display_id: DisplayId,
+    /// The starting display's physical bounds; the cursor is clamped inside.
+    bounds: Rect,
     anchor: (i32, i32),
     cursor: (i32, i32),
 }
 
 impl SelectionTracker {
-    /// Start a drag on `display_id` at the given physical-pixel anchor.
-    pub fn begin(display_id: DisplayId, anchor: (i32, i32)) -> Self {
+    /// Start a drag on `display` at the given physical-pixel anchor.
+    pub fn begin(display: &crate::geometry::Display, anchor: (i32, i32)) -> Self {
         Self {
-            display_id,
+            display_id: display.id,
+            bounds: display.physical_bounds(),
             anchor,
             cursor: anchor,
         }
@@ -109,9 +113,13 @@ impl SelectionTracker {
         self.display_id
     }
 
-    /// Update the cursor position; the drag is clamped to the starting display.
+    /// Update the cursor position, clamped to the starting display: a drag that
+    /// crosses onto another display is pinned at the starting display's edge
+    /// (design §4), never leaving the panel or silently moving the capture.
     pub fn drag(&mut self, cursor: (i32, i32)) {
-        self.cursor = cursor;
+        let x = cursor.0.clamp(0, self.bounds.right());
+        let y = cursor.1.clamp(0, self.bounds.bottom());
+        self.cursor = (x, y);
     }
 
     /// The current rectangle, normalized so `x0 <= x1` and `y0 <= y1`.
@@ -141,5 +149,12 @@ impl SelectionTracker {
             return Err(CaptureError::Cancelled);
         };
         plan_capture(layout, region, &[]).map(|plan| plan.region)
+    }
+
+    /// `Esc` during the drag: cancel explicitly. Distinct from a degenerate
+    /// rectangle or an unplugged display, and always cancels without writing
+    /// an asset or an empty Document.
+    pub fn cancel(self) -> Result<Region, CaptureError> {
+        Err(CaptureError::Cancelled)
     }
 }

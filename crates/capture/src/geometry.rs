@@ -130,6 +130,28 @@ impl Display {
         )
     }
 
+    /// Convert a global logical rectangle into this display's local physical
+    /// pixel space, rounding the origin *down* and the far edges *up* so the
+    /// physical rectangle covers the whole logical extent.
+    ///
+    /// At a fractional scale (e.g. `1.25`) rounding the origin and width
+    /// separately can leave a sub-pixel sliver uncovered: a logical edge at
+    /// `12.5` rounds to `13` while the pixel column `12` is still touched.
+    /// Rounding outward guarantees the overlap test in `overlays_in_region`
+    /// never misses a partially covered pixel.
+    pub fn logical_rect_to_physical_outer(&self, rect: &Rect) -> Rect {
+        let min_x = ((rect.x - self.bounds.x) as f64 * self.scale).floor() as i32;
+        let min_y = ((rect.y - self.bounds.y) as f64 * self.scale).floor() as i32;
+        let max_x = ((rect.right() - self.bounds.x) as f64 * self.scale).ceil() as i32;
+        let max_y = ((rect.bottom() - self.bounds.y) as f64 * self.scale).ceil() as i32;
+        Rect::new(
+            min_x,
+            min_y,
+            (max_x - min_x).max(0) as u32,
+            (max_y - min_y).max(0) as u32,
+        )
+    }
+
     /// Clamp a display-local physical rectangle into the display's physical
     /// bounds; `None` when the selection lies entirely off the panel.
     pub fn clamp_physical(&self, rect: &Rect) -> Option<Rect> {
