@@ -262,7 +262,9 @@ async function launch() {
   launchCount += 1;
   logPath = join(outDir, `launcher-log-${launchCount}.txt`);
   writeFileSync(logPath, "");
-  tryRun("open", ["--stderr", logPath, "--stdout", `${logPath}.out`, app]);
+  // `-n` forces a new instance: a copy left over from an earlier delivery
+  // shares the bundle id and would otherwise be activated instead of this build.
+  tryRun("open", ["-n", "--stderr", logPath, "--stdout", `${logPath}.out`, app]);
   const ready = await waitFor(() => {
     const ours = ourProcesses();
     if (ours.length === 0) return false;
@@ -421,11 +423,15 @@ async function main() {
     await new Promise((done) => setTimeout(done, 1500));
     const cancelDump = dumpAx("launcher-cancelled");
     record("L10 cancel", cancelled, cancelled ? "cancel observed" : "cancel not observed");
-    record(
-      "L11 cancel not success",
-      !/已成功|翻译完成/.test(cancelDump),
-      "no success marker after cancel",
-    );
+    // The card renders before the history list, so its state label is the first
+    // terminal label in the accessibility order; a later 已成功 belongs to an
+    // older Job and must not be read as this one's outcome.
+    const order = ["已取消", "已成功", "失败"]
+      .map((label) => ({ label, at: cancelDump.indexOf(label) }))
+      .filter((entry) => entry.at >= 0)
+      .sort((left, right) => left.at - right.at);
+    const cardState = order[0]?.label ?? "none";
+    record("L11 cancel not success", cardState === "已取消", `card state ${cardState}`);
 
     // Phase 3: restart and read the history again.
     quit();
