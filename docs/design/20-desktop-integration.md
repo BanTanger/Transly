@@ -126,6 +126,10 @@ WebView -> Rust，禁止任意spawn、任意路径和socket访问：
 	desktop_bind_shortcut(action, accelerator|null)
 	desktop_start_capture(kind, options)
 	desktop_stop_capture(capture_id)
+	desktop_quick_result_start(kind, options)  # selection|clipboard|screenshot；快速结果会话
+	desktop_quick_result_status()
+	desktop_quick_result_cancel()
+	desktop_quick_result_close()
 	desktop_subscribe(channel, after_event_seq?)
 	desktop_ack(subscription_id, event_seq)
 	list_segments(document_id, cursor?, limit<=100, document_revision?)
@@ -144,6 +148,8 @@ WebView -> Rust，禁止任意spawn、任意路径和socket访问：
 ```
 
 `kind` 是 `region_image | selection | screen_region | system_audio | microphone`。捕获 ID 是当前进程内标识，不持久化为新实体。大图、PDF、字幕文件与最终音频不用 base64 塞 JSON。Rust 发放仅本 Job 可用的 Asset / 暂存文件引用，engine 只可访问授权根内的 canonical 路径，拒绝符号链接越界和 `..`。cookie 的处理是例外边界，严格引用 [视频链接](18-video-link.md) 的内存读取契约，不经通用 Asset 暂存。
+
+快速结果窗口由两个直接 Tauri 入口管理，不经 `ui_invoke`：`quick_result_trigger(kind, options)` 先按前台焦点读取选区/经同意的剪贴板/框选截图，再创建 Job 并显示浮层；`quick_result_close_window()` 清除会话并销毁窗口，已提交 Job 不受影响。`desktop_quick_result_*` 只读写该会话：选区失败进入 `needs_input`，截图只在显式 `screenshot` 时走 OCR，取消后迟到结果不落成新成功。OS 热键到 `quick_result_trigger` 的回调仍由 T22/T33 的 Carbon/UIA 处理器提供。`kind` 的截图路径要求显式 `display_id` 与物理像素 `rect`；`overlay` 只用于把本应用浮层从帧中排除。
 
 视频任务的常规start.params只包含url/browser，不携带profile_id。用户既有cookie文件走Rust原生picker发出的单Job grant_id，Rust不读取内容，私有engine通道只传受限只读路径，前端不接原路径。resume视频Job必须重新提供与input_fingerprint匹配的URL和显式会话授权，不能从日志或数据库恢复原URL。完整安全读取与临时SQLite内存snapshot按18执行。
 

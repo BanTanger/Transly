@@ -32,8 +32,8 @@ pub use permissions::{
     Capability, PermissionPlatform, PermissionStatus, PermissionTracker,
 };
 pub use screenshot::{
-    overlays_in_region, plan_capture, CapturePlan, OverlayId, OverlayWindow, Screenshot,
-    SelectionTracker,
+    overlays_in_region, plan_capture, CapturePlan, CapturedFrame, OverlayId, OverlayWindow,
+    Screenshot, SelectionTracker,
 };
 pub use selection::{
     auto_selection_allowed, read_selection, ControlInfo, ControlKind,
@@ -84,6 +84,15 @@ pub trait Platform: ClipboardPlatform + PermissionPlatform + ShortcutPlatform {
 
     /// Capture a physical-pixel region on one display, hiding `hide` first.
     fn capture(&self, region: Region, hide: &[OverlayId]) -> Result<Screenshot, CaptureError>;
+
+    /// Capture the same region as a PNG for the OCR stage. Separate from
+    /// [`Self::capture`] so the metadata-only callers never receive pixels and
+    /// an OS without an encoder reports `Unsupported`.
+    fn capture_png(
+        &self,
+        region: Region,
+        hide: &[OverlayId],
+    ) -> Result<CapturedFrame, CaptureError>;
 
     /// The focused control and its current selection.
     fn focused_control(&self) -> ControlInfo;

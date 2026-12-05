@@ -21,7 +21,7 @@ use transly_core::Accelerator;
 use crate::clipboard::{ClipboardPlatform, ClipboardSnapshot};
 use crate::geometry::{Display, DisplayId, DisplayLayout, Rect, Region};
 use crate::permissions::{Capability, PermissionPlatform, PermissionStatus};
-use crate::screenshot::{OverlayId, OverlayWindow, Screenshot};
+use crate::screenshot::{CapturedFrame, OverlayId, OverlayWindow, Screenshot};
 use crate::selection::{ControlInfo, ControlKind};
 use crate::shortcuts::keymap::parse_accelerator;
 use crate::shortcuts::{RegisteredHotkeys, ShortcutAction, ShortcutPlatform};
@@ -29,6 +29,8 @@ use crate::{CaptureError, Platform};
 
 type CGDirectDisplayID = u32;
 type CGImageRef = *mut c_void;
+type CGImageDestinationRef = *mut c_void;
+type CFMutableDataRef = *mut c_void;
 type CGEventRef = *mut c_void;
 type CFTypeRef = *const c_void;
 type CFStringRef = *const c_void;
@@ -120,6 +122,25 @@ extern "C" {
     ) -> CFDictionaryRef;
     static kCFTypeDictionaryKeyCallBacks: *const c_void;
     static kCFTypeDictionaryValueCallBacks: *const c_void;
+    fn CFDataCreateMutable(allocator: *const c_void, capacity: isize) -> CFMutableDataRef;
+    fn CFDataGetLength(data: CFMutableDataRef) -> isize;
+    fn CFDataGetBytePtr(data: CFMutableDataRef) -> *const u8;
+}
+
+#[link(name = "ImageIO", kind = "framework")]
+extern "C" {
+    fn CGImageDestinationCreateWithData(
+        data: CFMutableDataRef,
+        type_identifier: CFStringRef,
+        count: usize,
+        options: CFDictionaryRef,
+    ) -> CGImageDestinationRef;
+    fn CGImageDestinationAddImage(
+        destination: CGImageDestinationRef,
+        image: CGImageRef,
+        properties: CFDictionaryRef,
+    );
+    fn CGImageDestinationFinalize(destination: CGImageDestinationRef) -> bool;
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]
@@ -225,26 +246,13 @@ impl MacosPlatform {
     fn display(&self, id: DisplayId) -> Option<Display> {
         self.displays_vec().into_iter().find(|d| d.id == id)
     }
-}
 
-impl Default for MacosPlatform {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Platform for MacosPlatform {
-    fn displays(&self) -> DisplayLayout {
-        DisplayLayout::new(self.displays_vec())
-    }
-
-    fn overlays(&self) -> Vec<OverlayWindow> {
-        // The floating ball and speech bar are later tickets (T22/T33); until
-        // then there are no app-owned overlay windows to exclude.
-        Vec::new()
-    }
-
-    fn capture(&self, region: Region, _hide: &[OverlayId]) -> Result<Screenshot, CaptureError> {
+    /// Grab one region as a CGImage plus its pixel size. The caller owns the
+    /// returned image and must release it.
+    fn capture_image(
+        &self,
+        region: Region,
+    ) -> Result<(CGImageRef, u32, u32), CaptureError> {
         let display = self.display(region.display_id).ok_or(CaptureError::Cancelled)?;
         // The region is in display-local physical pixels; CGDisplayCreateImageForRect
         // wants a global display-space (point) rectangle.
@@ -269,14 +277,61 @@ impl Platform for MacosPlatform {
         }
         let width = unsafe { CGImageGetWidth(image) };
         let height = unsafe { CGImageGetHeight(image) };
-        unsafe { CGImageRelease(image) };
         if width == 0 || height == 0 {
+            unsafe { CGImageRelease(image) };
             return Err(CaptureError::Internal);
         }
+        Ok((image, width as u32, height as u32))
+    }
+}
+
+impl Default for MacosPlatform {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Platform for MacosPlatform {
+    fn displays(&self) -> DisplayLayout {
+        DisplayLayout::new(self.displays_vec())
+    }
+
+    fn overlays(&self) -> Vec<OverlayWindow> {
+        // The floating ball and speech bar are later tickets (T22/T33); until
+        // then there are no app-owned overlay windows to exclude.
+        Vec::new()
+    }
+
+    fn capture(&self, region: Region, _hide: &[OverlayId]) -> Result<Screenshot, CaptureError> {
+        let (image, width, height) = self.capture_image(region)?;
+        unsafe { CGImageRelease(image) };
         Ok(Screenshot {
-            width: width as u32,
-            height: height as u32,
+            width,
+            height,
             region,
+        })
+    }
+
+    fn capture_png(
+        &self,
+        region: Region,
+        _hide: &[OverlayId],
+    ) -> Result<CapturedFrame, CaptureError> {
+        // `hide` is the plan's overlay exclusion, but this platform owns no
+        // app-window handles: `overlays()` is empty until T22/T33 deliver the
+        // floating ball and speech bar, and the quick-result window is a Tauri
+        // `WebviewWindow` the capture crate never sees. The quick-result trigger
+        // hides its own window before it calls this, so the frame cannot contain
+        // it; the exclusion is asserted against the plan, not re-hid here.
+        let (image, width, height) = self.capture_image(region)?;
+        let png = encode_png(image);
+        unsafe { CGImageRelease(image) };
+        let png = png.ok_or(CaptureError::Internal)?;
+        Ok(CapturedFrame {
+            width,
+            height,
+            region,
+            png,
         })
     }
 
@@ -497,6 +552,48 @@ impl ShortcutPlatform for MacosPlatform {
         if let Some(hot_key) = ref_ptr {
             unsafe { UnregisterEventHotKey(hot_key as EventHotKeyRef) };
         }
+    }
+}
+
+/// Encode one captured image as PNG through ImageIO. The caller keeps ownership
+/// of `image`; `None` means the OS encoder refused the frame.
+fn encode_png(image: CGImageRef) -> Option<Vec<u8>> {
+    unsafe {
+        let data = CFDataCreateMutable(std::ptr::null(), 0);
+        if data.is_null() {
+            return None;
+        }
+        let kind = CFStringCreateWithCString(
+            std::ptr::null(),
+            b"public.png\0".as_ptr() as *const c_char,
+            kCFStringEncodingUTF8,
+        );
+        if kind.is_null() {
+            CFRelease(data as CFTypeRef);
+            return None;
+        }
+        let destination = CGImageDestinationCreateWithData(data, kind, 1, std::ptr::null());
+        CFRelease(kind as CFTypeRef);
+        if destination.is_null() {
+            CFRelease(data as CFTypeRef);
+            return None;
+        }
+        CGImageDestinationAddImage(destination, image, std::ptr::null());
+        let encoded = CGImageDestinationFinalize(destination);
+        CFRelease(destination as CFTypeRef);
+        let bytes = if encoded {
+            let length = CFDataGetLength(data);
+            let pointer = CFDataGetBytePtr(data);
+            if pointer.is_null() || length <= 0 {
+                None
+            } else {
+                Some(std::slice::from_raw_parts(pointer, length as usize).to_vec())
+            }
+        } else {
+            None
+        };
+        CFRelease(data as CFTypeRef);
+        bytes
     }
 }
 

@@ -57,6 +57,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "provider_test", surface: "preferences" },
     CommandSpec { name: "provider_upsert", surface: "preferences" },
     CommandSpec { name: "provider_list", surface: "preferences" },
+    CommandSpec { name: "desktop_quick_result_start", surface: "host" },
+    CommandSpec { name: "desktop_quick_result_status", surface: "host" },
+    CommandSpec { name: "desktop_quick_result_cancel", surface: "host" },
+    CommandSpec { name: "desktop_quick_result_close", surface: "host" },
+    CommandSpec { name: "quick_result_trigger", surface: "host" },
+    CommandSpec { name: "quick_result_close_window", surface: "host" },
     CommandSpec { name: "settings_get", surface: "preferences" },
     CommandSpec { name: "settings_set", surface: "preferences" },
     CommandSpec { name: "settings_reset", surface: "preferences" },
@@ -69,4 +75,5 @@ pub(crate) static MOUNTS: &[&str] = &[
     "history",
     "launcher",
     "preferences",
+    "quick_result",
 ];

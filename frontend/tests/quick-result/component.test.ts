@@ -1,0 +1,216 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  mountQuickResult,
+  remedyFor,
+  type QuickSurfaceView,
+} from "../../src/components/quick-result/result";
+
+const ASSET_ID = "019ba100-0000-7000-8000-0000000000aa";
+
+function emptyView(patch: Partial<QuickSurfaceView> = {}): QuickSurfaceView {
+  return {
+    phase: "running",
+    originalText: "今日は晴れです。",
+    translationText: null,
+    imageUrl: null,
+    progress: { state: "running", stage: "translate", completed: 2, total: 8 },
+    warnings: [],
+    blockedCount: 0,
+    error: null,
+    cancelled: false,
+    canCancel: true,
+    needsInput: false,
+    ...patch,
+  };
+}
+
+function harness() {
+  const root = document.createElement("div");
+  const actions = {
+    cancel: vi.fn(),
+    close: vi.fn(),
+    consentCopy: vi.fn(),
+    openPreferences: vi.fn(),
+  };
+  const handle = mountQuickResult({ root, actions });
+  const query = <T extends Element>(selector: string): T => {
+    const element = root.querySelector<T>(selector);
+    if (element === null) throw new Error(`missing ${selector}`);
+    return element;
+  };
+  return { root, actions, handle, query };
+}
+
+afterEach(() => {
+  document.body.innerHTML = "";
+});
+
+describe("quick-result component", () => {
+  it("renders progress, original text and the cancel action while running", () => {
+    const { handle, query } = harness();
+    handle.update(emptyView());
+
+    expect(query<HTMLElement>('[data-testid="quick-result-phase"]').textContent).toBe("处理中");
+    expect(query<HTMLElement>('[data-testid="quick-result-progress"]').textContent).toBe(
+      "进行中 · 翻译中 · 2/8",
+    );
+    expect(query<HTMLElement>('[data-testid="quick-result-original"]').hidden).toBe(false);
+    expect(query<HTMLElement>('[data-testid="quick-result-cancel"]').hidden).toBe(false);
+    expect(query<HTMLElement>('[data-testid="quick-result-translation"]').hidden).toBe(true);
+  });
+
+  it("shows the rendered translation and hides cancel once succeeded", () => {
+    const { handle, query } = harness();
+    handle.update(
+      emptyView({ phase: "succeeded", translationText: "今天天气晴朗。", canCancel: false }),
+    );
+    expect(query<HTMLElement>('[data-testid="quick-result-translation"]').hidden).toBe(false);
+    expect(
+      query<HTMLElement>('[data-testid="quick-result-translation"]').textContent,
+    ).toContain("今天天气晴朗。");
+    expect(query<HTMLElement>('[data-testid="quick-result-cancel"]').hidden).toBe(true);
+  });
+
+  it("renders an OCR low-confidence warning next to the result", () => {
+    const { handle, query } = harness();
+    handle.update(
+      emptyView({
+        phase: "succeeded",
+        translationText: "译文",
+        canCancel: false,
+        warnings: [{ code: "OCR_LOW_CONFIDENCE", message: "0.42" }],
+      }),
+    );
+    const warnings = query<HTMLElement>('[data-testid="quick-result-warnings"]');
+    expect(warnings.hidden).toBe(false);
+    const items = warnings.querySelectorAll('[data-testid="quick-result-warning"]');
+    expect(items).toHaveLength(1);
+    expect(items[0]?.textContent).toContain("OCR 低置信度");
+    expect(items[0]?.textContent).toContain("0.42");
+  });
+
+  it("shows the blocked count and never claims everything was translated", () => {
+    const { handle, query } = harness();
+    handle.update(
+      emptyView({
+        phase: "succeeded",
+        translationText: "仅这段译文",
+        blockedCount: 2,
+        canCancel: false,
+        warnings: [{ code: "KEYWORD_BLOCKED", message: "" }],
+      }),
+    );
+    const blocked = query<HTMLElement>('[data-testid="quick-result-blocked"]');
+    expect(blocked.hidden).toBe(false);
+    expect(blocked.textContent).toContain("2 段");
+    expect(blocked.textContent).toContain("保留原文");
+    expect(blocked.textContent).not.toContain("全部已翻译");
+    expect(query<HTMLElement>('[data-testid="quick-result"]').textContent).not.toContain(
+      "全部已翻译",
+    );
+  });
+
+  it("offers the executable remedy for a missing model", () => {
+    const { handle, query } = harness();
+    handle.update(
+      emptyView({
+        phase: "failed",
+        progress: null,
+        canCancel: false,
+        error: {
+          code: "MODEL_UNAVAILABLE",
+          message_key: "error.model_unavailable",
+          retryable: false,
+        },
+      }),
+    );
+    const error = query<HTMLElement>('[data-testid="quick-result-error"]');
+    expect(error.hidden).toBe(false);
+    expect(error.textContent).toContain("本地模型不可用");
+    const remedy = query<HTMLButtonElement>('[data-testid="quick-result-remedy"]');
+    expect(remedy.hidden).toBe(false);
+    expect(remedy.textContent).toBe("打开设置安装模型");
+    expect(remedy.dataset["settings"]).toBe("true");
+  });
+
+  it("keeps the captured image visible for a failed OCR and offers copy/OCR after an unreadable selection", () => {
+    const { handle, query } = harness();
+    handle.update(
+      emptyView({
+        phase: "failed",
+        progress: null,
+        canCancel: false,
+        originalText: null,
+        imageUrl: `transly://asset/${ASSET_ID}/original`,
+        error: {
+          code: "MODEL_UNAVAILABLE",
+          message_key: "error.model_unavailable",
+          retryable: false,
+        },
+      }),
+    );
+    const image = query<HTMLImageElement>('[data-testid="quick-result-image"]');
+    expect(image.hidden).toBe(false);
+    expect(image.getAttribute("src")).toBe(`transly://asset/${ASSET_ID}/original`);
+
+    handle.update(
+      emptyView({
+        phase: "needs_input",
+        originalText: null,
+        progress: null,
+        canCancel: false,
+        needsInput: true,
+        error: {
+          code: "INPUT_REQUIRED",
+          message_key: "capture.selection_unavailable",
+          retryable: false,
+        },
+      }),
+    );
+    expect(query<HTMLElement>('[data-testid="quick-result-remedies"]').hidden).toBe(false);
+    expect(query<HTMLElement>('[data-testid="quick-result-copy"]').hidden).toBe(false);
+    expect(query<HTMLElement>('[data-testid="quick-result-ocr-hint"]').textContent).toContain(
+      "截图快捷键",
+    );
+  });
+
+  it("never shows a translation after cancel, even if one was rendered before", () => {
+    const { handle, query } = harness();
+    handle.update(emptyView({ phase: "succeeded", translationText: "旧译文", canCancel: false }));
+    expect(query<HTMLElement>('[data-testid="quick-result-translation"]').hidden).toBe(false);
+
+    handle.update(
+      emptyView({ phase: "cancelled", translationText: "旧译文", cancelled: true, canCancel: false }),
+    );
+    expect(query<HTMLElement>('[data-testid="quick-result-cancelled"]').hidden).toBe(false);
+    expect(query<HTMLElement>('[data-testid="quick-result-translation"]').hidden).toBe(true);
+    expect(query<HTMLElement>('[data-testid="quick-result"]').dataset["cancelled"]).toBe("true");
+  });
+
+  it("wires cancel and close to the provided actions", () => {
+    const { handle, query, actions } = harness();
+    handle.update(emptyView());
+    query<HTMLButtonElement>('[data-testid="quick-result-cancel"]').click();
+    query<HTMLButtonElement>('[data-testid="quick-result-close"]').click();
+    expect(actions.cancel).toHaveBeenCalledTimes(1);
+    expect(actions.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("maps permission and engine failures to a settings remedy", () => {
+    expect(
+      remedyFor({
+        code: "PERMISSION_DENIED",
+        message_key: "capture.permission_denied",
+        retryable: false,
+      })?.settings,
+    ).toBe(true);
+    expect(
+      remedyFor({
+        code: "MODEL_UNAVAILABLE",
+        message_key: "error.engine_unavailable",
+        retryable: false,
+      })?.label,
+    ).toBe("打开设置");
+  });
+});

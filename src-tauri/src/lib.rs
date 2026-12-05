@@ -10,6 +10,7 @@ pub mod model_operations;
 mod pipeline_dispatch;
 mod pipeline_handlers;
 mod pipeline_registry;
+pub mod quick_result;
 pub mod ui_dispatch;
 mod ui_registry;
 pub mod ui_subscription;
@@ -40,7 +41,9 @@ pub fn run() {
             ui_dispatch::ui_status,
             ui_dispatch::desktop_subscribe,
             ui_dispatch::desktop_ack,
-            desktop_windows::open_preferences
+            desktop_windows::open_preferences,
+            quick_result::quick_result_trigger,
+            quick_result::quick_result_close_window
         ])
         .setup(|app| {
             bootstrap::install(&app.handle());
@@ -49,6 +52,18 @@ pub fn run() {
             // suite can capture it without a launcher entry (T21).
             if std::env::var_os("TRANSLY_SMOKE_OPEN_PREFERENCES").is_some() {
                 let _ = desktop_windows::open(&app.handle());
+            }
+            // Smoke hook for the quick-result suite (T32): a literal text runs
+            // the real trigger and opens the overlay. It is not a product entry
+            // and is inert unless the variable is set.
+            if let Ok(text) = std::env::var("TRANSLY_SMOKE_QUICK_RESULT_TEXT") {
+                let _ = quick_result::trigger(
+                    &app.handle(),
+                    "text",
+                    Some(serde_json::json!({ "text": text, "source_lang": "ja" })),
+                );
+            } else if std::env::var_os("TRANSLY_SMOKE_OPEN_QUICK_RESULT").is_some() {
+                let _ = quick_result::open(&app.handle());
             }
             Ok(())
         })
@@ -118,6 +133,11 @@ fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>) {
         // Carbon). On an OS without one it is the Unsupported platform, which
         // classifies every capability instead of fabricating a frame.
         .with_capture(transly_capture::product_platform());
+    // The engine's OCR workspace: the delivered registration writes
+    // `ocr-<job_id>.json` there and the quick-result flow reads it back.
+    if let Ok(workspace) = app.path().app_local_data_dir() {
+        config = config.with_workspace(workspace);
+    }
     if let (Ok(profile_path), Ok(token)) = (
         std::env::var("TRANSLY_SMOKE_PROVIDER_PROFILE"),
         std::env::var("TRANSLY_SMOKE_PROVIDER_TOKEN"),

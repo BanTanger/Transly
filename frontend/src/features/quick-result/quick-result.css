@@ -1,0 +1,9 @@
+/* The quick-result window is the component plus the window's own frame. */
+
+[data-feature="quick-result"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+}

@@ -61,6 +61,10 @@ pub struct JobHostConfig {
     /// where none exists); tests and the driver override it with
     /// [`transly_capture::FakePlatform`] through [`Self::with_capture`].
     pub capture: Arc<dyn transly_capture::Platform>,
+    /// The engine's granted workspace. The delivered OCR registration writes
+    /// `ocr-<job_id>.json` there; the quick-result flow reads that artifact
+    /// instead of inventing block geometry in Rust.
+    pub workspace: Option<PathBuf>,
 }
 
 impl JobHostConfig {
@@ -76,6 +80,7 @@ impl JobHostConfig {
             supervisor: None,
             secrets: Arc::from(default_store()),
             capture: transly_capture::product_platform(),
+            workspace: None,
         }
     }
 
@@ -116,6 +121,11 @@ impl JobHostConfig {
 
     pub fn with_capture(mut self, capture: Arc<dyn transly_capture::Platform>) -> Self {
         self.capture = capture;
+        self
+    }
+
+    pub fn with_workspace(mut self, workspace: impl Into<PathBuf>) -> Self {
+        self.workspace = Some(workspace.into());
         self
     }
 }
@@ -179,6 +189,10 @@ pub(crate) struct Host {
     pub(crate) stopping: AtomicBool,
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) capture: crate::commands::capture::CaptureState,
+    pub(crate) workspace: Option<PathBuf>,
+    /// The in-memory quick-result session. It never reaches SQLite; the Job it
+    /// points at is canonical and survives the window.
+    pub(crate) quick_result: Mutex<crate::quick_result::Session>,
 }
 
 impl Host {
@@ -367,6 +381,8 @@ impl JobHost {
             stopping: AtomicBool::new(false),
             secrets: config.secrets,
             capture: crate::commands::capture::CaptureState::new(config.capture),
+            workspace: config.workspace,
+            quick_result: Mutex::new(crate::quick_result::Session::default()),
         });
 
         recover::interrupt_stale(&host)?;
