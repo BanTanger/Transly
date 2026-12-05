@@ -1801,7 +1801,7 @@ def validate_corpus(root: Path, rights_root: Path = None) -> tuple:
             errors.extend(sample_errors)
             for gap in sample_gaps:
                 if gap.startswith("E_INPUT"):
-                    errors.append(gap[7:].strip())
+                    errors.append(gap[len("E_INPUT "):].strip())
                 else:
                     gaps.append(gap)
     errors.extend(validate_rights_registry(rights_root, manifests))

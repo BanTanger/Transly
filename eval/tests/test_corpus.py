@@ -223,6 +223,21 @@ def test_corrupted_pdf_structure_is_e_input(tmp_path):
     assert any("missing xref/trailer" in e or "startxref" in e for e in errors)
 
 
+def test_cli_reports_e_input_exit_code(tmp_path):
+    base = tmp_path / "eval"
+    shutil.copytree(EVAL / "tools", base / "tools")
+    shutil.copytree(CORPUS, base / "corpus")
+    shutil.copytree(EVAL / "rights", base / "rights")
+    (base / "corpus/subtitle/sub-02/input/dialogue.srt").unlink()
+    completed = subprocess.run(
+        [sys.executable, str(base / "tools/build-fixtures.py"), "--validate-only"],
+        cwd=str(tmp_path), capture_output=True, text=True, timeout=300)
+    assert completed.returncode == 2, completed.stderr
+    payload = json.loads(completed.stdout)
+    assert payload["code"] == "E_INPUT"
+    assert any("asset missing: input/dialogue.srt" in e for e in payload["errors"])
+
+
 def test_require_reviewed_returns_e_review_required():
     completed = subprocess.run(
         [sys.executable, str(TOOL), "--validate-only", "--require-reviewed"],
