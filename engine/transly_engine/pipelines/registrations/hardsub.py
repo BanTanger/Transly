@@ -7,8 +7,8 @@ validates the user-confirmed region (an invalid region is the closed
 the results into PTS-timed cues, and ``merge_cues`` merges the picture cues with
 the ASR cues from the ``transcribe`` artifact. The optional polish is a pure
 function, not a route. The region travels through a workspace manifest written by
-the runtime (the driver writes it directly); frames stay in memory and never
-touch disk.
+the product seam (the ``video_set_hardsub_region`` command) or, in the developer
+driver, directly by the scenario; frames stay in memory and never touch disk.
 """
 
 from __future__ import annotations
@@ -228,8 +228,10 @@ def ocr_hardsub(context: Any) -> Mapping[str, Any]:
     """Recognize each kept frame and fold the results into PTS-timed cues.
 
     A corrupt or unrecognizable frame is skipped and counted, never dropping the
-    whole run. The report records the OCR count and elapsed time (acceptance
-    requires it, never claims frame-level precision).
+    whole run. Missing OCR weights are a classified ``CapabilityUnavailable``
+    (``MODEL_UNAVAILABLE``) pause, never an empty success. The report records the
+    OCR count and elapsed time (acceptance requires it, never claims frame-level
+    precision).
     """
 
     job = _job(context)
@@ -252,10 +254,14 @@ def ocr_hardsub(context: Any) -> Mapping[str, Any]:
                     b"", model_assets=None, fixture_dir=None
                 )
                 text, confidence = recognition.text, recognition.confidence
-            except MissingModelError:
-                # No granted weights: the picture branch is unsupported and the
-                # caller continues to the next source; no fabricated cue.
-                return {}
+            except MissingModelError as error:
+                # No granted OCR weights is a classified MODEL_UNAVAILABLE pause
+                # (docs/design/22-hardsub-ocr.md §7), never an empty success: a
+                # silent `{}` here would let the worker ingest zero segments and
+                # finish the Job "succeeded". The ASR fallback is only for "all
+                # three sources produced no valid cue", which missing weights is
+                # not.
+                raise CapabilityUnavailable(str(error)) from error
         if not text:
             skipped += 1
             continue

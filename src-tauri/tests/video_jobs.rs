@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use transly_app::jobs::{JobHost, JobHostConfig};
 use transly_runtime::engine::EngineLaunch;
-use transly_core::Id;
+use transly_core::{ErrorCode, Id};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -382,9 +382,19 @@ fn a_local_video_with_a_confirmed_region_runs_the_hardsub_branch() {
     let job_id = created["id"].as_str().expect("job id").to_owned();
     let document_id = created["document_id"].as_str().expect("document id").to_owned();
 
-    // The user confirms a region before the worker reaches the picture branch;
-    // the manifest arms detect_region/sample_frames/ocr_hardsub/merge_cues.
-    write_region_manifest(workspace.path(), &job_id);
+    // The user confirms a region through the product command (the subtitle-bar
+    // seam); the written manifest arms detect_region/sample_frames/ocr_hardsub/
+    // merge_cues.
+    let confirmed = host
+        .invoke(
+            "video_set_hardsub_region",
+            json!({
+                "job_id": job_id,
+                "region": { "x0": 0.1, "y0": 0.8, "x1": 0.9, "y1": 0.95 },
+            }),
+        )
+        .expect("video_set_hardsub_region");
+    assert_eq!(confirmed["region"]["x0"], 0.1);
 
     let summary = wait_terminal(&host, &job_id);
     assert_eq!(summary["state"], "succeeded", "hardsub job: {summary}");
@@ -426,6 +436,115 @@ fn a_local_video_without_a_region_falls_through_to_audio() {
     assert_eq!(
         summary["error"]["stage"], "extract_audio",
         "the worker fell through to the audio branch, not the hardsub branch: {summary}"
+    );
+    let _ = host.shutdown();
+}
+
+#[test]
+fn video_set_hardsub_region_writes_and_validates_the_manifest() {
+    // A hermetic host (no engine, no worker) is enough: the command only reads
+    // the in-memory video ref and the granted workspace.
+    let root = tempfile::tempdir().expect("data root");
+    let workspace = tempfile::tempdir().expect("workspace");
+    let config = JobHostConfig::new(root.path().to_path_buf(), EngineLaunch::new("python3"))
+        .without_worker()
+        .with_workspace(workspace.path());
+    let host = JobHost::open_hermetic(config).expect("hermetic host");
+
+    let created = host
+        .invoke("create_job", local_create_args("hardsub_local.mp4"))
+        .expect("local video job");
+    let job_id = created["id"].as_str().expect("job id").to_owned();
+
+    // A valid region writes the manifest the worker's picture branch reads.
+    let confirmed = host
+        .invoke(
+            "video_set_hardsub_region",
+            json!({
+                "job_id": job_id,
+                "region": { "x0": 0.1, "y0": 0.8, "x1": 0.9, "y1": 0.95 },
+            }),
+        )
+        .expect("valid region");
+    assert_eq!(confirmed["region"]["x0"], 0.1);
+    let manifest = std::fs::read_to_string(workspace.path().join(format!("region-{job_id}.json")))
+        .expect("manifest written");
+    let parsed: serde_json::Value = serde_json::from_str(&manifest).expect("manifest is json");
+    assert_eq!(parsed["x0"], 0.1);
+    assert_eq!(parsed["x1"], 0.9);
+
+    // An out-of-screen region is refused before any file is written.
+    let invalid = host
+        .invoke(
+            "video_set_hardsub_region",
+            json!({
+                "job_id": job_id,
+                "region": { "x0": 1.2, "y0": 0.8, "x1": 1.5, "y1": 0.95 },
+            }),
+        )
+        .expect_err("invalid region refused");
+    assert_eq!(invalid.code, ErrorCode::InvalidArgument);
+    assert_eq!(invalid.message_key.as_str(), "video.region_invalid");
+
+    // A link Job has no picture branch, so the region is refused.
+    let link = host
+        .invoke("create_job", create_args("https://fixture.test/no_subtitle"))
+        .expect("link video job");
+    let link_id = link["id"].as_str().expect("link job id").to_owned();
+    let refused = host
+        .invoke(
+            "video_set_hardsub_region",
+            json!({
+                "job_id": link_id,
+                "region": { "x0": 0.1, "y0": 0.8, "x1": 0.9, "y1": 0.95 },
+            }),
+        )
+        .expect_err("link region refused");
+    assert_eq!(refused.code, ErrorCode::NotFound);
+    assert_eq!(
+        refused.message_key.as_str(),
+        "video.region_requires_local_video"
+    );
+
+    // An unknown Job id is refused too.
+    let unknown = host
+        .invoke(
+            "video_set_hardsub_region",
+            json!({
+                "job_id": request_id().as_str(),
+                "region": { "x0": 0.1, "y0": 0.8, "x1": 0.9, "y1": 0.95 },
+            }),
+        )
+        .expect_err("unknown job refused");
+    assert_eq!(unknown.code, ErrorCode::NotFound);
+
+    let _ = host.shutdown();
+}
+
+#[test]
+fn a_local_video_with_missing_ocr_weights_is_a_model_unavailable_pause() {
+    let Some(_python) = resolve_python() else {
+        eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
+        return;
+    };
+    let workspace = tempfile::tempdir().expect("workspace");
+    let (host, _root) = open_hardsub_host(&workspace).expect("hardsub host");
+
+    let created = host
+        .invoke("create_job", local_create_args("hardsub_unrecognized.mp4"))
+        .expect("local video job");
+    let job_id = created["id"].as_str().expect("job id").to_owned();
+
+    // The region is confirmed, but the fixture frames carry no recognized text,
+    // so the real recognizer reports missing OCR weights. That must be a
+    // classified MODEL_UNAVAILABLE pause, never a success with zero segments.
+    write_region_manifest(workspace.path(), &job_id);
+
+    let summary = wait_terminal(&host, &job_id);
+    assert_eq!(summary["state"], "failed", "no-weights job: {summary}");
+    assert_eq!(
+        summary["error"]["code"], "MODEL_UNAVAILABLE",
+        "missing OCR weights is a classified pause, not an empty success: {summary}"
     );
     let _ = host.shutdown();
 }

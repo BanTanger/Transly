@@ -93,6 +93,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "speech_bar_get_state", surface: "speech" },
     CommandSpec { name: "speech_bar_close_session", surface: "speech" },
     CommandSpec { name: "video_link_declaration", surface: "host" },
+    CommandSpec { name: "video_set_hardsub_region", surface: "host" },
     CommandSpec { name: "open_preferences", surface: "preferences" },
     CommandSpec { name: "desktop_sync", surface: "preferences" },
     CommandSpec { name: "desktop_show_launcher", surface: "preferences" },

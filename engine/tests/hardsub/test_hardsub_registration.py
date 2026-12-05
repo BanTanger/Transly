@@ -219,6 +219,34 @@ def test_all_empty_frames_is_region_invalid(monkeypatch, tmp_path):
     assert exc.value.domain_code == "VL_HARDSUB_REGION_INVALID"
 
 
+def test_missing_ocr_weights_is_model_unavailable(monkeypatch, tmp_path):
+    # Frames without recognized text route through the real recognizer, which
+    # raises MissingModelError when no weights are granted. That is a classified
+    # MODEL_UNAVAILABLE pause, never an empty success the worker would ingest as
+    # zero segments.
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    job = "no-weights"
+    _write_region(tmp_path, job, {"x0": 0.1, "y0": 0.8, "x1": 0.9, "y1": 0.95})
+
+    dispatcher = build_dispatcher()
+    assert dispatcher.dispatch(local_video_context("detect_region", job_id=job)) == {}
+    assert (
+        dispatcher.dispatch(
+            local_video_context(
+                "sample_frames", job_id=job, media_path="hardsub_unrecognized.mp4"
+            )
+        )
+        == {}
+    )
+    with pytest.raises(CapabilityUnavailable):
+        dispatcher.dispatch(
+            local_video_context(
+                "ocr_hardsub", job_id=job, media_path="hardsub_unrecognized.mp4"
+            )
+        )
+
+
 def test_suggest_candidates_require_explicit_confirmation(monkeypatch, tmp_path):
     monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
     fixtures.configure_test_fixtures(FIXTURE_ROOT)
