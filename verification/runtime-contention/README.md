@@ -14,7 +14,10 @@
 - 前一进程释放（`request_stop` + `confirm_stopped`）后才授予下一能力，按入队顺序交接；
 - batch 等待 30 秒后提升至 interactive 并按原入队时间执行；
 - 第 65 个待执行阶段返回 `QUEUE_FULL` 且原单元可继续，不丢 Segment；
-- 取消活动请求与 OOM 缺失权重暂停都不泄漏租约、不重复提交、不触发云请求。
+- 取消活动请求与 OOM 缺失权重暂停都不泄漏租约、不重复提交、不触发云请求；
+- 权重经 catalog 逐项校验（大小 + sha256）后才生成 `candidate` 并真正拉起运行时进程
+  （llama-server / whisper-cli / onnxruntime），记录 PID/起止时间；缺失、空文件或
+  篡改的权重一律 `NOT VERIFIED`，绝不伪造就绪。
 
 CPU ASR（`sensevoice-small-int8`）只用于断言它**不是** GPU 竞争替代品，绝不冒充。
 
@@ -32,10 +35,12 @@ cargo run -p transly-driver -- scenario gpu-contention \
 
 ## 缺测分类
 
-真实推理在本环境不可执行：无 llama-server GPU 二进制、无 Qwen3/Whisper/LaMa
-权重，因此三项能力均标记为 `NOT VERIFIED: weights absent from --model-assets;
-will not download`。场景只记录 catalog 聚合摘要、平台/backend/build 与租约/设备
-记录，不下载权重，不以 CPU ASR 或 fake 代替 GPU 竞争。
+本宿主具备真实 Metal GPU（Apple Silicon）与 `llama-server`、`whisper-cli` 二进制，
+缺失的只有 Qwen3/Whisper/LaMa 权重。因此三项能力均标记为
+`NOT VERIFIED`（`no <model> weights`），不下载权重、不以 CPU ASR 或 fake 代替 GPU
+竞争。空文件与篡改文件同样被拒绝：空权重报 `empty <model> weights`，大小或 sha256
+不匹配报 `<model> weights size/hash mismatch`。场景记录平台/backend/build 与逐项
+catalog 摘要、租约/设备/进程记录，权重经校验通过才真正拉起运行时进程。
 
 | 能力 | manifest | 状态 | 缺测原因 |
 |---|---|---|---|
