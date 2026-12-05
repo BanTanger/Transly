@@ -17,6 +17,10 @@ pub mod ui_subscription;
 pub use bootstrap::{
     BootstrapError, BootstrapStatus, BuildManifest, DesktopRuntime, PackageLayout,
 };
+/// The delivered Stage dispatcher, exported so developer scenarios can send a
+/// unit through the same route table the Job uses. Product code reaches it
+/// through `JobHost`; nothing else outside this crate constructs one.
+pub use pipeline_dispatch::PipelineDispatcher;
 
 use tauri::{Manager, Runtime};
 

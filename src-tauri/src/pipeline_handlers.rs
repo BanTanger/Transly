@@ -3,5 +3,8 @@
 //! generated registry rejects duplicates, unknown stages and missing
 //! implementations.
 
+#[path = "pipeline_handlers/subtitle.rs"]
+pub(crate) mod subtitle;
+
 #[path = "pipeline_handlers/text.rs"]
 pub(crate) mod text;

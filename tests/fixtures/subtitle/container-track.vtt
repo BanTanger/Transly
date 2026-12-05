@@ -1,0 +1,7 @@
+WEBVTT
+X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:900000
+
+NOTE Extracted text track from a Matroska container.
+
+00:00:01.000 --> 00:00:02.500
+Hello from a container text track.

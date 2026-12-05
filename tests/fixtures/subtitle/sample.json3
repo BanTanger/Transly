@@ -1,0 +1,4 @@
+{"wireMagic":"pb3","events":[
+{"tStartMs":1200,"dDurationMs":2200,"segs":[{"utf8":"明日","tOffsetMs":0},{"utf8":"起きます。","tOffsetMs":800}]},
+{"tStartMs":3600,"dDurationMs":2500,"segs":[{"utf8":"今日は晴れです。","tOffsetMs":0},{"utf8":"\n散歩に行きます。","tOffsetMs":1200}]}
+]}

@@ -36,9 +36,10 @@ RUST_OUTPUT = Path("src-tauri/src/pipeline_registry_generated.rs")
 PYTHON_HANDLERS = Path("engine/transly_engine/pipelines/registrations")
 PYTHON_OUTPUT = Path("engine/transly_engine/pipelines/registry_generated.py")
 
-# Closed input-subtype whitelist. Text is the delivered capture input; a future
-# capability adds its value here together with its own registration.
-INPUT_SUBTYPES = frozenset({"text"})
+# Closed input-subtype whitelist. Text is the delivered capture input and cue is
+# the subtitle document; a future capability adds its value here together with
+# its own registration.
+INPUT_SUBTYPES = frozenset({"text", "cue"})
 
 _RUST_ROUTE = re.compile(
     r"RouteDescriptor\s*\{\s*"
@@ -102,6 +103,10 @@ def parse_rust_file(
     stage_paths: dict[str, list[list[str]]],
 ) -> list[tuple[str, str, str, str]]:
     source = path.read_text(encoding="utf-8")
+    # Handler tests build throwaway descriptors to prove rejection, so they are
+    # not routes. A file keeps its test module last; everything from the first
+    # `#[cfg(test)]` on is test-only code.
+    source = re.sub(r"#\[cfg\(test\)\][\s\S]*$", "", source)
     literals = len(re.findall(r"\bRouteDescriptor\s*\{", source))
     routes = []
     for match in _RUST_ROUTE.finditer(source):
