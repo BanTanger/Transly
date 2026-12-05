@@ -3,7 +3,7 @@ import "./styles/shell.css";
 
 import { applySeedTheme } from "./seed/theme";
 import { mountHostShell } from "./components/host/shell";
-import { PREFERENCES_LABEL, startHost } from "./app/host";
+import { startHost } from "./app/host";
 
 const root = document.getElementById("app");
 if (root === null) {
@@ -12,9 +12,9 @@ if (root === null) {
 
 applySeedTheme();
 void startHost(root).then((handle) => {
-  // The preferences window is owned by its feature mount; the launcher keeps
-  // the quiet host shell until T21 adds entries.
-  if (handle.windowLabel !== PREFERENCES_LABEL) {
+  // A window whose feature did not mount keeps the quiet status shell, so a
+  // build with no product surface never looks like a working one.
+  if (handle.registry.ids().length === 0) {
     mountHostShell(root, "Transly", handle.status);
   }
   window.addEventListener("beforeunload", () => handle.unmount(), { once: true });

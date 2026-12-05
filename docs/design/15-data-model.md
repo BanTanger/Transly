@@ -605,6 +605,9 @@ list_job_warnings(job_id:Id,cursor:string|null,limit:int=50) -> Result<WarningPa
 list_history_items(history_id:Id,cursor:string|null,limit:int=50) -> Result<HistoryItemPage>
 create_job(client_request_id:Id,document_id:Id|null,pipeline:Pipeline,
            input_ref:object,options:Job.options) -> Result<JobSummary>
+create_text_job(client_request_id:Id,text:string,source_lang:Lang,options:Job.options) -> Result<JobSummary>
+list_jobs(document_id:Id|null,cursor:string|null,limit:int=50) -> Result<JobListPage>
+export_document(document_id:Id,output_format:OutputFormat|null) -> Result<JobSummary>
 resume_job(job_id:Id) -> Result<JobSummary>
 cancel_job(job_id:Id) -> Result<JobSummary>
 select_translation(segment_id:Id,translation_id:Id,expected_source_revision:int) -> Result<TranslationSummary>

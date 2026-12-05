@@ -24,6 +24,25 @@ const settings: SettingsClient = {
   },
 };
 
+const providers = {
+  list: async () => ({ items: [], default_profile_id: null }),
+  get: async () => {
+    throw new Error("unused");
+  },
+  upsert: async () => {
+    throw new Error("unused");
+  },
+  setSecret: async () => {
+    throw new Error("unused");
+  },
+  clearSecret: async () => {
+    throw new Error("unused");
+  },
+  test: async () => {
+    throw new Error("unused");
+  },
+};
+
 describe("mount registry v1", () => {
   it("rejects duplicate ids and unknown versions", () => {
     const registry = new MountRegistry();
@@ -47,7 +66,7 @@ describe("mount registry v1", () => {
         };
       },
     });
-    registry.mountAll({ root: document.createElement("div"), ipc, settings, windowLabel: "launcher", title: "demo" });
+    registry.mountAll({ root: document.createElement("div"), ipc, settings, providers, openPreferences: async () => {}, windowLabel: "launcher", title: "demo" });
     registry.unmountAll();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
     expect(registry.ids()).toEqual(["demo"]);

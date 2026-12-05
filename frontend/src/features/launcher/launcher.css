@@ -1,0 +1,177 @@
+/* Launcher surface: input, job card, history and the inline result document. */
+
+.launcher {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+
+/* Feature views toggle `hidden`; a flex display would otherwise win. */
+.launcher [hidden] {
+  display: none !important;
+}
+
+.launcher-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.launcher-header h1 {
+  margin: 0;
+  font-size: 1.3em;
+}
+
+.launcher-header button {
+  padding: 6px 14px;
+}
+
+.launcher-input {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.launcher-input textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 160px;
+  resize: vertical;
+  padding: 10px;
+  font: inherit;
+  line-height: 1.5;
+}
+
+.launcher-input select {
+  align-self: flex-start;
+  padding: 6px 8px;
+}
+
+.launcher-input button {
+  align-self: flex-start;
+  padding: 8px 20px;
+}
+
+.launcher-target {
+  margin: 0;
+  opacity: 0.75;
+  font-size: 0.9em;
+}
+
+.launcher-error,
+.launcher-job-error {
+  margin: 0;
+  color: var(--transly-danger, #c0392b);
+}
+
+.launcher-job {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--transly-border, rgba(0, 0, 0, 0.15));
+  border-radius: 8px;
+}
+
+.launcher-job-state {
+  font-weight: 600;
+  min-width: 4.5em;
+}
+
+.launcher-job[data-state="cancelled"] .launcher-job-state,
+.launcher-job[data-state="cancelling"] .launcher-job-state {
+  color: var(--transly-warn, #b26a00);
+}
+
+/* A bare button in the column layout must not stretch across the page. */
+.launcher > button {
+  align-self: flex-start;
+}
+
+.document-actions {
+  align-self: flex-start;
+  flex-wrap: wrap;
+}
+
+.launcher-job [data-testid="job-progress"] {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.launcher-history ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.launcher-history li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 10px 12px;
+  border-top: 1px solid var(--transly-border, rgba(0, 0, 0, 0.1));
+  cursor: pointer;
+}
+
+.launcher-history li:hover {
+  background: var(--transly-hover, rgba(0, 0, 0, 0.04));
+}
+
+.history-state {
+  flex: none;
+  min-width: 5em;
+  font-weight: 600;
+}
+
+.history-excerpt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+.launcher-document {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Shared result-document view, rendered by components/document/doc-view. */
+.document-segments {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.document-segments li {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--transly-border, rgba(0, 0, 0, 0.08));
+}
+
+.document-segments li > span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.document-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.export-status {
+  opacity: 0.85;
+}
