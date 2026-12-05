@@ -10,7 +10,11 @@ import pytest
 from transly_engine.video import adapters
 from transly_engine.video.cookies.errors import VideoLinkError
 from transly_engine.video.resolve import MediaError
-from transly_engine.video.worker import RATE_LIMIT_COOLDOWN_SECONDS, SOCKET_TIMEOUT_SECONDS
+from transly_engine.video.worker import (
+    AUDIO_TIMEOUT_SECONDS,
+    RATE_LIMIT_COOLDOWN_SECONDS,
+    SOCKET_TIMEOUT_SECONDS,
+)
 
 
 def test_rate_limit_cooldown_is_sixty_seconds():
@@ -58,3 +62,69 @@ def test_real_downloader_rejects_private_target(tmp_path):
 def test_real_space_reports_available_bytes(tmp_path):
     available = adapters.real_space()(tmp_path)
     assert available > 0
+
+
+def test_classify_ytdlp_geo_restricted_is_region_locked():
+    from yt_dlp.utils import GeoRestrictedError
+
+    classified = adapters._classify_ytdlp(GeoRestrictedError("not available in your region"))
+    assert classified.code is VideoLinkError.REGION_RESTRICTED
+
+
+def test_classify_ytdlp_unknown_is_extraction_failed():
+    classified = adapters._classify_ytdlp(RuntimeError("something else broke"))
+    assert classified.code is VideoLinkError.EXTRACTION_FAILED
+
+
+def test_real_ffmpeg_uses_the_audio_budget_as_the_total_run_bound(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_run(args, cwd, capture_output, timeout):
+        captured["timeout"] = timeout
+        return adapters.subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(adapters.subprocess, "run", fake_run)
+    monkeypatch.setattr(adapters, "_which", lambda _name: "/usr/bin/ffmpeg")
+    adapters.real_ffmpeg()(("ffmpeg", "-i", "long.mp4"), tmp_path)
+    assert captured["timeout"] == AUDIO_TIMEOUT_SECONDS
+
+
+def test_info_from_dict_projects_the_real_subtitle_shape():
+    from transly_engine.video.resolve import MANUAL
+
+    info = {
+        "title": "One video",
+        "duration": 61.5,
+        "language": "en",
+        "subtitles": {
+            "zh-Hans": [{"ext": "vtt", "url": "https://cdn/zh.vtt"}],
+            "en": [
+                {"ext": "json3", "url": "https://cdn/en.json3"},
+                {"ext": "vtt", "url": "https://cdn/en.vtt"},
+            ],
+        },
+        "automatic_captions": {
+            "en": [{"ext": "srv3", "url": "https://cdn/en.srv3"}],
+        },
+        "formats": [
+            {"url": "https://cdn/audio.m4a", "abr": 128, "vcodec": "none"},
+            {"url": "https://cdn/video.mp4", "abr": 128, "vcodec": "avc1"},
+        ],
+    }
+
+    media = adapters._info_from_dict(info)
+    assert media.duration_ms == 61_500
+    assert media.language == "en"
+
+    manual = {track.language: track for track in media.subtitles}
+    assert set(manual) == {"zh-Hans", "en"}
+    assert manual["en"].source == MANUAL
+    assert manual["en"].formats == ("json3", "vtt")
+    assert manual["en"].url == "https://cdn/en.json3"
+
+    auto = {track.language: track for track in media.automatic_captions}
+    assert auto["en"].formats == ("srv3",)
+
+    assert len(media.audio_formats) == 1
+    assert media.audio_formats[0].url == "https://cdn/audio.m4a"
+    assert media.has_audio_track is True

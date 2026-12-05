@@ -46,6 +46,7 @@ const FAULT_CASES: &[(&str, &str)] = &[
     ("playlist", "VL_NOT_SINGLE_MEDIA"),
     ("live", "VL_NOT_SINGLE_MEDIA"),
     ("region", "VL_NETWORK"),
+    ("region_restricted", "VL_REGION_RESTRICTED"),
     ("login", "VL_LOGIN_REQUIRED"),
     ("rate_limited", "VL_RATE_LIMITED"),
     ("timeout", "VL_TIMEOUT"),

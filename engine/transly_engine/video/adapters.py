@@ -94,7 +94,11 @@ def real_space() -> Callable[[Path], int]:
 
 
 def real_ffmpeg() -> Callable[[Sequence[str], Path], int]:
-    """Run ``ffmpeg`` as a subprocess, returning its exit code."""
+    """Run ``ffmpeg`` as a subprocess, returning its exit code.
+
+    The total run bound is the 45-minute audio budget, not the 60-second stall
+    timeout: a long audio extraction must survive minutes of steady progress.
+    """
 
     def run(args: Sequence[str], work_dir: Path) -> int:
         ffmpeg = _which("ffmpeg")
@@ -102,7 +106,7 @@ def real_ffmpeg() -> Callable[[Sequence[str], Path], int]:
             raise DependencyError("ffmpeg")
         work_dir.mkdir(parents=True, exist_ok=True)
         result = subprocess.run(
-            list(args), cwd=work_dir, capture_output=True, timeout=STALL_TIMEOUT_SECONDS
+            list(args), cwd=work_dir, capture_output=True, timeout=AUDIO_TIMEOUT_SECONDS
         )
         return result.returncode
 
@@ -272,31 +276,45 @@ def _classify_ytdlp(error: BaseException) -> MediaError:
     return MediaError(VideoLinkError.EXTRACTION_FAILED, detail="extraction failed")
 
 
+def _subtitle_tracks(raw: Mapping | None, source: str) -> tuple[SubtitleTrack, ...]:
+    """Project one extractor subtitle map ``{lang: [{ext, url}, ...]}``.
+
+    yt-dlp stores the language as the dict key and the container format in each
+    entry's ``ext``; there is no ``language`` or ``formats`` field on the entry.
+    """
+
+    tracks: list[SubtitleTrack] = []
+    for language, entries in (raw or {}).items():
+        if not isinstance(entries, list):
+            continue
+        formats: list[str] = []
+        url: str | None = None
+        for entry in entries:
+            if not isinstance(entry, Mapping):
+                continue
+            ext = entry.get("ext")
+            if isinstance(ext, str) and ext and ext not in formats:
+                formats.append(ext)
+            if url is None and isinstance(entry.get("url"), str):
+                url = entry["url"]
+        if not formats:
+            continue
+        tracks.append(
+            SubtitleTrack(
+                language=str(language),
+                source=source,
+                formats=tuple(formats),
+                url=url,
+            )
+        )
+    return tuple(tracks)
+
+
 def _info_from_dict(info: Mapping) -> MediaInfo:
     """Project a closed subset of one extractor ``info_dict`` into a MediaInfo."""
 
-    subtitles = tuple(
-        SubtitleTrack(
-            language=str(track.get("language") or "und"),
-            source=MANUAL,
-            formats=tuple(str(f) for f in track.get("formats", ()) or ()),
-            url=track.get("url"),
-        )
-        for track in (info.get("subtitles") or {}).values() if isinstance(track, list)
-        for entry in track
-        if isinstance(entry, Mapping)
-    )
-    automatic = tuple(
-        SubtitleTrack(
-            language=str(track.get("language") or "und"),
-            source=AUTOMATIC,
-            formats=tuple(str(f) for f in track.get("formats", ()) or ()),
-            url=track.get("url"),
-        )
-        for track in (info.get("automatic_captions") or {}).values() if isinstance(track, list)
-        for entry in track
-        if isinstance(entry, Mapping)
-    )
+    subtitles = _subtitle_tracks(info.get("subtitles"), MANUAL)
+    automatic = _subtitle_tracks(info.get("automatic_captions"), AUTOMATIC)
     audio = tuple(
         AudioFormat(
             url=str(fmt["url"]),
