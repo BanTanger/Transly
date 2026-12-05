@@ -56,6 +56,7 @@ pub(crate) fn run(host: &Arc<Host>) {
         let entry_stage = job.stage;
         let outcome = match job.stage {
             Stage::Segment => run_segment(host, &mut job),
+            Stage::RenderPages => run_render_pages(host, &mut job),
             Stage::ScreenKeywords => Ok(()),
             Stage::Translate => Ok(()),
             Stage::Export => run_export(host, &mut job),
@@ -608,6 +609,134 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     job.updated_at = now();
     job.event_seq = job.event_seq.saturating_add(1);
     persist(host, job)
+}
+
+/// Run the PDF `render_pages` stage for a page-input Job.
+///
+/// The source asset is a PDF, so the stage cannot carry it inline: the worker
+/// resolves the granted source path, materializes the `pdf-<job>.json` manifest
+/// and forwards the empty unit envelope through the dispatcher. A missing or
+/// malformed source is a classified failure before the engine is reached.
+fn run_render_pages(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+    let document_id = job
+        .document_id
+        .clone()
+        .ok_or_else(|| JobFailure::invalid("job.document"))?;
+    let document = host
+        .db
+        .get_document_entity(&document_id)
+        .map_err(JobFailure::from)?;
+    let asset_id =
+        source_asset_id(&document).ok_or_else(|| JobFailure::invalid("job.source"))?;
+    let asset = host.db.get_asset(&asset_id).map_err(JobFailure::from)?;
+    let path = host
+        .assets
+        .absolute(&asset.relative_path)
+        .map_err(JobFailure::from)?;
+    let workspace = host.workspace.as_ref().ok_or_else(|| {
+        JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.workspace_unavailable",
+            false,
+        )
+        .at_stage(Stage::RenderPages)
+    })?;
+    let pdf_path = path.to_string_lossy().into_owned();
+    let translations = crate::pipeline_handlers::pdf::read_workspace_translations(workspace)
+        .map_err(pdf_manifest_failure)?;
+    crate::pipeline_handlers::pdf::produce_pdf_manifest(
+        workspace,
+        &job.id,
+        &pdf_path,
+        translations.as_ref(),
+    )
+    .map_err(pdf_manifest_failure)?;
+
+    let unit = UnitSpec {
+        stage: Stage::RenderPages,
+        unit_key: sha256_str(&format!("render_pages.v1:{}", job.id)),
+        input_fingerprint: job.input_fingerprint.clone(),
+        execution_fingerprint: job.execution_fingerprint.clone(),
+        payload: UnitPayload::Empty(EmptyPayload {}),
+    };
+    let input_refs = vec![InputRef::Asset(InputAssetRef {
+        kind: InputAssetTag::Asset,
+        asset_id: asset_id.clone(),
+    })];
+    let mut observer = HostObserver {
+        host: Arc::clone(host),
+        job_id: job.id.clone(),
+        generation: job.generation,
+        profile_id: job.provider_profile_id.clone(),
+        context_ids: Vec::new(),
+        redacted_ids: Vec::new(),
+    };
+    let supervisor = host.supervisor.as_ref().ok_or_else(|| {
+        JobFailure::new(
+            ErrorCode::ModelUnavailable,
+            "error.engine_unavailable",
+            false,
+        )
+        .at_stage(Stage::RenderPages)
+    })?;
+    let call = StageCall {
+        pipeline: job.pipeline,
+        input_subtype: InputSubtype::Page,
+        stage: Stage::RenderPages,
+        job_id: &job.id,
+        generation: job.generation,
+        unit: &unit,
+        options: &job.options,
+        input_refs: &input_refs,
+        supervisor,
+        translation: None,
+        observer: &mut observer,
+    };
+    match host.dispatcher.dispatch(call) {
+        Ok(UnitOutput::Empty(_)) => {}
+        Ok(_) => {
+            return Err(JobFailure::new(
+                ErrorCode::InternalError,
+                "stage.invalid_output",
+                false,
+            )
+            .at_stage(Stage::RenderPages))
+        }
+        Err(failure) => {
+            return Err(JobFailure::new(failure.code, failure.message_key, failure.retryable)
+                .at_stage(Stage::RenderPages))
+        }
+    }
+
+    job.stage = Stage::Segment;
+    job.progress.completed = 0;
+    job.progress.total = None;
+    job.updated_at = now();
+    job.event_seq = job.event_seq.saturating_add(1);
+    persist(host, job)
+}
+
+fn pdf_manifest_failure(
+    error: crate::pipeline_handlers::pdf::PdfManifestError,
+) -> JobFailure {
+    match error {
+        crate::pipeline_handlers::pdf::PdfManifestError::Missing => JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "stage.pdf_manifest_unavailable",
+            false,
+        ),
+        crate::pipeline_handlers::pdf::PdfManifestError::Malformed(_) => JobFailure::new(
+            ErrorCode::InvalidArgument,
+            "stage.pdf_manifest_malformed",
+            false,
+        ),
+        crate::pipeline_handlers::pdf::PdfManifestError::Io(_) => JobFailure::new(
+            ErrorCode::StorageError,
+            "stage.pdf_manifest_io",
+            true,
+        ),
+    }
+    .at_stage(Stage::RenderPages)
 }
 
 /// Run the translate stage when the Job has translatable segments left. A Job

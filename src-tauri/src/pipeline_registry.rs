@@ -219,6 +219,22 @@ pub struct VideoDispatch<'a> {
     pub deadline: Duration,
 }
 
+/// One PDF unit call (`render_pages`). The frozen unit contract carries no PDF
+/// payload, so the engine resolves the granted source path from its workspace
+/// manifest (`pdf-<job>.json`); this dispatch carries only the frozen envelope.
+pub struct RenderPagesDispatch<'a> {
+    pub key: RouteKey,
+    pub supervisor: &'a EngineSupervisor,
+    pub job_id: Id,
+    pub generation: u32,
+    pub unit_key: Digest,
+    pub input_fingerprint: Digest,
+    pub execution_fingerprint: Digest,
+    pub input_refs: Vec<InputRef>,
+    pub options: JobOptions,
+    pub deadline: Duration,
+}
+
 pub type SegmentHandler =
     for<'a> fn(SegmentDispatch<'a>) -> Result<SegmentOutput, PipelineDispatchError>;
 pub type TranslateHandler =
@@ -233,6 +249,8 @@ pub type WebHandler =
     for<'a> fn(WebDispatch<'a>) -> Result<EmptyPayload, PipelineDispatchError>;
 pub type VideoHandler =
     for<'a> fn(VideoDispatch<'a>) -> Result<EmptyPayload, PipelineDispatchError>;
+pub type RenderPagesHandler =
+    for<'a> fn(RenderPagesDispatch<'a>) -> Result<EmptyPayload, PipelineDispatchError>;
 
 #[derive(Clone, Copy)]
 pub enum StageHandler {
@@ -248,6 +266,7 @@ pub enum StageHandler {
     ResolveLink(WebHandler),
     ExtractWeb(WebHandler),
     FetchImages(WebHandler),
+    RenderPages(RenderPagesHandler),
     ProbeMedia(VideoHandler),
     SelectSubtitle(VideoHandler),
     DownloadSubtitle(VideoHandler),
@@ -274,6 +293,7 @@ impl StageHandler {
             Self::ResolveLink(_) => Stage::ResolveLink,
             Self::ExtractWeb(_) => Stage::ExtractWeb,
             Self::FetchImages(_) => Stage::FetchImages,
+            Self::RenderPages(_) => Stage::RenderPages,
             Self::ProbeMedia(_) => Stage::ProbeMedia,
             Self::SelectSubtitle(_) => Stage::SelectSubtitle,
             Self::DownloadSubtitle(_) => Stage::DownloadSubtitle,
@@ -311,6 +331,7 @@ pub enum PipelineDispatchError {
     InvalidOutput(&'static str),
     PageManifest(crate::pipeline_handlers::image::PageManifestError),
     WebManifest(crate::pipeline_handlers::web::WebManifestError),
+    PdfManifest(crate::pipeline_handlers::pdf::PdfManifestError),
 }
 
 impl std::fmt::Display for PipelineDispatchError {
@@ -342,6 +363,7 @@ impl std::fmt::Display for PipelineDispatchError {
             Self::InvalidOutput(reason) => write!(formatter, "invalid stage output: {reason}"),
             Self::PageManifest(error) => write!(formatter, "page manifest unavailable: {error}"),
             Self::WebManifest(error) => write!(formatter, "web manifest unavailable: {error}"),
+            Self::PdfManifest(error) => write!(formatter, "pdf manifest unavailable: {error}"),
         }
     }
 }
@@ -427,6 +449,44 @@ mod tests {
 
     fn image_stub(_call: ImageDispatch<'_>) -> Result<EmptyPayload, PipelineDispatchError> {
         Ok(EmptyPayload {})
+    }
+
+    fn render_pages_stub(
+        _call: RenderPagesDispatch<'_>,
+    ) -> Result<EmptyPayload, PipelineDispatchError> {
+        Ok(EmptyPayload {})
+    }
+
+    #[test]
+    fn builtin_registry_advertises_render_pages_route() {
+        let registry = PipelineRegistry::builtin().expect("builtin registry");
+        let render = registry
+            .resolve(RouteKey::new(
+                Pipeline::Capture,
+                Stage::RenderPages,
+                InputSubtype::Page,
+                OutputFormat::None,
+            ))
+            .expect("render_pages page route");
+        assert!(matches!(render, StageHandler::RenderPages(_)));
+    }
+
+    #[test]
+    fn render_pages_stage_outside_capture_is_rejected() {
+        let route = RouteDescriptor {
+            key: RouteKey::new(
+                Pipeline::Subtitle,
+                Stage::RenderPages,
+                InputSubtype::Page,
+                OutputFormat::None,
+            ),
+            handler: StageHandler::RenderPages(render_pages_stub),
+        };
+        let error = PipelineRegistry::from_groups(&[&[route]]);
+        assert!(
+            matches!(error, Err(PipelineDispatchError::StageNotInPipeline(_))),
+            "render_pages is not in the subtitle pipeline"
+        );
     }
 
     #[test]

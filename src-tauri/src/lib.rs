@@ -31,6 +31,9 @@ pub use pipeline_handlers::web::{
     produce_web_manifest, read_fetch_images_outcome, FetchImagesOutcome, WebManifest,
     WebManifestError,
 };
+pub use pipeline_handlers::pdf::{
+    produce_pdf_manifest, PdfManifest, PdfManifestError,
+};
 
 use tauri::{Emitter, Manager, Runtime};
 

@@ -47,6 +47,7 @@ def test_builtin_registry_advertises_delivered_routes():
         ("capture", "segment", "text", "none"),
         ("capture", "detect_text", "page", "none"),
         ("capture", "ocr", "page", "none"),
+        ("capture", "render_pages", "page", "none"),
         ("capture", "repair_image", "page", "none"),
         ("capture", "typeset", "page", "none"),
         ("capture", "export", "page", "png"),

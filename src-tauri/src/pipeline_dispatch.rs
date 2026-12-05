@@ -25,7 +25,8 @@ use crate::jobs::{
 };
 use crate::pipeline_registry::{
     AsrDispatch, ImageDispatch, InputSubtype, OcrDispatch, PipelineDispatchError, PipelineRegistry,
-    RouteKey, SegmentDispatch, StageHandler, TranslateDispatch, VideoDispatch, WebDispatch,
+    RenderPagesDispatch, RouteKey, SegmentDispatch, StageHandler, TranslateDispatch,
+    VideoDispatch, WebDispatch,
 };
 
 /// Facade over one validated registry. Construction is infallible so the
@@ -181,6 +182,9 @@ impl StageDispatch for PipelineDispatcher {
             }
             (StageHandler::FetchImages(handler), Stage::FetchImages) => {
                 dispatch_web(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::RenderPages(handler), Stage::RenderPages) => {
+                dispatch_render_pages(handler, call, key).map(UnitOutput::Empty)
             }
             (StageHandler::ProbeMedia(handler), Stage::ProbeMedia) => {
                 dispatch_video(handler, call, key).map(UnitOutput::Empty)
@@ -400,6 +404,34 @@ fn dispatch_web(
     .map_err(failure)
 }
 
+/// The PDF stage runs the Python adapter on the workspace page state; 300 s
+/// matches the segment budget so a slow render does not time out a document.
+const RENDER_PAGES_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn dispatch_render_pages(
+    handler: crate::pipeline_registry::RenderPagesHandler,
+    call: StageCall<'_>,
+    key: RouteKey,
+) -> Result<EmptyPayload, StageFailure> {
+    let unit = call.unit;
+    if !matches!(unit.payload, UnitPayload::Empty(_)) {
+        return Err(invalid_argument("stage.payload"));
+    }
+    handler(RenderPagesDispatch {
+        key,
+        supervisor: call.supervisor,
+        job_id: call.job_id.clone(),
+        generation: call.generation,
+        unit_key: unit.unit_key.clone(),
+        input_fingerprint: unit.input_fingerprint.clone(),
+        execution_fingerprint: unit.execution_fingerprint.clone(),
+        input_refs: call.input_refs.to_vec(),
+        options: call.options.clone(),
+        deadline: RENDER_PAGES_DEADLINE,
+    })
+    .map_err(failure)
+}
+
 fn registry_subtype(subtype: &JobInputSubtype) -> InputSubtype {
     match subtype {
         JobInputSubtype::Text => InputSubtype::Text,
@@ -500,6 +532,12 @@ fn failure(error: PipelineDispatchError) -> StageFailure {
         PipelineDispatchError::WebManifest(_) => StageFailure {
             code: ErrorCode::SourceUnavailable,
             message_key: "stage.web_manifest_unavailable",
+            retryable: false,
+            domain_code: None,
+        },
+        PipelineDispatchError::PdfManifest(_) => StageFailure {
+            code: ErrorCode::SourceUnavailable,
+            message_key: "stage.pdf_manifest_unavailable",
             retryable: false,
             domain_code: None,
         },
