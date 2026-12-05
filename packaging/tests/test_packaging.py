@@ -221,10 +221,9 @@ class TargetTests(unittest.TestCase):
         with self.assertRaises(build.PrerequisiteError):
             build.resolve_target("x86_64-unknown-linux-gnu")
 
-    def test_the_cli_rejects_a_release_profile(self) -> None:
-        with mock.patch.dict(os.environ, {"TRANSLY_RELEASE_AUTHORIZATION": "external-approval-1234"}):
-            with self.assertRaises(SystemExit):
-                packager.main(["--target", "host", "--profile", "release"])
+    def test_the_cli_rejects_an_unknown_profile(self) -> None:
+        with self.assertRaises(SystemExit):
+            packager.main(["--target", "host", "--profile", "staging"])
 
 
 class BundleTargetTests(unittest.TestCase):
@@ -339,12 +338,12 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(document["minimum_os_measured"], "26.0")
             self.assertFalse(document["runtime_provenance"]["compatible_with_target_floor"])
 
-    def test_manifest_refuses_a_release_profile(self) -> None:
+    def test_manifest_refuses_an_unknown_profile(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(build.BuildError):
                 build.manifest(
                     ROOT,
-                    profile="release",
+                    profile="staging",
                     target_platform="darwin",
                     arch="aarch64",
                     runtime=self.runtime("13.0", True),
@@ -678,6 +677,83 @@ class AuditExitTests(unittest.TestCase):
         self.assertTrue(
             any("owned process" in failure for failure in report.failures), report.failures
         )
+
+
+class CheckExpansionTests(unittest.TestCase):
+    def test_all_names_every_release_check(self) -> None:
+        expanded = audit.parse_checks("all")
+        for name in audit.ALL_CHECKS:
+            self.assertIn(name, expanded)
+        self.assertEqual(len(expanded), len(audit.ALL_CHECKS))
+
+    def test_smoke_is_the_t04_subset(self) -> None:
+        self.assertEqual(audit.parse_checks("smoke"), ["resources", "handshake", "exit"])
+
+    def test_an_unknown_check_is_rejected(self) -> None:
+        with self.assertRaises(audit.AuditError):
+            audit.parse_checks("resources,not-a-check")
+
+
+class ReleaseManifestTests(unittest.TestCase):
+    def test_the_auditor_accepts_a_release_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_package(root, manifest_document(profile="release"))
+            report = AuditResourceTests.check(root)
+            self.assertEqual(report.failures, [])
+
+
+class NoticesSbomTests(unittest.TestCase):
+    def test_a_gpl_marker_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            bundle_root = root / "Transly.app"
+            (bundle_root / "Contents" / "Resources" / "COPYING.GPL").write_text("gpl", encoding="utf-8")
+            report = audit.Report()
+            audit.check_notices_sbom(root / "Transly.app", resources, report, None)
+            self.assertTrue(any("GPL" in failure for failure in report.failures), report.failures)
+
+    def test_a_ffmpeg_binary_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            bundle_root = root / "Transly.app"
+            (bundle_root / "Contents" / "Resources" / "ffmpeg").write_bytes(b"x")
+            report = audit.Report()
+            audit.check_notices_sbom(root / "Transly.app", resources, report, None)
+            self.assertTrue(any("FFmpeg" in failure for failure in report.failures), report.failures)
+
+    def test_a_clean_tree_produces_an_sbom(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            report = audit.Report()
+            with mock.patch.object(audit, "verify_bundle_signature"):
+                audit.check_notices_sbom(root / "Transly.app", resources, report, None)
+            self.assertEqual(report.failures, [])
+
+
+class FreezeTests(unittest.TestCase):
+    def test_freeze_records_variant_under_platform_arch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_package(root)
+            record = audit.build_freeze_record(
+                root / "Transly.app",
+                root / "Transly.app" / "Contents" / "Resources",
+                root,
+                artifact=None,
+                variant="A",
+                evidence_dir=None,
+            )
+            frozen = audit.freeze_package(
+                root / "frozen-packages.json", record, source_commit="0" * 40
+            )
+            key = f"{record['platform']}-{record['arch']}"
+            self.assertEqual(frozen["packages"][key]["status"], "frozen")
+            self.assertEqual(frozen["packages"][key]["variants"]["A"]["variant"], "A")
+            self.assertEqual(record["install_path"], "/Applications/Transly.app")
 
 
 if __name__ == "__main__":

@@ -20,3 +20,4 @@ src-tauri/gen/
 transly-engine.spec
 packaging/build-manifest.json
 staging/llama/
+artifacts/

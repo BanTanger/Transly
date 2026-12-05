@@ -29,6 +29,10 @@ import transly_macho as macho
 PRODUCT = "Transly"
 PROTOCOL_MIN = 1
 SCHEMA_VERSION_FALLBACK = 1
+# T04 ships the onedir smoke build; T29 extends the same packager with a
+# ``release`` profile that adds nested signing, the zip round-trip, the artifact
+# manifest and the freeze step. No other profile is accepted.
+BUILD_PROFILES = ("smoke", "release")
 # The manifest schema declares exactly one minimum OS per platform. The measured
 # value of a host smoke runtime is disclosed separately as ``minimum_os_measured``.
 MINIMUM_OS_SCHEMA = {"darwin": "13.0", "windows": "10.0.19045"}
@@ -102,6 +106,17 @@ def resolve_target(value: str) -> tuple[str, str, str]:
 
 def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig")
+
+
+def sha256_file(path: Path) -> str:
+    """Lowercase SHA-256 hex of a file, shared by the packager and the freeze step."""
+    import hashlib
+
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def workspace_version(root: Path) -> str:
@@ -559,8 +574,10 @@ def manifest(
         raise BuildError(
             "src-tauri/tauri.conf.json version/productName does not match the workspace"
         )
-    if profile != "smoke":
-        raise BuildError(f"T04 builds smoke packages only; refusing profile {profile!r}")
+    if profile not in BUILD_PROFILES:
+        raise BuildError(
+            f"unknown profile {profile!r}; expected one of {list(BUILD_PROFILES)}"
+        )
     if target_platform not in MINIMUM_OS_SCHEMA:
         raise BuildError(
             f"platform {target_platform!r} has no minimum-OS schema entry; "

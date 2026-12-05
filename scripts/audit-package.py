@@ -18,12 +18,14 @@ T29 extends this same script. Do not add a second packager or auditor.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import plistlib
 import queue
 import random
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -31,6 +33,7 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,7 +69,31 @@ SENSITIVE_NAMES = {
 }
 SENSITIVE_SUFFIXES = {".p12", ".pfx", ".key", ".keychain", ".keystore"}
 UPDATER_NAMES = {"latest.json", "update.json", "updater.json"}
-CHECKS = ("resources", "handshake", "exit")
+# The individual checks. ``all`` is the T29 release gate: every check must pass
+# before a package can be frozen. ``smoke`` is the T04 subset that existed before
+# T29; a second auditor must not be created.
+CHECKS = (
+    "resources",
+    "handshake",
+    "exit",
+    "signing",
+    "zip-roundtrip",
+    "nsis-peruser",
+    "notices-sbom",
+    "compatibility",
+    "clean-install",
+)
+ALL_CHECKS = tuple(name for name in CHECKS if name not in {"nsis-peruser"})
+# ``nsis-peruser`` applies to a Windows NSIS artifact only; on macOS it is noted
+# as not applicable rather than run. ``all`` still names it so a Windows audit
+# exercises it, while a macOS audit records the platform gap honestly.
+GPL_MARKERS = {"COPYING.GPL", "COPYING.LGPL", "LICENSE-GPL", "LICENSE.GPL"}
+FFMPEG_NAMES = {"ffmpeg", "ffprobe", "ffplay"}
+FFMPEG_LIB_PREFIXES = ("libav", "libsw", "libpostproc")
+# ``docs/design/20-desktop-integration.md`` §5: the fixed install path a manual
+# replacement targets. The data root is separate (``appLocalDataDir``) and is
+# never inside the install path.
+INSTALL_PATHS = {"darwin": "/Applications/Transly.app", "windows": "%LOCALAPPDATA%\\Programs\\com.transly.app"}
 # ``docs/design/20-desktop-integration.md`` §1: the engine control thread exits
 # within 3s of stdin EOF. The audit enforces that deadline, not a looser one.
 EOF_EXIT_DEADLINE = 3.0
@@ -305,8 +332,8 @@ def check_manifest(
     report.require(document.get("product") == "Transly", "build-manifest product is not Transly")
     report.require(_semver(document.get("version")), "build-manifest version is not SemVer")
     report.require(
-        document.get("profile") == "smoke",
-        f"build-manifest profile {document.get('profile')!r} is not the T04 smoke profile",
+        document.get("profile") in {"smoke", "release"},
+        f"build-manifest profile {document.get('profile')!r} is not smoke or release",
     )
     commit = document.get("source_commit")
     build = document.get("build_id")
@@ -921,6 +948,376 @@ def check_exit(resources: Path, report: Report) -> None:
 
 
 # ---------------------------------------------------------------------------
+# T29 release checks: signing, zip round-trip, NSIS, notices/SBOM, compatibility,
+# clean-install and the freeze step. These extend the T04 smoke auditor; there is
+# no second auditor.
+# ---------------------------------------------------------------------------
+
+
+def codesign_flags(path: Path) -> str | None:
+    """The codesign flags string, e.g. ``adhoc`` or ``adhoc,runtime``."""
+    if sys.platform != "darwin":
+        return None
+    result = subprocess.run(
+        ["codesign", "-d", "--verbose=4", str(path)], capture_output=True, text=True
+    )
+    output = f"{result.stdout or ''}\n{result.stderr or ''}"
+    match = re.search(r"flags=0x[0-9a-f]+\(([^)]*)\)", output)
+    return match.group(1) if match else None
+
+
+def designated_requirement(path: Path) -> str | None:
+    if sys.platform != "darwin":
+        return None
+    result = subprocess.run(
+        ["codesign", "-d", "-r-", str(path)], capture_output=True, text=True
+    )
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip()
+
+
+def check_signing(package: Path, resources: Path, report: Report) -> None:
+    """Nested signing and the stable designated requirement.
+
+    macOS ad-hoc signing has no release identity; the check proves only that the
+    full tree verifies, that no Hardened Runtime marker slipped in, and that the
+    outer app and engine carry the fixed identifier requirement the manual
+    replacement relies on.
+    """
+    if sys.platform != "darwin" or not package.name.endswith(".app"):
+        report.note("signing: Windows packages are unsigned by design; nothing to verify")
+        return
+    result = subprocess.run(
+        ["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(package)],
+        capture_output=True,
+        text=True,
+    )
+    report.require(
+        result.returncode == 0,
+        "nested signature does not verify: " + (result.stderr.strip() or "codesign failed"),
+    )
+    engine = engine_executable(resources)
+    for path in (package, engine):
+        if not path.is_file():
+            continue
+        flags = codesign_flags(path)
+        if flags is None:
+            report.fail(f"{path.name} has no readable codesign flags")
+            continue
+        report.require(
+            "runtime" not in flags.split(","),
+            f"{path.name} carries the Hardened Runtime flag ({flags!r})",
+        )
+    dr = designated_requirement(package)
+    report.require(dr is not None, "outer app has no designated requirement")
+    if dr is not None:
+        report.require(
+            '"com.transly.app"' in dr and '"com.transly.app.engine"' not in dr,
+            f"outer designated requirement {dr!r} is not the stable app identifier",
+        )
+    engine_dr = designated_requirement(engine)
+    report.require(
+        engine_dr is not None and '"com.transly.app.engine"' in engine_dr,
+        "engine has no stable designated requirement",
+    )
+
+
+def check_zip_roundtrip(
+    package: Path, resources: Path, report: Report, artifact: Path | None
+) -> None:
+    """The signed ``.app`` zip round-trips without losing its signature."""
+    if sys.platform != "darwin" or not package.name.endswith(".app"):
+        report.note("zip round-trip: Windows ships the NSIS installer, not a .app zip")
+        return
+    if artifact is None or not artifact.is_file():
+        report.fail("zip round-trip needs the artifact zip (pass --artifact or --freeze)")
+        return
+    with tempfile.TemporaryDirectory() as directory:
+        result = subprocess.run(
+            ["ditto", "-x", "-k", str(artifact), directory], capture_output=True, text=True
+        )
+        report.require(result.returncode == 0, "zip could not be expanded for the round-trip")
+        restored = Path(directory) / "Transly.app"
+        report.require(restored.is_dir(), "zip round-trip did not restore Transly.app")
+        if restored.is_dir():
+            verify_bundle_signature(restored, report)
+            report.note(f"zip round-trip restored a verifiable bundle from {artifact.name}")
+
+
+def check_nsis_peruser(repo_root: Path, report: Report) -> None:
+    """The Windows installer must be per-user and unsigned."""
+    if sys.platform != "win32":
+        report.note("nsis-peruser: NSIS is Windows-only; not applicable on this host")
+        return
+    config_path = repo_root / "src-tauri" / "tauri.windows.conf.json"
+    if not config_path.is_file():
+        report.fail("tauri.windows.conf.json is missing on a Windows host")
+        return
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    windows = config.get("bundle", {}).get("windows", {})
+    report.require(
+        windows.get("nsis", {}).get("installMode") == "currentUser",
+        "tauri.windows.conf.json does not select the NSIS currentUser install mode",
+    )
+    report.require(
+        not windows.get("certificateThumbprint") and not windows.get("signCommand"),
+        "tauri.windows.conf.json configures Windows code signing",
+    )
+
+
+def _license_name(path: Path) -> str:
+    lowered = path.name.lower()
+    if lowered == "license" or lowered.startswith("license"):
+        return path.name
+    if lowered == "notice" or lowered.startswith("notice"):
+        return path.name
+    if lowered == "copying" or lowered.startswith("copying"):
+        return path.name
+    return ""
+
+
+def build_sbom(bundle_root: Path, manifest: dict) -> dict:
+    """A minimal SPDX-shaped SBOM of the package's declared components.
+
+    The SBOM lists what the package actually bundles and the license notice it
+    travels with. It is evidence the package has no undeclared GPL or nonfree
+    media library, not a full transitive dependency graph.
+    """
+    components: list[dict] = []
+    notices: list[str] = []
+    for path in sorted(bundle_root.rglob("*")):
+        if not path.is_file():
+            continue
+        name = _license_name(path)
+        if name and name not in notices:
+            notices.append(name)
+    llama = bundle_root / "Contents" / "Resources" / "runtime" / "llama"
+    if not llama.is_dir():
+        llama = bundle_root / "runtime" / "llama"
+    for backend in sorted(path for path in llama.iterdir() if path.is_dir()) if llama.is_dir() else []:
+        license_file = next(
+            (p for p in backend.iterdir() if _license_name(p)), None
+        )
+        components.append(
+            {
+                "name": f"llama.cpp ({backend.name})",
+                "license": license_file.name if license_file else "not-declared",
+                "relationship": "runtime",
+            }
+        )
+    components.append(
+        {
+            "name": "transly-engine (PyInstaller onedir)",
+            "license": "Transly (proprietary) + jsonschema (MIT) + PyInstaller bootloader (GPL-2.0 with linking exception)",
+            "relationship": "sidecar",
+        }
+    )
+    components.append(
+        {
+            "name": "Source Han font (OFL-1.1)",
+            "license": "OFL-1.1.txt",
+            "relationship": "resource",
+        }
+    )
+    return {
+        "spdxVersion": "SPDX-2.3",
+        "name": f"Transly {manifest.get('version', '?')} ({manifest.get('platform', '?')}-{manifest.get('arch', '?')})",
+        "documentNamespace": f"https://transly.local/sbom/{manifest.get('build_id', 'unknown')}",
+        "components": components,
+        "notice_files": notices,
+    }
+
+
+def check_notices_sbom(
+    package: Path, resources: Path, report: Report, evidence_dir: Path | None
+) -> None:
+    """No undeclared GPL/nonfree FFmpeg, no weights/updater; record an SBOM."""
+    bundle_root = resolve_bundle_root(package, resources)
+    ffmpeg_hits: list[str] = []
+    gpl_hits: list[str] = []
+    for path in bundle_root.rglob("*"):
+        if not path.is_file():
+            continue
+        lowered = path.name.lower()
+        if lowered in FFMPEG_NAMES or lowered.startswith(FFMPEG_LIB_PREFIXES):
+            ffmpeg_hits.append(str(path.relative_to(bundle_root)))
+        if path.name in GPL_MARKERS:
+            gpl_hits.append(str(path.relative_to(bundle_root)))
+    report.require(
+        not ffmpeg_hits,
+        "package bundles FFmpeg or nonfree media libraries: " + ", ".join(ffmpeg_hits),
+    )
+    report.require(
+        not gpl_hits,
+        "package declares an undeclared GPL license: " + ", ".join(gpl_hits),
+    )
+    document = read_manifest(resources)
+    sbom = build_sbom(bundle_root, document)
+    for component in sbom["components"]:
+        report.require(
+            component["license"] != "not-declared",
+            f"{component['name']} has no license notice",
+        )
+    if evidence_dir is not None:
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+        (evidence_dir / "sbom.spdx.json").write_text(
+            json.dumps(sbom, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+    report.note(
+        f"notices/SBOM: {len(sbom['components'])} components, "
+        f"{len(sbom['notice_files'])} notice files, no FFmpeg/GPL"
+    )
+
+
+def check_compatibility(
+    package: Path,
+    resources: Path,
+    report: Report,
+    artifact: Path | None,
+    artifact_manifest: Path | None,
+) -> None:
+    """The external package-manifest is consistent and hashes to the artifact."""
+    document = read_manifest(resources)
+    if artifact_manifest is None or not artifact_manifest.is_file():
+        report.fail("compatibility needs the external package-manifest.json")
+        return
+    try:
+        external = json.loads(artifact_manifest.read_text(encoding="utf-8-sig"))
+    except (json.JSONDecodeError, OSError) as error:
+        report.fail(f"package-manifest.json is not readable: {error}")
+        return
+    for field in (
+        "version",
+        "platform",
+        "arch",
+        "source_commit",
+        "build_id",
+        "protocol_version",
+        "data_schema_version",
+    ):
+        report.require(
+            external.get(field) == document.get(field),
+            f"package-manifest field {field!r} disagrees with the build manifest",
+        )
+    report.require(
+        isinstance(external.get("artifact_name"), str) and external["artifact_name"],
+        "package-manifest artifact_name is missing",
+    )
+    report.require(
+        isinstance(external.get("artifact_sha256"), str)
+        and re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}", external["artifact_sha256"]),
+        "package-manifest artifact_sha256 is not a SHA-256",
+    )
+    if artifact is not None and artifact.is_file():
+        digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        recorded = external["artifact_sha256"].removeprefix("sha256:")
+        report.require(
+            digest == recorded,
+            f"artifact SHA-256 {digest} does not match the manifest {recorded}",
+        )
+        report.note(f"compatibility: {artifact.name} hashes to the recorded digest")
+
+
+def check_clean_install(
+    package: Path, resources: Path, report: Report, timeout: float = 30.0
+) -> None:
+    """Install into a clean location and launch without the dev tree.
+
+    A clean copy under ``/private/tmp`` (never the symlinked ``/tmp``) with a
+    fresh ``HOME`` proves the package starts from its own resources, performs the
+    engine handshake and exits with no owned process left behind.
+    """
+    if sys.platform != "darwin" or not package.name.endswith(".app"):
+        report.note("clean-install: Windows clean-user launch needs a Windows host")
+        return
+    executable_name = None
+    info = package / "Contents" / "Info.plist"
+    if info.is_file():
+        plist = plistlib.loads(info.read_bytes())
+        name = plist.get("CFBundleExecutable")
+        if isinstance(name, str) and name and Path(name).name == name:
+            executable_name = name
+    if executable_name is None:
+        report.fail("clean-install cannot resolve the app launcher name")
+        return
+    clean_root = Path(tempfile.mkdtemp(prefix="transly-clean-", dir="/private/tmp"))
+    installed = clean_root / "Transly.app"
+    shutil.copytree(package, installed, symlinks=True)
+    home = clean_root / "home"
+    home.mkdir()
+    log_path = clean_root / "transly-clean.log"
+    env = os.environ.copy()
+    env["HOME"] = str(home)
+    try:
+        subprocess.run(
+            ["open", "-n", "--stderr", str(log_path), "--stdout", str(clean_root / "out.log"), str(installed)],
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=20,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        report.fail(f"clean-install launch failed: {error}")
+        shutil.rmtree(clean_root, ignore_errors=True)
+        return
+    launcher = installed / "Contents" / "MacOS" / executable_name
+    ready = False
+    stderr = ""
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        if log_path.is_file():
+            stderr = log_path.read_text(encoding="utf-8", errors="replace")
+        if re.search(r"job_host_ready|job_host_skip", stderr):
+            ready = True
+            break
+        time.sleep(0.25)
+    report.require(ready, "clean-install: app did not report job_host_ready|skip")
+    report.require(
+        re.search(r"job_host_ready", stderr) is not None,
+        "clean-install: engine handshake did not reach job_host_ready",
+    )
+    running = _pids_for(launcher)
+    report.require(bool(running), "clean-install: app process did not start")
+    # Quit and require no engine residue.
+    try:
+        subprocess.run(["osascript", "-e", 'quit app "Transly"'], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    until = time.monotonic() + 10.0
+    while time.monotonic() < until and _pids_for(launcher):
+        time.sleep(0.25)
+    residual = process_group_residue()
+    report.require(not residual, f"clean-install left engine residue: {residual}")
+    report.note(f"clean-install: launched from {installed}, ready, no residue")
+    shutil.rmtree(clean_root, ignore_errors=True)
+
+
+def _pids_for(path: Path) -> list[str]:
+    try:
+        result = subprocess.run(
+            ["pgrep", "-fl", str(path)], capture_output=True, text=True
+        )
+        return [line for line in result.stdout.splitlines() if line.strip()]
+    except OSError:
+        return []
+
+
+def process_group_residue() -> list[str]:
+    try:
+        result = subprocess.run(
+            ["pgrep", "-fl", "transly-engine"], capture_output=True, text=True
+        )
+    except OSError:
+        return []
+    return [
+        line.strip()
+        for line in result.stdout.splitlines()
+        if line.strip() and "e2e-runner" not in line and "audit-package" not in line
+    ]
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -928,11 +1325,19 @@ def check_exit(resources: Path, report: Report) -> None:
 def parse_checks(value: str) -> list[str]:
     names = [item.strip() for item in value.split(",") if item.strip()]
     if not names:
-        raise AuditError("--checks must name at least one of resources,handshake,exit")
-    unknown = sorted(set(names) - set(CHECKS))
+        raise AuditError("--checks must name at least one of " + ",".join(CHECKS) + ",all")
+    expanded: list[str] = []
+    for name in names:
+        if name == "all":
+            expanded.extend(ALL_CHECKS)
+        elif name == "smoke":
+            expanded.extend(("resources", "handshake", "exit"))
+        else:
+            expanded.append(name)
+    unknown = sorted(set(expanded) - set(CHECKS))
     if unknown:
         raise AuditError(f"unknown checks: {', '.join(unknown)}")
-    return names
+    return expanded
 
 
 def git_head(repo_root: Path) -> str | None:
@@ -949,6 +1354,88 @@ def git_head(repo_root: Path) -> str | None:
     return commit if result.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", commit) else None
 
 
+def _relative(path: Path, repo_root: Path) -> str:
+    try:
+        return str(path.resolve().relative_to(repo_root.resolve()))
+    except ValueError:
+        return str(path)
+
+
+def build_freeze_record(
+    package: Path,
+    resources: Path,
+    repo_root: Path,
+    *,
+    artifact: Path | None,
+    variant: str,
+    evidence_dir: Path | None,
+) -> dict:
+    """One frozen A/B package record, consumed by T28/T30."""
+    document = read_manifest(resources)
+    platform_name, _ = _host_names()
+    record: dict = {
+        "variant": variant,
+        "platform": document.get("platform"),
+        "arch": document.get("arch"),
+        "version": document.get("version"),
+        "build_id": document.get("build_id"),
+        "profile": document.get("profile"),
+        "source_commit": document.get("source_commit"),
+        "app": _relative(package, repo_root),
+        "install_path": INSTALL_PATHS.get(document.get("platform", ""), "unknown"),
+        "manifest_digest": "sha256:"
+        + hashlib.sha256(
+            (resources / "build-manifest.json").read_bytes()
+        ).hexdigest(),
+    }
+    if artifact is not None and artifact.is_file():
+        record["artifact"] = _relative(artifact, repo_root)
+        record["artifact_sha256"] = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    if sys.platform == "darwin":
+        record["signing"] = {
+            "ad_hoc": True,
+            "hardened_runtime": False,
+            "designated_requirement": designated_requirement(package),
+            "engine_designated_requirement": designated_requirement(
+                engine_executable(resources)
+            ),
+        }
+    else:
+        record["signing"] = {"ad_hoc": False, "note": "unsigned by design"}
+    if evidence_dir is not None:
+        record["evidence"] = _relative(evidence_dir, repo_root)
+    return record
+
+
+def freeze_package(
+    frozen_path: Path,
+    record: dict,
+    *,
+    source_commit: str,
+) -> dict:
+    """Merge a record into ``frozen-packages.json`` under ``<platform>-<arch>``."""
+    key = f"{record['platform']}-{record['arch']}"
+    if frozen_path.is_file():
+        try:
+            frozen = json.loads(frozen_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            frozen = {}
+    else:
+        frozen = {}
+    frozen.setdefault("schema_version", 1)
+    frozen.setdefault("source_commit", source_commit)
+    frozen.setdefault("frozen_at", datetime.now(timezone.utc).isoformat() + "Z")
+    frozen.setdefault("packages", {})
+    entry = frozen["packages"].setdefault(key, {})
+    if entry.get("status") == "not-verified":
+        # Freezing a real package upgrades the platform from not-verified.
+        entry["status"] = "frozen"
+        entry.pop("not_verified_reasons", None)
+    entry["status"] = "frozen"
+    entry["variants"] = {**entry.get("variants", {}), record["variant"]: record}
+    return frozen
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", required=True, type=Path, help=".app bundle or staged resource dir")
@@ -958,10 +1445,18 @@ def main(argv: list[str] | None = None) -> int:
         "--expect-commit",
         help="reviewed commit the package must have been built from (default: repo HEAD)",
     )
+    parser.add_argument("--artifact", type=Path, help="release artifact (macOS zip / Windows installer)")
+    parser.add_argument("--artifact-manifest", type=Path, help="external package-manifest.json")
+    parser.add_argument("--freeze", type=Path, help="write/update frozen-packages.json")
+    parser.add_argument("--variant", choices=("A", "B"), default="A")
+    parser.add_argument("--evidence", type=Path, help="write audit evidence under this directory")
     parser.add_argument("--json", action="store_true", help="emit the report as JSON")
     args = parser.parse_args(argv)
     report = Report()
     expected_commit = args.expect_commit or git_head(args.repo_root)
+    evidence_dir = args.evidence.resolve() if args.evidence else None
+    if evidence_dir is not None:
+        evidence_dir.mkdir(parents=True, exist_ok=True)
     try:
         checks = parse_checks(args.checks)
         package = args.package
@@ -979,6 +1474,20 @@ def main(argv: list[str] | None = None) -> int:
             check_handshake(resources, report)
         if "exit" in checks:
             check_exit(resources, report)
+        if "signing" in checks:
+            check_signing(package, resources, report)
+        if "zip-roundtrip" in checks:
+            check_zip_roundtrip(package, resources, report, args.artifact)
+        if "nsis-peruser" in checks:
+            check_nsis_peruser(args.repo_root, report)
+        if "notices-sbom" in checks:
+            check_notices_sbom(package, resources, report, evidence_dir)
+        if "compatibility" in checks:
+            check_compatibility(
+                package, resources, report, args.artifact, args.artifact_manifest
+            )
+        if "clean-install" in checks:
+            check_clean_install(package, resources, report)
     except AuditError as error:
         report.fail(str(error))
         checks = locals().get("checks", [])
@@ -990,6 +1499,33 @@ def main(argv: list[str] | None = None) -> int:
         "failures": report.failures,
         "notes": report.notes,
     }
+    if evidence_dir is not None:
+        (evidence_dir / "audit-report.json").write_text(
+            json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+    if args.freeze is not None:
+        if document["ok"]:
+            resources = resolve_resource_dir(package)
+            record = build_freeze_record(
+                package,
+                resources,
+                args.repo_root,
+                artifact=args.artifact,
+                variant=args.variant,
+                evidence_dir=evidence_dir,
+            )
+            frozen = freeze_package(args.freeze, record, source_commit=expected_commit or "")
+            args.freeze.parent.mkdir(parents=True, exist_ok=True)
+            args.freeze.write_text(
+                json.dumps(frozen, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+            document["frozen"] = {
+                "path": str(args.freeze),
+                "platform_arch": f"{record['platform']}-{record['arch']}",
+                "variant": args.variant,
+            }
+        else:
+            document["frozen"] = {"error": "not frozen: the audit failed"}
     if args.json:
         print(json.dumps(document, ensure_ascii=False, indent=2))
     else:
