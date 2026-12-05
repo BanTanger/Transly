@@ -25,8 +25,8 @@
 use std::time::Duration;
 
 use transly_core::{
-    stage_in_pipeline, Digest, Id, InputRef, JobOptions, Lang, OutputFormat, Pipeline,
-    ProviderProfile, SegmentOutput, Stage, TranslateOutput,
+    stage_in_pipeline, Digest, EmptyPayload, Id, InputRef, JobOptions, Lang, OutputFormat,
+    Pipeline, ProviderProfile, SegmentOutput, Stage, TranslateOutput,
 };
 use transly_runtime::engine::EngineSupervisor;
 use transly_runtime::llm::{Backend, CancelToken, ProviderGate, TranslationRequest};
@@ -41,17 +41,19 @@ mod generated;
 pub(crate) use crate::pipeline_handlers as handlers;
 
 /// Closed input-subtype whitelist. `Text` is the `capture` pipeline's text input
-/// (selected text or clipboard); image, page and cue inputs arrive with their own
-/// tickets.
+/// (selected text or clipboard); `Page` is an image/comic/PDF page that runs the
+/// OCR stages. Image, page and cue inputs arrive with their own tickets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InputSubtype {
     Text,
+    Page,
 }
 
 impl InputSubtype {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Text => "text",
+            Self::Page => "page",
         }
     }
 }
@@ -121,15 +123,35 @@ pub struct TranslateDispatch<'a> {
     pub observer: &'a mut dyn StageObserver,
 }
 
+/// One OCR unit call (`detect_text` or `ocr`). The image and model assets are
+/// resolved by the engine from the runtime-granted resources; this dispatch only
+/// carries the frozen unit envelope and the input refs.
+pub struct OcrDispatch<'a> {
+    pub key: RouteKey,
+    pub supervisor: &'a EngineSupervisor,
+    pub job_id: Id,
+    pub generation: u32,
+    pub unit_key: Digest,
+    pub input_fingerprint: Digest,
+    pub execution_fingerprint: Digest,
+    pub input_refs: Vec<InputRef>,
+    pub options: JobOptions,
+    pub deadline: Duration,
+}
+
 pub type SegmentHandler =
     for<'a> fn(SegmentDispatch<'a>) -> Result<SegmentOutput, PipelineDispatchError>;
 pub type TranslateHandler =
     for<'a> fn(TranslateDispatch<'a>) -> Result<TranslateOutput, PipelineDispatchError>;
+pub type OcrHandler =
+    for<'a> fn(OcrDispatch<'a>) -> Result<EmptyPayload, PipelineDispatchError>;
 
 #[derive(Clone, Copy)]
 pub enum StageHandler {
     Segment(SegmentHandler),
     Translate(TranslateHandler),
+    DetectText(OcrHandler),
+    Ocr(OcrHandler),
 }
 
 impl StageHandler {
@@ -137,6 +159,8 @@ impl StageHandler {
         match self {
             Self::Segment(_) => Stage::Segment,
             Self::Translate(_) => Stage::Translate,
+            Self::DetectText(_) => Stage::DetectText,
+            Self::Ocr(_) => Stage::Ocr,
         }
     }
 }
@@ -242,5 +266,116 @@ impl PipelineRegistry {
 
     pub fn keys(&self) -> impl Iterator<Item = RouteKey> + '_ {
         self.routes.iter().map(|descriptor| descriptor.key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ocr_route(stage: Stage, subtype: InputSubtype) -> RouteDescriptor {
+        RouteDescriptor {
+            key: RouteKey::new(Pipeline::Capture, stage, subtype, OutputFormat::None),
+            handler: match stage {
+                Stage::DetectText => StageHandler::DetectText(detect_text_stub),
+                Stage::Ocr => StageHandler::Ocr(detect_text_stub),
+                _ => unreachable!("test route is an OCR stage"),
+            },
+        }
+    }
+
+    fn detect_text_stub(_call: OcrDispatch<'_>) -> Result<EmptyPayload, PipelineDispatchError> {
+        Ok(EmptyPayload {})
+    }
+
+    fn translate_stub(_call: TranslateDispatch<'_>) -> Result<TranslateOutput, PipelineDispatchError> {
+        Err(PipelineDispatchError::NotImplemented(RouteKey::new(
+            Pipeline::Capture,
+            Stage::Translate,
+            InputSubtype::Text,
+            OutputFormat::None,
+        )))
+    }
+
+    #[test]
+    fn builtin_registry_advertises_ocr_routes() {
+        let registry = PipelineRegistry::builtin().expect("builtin registry");
+        let detect = registry
+            .resolve(RouteKey::new(
+                Pipeline::Capture,
+                Stage::DetectText,
+                InputSubtype::Page,
+                OutputFormat::None,
+            ))
+            .expect("detect_text page route");
+        assert!(matches!(detect, StageHandler::DetectText(_)));
+        let ocr = registry
+            .resolve(RouteKey::new(
+                Pipeline::Capture,
+                Stage::Ocr,
+                InputSubtype::Page,
+                OutputFormat::None,
+            ))
+            .expect("ocr page route");
+        assert!(matches!(ocr, StageHandler::Ocr(_)));
+    }
+
+    #[test]
+    fn duplicate_route_is_rejected() {
+        let route = ocr_route(Stage::DetectText, InputSubtype::Page);
+        let error = PipelineRegistry::from_groups(&[&[route], &[route]]);
+        assert!(
+            matches!(error, Err(PipelineDispatchError::DuplicateRoute(_))),
+            "duplicate key must be rejected"
+        );
+    }
+
+    #[test]
+    fn ocr_stage_outside_capture_is_rejected() {
+        let route = RouteDescriptor {
+            key: RouteKey::new(
+                Pipeline::Speech,
+                Stage::Ocr,
+                InputSubtype::Page,
+                OutputFormat::None,
+            ),
+            handler: StageHandler::Ocr(detect_text_stub),
+        };
+        let error = PipelineRegistry::from_groups(&[&[route]]);
+        assert!(
+            matches!(error, Err(PipelineDispatchError::StageNotInPipeline(_))),
+            "ocr is not in the speech pipeline"
+        );
+    }
+
+    #[test]
+    fn handler_stage_mismatch_is_rejected() {
+        let route = RouteDescriptor {
+            key: RouteKey::new(
+                Pipeline::Capture,
+                Stage::DetectText,
+                InputSubtype::Page,
+                OutputFormat::None,
+            ),
+            // A translate handler answering a detect_text key.
+            handler: StageHandler::Translate(translate_stub),
+        };
+        let error = PipelineRegistry::from_groups(&[&[route]]);
+        assert!(
+            matches!(error, Err(PipelineDispatchError::HandlerStageMismatch { .. })),
+            "handler/stage mismatch must be rejected"
+        );
+    }
+
+    #[test]
+    fn unregistered_page_route_is_not_implemented() {
+        let registry = PipelineRegistry::builtin().expect("builtin registry");
+        let missing = registry.resolve(RouteKey::new(
+            Pipeline::Capture,
+            Stage::Ocr,
+            InputSubtype::Page,
+            OutputFormat::Png,
+        ));
+        assert!(missing.is_none(), "an unknown output format must not resolve");
     }
 }

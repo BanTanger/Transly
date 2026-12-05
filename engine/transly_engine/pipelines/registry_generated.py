@@ -4,7 +4,8 @@ Do not edit."""
 
 from __future__ import annotations
 
+from transly_engine.pipelines.registrations import ocr as _ocr
 from transly_engine.pipelines.registrations import subtitle as _subtitle
 from transly_engine.pipelines.registrations import text as _text
 
-REGISTRATIONS = (_subtitle, _text,)
+REGISTRATIONS = (_ocr, _subtitle, _text,)

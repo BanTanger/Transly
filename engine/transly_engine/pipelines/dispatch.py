@@ -141,8 +141,14 @@ def _input_subtype_of(context: Any) -> str | None:
         if "segments" in payload:
             return "text"
     refs = getattr(context, "input_refs", ())
-    if refs and isinstance(refs[0], Mapping) and refs[0].get("type") == "capture":
-        return "text"
+    if refs and isinstance(refs[0], Mapping):
+        tag = refs[0].get("type")
+        if tag == "capture":
+            return "text"
+        if tag == "asset":
+            # A page/image/comic/PDF asset runs the OCR stages; the text asset
+            # path never reaches this branch because its payload names text.
+            return "page"
     return None
 
 

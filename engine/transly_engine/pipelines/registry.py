@@ -50,7 +50,7 @@ STAGES = frozenset(
     stage for paths in STAGE_PATHS.values() for path in paths for stage in path
 )
 OUTPUT_FORMATS = frozenset(SCHEMA["$defs"]["OutputFormat"]["enum"])
-INPUT_SUBTYPES = frozenset({"text", "cue"})
+INPUT_SUBTYPES = frozenset({"text", "cue", "page"})
 
 StageHandler = Callable[[Any], Mapping[str, Any]]
 
