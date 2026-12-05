@@ -1,0 +1,72 @@
+.backup {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.backup-title {
+  font-size: 1.1rem;
+  margin: 0;
+}
+
+.backup-hint {
+  color: var(--text-muted, #666);
+  font-size: 0.85rem;
+  margin: 0;
+}
+
+.backup-row {
+  display: flex;
+  gap: 8px;
+}
+
+.backup-create,
+.backup-item-action,
+.backup-check-run {
+  cursor: pointer;
+}
+
+.backup-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.backup-item {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.backup-item-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.backup-item-meta {
+  color: var(--text-muted, #666);
+  font-size: 0.8rem;
+}
+
+.backup-status,
+.backup-check-result {
+  min-height: 1.2em;
+  font-size: 0.85rem;
+}
+
+.backup-check {
+  border-top: 1px solid var(--border, #ddd);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.backup-check-input {
+  min-height: 72px;
+  resize: vertical;
+}

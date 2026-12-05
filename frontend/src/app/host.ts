@@ -8,6 +8,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { createIpc } from "../ipc/adapter";
+import { createBackupClient } from "../ipc/backup-client";
 import { createGlossaryClient } from "../ipc/glossary-client";
 import { createHistoryClient } from "../ipc/history-client";
 import { createPortableClient } from "../ipc/portable-client";
@@ -15,6 +16,7 @@ import { createProviderClient } from "../ipc/provider-client";
 import { createQuickResultClient } from "../ipc/quick-result-client";
 import { createSettingsClient } from "../ipc/settings-client";
 import type { IpcChannel, IpcTransport } from "../ipc/subscription";
+import backup from "../features/backup/mount";
 import launcher from "../features/launcher/mount";
 import preferences from "../features/preferences/mount";
 import quickResult from "../features/quick-result/mount";
@@ -78,6 +80,7 @@ export async function startHost(
   const quick = createQuickResultClient(transport);
   const history = createHistoryClient(transport);
   const portable = createPortableClient(transport);
+  const backupClient = createBackupClient(transport);
   let status: HostHandle["status"] = "unknown";
   try {
     const reported = await invoke<string>("ui_status");
@@ -88,6 +91,19 @@ export async function startHost(
   const windowLabel = currentWindowLabel();
   if (windowLabel === PREFERENCES_LABEL) {
     registry.register(preferences);
+    // Backup is a data operation, not one of the five settings categories
+    // (P14), so it mounts into its own container below the preferences
+    // surface. The client is injected here, exactly like the T23 overlays.
+    registry.register({
+      id: "backup",
+      version: 1,
+      mount: (mountContext) => {
+        const backupRoot = document.createElement("div");
+        backupRoot.className = "backup-surface";
+        mountContext.root.appendChild(backupRoot);
+        return backup.mount({ ...mountContext, backup: backupClient, root: backupRoot });
+      },
+    });
   } else if (windowLabel === QUICK_RESULT_LABEL) {
     registry.register(quickResult);
   } else {
