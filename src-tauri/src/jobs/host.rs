@@ -552,6 +552,10 @@ impl JobHost {
     pub fn shutdown(self) {
         self.inner.stopping.store(true, Ordering::SeqCst);
         self.inner.ready.notify_all();
+        // Stop and discard an in-flight recording before tearing anything down:
+        // its temp WAV lives outside the data root, so the job_temp sweep below
+        // never reaches it.
+        self.inner.speech.discard_active();
         // Closing the main window / floating ball never cancels queued Jobs,
         // but the app is exiting: an unsaved recording that never reached a
         // terminal state is deleted so it does not leak on the next start.

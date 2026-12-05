@@ -27,15 +27,16 @@ pub(crate) fn interrupt_stale(host: &Arc<Host>) -> Result<(), ApiError> {
     for id in ids {
         let database = Arc::clone(&host.db);
         let at = now();
-        database
+        let job_id = id.clone();
+        let cancelled: bool = database
             .write(move |tx| {
-                let Some(mut job) = tx.job(&id)? else {
-                    return Ok(());
+                let Some(mut job) = tx.job(&job_id)? else {
+                    return Ok(false);
                 };
                 let next = match job.state {
                     JobState::Running => JobState::Interrupted,
                     JobState::Cancelling => JobState::Cancelled,
-                    _ => return Ok(()),
+                    _ => return Ok(false),
                 };
                 job.state = next;
                 job.cancel_requested = true;
@@ -46,12 +47,19 @@ pub(crate) fn interrupt_stale(host: &Arc<Host>) -> Result<(), ApiError> {
                 }
                 job.event_seq = job.event_seq.saturating_add(1);
                 job.updated_at = at.clone();
-                tx.update_job(&job, job.generation)
+                tx.update_job(&job, job.generation)?;
+                Ok(next == JobState::Cancelled)
             })
             .map_err(|error| {
                 let failure = JobFailure::from(error);
                 failure.to_api()
             })?;
+        // A cancelled Job's unsaved `job_temp` recording is deleted here, exactly
+        // as the worker's `finish` would on a clean cancellation, so a crash
+        // restart never leaks the row or the WAV.
+        if cancelled {
+            let _ = host.delete_job_temp_assets(&id);
+        }
     }
     Ok(())
 }

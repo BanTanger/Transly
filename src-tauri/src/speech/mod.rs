@@ -65,6 +65,33 @@ impl SpeechState {
             .as_ref()
             .map(|recording| recording.capture_id.clone())
     }
+
+    /// Stop and discard the active recording, deleting its temp WAV. Called at
+    /// exit so an unsaved in-flight recording never leaks into `$TMPDIR`; a
+    /// recording already enqueued by `desktop_stop_capture` is no longer active,
+    /// so only an in-flight capture reaches this path.
+    pub(crate) fn discard_active(&self) {
+        let recording = self
+            .active
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+        let Some(recording) = recording else {
+            return;
+        };
+        recording.stop.store(true, Ordering::SeqCst);
+        let handle = recording
+            .handle
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+        if let Some(handle) = handle {
+            // Join the capture thread so the writer finalizes the WAV header;
+            // only then is the file safe to remove.
+            let _ = handle.join();
+        }
+        let _ = std::fs::remove_file(&recording.wav_path);
+    }
 }
 
 struct ActiveRecording {

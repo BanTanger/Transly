@@ -78,12 +78,25 @@ impl ClipboardPlatform for WindowsPlatform {
 }
 
 impl PermissionPlatform for WindowsPlatform {
-    fn status(&self, _capability: Capability) -> PermissionStatus {
-        PermissionStatus::Unsupported
+    fn status(&self, capability: Capability) -> PermissionStatus {
+        windows_permission_status(capability)
     }
 
-    fn request(&self, _capability: Capability) -> PermissionStatus {
-        PermissionStatus::Unsupported
+    fn request(&self, capability: Capability) -> PermissionStatus {
+        windows_permission_status(capability)
+    }
+}
+
+/// WASAPI capture and loopback need no pre-granted permission on Windows; a
+/// privacy-blocked device fails classified in `start_capture`. The visual
+/// capabilities (Graphics Capture / UIA) land with their own ticket, so they
+/// stay [`PermissionStatus::Unsupported`] until then.
+fn windows_permission_status(capability: Capability) -> PermissionStatus {
+    match capability {
+        Capability::Microphone | Capability::SystemAudio => PermissionStatus::NotRequired,
+        Capability::ScreenCapture | Capability::Accessibility | Capability::InputMonitoring => {
+            PermissionStatus::Unsupported
+        }
     }
 }
 
@@ -106,5 +119,37 @@ impl AudioPlatform for WindowsPlatform {
         device_id: Option<&str>,
     ) -> Result<Box<dyn AudioStream>, AudioCaptureError> {
         crate::windows_audio::start_capture(source, device_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The two audio capabilities reach `start_capture` (no pre-granted
+    /// permission on Windows); the visual capabilities stay `Unsupported`
+    /// until their own ticket lands.
+    #[test]
+    fn audio_capabilities_are_not_required_and_visual_ones_stay_unsupported() {
+        assert_eq!(
+            windows_permission_status(Capability::Microphone),
+            PermissionStatus::NotRequired
+        );
+        assert_eq!(
+            windows_permission_status(Capability::SystemAudio),
+            PermissionStatus::NotRequired
+        );
+        assert_eq!(
+            windows_permission_status(Capability::ScreenCapture),
+            PermissionStatus::Unsupported
+        );
+        assert_eq!(
+            windows_permission_status(Capability::Accessibility),
+            PermissionStatus::Unsupported
+        );
+        assert_eq!(
+            windows_permission_status(Capability::InputMonitoring),
+            PermissionStatus::Unsupported
+        );
     }
 }

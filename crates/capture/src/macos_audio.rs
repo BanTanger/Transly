@@ -10,6 +10,14 @@
 //! ever fabricated: a failure to open a device, to start a stream or to read a
 //! buffer is a classified error.
 //!
+//! The microphone path (AudioQueue) is fully wired: the permission gate
+//! preflights TCC and the queue itself opens the prompt. The system-audio path
+//! builds its delegate and configuration but stops at the one remaining gate:
+//! `SCShareableContent` enumeration and `SCStream` `startCapture` complete
+//! through Objective-C blocks, which this build cannot verify without a device,
+//! so system audio classifies as unsupported rather than pretending a stream is
+//! live.
+//!
 //! NOT VERIFIED: this build is exercised without audio devices, so the real
 //! device read is a structural seam. The normalized 16 kHz mono s16le / 20 ms
 //! frame contract is enforced in `crate::audio`.
@@ -524,6 +532,9 @@ struct ScreencaptureStream {
 
 impl ScreencaptureStream {
     fn start() -> Result<Self, AudioCaptureError> {
+        // Load ScreenCaptureKit first: it ships in the shared cache, so the
+        // class lookup is null until the framework is loaded.
+        crate::macos::ensure_framework("ScreenCaptureKit");
         // Lazy availability: SCStream exists only on macOS 13+.
         if class("SCStream").is_null() {
             return Err(AudioCaptureError::Unsupported);
@@ -725,54 +736,56 @@ impl Resampler {
     }
 }
 
+/// The `SCStreamOutput` delegate class, created once for the process lifetime.
+/// `objc_allocateClassPair` fails for an already-registered name, so a repeated
+/// system-audio attempt reuses the same class instead of failing on the second
+/// call.
+fn screencapture_delegate_class() -> *mut c_void {
+    static CLASS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CLASS.get_or_init(|| {
+        let superclass = class("NSObject");
+        let delegate_class = unsafe {
+            objc_allocateClassPair(
+                superclass,
+                b"TranslySCStreamDelegate\0".as_ptr() as *const c_char,
+                0,
+            )
+        };
+        if delegate_class.is_null() {
+            return 0usize;
+        }
+        let did_output = selector("stream:didOutputSampleBuffer:ofType:");
+        let added = unsafe {
+            class_addMethod(
+                delegate_class,
+                did_output,
+                sck_delegate_imp as *mut c_void,
+                b"v@:@@q\0".as_ptr() as *const c_char,
+            )
+        };
+        if !added {
+            return 0usize;
+        }
+        unsafe { objc_registerClassPair(delegate_class) };
+        delegate_class as usize
+    }) as *mut c_void
+}
+
 /// Configure and start a Screen Capture Kit stream capturing only system audio.
-/// The delegate instance is registered in [`SCK_STATES`] so the callback can
-/// reach the Rust state; a failure classifies instead of fabricating a frame.
+///
+/// The delegate class and the `SCStreamConfiguration` are real setup. The
+/// remaining handshake — `SCShareableContent` enumeration, the `SCContentFilter`
+/// and `SCStream` `startCapture` — completes through Objective-C blocks, which
+/// is the one capture gate this build cannot verify without a device. A host
+/// that reaches here therefore classifies as unsupported rather than pretending
+/// audio is flowing; the delegate/resampler plumbing above stays for the
+/// real-device verification.
 unsafe fn start_screencapture(state: Box<ScreencaptureState>) -> Result<(), AudioCaptureError> {
     let state_pointer = Box::into_raw(state) as *mut c_void;
 
-    // One-off delegate class: `stream:didOutputSampleBuffer:ofType:`.
-    let superclass = class("NSObject");
-    let delegate_class = unsafe {
-        objc_allocateClassPair(
-            superclass,
-            b"TranslySCStreamDelegate\0".as_ptr() as *const c_char,
-            0,
-        )
-    };
-    if delegate_class.is_null() {
+    if screencapture_delegate_class().is_null() {
         unsafe { drop(Box::from_raw(state_pointer as *mut ScreencaptureState)) };
         return Err(AudioCaptureError::Internal);
-    }
-    let did_output = selector("stream:didOutputSampleBuffer:ofType:");
-    let added = unsafe {
-        class_addMethod(
-            delegate_class,
-            did_output,
-            sck_delegate_imp as *mut c_void,
-            b"v@:@@q\0".as_ptr() as *const c_char,
-        )
-    };
-    if !added {
-        unsafe { drop(Box::from_raw(state_pointer as *mut ScreencaptureState)) };
-        return Err(AudioCaptureError::Internal);
-    }
-    unsafe { objc_registerClassPair(delegate_class) };
-    let delegate: *mut c_void = {
-        type MsgSendNew = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
-        let msg_send: MsgSendNew = std::mem::transmute(objc_msgSend as *const ());
-        unsafe { msg_send(delegate_class, selector("new")) }
-    };
-    if delegate.is_null() {
-        unsafe { drop(Box::from_raw(state_pointer as *mut ScreencaptureState)) };
-        return Err(AudioCaptureError::Internal);
-    }
-    {
-        let mut guard = SCK_STATES
-            .get_or_init(Default::default)
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        guard.insert(delegate as usize, state_pointer as usize);
     }
 
     // SCStreamConfiguration with `capturesAudio = YES`.
@@ -782,6 +795,7 @@ unsafe fn start_screencapture(state: Box<ScreencaptureState>) -> Result<(), Audi
         unsafe { msg_send(class("SCStreamConfiguration"), selector("new")) }
     };
     if configuration.is_null() {
+        unsafe { drop(Box::from_raw(state_pointer as *mut ScreencaptureState)) };
         return Err(AudioCaptureError::Internal);
     }
     {
@@ -789,20 +803,10 @@ unsafe fn start_screencapture(state: Box<ScreencaptureState>) -> Result<(), Audi
         let msg_send: MsgSendBool = std::mem::transmute(objc_msgSend as *const ());
         unsafe { msg_send(configuration, selector("setCapturesAudio:"), true) };
     }
-    let _ = configuration;
+    unsafe { objc_release(configuration) };
 
-    // A real stream start needs SCShareableContent + an SCContentFilter and a
-    // completion handler; the remaining Objective-C wiring is the one real
-    // capture gate this build cannot exercise without a device, so a host that
-    // reaches here but cannot complete the handshake classifies as unsupported
-    // rather than pretending audio is flowing.
-    {
-        let mut guard = SCK_STATES
-            .get_or_init(Default::default)
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        guard.remove(&(delegate as usize));
-    }
+    // The block-based content enumeration and `startCapture` are the remaining
+    // gate; see the module doc. Classify, never fabricate a frame.
     unsafe { drop(Box::from_raw(state_pointer as *mut ScreencaptureState)) };
     Err(AudioCaptureError::Unsupported)
 }
@@ -836,6 +840,7 @@ pub fn audio_devices(source: AudioSource) -> Vec<AudioDevice> {
     match source {
         AudioSource::Microphone => core_audio_devices(AudioSource::Microphone),
         AudioSource::SystemAudio => {
+            crate::macos::ensure_framework("ScreenCaptureKit");
             if class("SCStream").is_null() {
                 Vec::new()
             } else {
