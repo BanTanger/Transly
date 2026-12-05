@@ -18,7 +18,7 @@ from transly_engine.video.worker import (
     select_subtitle,
 )
 
-FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures"
+FIXTURE_ROOT = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "video"
 
 
 class _Cancel:

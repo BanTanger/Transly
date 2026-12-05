@@ -19,7 +19,7 @@ from transly_engine.pipelines.dispatch import build_dispatcher
 from transly_engine.protocol.errors import CapabilityFailure, CapabilityUnavailable
 from transly_engine.video import fixtures
 
-FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures"
+FIXTURE_ROOT = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "video"
 
 
 @dataclass

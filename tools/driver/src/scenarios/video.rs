@@ -31,12 +31,14 @@ use crate::scenario_registry::ScenarioDescriptor;
 
 const USAGE: &str = "\
 usage: transly-driver scenario video --fixture-server <dir> [--faults all|none]
-           [--python <command>] [--workspace <dir>]
+           [--python <command>] [--model-assets <dir>] [--workspace <dir>]
 
 Real video stages over the frozen Stage routing. --fixture-server names the
 directory holding the media metadata and subtitle/audio bytes (the driver passes
 it to the engine as --test-fixtures). --faults all exercises the playlist/live/
 private/login/rate/timeout rejections; --faults none runs only the happy path.
+--model-assets names the granted models root (translated to TRANSLY_MODEL_ASSETS);
+without it the graphic OCR branch is exercised only through the fixture seam.
 --python defaults to TRANSLY_TEST_PYTHON or python3.";
 
 /// The URL path key each fault case uses, and the classified failure it expects.
@@ -60,6 +62,7 @@ pub fn descriptors() -> Vec<ScenarioDescriptor> {
 struct Config {
     fixture_server: PathBuf,
     python: String,
+    model_assets: Option<PathBuf>,
     workspace: Option<PathBuf>,
     faults: bool,
 }
@@ -87,6 +90,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
 fn parse(arguments: &[String]) -> Result<Config, String> {
     let mut fixture_server: Option<String> = None;
     let mut python: Option<String> = None;
+    let mut model_assets: Option<String> = None;
     let mut workspace: Option<String> = None;
     let mut faults = true;
     let mut index = 0;
@@ -98,6 +102,10 @@ fn parse(arguments: &[String]) -> Result<Config, String> {
             }
             "--python" => {
                 python = Some(value_of(arguments, index)?);
+                index += 2;
+            }
+            "--model-assets" => {
+                model_assets = Some(value_of(arguments, index)?);
                 index += 2;
             }
             "--workspace" => {
@@ -122,6 +130,7 @@ fn parse(arguments: &[String]) -> Result<Config, String> {
     Ok(Config {
         fixture_server,
         python: python.unwrap_or_else(default_python),
+        model_assets: model_assets.map(PathBuf::from),
         workspace: workspace.map(PathBuf::from),
         faults,
     })
@@ -235,7 +244,7 @@ fn engine_launch(config: &Config, workspace: &Path) -> Result<EngineLaunch, Stri
     }
     let fixtures = std::fs::canonicalize(&config.fixture_server)
         .map_err(|error| format!("resolve --fixture-server: {error}"))?;
-    let launch = EngineLaunch::new(&config.python)
+    let mut launch = EngineLaunch::new(&config.python)
         .arg(&entry)
         .cwd(engine.clone())
         .env("PYTHONPATH", engine.clone())
@@ -244,6 +253,16 @@ fn engine_launch(config: &Config, workspace: &Path) -> Result<EngineLaunch, Stri
         .arg("--test-fixtures")
         .arg(&fixtures)
         .resource(&fixtures);
+    if let Some(assets) = &config.model_assets {
+        match std::fs::canonicalize(assets) {
+            Ok(canonical) => {
+                launch = launch
+                    .env("TRANSLY_MODEL_ASSETS", canonical.clone())
+                    .resource(&canonical);
+            }
+            Err(_) => launch = launch.env("TRANSLY_MODEL_ASSETS", assets),
+        }
+    }
     Ok(launch)
 }
 
@@ -376,20 +395,29 @@ fn check_faults(
     dispatcher: &PipelineDispatcher,
     supervisor: &EngineSupervisor,
 ) -> Result<(), String> {
-    for (name, _expected) in FAULT_CASES {
+    for (name, expected) in FAULT_CASES {
         let job_id = id();
         let url = format!("https://fixture.test/{name}");
         let result = dispatch_video(dispatcher, supervisor, &job_id, Stage::ProbeMedia, &url);
-        match result {
-            Ok(_) => {
-                return Err(format!("{name} probe fabricated a success"));
-            }
-            Err(_) => {
-                // The fault is classified as a stage failure, never a success.
-            }
+        let failure = match result {
+            Ok(_) => return Err(format!("{name} probe fabricated a success")),
+            Err(failure) => failure,
+        };
+        let expected_code = domain_code(expected);
+        if failure.domain_code != Some(expected_code) {
+            return Err(format!(
+                "{name} probe classified {:?}, expected {expected}",
+                failure.domain_code
+            ));
         }
     }
     Ok(())
+}
+
+/// Parse one closed ``VL_*`` literal back into its core enum variant.
+fn domain_code(expected: &str) -> transly_core::VideoLinkError {
+    serde_json::from_str(&format!("\"{expected}\""))
+        .unwrap_or_else(|_| panic!("not a VideoLinkError value: {expected}"))
 }
 
 struct QuietObserver;

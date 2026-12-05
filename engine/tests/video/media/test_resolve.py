@@ -20,7 +20,7 @@ from transly_engine.video.resolve import (
     validate_link_url,
 )
 
-FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures"
+FIXTURE_ROOT = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "video"
 
 
 class _Cancel:
