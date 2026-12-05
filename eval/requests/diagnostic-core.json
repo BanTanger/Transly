@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "run_id": "diagnostic-core",
+  "note": "Cloud stand-in diagnostic (NOT an offline run): translation POSTs to the authorised DeepSeek tokenhub endpoint, declared by provider_profile_snapshot.local=false, test_override=true and runtime.network=allow.",
+  "purpose": "diagnostic",
+  "suite": "core",
+  "features": ["subtitle", "comic", "web", "pdf"],
+  "qualities": ["standard"],
+  "variants": ["end_to_end"],
+  "samples": ["sub-01", "com-01", "web-01", "pdf-01"],
+  "policy": {
+    "path": "eval/policy/v1.json",
+    "sha256": "6357373efcf0212774c07b0155d45850aaf7f7754b81eedaea20c24223d5dd73"
+  },
+  "baseline_id": null,
+  "candidate": {
+    "git_revision": "6ccb442",
+    "working_tree_sha256": null,
+    "provider_profile_snapshot": {
+      "provider": "deepseek",
+      "local": false,
+      "test_override": true,
+      "revision": "0"
+    },
+    "model_files": [],
+    "quantization": "n/a",
+    "kv_quantization": "n/a",
+    "context_tokens": 16384,
+    "chat_template_sha256": "unavailable",
+    "prompt_sha256": "unavailable",
+    "prompt_template_version": "1",
+    "thinking": true,
+    "glossary_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "source_revision": "1",
+    "model_files_hash": "unavailable",
+    "sampling": {
+      "seed": 17,
+      "temperature": 0.0,
+      "top_p": 1.0,
+      "top_k": 1,
+      "max_tokens": 512
+    },
+    "engine_versions": {
+      "llm": "deepseek-v4-flash (tokenhub cloud stand-in)",
+      "ocr": "unavailable",
+      "asr": "unavailable",
+      "pdf": "pypdfium2+pdfplumber+pypdf",
+      "extractor": "trafilatura",
+      "fonts": "bundled"
+    }
+  },
+  "metric_versions": {
+    "chrf": "sacreBLEU-compatible chrF (char_order=6, word_order=0, beta=2, lowercase=false)",
+    "comet": "uncalibrated (ja→zh calibration corpus unavailable)",
+    "normalization": "Unicode NFC, strip punctuation/whitespace, English casefold for WER",
+    "tokenizer": "grapheme-cluster counter"
+  },
+  "runtime": {
+    "network": "allow",
+    "gpu_concurrency": 1,
+    "sample_timeout_seconds": 1800
+  }
+}
