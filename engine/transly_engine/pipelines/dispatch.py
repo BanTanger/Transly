@@ -154,6 +154,8 @@ def _input_subtype_of(context: Any) -> str | None:
             # A page/image/comic/PDF asset runs the OCR stages; the text asset
             # path never reaches this branch because its payload names text.
             return "page"
+        if tag == "web":
+            return "web"
     return None
 
 
