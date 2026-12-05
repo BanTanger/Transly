@@ -28,6 +28,7 @@ pub enum InputSubtype {
     Page,
     Audio,
     Web,
+    Video,
 }
 
 impl InputSubtype {
@@ -37,6 +38,7 @@ impl InputSubtype {
             InputSubtype::Page => "page",
             InputSubtype::Audio => "audio",
             InputSubtype::Web => "web",
+            InputSubtype::Video => "video",
         }
     }
 }

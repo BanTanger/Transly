@@ -25,7 +25,7 @@ use crate::jobs::{
 };
 use crate::pipeline_registry::{
     AsrDispatch, ImageDispatch, InputSubtype, OcrDispatch, PipelineDispatchError, PipelineRegistry,
-    RouteKey, SegmentDispatch, StageHandler, TranslateDispatch, WebDispatch,
+    RouteKey, SegmentDispatch, StageHandler, TranslateDispatch, VideoDispatch, WebDispatch,
 };
 
 /// Facade over one validated registry. Construction is infallible so the
@@ -181,6 +181,32 @@ impl StageDispatch for PipelineDispatcher {
             }
             (StageHandler::FetchImages(handler), Stage::FetchImages) => {
                 dispatch_web(handler, call, key).map(UnitOutput::Empty)
+            (StageHandler::ProbeMedia(handler), Stage::ProbeMedia) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::SelectSubtitle(handler), Stage::SelectSubtitle) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::DownloadSubtitle(handler), Stage::DownloadSubtitle) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::DownloadAudio(handler), Stage::DownloadAudio) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::ParseSubtitle(handler), Stage::ParseSubtitle) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::ExtractBitmapSubtitle(handler), Stage::ExtractBitmapSubtitle) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::OcrBitmapSubtitle(handler), Stage::OcrBitmapSubtitle) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::ExtractAudio(handler), Stage::ExtractAudio) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::Cleanup(handler), Stage::Cleanup) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
             }
             (handler, _) => Err(failure(PipelineDispatchError::HandlerStageMismatch {
                 key,
@@ -378,7 +404,37 @@ fn registry_subtype(subtype: &JobInputSubtype) -> InputSubtype {
         JobInputSubtype::Page => InputSubtype::Page,
         JobInputSubtype::Audio => InputSubtype::Audio,
         JobInputSubtype::Web => InputSubtype::Web,
+        JobInputSubtype::Video => InputSubtype::Video,
     }
+}
+
+/// The video stages run the Python adapter on the workspace media state; 300 s
+/// matches the segment budget so a slow first probe does not time out a media
+/// item mid-run.
+const VIDEO_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn dispatch_video(
+    handler: crate::pipeline_registry::VideoHandler,
+    call: StageCall<'_>,
+    key: RouteKey,
+) -> Result<EmptyPayload, StageFailure> {
+    let unit = call.unit;
+    if !matches!(unit.payload, UnitPayload::Empty(_)) {
+        return Err(invalid_argument("stage.payload"));
+    }
+    handler(VideoDispatch {
+        key,
+        supervisor: call.supervisor,
+        job_id: call.job_id.clone(),
+        generation: call.generation,
+        unit_key: unit.unit_key.clone(),
+        input_fingerprint: unit.input_fingerprint.clone(),
+        execution_fingerprint: unit.execution_fingerprint.clone(),
+        input_refs: call.input_refs.to_vec(),
+        options: call.options.clone(),
+        deadline: VIDEO_DEADLINE,
+    })
+    .map_err(failure)
 }
 
 /// Only the export stage selects a file format; every other stage has one

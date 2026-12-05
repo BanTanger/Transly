@@ -11,4 +11,5 @@ pub(crate) static HANDLER_ROUTES: &[&[crate::pipeline_registry::RouteDescriptor]
     crate::pipeline_registry::handlers::subtitle::ROUTES,
     crate::pipeline_registry::handlers::text::ROUTES,
     crate::pipeline_registry::handlers::web::ROUTES,
+    crate::pipeline_registry::handlers::video::ROUTES,
 ];
