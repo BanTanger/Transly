@@ -402,8 +402,8 @@ def check_manifest(
         )
     elif _version_key(measured) > _version_key(floor):
         report.note(
-            f"staged runtime needs {measured}; this smoke package does not claim the "
-            f"{floor} floor and is not release evidence"
+            f"staged runtime needs {measured}; this package does not claim the "
+            f"{floor} floor and is not macOS {floor} install evidence"
         )
     return document
 

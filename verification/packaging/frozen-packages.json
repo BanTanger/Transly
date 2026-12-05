@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "source_commit": "b38ce76d8b2cb383b233c50eb460f591932fbc93",
+  "frozen_at": "2026-12-05T16:58:51.239332+00:00Z",
+  "packages": {
+    "darwin-aarch64": {
+      "status": "frozen",
+      "variants": {
+        "A": {
+          "variant": "A",
+          "platform": "darwin",
+          "arch": "aarch64",
+          "version": "0.1.0",
+          "build_id": "b38ce76d8b2c-release-20261205T165729Z",
+          "profile": "release",
+          "source_commit": "b38ce76d8b2cb383b233c50eb460f591932fbc93",
+          "app": "target/release/bundle/macos/Transly.app",
+          "install_path": "/Applications/Transly.app",
+          "manifest_digest": "sha256:f31123a3a1ad18eb5831f452d5ff10b97fc34b4bd9f12ceb5470cda2c37ca191",
+          "artifact": "artifacts/Transly.zip",
+          "artifact_sha256": "2a4bb16b9f911e62988df64c633e724eef9dc24cb3639f8b88a806c85302ade8",
+          "signing": {
+            "ad_hoc": true,
+            "hardened_runtime": false,
+            "designated_requirement": "designated => identifier \"com.transly.app\"",
+            "engine_designated_requirement": "designated => identifier \"com.transly.app.engine\""
+          },
+          "evidence": ".audit/t29/aarch64-apple-darwin-A"
+        }
+      }
+    }
+  }
+}
