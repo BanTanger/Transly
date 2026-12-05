@@ -21,7 +21,7 @@ import { dirname, join, resolve } from "node:path";
 
 const USAGE = `Usage: node tests/e2e-runner/host.mjs --app <Transly.app> [options]
 
-  --suite <name>      suite to run ("host" or "glossary-history")
+  --suite <name>      suite to run ("host", "glossary-history" or "quick-result")
   --app <path>        Transly.app bundle to launch (required for "host")
   --out <dir>         evidence directory (default <app>/../../evidence)
   --record <mov>      record the run to this .mov with ffmpeg avfoundation
@@ -48,9 +48,11 @@ for (let index = 2; index < process.argv.length; index += 1) {
   }
 }
 
-const SUITES = new Set(["host", "glossary-history"]);
+const SUITES = new Set(["host", "glossary-history", "quick-result"]);
 if (!SUITES.has(options.suite)) {
-  console.error(`unknown suite ${JSON.stringify(options.suite)}; expected "host" or "glossary-history"`);
+  console.error(
+    `unknown suite ${JSON.stringify(options.suite)}; expected "host", "glossary-history" or "quick-result"`,
+  );
   process.exit(2);
 }
 if (options.suite === "host" && !options.app) {
@@ -385,7 +387,109 @@ async function runGlossaryHistory() {
   finish("glossary-history", { app, stderr_tail: stderr.split("\n").slice(-20).join("\n") });
 }
 
-const runner = options.suite === "host" ? main : runGlossaryHistory;
+/**
+ * T32 quick-result suite. The non-window checks run against the frozen
+ * registry, mount table and command spec. The real two-OS window gates need an
+ * installed app and a bound OS hotkey; without them they are NOT VERIFIED, and
+ * driver output is never accepted as a substitute.
+ */
+async function runQuickResult() {
+  const repoRoot = resolve(process.cwd(), "..");
+
+  const registryOk = (() => {
+    try {
+      run("python3", [join(repoRoot, "scripts", "generate-ui-registry.py"), "--check"]);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  record("Q0 registry in sync", registryOk, "generate-ui-registry --check");
+
+  const mounts = readMounts(repoRoot);
+  record("Q1 quick_result mount listed", mounts.includes("quick_result"), mounts.join(","));
+
+  const registrySource = readFileSync(
+    join(repoRoot, "src-tauri", "src", "ui_registry_generated.rs"),
+    "utf8",
+  );
+  const commands = ["desktop_quick_result_start", "desktop_quick_result_status", "desktop_quick_result_cancel", "desktop_quick_result_close"];
+  record(
+    "Q2 quick_result commands registered",
+    commands.every((name) => registrySource.includes(`name: "${name}"`)),
+    commands.join(","),
+  );
+
+  if (!appReachable) {
+    record("Q3 selection overlay", null, "NOT VERIFIED: no installed app");
+    record("Q4 screenshot OCR overlay", null, "NOT VERIFIED: no installed app");
+    record("Q5 cancel then late result", null, "NOT VERIFIED: no installed app");
+    finish("quick-result", { app: options.app ?? "no installed app" });
+    return;
+  }
+
+  record("Q3 bundle", true, app);
+  try { run("pkill", ["-f", "Contents/MacOS/transly-app"]); } catch { /* none running */ }
+  await new Promise((done) => setTimeout(done, 800));
+  // The GUI launch gets its environment through launchctl; the smoke hook runs
+  // a real trigger and opens the overlay without a bound hotkey.
+  try { run("launchctl", ["setenv", "TRANSLY_SMOKE_QUICK_RESULT_TEXT", "今日は晴れです。"]); } catch { /* ignores */ }
+  const logPath = join(tmpdir(), `transly-quick-result-${process.pid}.log`);
+  writeFileSync(logPath, "");
+  run("open", ["-n", "--stderr", logPath, "--stdout", `${logPath}.out`, app]);
+  const readLog = () => (existsSync(logPath) ? readFileSync(logPath, "utf8") : "");
+  let stderr = "";
+  const ready = await waitFor(() => {
+    stderr = readLog();
+    return /job_host_ready|job_host_skip/.test(stderr);
+  }, options.timeout);
+  record(
+    "Q4 job host",
+    /job_host_ready/.test(stderr),
+    ready ? (stderr.match(/job_host_\w+/g) ?? []).join(",") : "no job_host line",
+  );
+  await new Promise((done) => setTimeout(done, 1500));
+
+  const driver = compileDriver();
+  if (driver === null) {
+    record("Q5 overlay text", false, "accessibility driver unavailable");
+  } else {
+    try {
+      const texts = run(driver, ["texts"]);
+      record(
+        "Q5 overlay text",
+        /原文/.test(texts) && /今日は晴れです/.test(texts),
+        `原文=${/原文/.test(texts)} 今日は晴れです=${/今日は晴れです/.test(texts)}`,
+      );
+    } catch (error) {
+      record("Q5 overlay text", false, String(error));
+    }
+  }
+
+  record("Q6 screenshot OCR overlay", null, "NOT VERIFIED: no real screen region + OCR weights");
+  record("Q7 cancel then late result", null, "NOT VERIFIED: no installed app window interaction");
+
+  if (!options.keepOpen) {
+    try { run("osascript", ["-e", 'quit app "Transly"']); } catch { /* fall through to kill */ }
+    const gone = await waitFor(() => pids(executable).length === 0, 8000);
+    if (!gone) {
+      try { run("pkill", ["-f", "Contents/MacOS/transly-app"]); } catch { /* gone */ }
+    }
+  }
+  try { run("launchctl", ["unsetenv", "TRANSLY_SMOKE_QUICK_RESULT_TEXT"]); } catch { /* ignores */ }
+
+  const residual = pids("transly-engine").filter((line) => !line.includes("e2e-runner"));
+  record("Q8 no engine residue", residual.length === 0, residual.join("; ") || "none");
+
+  finish("quick-result", { app, stderr_tail: stderr.split("\n").slice(-20).join("\n") });
+}
+
+const runner =
+  options.suite === "host"
+    ? main
+    : options.suite === "quick-result"
+      ? runQuickResult
+      : runGlossaryHistory;
 runner().catch((error) => {
   console.error(`FAIL ${options.suite} suite: ${error?.stack ?? error}`);
   process.exit(1);

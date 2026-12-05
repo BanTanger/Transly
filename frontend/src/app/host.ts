@@ -12,21 +12,28 @@ import { createGlossaryClient } from "../ipc/glossary-client";
 import { createHistoryClient } from "../ipc/history-client";
 import { createPortableClient } from "../ipc/portable-client";
 import { createProviderClient } from "../ipc/provider-client";
+import { createQuickResultClient } from "../ipc/quick-result-client";
 import { createSettingsClient } from "../ipc/settings-client";
 import type { IpcChannel, IpcTransport } from "../ipc/subscription";
 import launcher from "../features/launcher/mount";
 import preferences from "../features/preferences/mount";
+import quickResult from "../features/quick-result/mount";
 import { launcherOverlays } from "./launcher-overlays";
 import { MountRegistry } from "./mount-registry";
 
 /** Label of the real preferences window (T22). */
 export const PREFERENCES_LABEL = "preferences";
 
+/** Label of the quick-result overlay window (T32). */
+export const QUICK_RESULT_LABEL = "quick-result";
+
 /** Transport primitives that are their own Tauri commands. */
 const DIRECT_COMMANDS: ReadonlySet<string> = new Set([
   "desktop_subscribe",
   "desktop_ack",
   "open_preferences",
+  "quick_result_trigger",
+  "quick_result_close_window",
   "ui_status",
   "ui_commands",
 ]);
@@ -68,6 +75,7 @@ export async function startHost(
   const settings = createSettingsClient(transport);
   const providers = createProviderClient(transport);
   const glossary = createGlossaryClient(transport);
+  const quick = createQuickResultClient(transport);
   const history = createHistoryClient(transport);
   const portable = createPortableClient(transport);
   let status: HostHandle["status"] = "unknown";
@@ -80,6 +88,8 @@ export async function startHost(
   const windowLabel = currentWindowLabel();
   if (windowLabel === PREFERENCES_LABEL) {
     registry.register(preferences);
+  } else if (windowLabel === QUICK_RESULT_LABEL) {
+    registry.register(quickResult);
   } else {
     registry.register(launcher);
   }
@@ -98,6 +108,7 @@ export async function startHost(
     openPreferences,
     windowLabel,
     title: "Transly",
+    quickResult: quick,
     overlays: launcherOverlays({ glossary, history, portable }),
   };
   registry.mountAll(context);
