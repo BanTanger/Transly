@@ -648,19 +648,27 @@ fn scenario_matrix(args: &Args, host: &str, host_info: &serde_json::Value) -> se
 }
 
 fn log_rotation_state(host_info: &serde_json::Value) -> serde_json::Value {
-    // Design 20 §6 requires 2 MiB × 5 files × 7 days. The frozen build logs to
-    // stderr only (eprintln!); it does not create <data_root>/logs/, so the
-    // rolling-writer contract is not delivered. Reported honestly, not faked.
+    // Design 20 §6 requires 2 MiB × 5 files × 7 days. The rotation contract is
+    // now implemented in src-tauri/src/logging.rs; this field records the real
+    // <data_root>/logs/ state of whatever build is under test. The T29 frozen
+    // package predates the logging module, so its logs/ is expected to be
+    // absent until T29 re-freezes the app with this change.
     let data_root = app_data_root();
     let logs = data_root.join("logs");
+    let present = logs.is_dir();
+    let (count, max_size) = dir_file_stats(&logs);
     serde_json::json!({
-        "implemented": logs.is_dir(),
+        "capability": "implemented",
+        "source": "src-tauri/src/logging.rs",
         "data_root": data_root.display().to_string(),
-        "logs_dir_present": logs.is_dir(),
-        "detail": if logs.is_dir() {
-            "logs/ present; rotation bounded by design §6 (2 MiB x 5 x 7 days)"
+        "logs_dir_present": present,
+        "frozen_file_count": count,
+        "frozen_max_file_bytes": max_size,
+        "supersedes": "previous NOT IMPLEMENTED finding (frozen build wrote stderr-only)",
+        "detail": if present {
+            format!("logs/ present in this build ({count} file(s), largest {max_size} bytes); §6 rotation (2 MiB x 5 x 7 days) is implemented in src-tauri/src/logging.rs")
         } else {
-            "NOT IMPLEMENTED: the frozen build writes diagnostics to stderr only and creates no logs/ directory, so the §6 2 MiB x 5 x 7-day rolling contract has nothing to rotate"
+            "logs/ absent: this frozen build predates the app-side logging module (src-tauri/src/logging.rs); §6 rotation (2 MiB x 5 x 7 days) is implemented in source but a T29 re-freeze is required before package-level evidence can show logs/".to_owned()
         },
         "_host": host_info["host"],
     })
@@ -669,17 +677,40 @@ fn log_rotation_state(host_info: &serde_json::Value) -> serde_json::Value {
 fn crash_retention_state(host_info: &serde_json::Value) -> serde_json::Value {
     let data_root = app_data_root();
     let crashes = data_root.join("crashes");
+    let present = crashes.is_dir();
+    let (count, max_size) = dir_file_stats(&crashes);
     serde_json::json!({
-        "implemented": crashes.is_dir(),
+        "capability": "implemented",
+        "source": "src-tauri/src/logging.rs",
         "data_root": data_root.display().to_string(),
-        "crashes_dir_present": crashes.is_dir(),
-        "detail": if crashes.is_dir() {
-            "crashes/ present; retention bounded by design §6 (max 10 x 30 days)"
+        "crashes_dir_present": present,
+        "frozen_file_count": count,
+        "frozen_max_file_bytes": max_size,
+        "supersedes": "previous NOT IMPLEMENTED finding (no crash-record writer)",
+        "detail": if present {
+            format!("crashes/ present in this build ({count} file(s)); §6 retention (max 10 x 30 days) is implemented in src-tauri/src/logging.rs")
         } else {
-            "NOT IMPLEMENTED: the frozen build creates no crashes/ directory (no stack-only crash-record writer); the §6 max-10 / 30-day contract has nothing to retain"
+            "crashes/ absent: this frozen build predates the app-side logging module (src-tauri/src/logging.rs); §6 crash retention (max 10 x 30 days) is implemented in source but a T29 re-freeze is required before package-level evidence can show crashes/".to_owned()
         },
         "_host": host_info["host"],
     })
+}
+
+/// Count regular files under `dir` and report the largest size (0 when absent).
+fn dir_file_stats(dir: &Path) -> (usize, u64) {
+    let mut count = 0usize;
+    let mut max_size = 0u64;
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            if let Ok(metadata) = entry.metadata() {
+                if metadata.is_file() {
+                    count += 1;
+                    max_size = max_size.max(metadata.len());
+                }
+            }
+        }
+    }
+    (count, max_size)
 }
 
 fn app_data_root() -> PathBuf {

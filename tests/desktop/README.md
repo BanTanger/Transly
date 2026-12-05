@@ -41,8 +41,11 @@ python3 tests/security/audit-evidence.py verification/desktop/darwin-aarch64
 - 真机 TCC（屏幕录制 / 系统音频 / AX / 输入监控 / 麦克风）、双屏、Windows 与
   Intel 宿主不可用时，对应 D 场景标记 `NOT VERIFIED` 并记录原因，绝不从终端
   或 driver 输出代验 TCC。
-- 冻结构建只把诊断写到 stderr，未实现 §6 的日志轮转（2 MiB × 5 × 7 天）与
-  崩溃保留（10 × 30 天）；证据如实记录为 NOT IMPLEMENTED，不伪造。
+- 冻结构建（T29 现有产物）先于日志模块，因此 §6 日志轮转（2 MiB × 5 × 7 天）与
+  崩溃保留（10 × 30 天）尚未体现在包内 `logs/` / `crashes/` 目录里；该能力已在
+  `src-tauri/src/logging.rs` 实现，旧的 NOT IMPLEMENTED 结论已作废，需 T29
+  重新冻结后才能取得包级证据。证据如实记录为“not present in this frozen build”，
+  不把当前冻结构建当作已通过 acceptance 3。
 
 ## 运行产物
 

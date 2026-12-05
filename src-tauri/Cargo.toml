@@ -24,6 +24,7 @@ uuid.workspace = true
 sha2.workspace = true
 chrono.workspace = true
 fs2.workspace = true
+backtrace.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

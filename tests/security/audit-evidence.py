@@ -10,12 +10,15 @@ and independently re-checks, from this second process, that:
 3. no owned process residue (transly-app / transly-engine / llama-server)
    remains after cancel/parent-death;
 4. the §6 log-rotation (2 MiB x 5 x 7 days) and crash-retention (10 x 30 days)
-   contracts are either met or honestly recorded as not delivered.
+   contracts are either met or honestly recorded as not yet observable in the
+   build under test.
 
-The frozen build writes diagnostics to stderr only, so the structural finding
-(no `logs/` or `crashes/` directory) is reported as NOT IMPLEMENTED rather than
-fabricated. Exit code is non-zero only on a real canary hit, hash drift, or
-owned-process residue.
+The §6 rotation/retention is implemented in `src-tauri/src/logging.rs`. The T29
+frozen package predates that module, so a missing `logs/`/`crashes/` directory is
+reported as "not present in this frozen build" (superseding the old
+NOT IMPLEMENTED finding) and flagged for a T29 re-freeze, never faked as a
+passing retention check. Exit code is non-zero only on a real canary hit, hash
+drift, or owned-process residue.
 
 Usage:
     python3 tests/security/audit-evidence.py verification/desktop/<device>
@@ -49,8 +52,9 @@ SENSITIVE_MARKERS = (
 )
 
 # The runtime scratch subdirectories under the data root where a canary could
-# actually leak. The frozen build persists no logs or crashes at all, so `logs`
-# and `crashes` are expected to be absent; the sweep still covers the others.
+# actually leak. The T29 frozen build predates the logging module, so `logs` and
+# `crashes` are expected to be absent until T29 re-freezes; the sweep still
+# covers them (and the others) so a re-frozen build is audited the same way.
 SCRATCH_SUBDIRS = ("logs", "crashes", "sessions", "cache", "runtime")
 
 MAX_SCAN_BYTES = 64 * 1024 * 1024  # cap per-file scan; larger files get a header sweep
@@ -201,6 +205,7 @@ def verify_retention(doc: dict) -> dict:
     failures: list[str] = []
     notes: list[str] = []
     data_root = _data_root(doc)
+    present_dirs: list[str] = []
 
     for name, limit_files, limit_days, max_bytes in (
         ("logs", 5, 7, 2 * 1024 * 1024),
@@ -208,8 +213,13 @@ def verify_retention(doc: dict) -> dict:
     ):
         directory = data_root / name
         if not directory.is_dir():
-            notes.append(f"{name}: NOT IMPLEMENTED (no {name}/ directory in the frozen build)")
+            notes.append(
+                f"{name}: not present in this frozen build; the app now implements "
+                "§6 retention in src-tauri/src/logging.rs but this package predates "
+                "it — a T29 re-freeze is required"
+            )
             continue
+        present_dirs.append(name)
         files = [p for p in directory.iterdir() if p.is_file()]
         if len(files) > limit_files:
             failures.append(f"{name}: {len(files)} files exceed max {limit_files}")
@@ -225,7 +235,7 @@ def verify_retention(doc: dict) -> dict:
     return {
         "failures": failures,
         "summary": notes,
-        "implemented": any(n.split(":")[0] for n in notes),
+        "implemented": len(present_dirs) == 2,
     }
 
 

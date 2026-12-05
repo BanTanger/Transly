@@ -42,4 +42,4 @@ Windows / Intel / 真机 TCC 已验证；缺真机即标 NOT VERIFIED，不从�
 | TCC 权限（屏幕录制 / 系统音频 / AX / 输入监控 / 麦克风） | NOT VERIFIED | 需真机手动授权与系统弹窗，不能自动授予 |
 | 双屏负坐标 / DPI / 热插拔 | NOT VERIFIED | 无第二显示器 |
 | 热键冲突 / 密码框划词 / 高权限窗口 | NOT VERIFIED | 需真实 GUI 跨权限窗口 |
-| 日志轮转 / 崩溃保留 | NOT IMPLEMENTED | 冻结构建只写 stderr，未实现 §6 logs/crashes 目录 |
+| 日志轮转 / 崩溃保留 | 能力已实现，包级证据待重冻结 | 已实现于 `src-tauri/src/logging.rs`；T29 现有冻结构建先于该模块，`logs/`/`crashes/` 目录须 T29 重新冻结后才能取得包级证据，旧的 NOT IMPLEMENTED 结论已作废 |
