@@ -197,6 +197,21 @@ fn forward(
 ) {
     let mut gap_reason: Option<&'static str> = None;
     loop {
+        // Check the ack deadline before taking the next message: a stream busy
+        // with other jobs' events must not postpone it.
+        {
+            let current = lock(&state);
+            if current.closed {
+                break;
+            }
+            if let Some(start) = current.first_unacked_at {
+                if start.elapsed() >= ack_timeout {
+                    gap_reason = Some("ack_timeout");
+                    break;
+                }
+            }
+        }
+
         let message = match receiver.recv_timeout(POLL_INTERVAL) {
             Ok(message) => Some(message),
             Err(mpsc::RecvTimeoutError::Timeout) => None,
@@ -236,14 +251,7 @@ fn forward(
             Some(_) => {
                 // Model observations are not part of the job channel.
             }
-            None => {
-                if let Some(start) = current.first_unacked_at {
-                    if start.elapsed() >= ack_timeout {
-                        gap_reason = Some("ack_timeout");
-                        break;
-                    }
-                }
-            }
+            None => {}
         }
     }
 

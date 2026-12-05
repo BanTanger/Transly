@@ -161,7 +161,6 @@ async function main() {
   let stderr = "";
   log.stdout.on("data", (chunk) => { stderr += chunk.toString(); });
   log.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
-
   let recorder = null;
   if (options.record) {
     recorder = spawn("ffmpeg", [
@@ -170,8 +169,9 @@ async function main() {
     ], { stdio: ["ignore", "ignore", "inherit"] });
   }
 
-  const launched = await waitFor(() => log.exitCode === null, options.timeout);
-  record("H2 process", launched, "app process stays alive");
+  await new Promise((done) => setTimeout(done, 400));
+  const launched = log.exitCode === null && log.pid !== undefined;
+  record("H2 process", launched, launched ? `pid=${log.pid}` : `exit=${log.exitCode}`);
 
   // Wait for the host to report ready before capturing; the shell paints right
   // after that line, so the screenshot is not a white first frame.
@@ -236,6 +236,7 @@ async function main() {
     stderr_tail: stderr.split("\n").slice(-20).join("\n"),
   };
   const reportPath = join(outDir, "host-report.json");
+  writeFileSync(logPath, stderr);
   writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
   console.log(`\n${failed.length === 0 ? "PASS" : "FAIL"} host suite — ${reportPath}`);
   process.exit(failed.length === 0 ? 0 : 1);
