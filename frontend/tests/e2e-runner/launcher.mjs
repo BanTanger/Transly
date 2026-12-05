@@ -260,7 +260,9 @@ async function launch() {
   quit();
   await waitFor(() => pids("transly-app").length === 0, 10000, 200);
   launchCount += 1;
-  logPath = join(outDir, `launcher-log-${launchCount}.txt`);
+  // The app's stderr log lives in the system temp dir: a target under a
+  // TCC-protected folder (Desktop) stops `open --stderr` from starting the app.
+  logPath = join(tmpdir(), `transly-launcher-${process.pid}-${launchCount}.log`);
   writeFileSync(logPath, "");
   // `-n` forces a new instance: a copy left over from an earlier delivery
   // shares the bundle id and would otherwise be activated instead of this build.
