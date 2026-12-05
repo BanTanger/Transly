@@ -43,7 +43,11 @@ adds the signed zip round-trip (`artifacts/Transly.zip`) and the external
 `artifacts/package-manifest.json` that the "About → check local package" surface
 reads. It performs no certificate signing, notarization, upload or publish.
 
-`--checks all` runs every check except `nsis-peruser` (a Windows-only artifact):
+`--checks all` runs every per-package check. `nsis-peruser` is config-only (it
+reads `tauri.windows.conf.json`, not a built installer), so it runs on every
+host; a non-Windows host verifies the config and records the NSIS runtime itself
+as NOT VERIFIED. `overwrite-survival` is a separate cross-package A→B audit and
+is not part of `all`.
 
 | Check | What it proves |
 |---|---|
@@ -51,16 +55,28 @@ reads. It performs no certificate signing, notarization, upload or publish.
 | `handshake` | `engine.hello`/`engine.ping` with an empty PATH and no system Python |
 | `exit` | bounded `engine.shutdown` and the 3s stdin-EOF exit, no owned process |
 | `signing` | every Mach-O verifies, no Hardened Runtime marker, stable DR |
-| `zip-roundtrip` | the signed `.app` zip expands to a still-verifiable bundle |
-| `nsis-peruser` | Windows-only: NSIS `currentUser` and unsigned |
-| `notices-sbom` | no undeclared GPL / nonfree FFmpeg / weights / updater; writes an SBOM |
-| `compatibility` | the external manifest agrees with the build manifest and artifact hash |
-| `clean-install` | a clean copy launches without the dev tree and exits with no residue |
+| `zip-roundtrip` | the signed `.app` zip expands to the same build (manifest digest, build id, source commit, DR) and still verifies |
+| `nsis-peruser` | config-only: NSIS `currentUser` and unsigned (runtime NOT VERIFIED off Windows) |
+| `notices-sbom` | no undeclared GPL / nonfree FFmpeg / weights / updater; writes an SBOM with each component bound to its exact license file path + digest |
+| `compatibility` | the external manifest agrees with the build manifest, its `manifest_digest` and the artifact hash |
+| `clean-install` | a clean copy launches without the dev tree and exits with no residue (macOS) / a clean onedir handshakes with no Python (Windows) |
+| `overwrite-survival` | seed-then-overwrite: A install + Settings/glossary/history/Assets markers survive a B overwrite, roots stay separate (`--overwrite-with`) |
 
-`--freeze` writes one A/B record into `verification/packaging/frozen-packages.json`
-under `<platform>-<arch>`. Freezing a package invalidates any earlier T28
-permission/privacy evidence for the same platform: T28/T30 consume only this
-manifest, never a rebuild or a development launch.
+`--freeze` requires the full `all` gate and a real `--artifact`/`artifact_sha256`
+before it writes `verification/packaging/frozen-packages.json` under
+`<platform>-<arch>`. A partial `--checks` or a missing artifact is refused, so a
+frozen record always carries an artifact path and hash. Freezing a package
+invalidates any earlier T28 permission/privacy evidence for the same platform:
+T28/T30 consume only this manifest, never a rebuild or a development launch.
+
+Validate the frozen manifest before trusting it:
+
+```bash
+python3 scripts/audit-package.py --validate-frozen verification/packaging/frozen-packages.json
+```
+
+Every frozen A/B artifact must exist and hash to its recorded SHA-256; a missing
+or hand-edited hash fails the validator (exit non-zero).
 
 ## Inputs
 

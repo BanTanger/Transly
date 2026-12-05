@@ -394,10 +394,18 @@ def zip_round_trip(app: Path, artifacts: Path, variant: str) -> tuple[Path, str]
 def write_artifact_manifest(
     document: dict, artifacts: Path, archive: Path, digest: str, variant: str
 ) -> Path:
-    """The external package-manifest.json: build manifest + artifact identity."""
+    """The external package-manifest.json: build manifest + artifact identity.
+
+    ``manifest_digest`` binds the external manifest to the exact build-manifest
+    bytes the package carries, so the compatibility check can reject a crafted
+    manifest that points the artifact hash at a different build.
+    """
     artifact = dict(document)
     artifact["artifact_name"] = archive.name
     artifact["artifact_sha256"] = digest
+    artifact["manifest_digest"] = (
+        "sha256:" + build.sha256_file(ROOT / "build" / "desktop-resources" / "build-manifest.json")
+    )
     path = artifacts / f"package-manifest-{variant}.json"
     path.write_text(json.dumps(artifact, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return path
