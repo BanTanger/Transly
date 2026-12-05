@@ -51,7 +51,7 @@ export function mountDocument(context: MountContext): Unmount {
       }
       if (disposed) return;
       message.remove();
-      unmount = mountDocumentView({ root, ipc, store });
+      unmount = mountDocumentView({ root, ipc, store, edits: context.edits });
     })();
   }
 

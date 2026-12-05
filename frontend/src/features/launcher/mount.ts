@@ -342,8 +342,14 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const screenSelection = element("button", "launcher-ghost", "划词翻译");
   screenSelection.type = "button";
   screenSelection.setAttribute("data-testid", "screen-selection");
+  const screenImage = element("button", "launcher-ghost", "图片/漫画");
+  screenImage.type = "button";
+  screenImage.setAttribute("data-testid", "screen-image");
+  const screenPdf = element("button", "launcher-ghost", "PDF");
+  screenPdf.type = "button";
+  screenPdf.setAttribute("data-testid", "screen-pdf");
   const screenActions = element("div", "launcher-row");
-  screenActions.append(screenShot, screenSelection);
+  screenActions.append(screenShot, screenSelection, screenImage, screenPdf);
   const screenStatus = element("p", "launcher-status");
   screenStatus.setAttribute("data-testid", "screen-status");
   screenStatus.setAttribute("role", "status");
@@ -568,7 +574,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   function openDocumentView(): void {
     if (disposed || jobStore === null) return;
     closeDocumentUnmount();
-    documentUnmount = mountDocumentView({ root: documentRoot, ipc, store: jobStore });
+    documentUnmount = mountDocumentView({ root: documentRoot, ipc, store: jobStore, edits: context.edits });
     setView("document");
   }
 
@@ -857,6 +863,30 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     }
   }
 
+  async function onScreenFile(kind: "image" | "pdf"): Promise<void> {
+    if (sources === undefined) return;
+    const label = kind === "image" ? "图片/漫画文件" : "PDF 文件";
+    screenStatus.textContent = `正在选择${label}…`;
+    try {
+      const path = await sources.pick(kind);
+      if (path === null) {
+        screenStatus.textContent = `没有选择文件。选择${label}后会立即开始识别与翻译。`;
+        return;
+      }
+      screenStatus.textContent = `已选择 ${fileName(path)}，正在创建任务…`;
+      const request = { client_request_id: newId(), source_lang: langSelect.value, options: {} };
+      const summary =
+        kind === "image"
+          ? await sources.createImageJob({ ...request, image_path: path })
+          : await sources.createPdfJob({ ...request, pdf_path: path });
+      await startJob(summary);
+      screenStatus.textContent = "";
+      setOpenMode(null);
+    } catch (error) {
+      screenStatus.textContent = `未能创建${label}任务：${errorText(error)}`;
+    }
+  }
+
   function onModeClick(mode: ModeId): void {
     if (modeButtons.get(mode)?.dataset["disabled"] === "true") return;
     // 字幕/音频 pick immediately; a second click retries instead of closing.
@@ -888,7 +918,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       return;
     }
     if (disposed || jobStore !== store) return;
-    documentUnmount = mountDocumentView({ root: documentRoot, ipc, store });
+    documentUnmount = mountDocumentView({ root: documentRoot, ipc, store, edits: context.edits });
     setView("document");
   }
 
@@ -966,6 +996,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   };
   const screenShotListener = () => void onScreen("screenshot", "截图翻译");
   const screenSelectionListener = () => void onScreen("selection", "划词翻译");
+  const screenImageListener = () => void onScreenFile("image");
+  const screenPdfListener = () => void onScreenFile("pdf");
 
   runButton.addEventListener("click", runListener);
   cancelButton.addEventListener("click", cancelListener);
@@ -979,6 +1011,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   linkUrl.addEventListener("input", linkUrlListener);
   screenShot.addEventListener("click", screenShotListener);
   screenSelection.addEventListener("click", screenSelectionListener);
+  screenImage.addEventListener("click", screenImageListener);
+  screenPdf.addEventListener("click", screenPdfListener);
   historyList.addEventListener("click", onHistoryClick);
   disposers.push(
     () => runButton.removeEventListener("click", runListener),
@@ -993,6 +1027,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => linkUrl.removeEventListener("input", linkUrlListener),
     () => screenShot.removeEventListener("click", screenShotListener),
     () => screenSelection.removeEventListener("click", screenSelectionListener),
+    () => screenImage.removeEventListener("click", screenImageListener),
+    () => screenPdf.removeEventListener("click", screenPdfListener),
     () => historyList.removeEventListener("click", onHistoryClick),
   );
 

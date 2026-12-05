@@ -29,8 +29,8 @@ use crate::jobs::host::Host;
 use crate::jobs::keywords::{keyword_rules_version, RULE_TABLE_VERSION};
 use crate::jobs::store_ext;
 use crate::jobs::types::{
-    CreateAudioJobArgs, CreateJobArgs, CreatePdfJobArgs, CreateSubtitleJobArgs, CreateTextJobArgs,
-    CreateWebJobArgs, ExportDocumentArgs, JobIdArgs, OptionsArgs, RetranslateArgs,
+    CreateAudioJobArgs, CreateImageJobArgs, CreateJobArgs, CreatePdfJobArgs, CreateSubtitleJobArgs,
+    CreateTextJobArgs, CreateWebJobArgs, ExportDocumentArgs, JobIdArgs, OptionsArgs, RetranslateArgs,
 };
 use crate::jobs::util::{
     canonical_digest, label, new_id, now, sha256, sha256_str,
@@ -1043,6 +1043,186 @@ pub(crate) fn create_audio_job(
 }
 
 const MAX_AUDIO_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// Create an image/comic page Job from one picked image file.
+///
+/// The page is copied into the Asset store; `detect_text`/`ocr` read the stored
+/// path and return ordered blocks. A missing OCR weight pauses the Job with a
+/// classified error instead of fabricating a region.
+pub(crate) fn create_image_job(
+    host: &Host,
+    args: CreateImageJobArgs,
+) -> Result<JobSummary, JobFailure> {
+    let raw_path = args.image_path.trim();
+    if raw_path.is_empty() {
+        return Err(JobFailure::invalid("image_path"));
+    }
+    let source = Path::new(raw_path);
+    if !source.is_file() {
+        return Err(JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.source_unavailable",
+            false,
+        ));
+    }
+    let extension = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .filter(|extension| {
+            matches!(
+                extension.as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff"
+            )
+        })
+        .ok_or_else(|| JobFailure::invalid("image.format"))?;
+    let byte_size = std::fs::metadata(source)
+        .map_err(|_| {
+            JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
+        })?
+        .len();
+    if byte_size > MAX_IMAGE_BYTES {
+        return Err(JobFailure::invalid("image.size"));
+    }
+    let bytes = std::fs::read(source).map_err(|_| {
+        JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
+    })?;
+    let resolved = resolve_options(host, &args.options, &args.source_lang, args.target_lang.as_ref())?;
+    let target_lang = resolved.options.target_lang.clone();
+    let input_fingerprint =
+        job_input_digest_for_text(host, sha256(&bytes).as_str(), &args.source_lang, &target_lang)?;
+    let options_fingerprint = options_digest(&resolved.options);
+    let document_id = new_id();
+    let idempotency_key = idempotency_digest(
+        &args.client_request_id,
+        &document_id,
+        Pipeline::Capture,
+        &input_fingerprint,
+        &options_fingerprint,
+    );
+    if let Some(existing) = fetch_by_request(host, &args.client_request_id)? {
+        return same_request(
+            existing,
+            &input_fingerprint,
+            &options_fingerprint,
+            &idempotency_key,
+        );
+    }
+    let asset_id = new_id();
+    let relative_path =
+        transly_store::Assets::asset_relative_path(&asset_id, &format!("source.{extension}"))
+            .map_err(JobFailure::from)?;
+    let staged = host
+        .assets
+        .prepare_bytes(&relative_path, &bytes)
+        .map_err(JobFailure::from)?;
+    let bytes_hash = staged.sha256().clone();
+    let bytes_size = staged.byte_size();
+    let published = staged.rename().map_err(JobFailure::from)?;
+    let created_at = now();
+    let options = resolved.options.clone();
+    let resolved_owned = ResolvedOptionsCopy::from(&resolved);
+    let job = new_job(
+        document_id.clone(),
+        args.client_request_id.clone(),
+        idempotency_key.clone(),
+        input_fingerprint.clone(),
+        &options,
+        &resolved_owned.as_resolved(),
+        Pipeline::Capture,
+        Stage::DetectText,
+        Some(1),
+        created_at.clone(),
+    );
+    let title = source
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("Image");
+    let mime = match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "tif" | "tiff" => "image/tiff",
+        _ => "application/octet-stream",
+    };
+    let document = Document {
+        id: document_id.clone(),
+        kind: DocumentKind::Image,
+        title: label(title),
+        source_lang: args.source_lang.clone(),
+        target_lang: target_lang.clone(),
+        source_ref: SourceRef::Asset(transly_core::AssetSourceRef {
+            kind: SourceAssetTag::Asset,
+            asset_id: asset_id.clone(),
+        }),
+        source_fingerprint: bytes_hash.clone(),
+        revision: 1,
+        flags: DocumentFlags {
+            keyword_blocked: false,
+            blocked_count: 0,
+            keyword_rules_version: keyword_rules_version(),
+        },
+        metadata: DocumentMetadata {
+            author: None,
+            published_at: None,
+            site_name: None,
+            description: None,
+            page_count: Some(1),
+            reading_direction: ReadingDirection::Ltr,
+            extractor_version: label("image.v1"),
+            pipeline_schema_version: 1,
+        },
+        created_at: created_at.clone(),
+        updated_at: created_at.clone(),
+    };
+    let asset = Asset {
+        id: asset_id.clone(),
+        document_id: Some(document_id.clone()),
+        job_id: None,
+        parent_asset_id: None,
+        kind: AssetKind::Source,
+        retention: Retention::Persistent,
+        relative_path,
+        sha256: Some(bytes_hash),
+        mime_type: mime.to_owned(),
+        byte_size: bytes_size,
+        page_index: Some(0),
+        width_px: None,
+        height_px: None,
+        duration_ms: None,
+        metadata: AssetMetadata {
+            coordinate_space: None,
+            derivation: None,
+            translation_ids: Vec::new(),
+            model: None,
+        },
+        created_at: created_at.clone(),
+    };
+    let client_request_id = args.client_request_id.clone();
+    let job_for_tx = job.clone();
+    let outcome = host
+        .db
+        .write(move |tx| {
+            if let Some(existing) = tx.job_by_client_request_id(&client_request_id)? {
+                return Ok(Some(existing));
+            }
+            tx.insert_document(&document)?;
+            tx.insert_asset(&asset)?;
+            tx.insert_job(&job_for_tx)?;
+            Ok(None)
+        })
+        .map_err(JobFailure::from)?;
+    if let Some(existing) = outcome {
+        let _ = std::fs::remove_file(published.absolute());
+        return existing_or_conflict(existing, &idempotency_key);
+    }
+    host.enqueue(job.id.clone());
+    host.db.get_job(&job.id).map_err(JobFailure::from)
+}
+
+const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// A resolved-profile copy that does not borrow the host. Needed because the
 /// writer closure must be `'static`.
@@ -2131,6 +2311,36 @@ mod tests {
         let job = host.host().db.get_job_entity(&summary.id).expect("job");
         assert_eq!(job.pipeline, Pipeline::WebLink);
         assert_eq!(job.stage, Stage::ResolveLink);
+        host.shutdown();
+    }
+
+    #[test]
+    fn create_image_job_pins_the_page_ocr_entry_stage() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let image = workspace.path().join("page.png");
+        std::fs::write(&image, b"\x89PNG\r\n\x1a\nmock").expect("write image");
+        let host = hermetic_job_host(workspace.path());
+        let value = host
+            .invoke(
+                "create_image_job",
+                serde_json::json!({
+                    "client_request_id": Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap().as_str(),
+                    "image_path": image.to_string_lossy(),
+                    "source_lang": "ja",
+                    "target_lang": "zh-Hans",
+                    "options": {},
+                }),
+            )
+            .expect("create_image_job");
+        let summary: JobSummary = serde_json::from_value(value).expect("JobSummary");
+        let document = host
+            .host()
+            .db
+            .get_document_entity(&summary.document_id.expect("document_id"))
+            .expect("document");
+        assert_eq!(document.kind, DocumentKind::Image);
+        let job = host.host().db.get_job_entity(&summary.id).expect("job");
+        assert_eq!(job.stage, Stage::DetectText);
         host.shutdown();
     }
 

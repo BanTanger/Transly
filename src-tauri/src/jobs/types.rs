@@ -79,6 +79,19 @@ pub struct CreateSubtitleJobArgs {
     pub options: OptionsArgs,
 }
 
+/// Create an image/comic page Job from one picked image file.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateImageJobArgs {
+    pub client_request_id: Id,
+    pub image_path: String,
+    pub source_lang: Lang,
+    #[serde(default)]
+    pub target_lang: Option<Lang>,
+    #[serde(default)]
+    pub options: OptionsArgs,
+}
+
 /// Create an audio-file Job. The chosen media is copied into the persistent
 /// Asset store so the ASR stages read a store-owned path, never a WebView path.
 #[derive(Clone, Debug, Deserialize)]

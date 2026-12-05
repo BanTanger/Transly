@@ -81,6 +81,10 @@
     {
       "name": "create_audio_job",
       "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "create_image_job",
+      "implementation": "transly_app::commands::jobs::invoke"
     }
   ]
 }

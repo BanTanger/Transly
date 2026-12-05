@@ -17,6 +17,7 @@ import type { BackupClient } from "../ipc/backup-client";
 import type { DesktopClient } from "../ipc/desktop-client";
 import type { ModelsClient } from "../ipc/models-client";
 import type { SpeechClient } from "../ipc/speech-client";
+import type { DocumentEditClient } from "../ipc/document-edit-client";
 import type { SourceClient } from "../ipc/source-client";
 
 export interface MountContext {
@@ -41,6 +42,8 @@ export interface MountContext {
   /** T33 speech surface: recording capture/stop/save and the subtitle-bar
    *  session. Injected into the launcher and the speech-bar window. */
   readonly speech?: SpeechClient;
+  /** T21 document correction: source edit, manual translation, retranslation. */
+  readonly edits?: DocumentEditClient;
   /** T21 six-mode launcher: the native picker, subtitle/audio/web/video Job
    *  creation and the screen-capture session. The host builds it from the same
    *  transport. */

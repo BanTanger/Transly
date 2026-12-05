@@ -17,6 +17,7 @@ import { createProviderClient } from "../ipc/provider-client";
 import { createQuickResultClient } from "../ipc/quick-result-client";
 import { createSettingsClient } from "../ipc/settings-client";
 import { createSourceClient } from "../ipc/source-client";
+import { createDocumentEditClient } from "../ipc/document-edit-client";
 import { createSpeechClient } from "../ipc/speech-client";
 import type { IpcChannel, IpcTransport } from "../ipc/subscription";
 import backup from "../features/backup/mount";
@@ -112,6 +113,7 @@ export async function startHost(
   const backupClient = createBackupClient(transport);
   const speechClient = createSpeechClient(transport);
   const sources = createSourceClient(transport);
+  const edits = createDocumentEditClient(transport);
   let status: HostHandle["status"] = "unknown";
   try {
     const reported = await invoke<string>("ui_status");
@@ -203,6 +205,7 @@ export async function startHost(
     speech: speechClient,
     sources,
     speechRoot: speechSlot ?? undefined,
+    edits,
   };
   registry.mountAll(context);
   return {

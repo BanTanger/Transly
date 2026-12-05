@@ -41,6 +41,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "list_job_warnings", surface: "host" },
     CommandSpec { name: "create_web_job", surface: "host" },
     CommandSpec { name: "create_audio_job", surface: "host" },
+    CommandSpec { name: "create_image_job", surface: "host" },
     CommandSpec { name: "models_list", surface: "preferences" },
     CommandSpec { name: "models_get_operation", surface: "preferences" },
     CommandSpec { name: "models_download", surface: "preferences" },

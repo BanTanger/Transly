@@ -55,6 +55,20 @@ export interface AudioJobInput {
   readonly options: Readonly<Record<string, unknown>>;
 }
 
+export interface ImageJobInput {
+  readonly client_request_id: string;
+  readonly image_path: string;
+  readonly source_lang: Lang;
+  readonly options: Readonly<Record<string, unknown>>;
+}
+
+export interface PdfJobInput {
+  readonly client_request_id: string;
+  readonly pdf_path: string;
+  readonly source_lang: Lang;
+  readonly options: Readonly<Record<string, unknown>>;
+}
+
 export interface WebJobInput {
   readonly client_request_id: string;
   readonly url: string;
@@ -74,6 +88,8 @@ export interface SourceClient {
   pick(kind: SourceKind): Promise<string | null>;
   createSubtitleJob(input: SubtitleJobInput): Promise<JobSummary>;
   createAudioJob(input: AudioJobInput): Promise<JobSummary>;
+  createImageJob(input: ImageJobInput): Promise<JobSummary>;
+  createPdfJob(input: PdfJobInput): Promise<JobSummary>;
   createWebJob(input: WebJobInput): Promise<JobSummary>;
   createVideoJob(input: VideoJobInput): Promise<JobSummary>;
   startScreenCapture(kind: ScreenCaptureKind): Promise<SourceSnapshot>;
@@ -125,6 +141,22 @@ export function createSourceClient(
       readJob(transport, "create_audio_job", {
         client_request_id: input.client_request_id,
         audio_path: input.audio_path,
+        source_lang: input.source_lang,
+        options: input.options,
+      }),
+
+    createImageJob: (input) =>
+      readJob(transport, "create_image_job", {
+        client_request_id: input.client_request_id,
+        image_path: input.image_path,
+        source_lang: input.source_lang,
+        options: input.options,
+      }),
+
+    createPdfJob: (input) =>
+      readJob(transport, "create_pdf_job", {
+        client_request_id: input.client_request_id,
+        pdf_path: input.pdf_path,
         source_lang: input.source_lang,
         options: input.options,
       }),

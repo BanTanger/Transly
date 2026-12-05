@@ -16,6 +16,8 @@ use transly_core::{
     JobErrorDetails, JobOptions, JobState, Lang, OutputFormat, Pipeline, Segment, SegmentFlags,
     SegmentKind,
     SegmentUnit, Stage, SubtitleAlignment, SubtitleCue, SubtitleCueSettings, SubtitleRole,
+    BlockType, ContainerPath, OcrUnit, OrderSource, Point, Polygon, TextAlign, TextBlock,
+    TextBlockStructure, TextBlockStyle, WritingMode, BBox,
     SubtitleSource, TerminalOutcome, Time, TranslateInputSegment, TranslateOutput, TranslateUnit,
     Translation, TranslationContext, TranslationOrigin, TranslationProvenance, TranslationQa,
     TranslationUsage, UnitOutput, UnitPayload, UnitSpec, VideoLinkError,
@@ -96,6 +98,7 @@ pub(crate) fn run(host: &Arc<Host>) {
                     run_web(host, &mut job)
                 }
                 Stage::Vad | Stage::Transcribe => run_audio(host, &mut job),
+                Stage::DetectText | Stage::Ocr => run_page_ocr(host, &mut job),
                 Stage::ProbeMedia
                 | Stage::SelectSubtitle
                 | Stage::DownloadSubtitle
@@ -1297,6 +1300,366 @@ fn commit_web_segments(
     commit_segments(host, job, &document_id, segments)?;
     job.stage = Stage::ScreenKeywords;
     job.checkpoint.stage = Stage::ScreenKeywords;
+    persist(host, job)
+}
+
+/// Drive one image/comic page Job: detect text regions, run OCR, then commit the
+/// ordered blocks as sentence/bubble segments with their page geometry.
+///
+/// The engine resolves the OCR weights; a missing weight is a classified pause.
+/// An empty recognition is a warning on the Job, never an empty document that
+/// then pretends to have translated.
+fn run_page_ocr(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+    let document_id = job
+        .document_id
+        .clone()
+        .ok_or_else(|| JobFailure::invalid("job.document"))?;
+    let document = host
+        .db
+        .get_document_entity(&document_id)
+        .map_err(JobFailure::from)?;
+    let asset_id =
+        source_asset_id(&document).ok_or_else(|| JobFailure::invalid("job.source"))?;
+    let asset = host.db.get_asset(&asset_id).map_err(JobFailure::from)?;
+    let image_path = host
+        .assets
+        .absolute(&asset.relative_path)
+        .map_err(JobFailure::from)?;
+    let supervisor = host.supervisor.as_ref().ok_or_else(|| {
+        JobFailure::new(ErrorCode::ModelUnavailable, "error.engine_unavailable", false)
+            .at_stage(Stage::DetectText)
+    })?;
+    let input_refs = vec![InputRef::Asset(InputAssetRef {
+        kind: InputAssetTag::Asset,
+        asset_id: asset_id.clone(),
+    })];
+    let mut observer = HostObserver {
+        host: Arc::clone(host),
+        job_id: job.id.clone(),
+        generation: job.generation,
+        profile_id: job.provider_profile_id.clone(),
+        context_ids: Vec::new(),
+        redacted_ids: Vec::new(),
+    };
+    let media_path = image_path.to_string_lossy().into_owned();
+    for stage in [Stage::DetectText, Stage::Ocr] {
+        let unit = UnitSpec {
+            stage,
+            unit_key: sha256_str(&format!("ocr.v1:{}:{}", job.id, stage.as_str())),
+            input_fingerprint: job.input_fingerprint.clone(),
+            execution_fingerprint: job.execution_fingerprint.clone(),
+            payload: UnitPayload::Ocr(OcrUnit {
+                image_path: media_path.clone(),
+            }),
+        };
+        let call = StageCall {
+            pipeline: Pipeline::Capture,
+            input_subtype: InputSubtype::Page,
+            stage,
+            job_id: &job.id,
+            generation: job.generation,
+            unit: &unit,
+            options: &job.options,
+            input_refs: &input_refs,
+            supervisor,
+            translation: None,
+            observer: &mut observer,
+        };
+        match host.dispatcher.dispatch(call) {
+            Ok(UnitOutput::Ocr(output)) => {
+                for warning in output.warnings {
+                    job.warnings.push(transly_core::Warning {
+                        code: warning.code,
+                        stage,
+                        segment_ids: Vec::new(),
+                        asset_ids: vec![asset_id.clone()],
+                        message_key: label("warning.ocr"),
+                    });
+                }
+            }
+            Ok(_) => {
+                return Err(JobFailure::new(
+                    ErrorCode::InternalError,
+                    "stage.invalid_output",
+                    false,
+                )
+                .at_stage(stage))
+            }
+            Err(failure) => {
+                return Err(job_failure_from_stage(failure).at_stage(stage));
+            }
+        }
+        job.stage = stage;
+        job.updated_at = now();
+        job.event_seq = job.event_seq.saturating_add(1);
+        persist(host, job)?;
+    }
+    let workspace = host.workspace.as_ref().ok_or_else(|| {
+        JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.workspace_unavailable",
+            false,
+        )
+    })?;
+    let blocks = read_ocr_blocks(workspace, &job.id)?;
+    commit_page_blocks(host, job, &document, &asset_id, blocks)
+}
+
+struct OcrBlock {
+    source_text: String,
+    polygon: Vec<Point>,
+    bbox: [f64; 4],
+    writing_mode: WritingMode,
+    confidence: f64,
+    locator: String,
+    ordinal: u32,
+    order_source: OrderSource,
+    container_path: Vec<u32>,
+    source_start: u32,
+    source_end: u32,
+}
+
+fn read_ocr_blocks(
+    workspace: &std::path::Path,
+    job_id: &Id,
+) -> Result<Vec<OcrBlock>, JobFailure> {
+    let path = workspace.join(format!("ocr-{job_id}.json"));
+    let bytes = std::fs::read(&path).map_err(|_| {
+        JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+            .at_stage(Stage::Ocr)
+    })?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
+        JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+            .at_stage(Stage::Ocr)
+    })?;
+    let entries = value
+        .get("blocks")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| {
+            JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+                .at_stage(Stage::Ocr)
+        })?;
+    let mut blocks = Vec::with_capacity(entries.len());
+    for (index, block) in entries.iter().enumerate() {
+        let Some(source_text) = block.get("source_text").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if source_text.trim().is_empty() {
+            continue;
+        }
+        let writing_mode = match block
+            .get("writing_mode")
+            .and_then(serde_json::Value::as_str)
+        {
+            Some("horizontal_rtl") => WritingMode::HorizontalRtl,
+            Some("vertical_rl") => WritingMode::VerticalRl,
+            Some("vertical_lr") => WritingMode::VerticalLr,
+            _ => WritingMode::HorizontalLtr,
+        };
+        let order_source = match block
+            .get("order_source")
+            .and_then(serde_json::Value::as_str)
+        {
+            Some("extractor") => OrderSource::Extractor,
+            Some("user") => OrderSource::User,
+            _ => OrderSource::RtlSort,
+        };
+        let bbox = block
+            .get("bbox")
+            .and_then(serde_json::Value::as_array)
+            .filter(|values| values.len() == 4)
+            .and_then(|values| {
+                Some([
+                    values[0].as_f64()?,
+                    values[1].as_f64()?,
+                    values[2].as_f64()?,
+                    values[3].as_f64()?,
+                ])
+            })
+            .ok_or_else(|| {
+                JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+                    .at_stage(Stage::Ocr)
+            })?;
+        let polygon = block
+            .get("polygon")
+            .and_then(serde_json::Value::as_array)
+            .map(|points| {
+                points
+                    .iter()
+                    .filter_map(|point| {
+                        let pair = point.as_array()?;
+                        Point::new(pair.first()?.as_f64()?, pair.get(1)?.as_f64()?).ok()
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let locator = block
+            .get("locator")
+            .and_then(serde_json::Value::as_str)
+            .filter(|locator| !locator.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("ocr:v1:{index}"));
+        let container_path = block
+            .get("container_path")
+            .and_then(serde_json::Value::as_array)
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(serde_json::Value::as_u64)
+                    .map(|value| u32::try_from(value).unwrap_or(u32::MAX))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        blocks.push(OcrBlock {
+            source_text: source_text.to_owned(),
+            polygon,
+            bbox,
+            writing_mode,
+            confidence: block
+                .get("confidence")
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0),
+            locator,
+            ordinal: block
+                .get("ordinal")
+                .and_then(serde_json::Value::as_u64)
+                .map(|value| u32::try_from(value).unwrap_or(u32::MAX))
+                .unwrap_or(u32::try_from(index).unwrap_or(u32::MAX)),
+            order_source,
+            container_path,
+            source_start: 0,
+            source_end: u32::try_from(source_text.chars().count()).unwrap_or(u32::MAX),
+        });
+    }
+    if blocks.is_empty() {
+        return Err(JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.ocr_empty",
+            false,
+        )
+        .at_stage(Stage::Ocr));
+    }
+    Ok(blocks)
+}
+
+fn commit_page_blocks(
+    host: &Arc<Host>,
+    job: &mut Job,
+    document: &transly_core::Document,
+    asset_id: &Id,
+    blocks: Vec<OcrBlock>,
+) -> Result<(), JobFailure> {
+    let at = now();
+    let mut segments = Vec::with_capacity(blocks.len());
+    let mut text_blocks = Vec::with_capacity(blocks.len());
+    for (index, block) in blocks.iter().enumerate() {
+        let blocked = screen(&block.source_text);
+        let kind = match block.writing_mode {
+            WritingMode::VerticalRl | WritingMode::VerticalLr => SegmentKind::Bubble,
+            _ => SegmentKind::Sentence,
+        };
+        let segment = Segment {
+            id: deterministic_id(
+                "transly.segment.v1",
+                &[document.id.as_str(), &block.locator],
+            ),
+            document_id: document.id.clone(),
+            ordinal: u32::try_from(index).unwrap_or(u32::MAX),
+            kind,
+            source_text: block.source_text.clone(),
+            source_lang: document.source_lang.clone(),
+            source_revision: 1,
+            origin_key: origin_key("ocr.v1", &block.locator),
+            translatable: !blocked.blocked,
+            flags: SegmentFlags {
+                keyword_blocked: blocked.blocked,
+                matched_rule_ids: blocked.rule_ids,
+                keyword_rules_version: keyword_rules_version(),
+                needs_review: block.confidence < 0.6,
+            },
+            created_at: at.clone(),
+            updated_at: at.clone(),
+        };
+        let text_block = TextBlock {
+            id: deterministic_id(
+                "transly.text_block.v1",
+                &[segment.id.as_str(), &block.locator],
+            ),
+            segment_id: segment.id.clone(),
+            asset_id: Some(asset_id.clone()),
+            page_index: Some(0),
+            ordinal: block.ordinal,
+            container_path: ContainerPath::new(block.container_path.clone())
+                .unwrap_or_else(|_| ContainerPath::new(Vec::new()).expect("empty path")),
+            source_start: block.source_start,
+            source_end: block.source_end,
+            bbox: BBox::new(block.bbox[0], block.bbox[1], block.bbox[2], block.bbox[3]).ok(),
+            polygon: Polygon::try_from(block.polygon.clone()).ok(),
+            writing_mode: block.writing_mode,
+            order_source: block.order_source,
+            confidence: Some(block.confidence),
+            style: TextBlockStyle {
+                font_family: None,
+                font_size_norm: None,
+                foreground: None,
+                background: None,
+                stroke_color: None,
+                stroke_width_norm: None,
+                rotation_deg: 0.0,
+                align: TextAlign::Start,
+                bubble_polygon: None,
+                mask_asset_id: None,
+            },
+            structure: TextBlockStructure {
+                block_type: BlockType::Text,
+                heading_level: None,
+                list_ordered: None,
+                list_index: None,
+                row: None,
+                column: None,
+                language: Some(label(document.source_lang.as_str())),
+                links: Vec::new(),
+                alt: None,
+                title: None,
+            },
+        };
+        segments.push(segment);
+        text_blocks.push(text_block);
+    }
+    let at_for_tx = at.clone();
+    let document_id = document.id.clone();
+    let document_for_tx = document.id.clone();
+    let blocked_count = segments
+        .iter()
+        .filter(|segment| segment.flags.keyword_blocked)
+        .count();
+    let flags = transly_core::DocumentFlags {
+        keyword_blocked: blocked_count > 0,
+        blocked_count: u32::try_from(blocked_count).unwrap_or(u32::MAX),
+        keyword_rules_version: keyword_rules_version(),
+    };
+    let flags_json = serde_json::to_string(&flags).unwrap_or_else(|_| "{}".to_owned());
+    let count = u64::try_from(segments.len()).unwrap_or(0);
+    host.db
+        .write(move |mut tx| {
+            for segment in &segments {
+                tx.insert_segment(segment)?;
+            }
+            for block in &text_blocks {
+                tx.insert_text_block(block)?;
+            }
+            tx.set_document_flags(&document_for_tx, &flags_json, &at_for_tx)?;
+            Ok(())
+        })
+        .map_err(JobFailure::from)?;
+    job.stage = Stage::ScreenKeywords;
+    job.checkpoint.stage = Stage::ScreenKeywords;
+    job.checkpoint.document_revision = Some(document.revision);
+    job.progress.completed = count;
+    job.progress.total = Some(count);
+    job.updated_at = at;
+    job.event_seq = job.event_seq.saturating_add(1);
+    let _ = document_id;
     persist(host, job)
 }
 
