@@ -539,6 +539,7 @@ fn failure(error: PipelineDispatchError) -> StageFailure {
             code: ErrorCode::SourceUnavailable,
             message_key: "stage.pdf_manifest_unavailable",
             retryable: false,
+            domain_code: None,
         },
     }
 }

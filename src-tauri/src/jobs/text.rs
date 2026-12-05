@@ -197,6 +197,7 @@ pub(crate) fn resolve_options(
         quality,
         target_lang,
         provider_profile_id: Some(profile.id.clone()),
+        source_lang: Some(source_lang.clone()),
         output_format: args.output_format.unwrap_or(OutputFormat::None),
         bilingual: args.bilingual.unwrap_or(false),
         polish: args.polish.unwrap_or(false),
@@ -573,6 +574,7 @@ impl ResolvedOptionsCopy {
                 quality: Quality::Standard,
                 target_lang: Lang::try_from("und").expect("unknown language tag"),
                 provider_profile_id: None,
+                source_lang: None,
                 output_format: OutputFormat::None,
                 bilingual: false,
                 polish: false,
@@ -635,9 +637,20 @@ fn same_request(
 }
 
 pub(crate) fn create_job(host: &Host, args: CreateJobArgs) -> Result<JobSummary, JobFailure> {
-    if args.pipeline != Pipeline::Capture {
-        return Err(JobFailure::invalid("pipeline.unsupported"));
+    match (&args.pipeline, &args.input_ref) {
+        (Pipeline::VideoLink, InputRef::Video(video)) => create_video_job(
+            host,
+            args.client_request_id,
+            args.source_lang,
+            args.options,
+            video.clone(),
+        ),
+        (Pipeline::Capture, _) => create_capture_job(host, args),
+        _ => Err(JobFailure::invalid("pipeline.unsupported")),
     }
+}
+
+fn create_capture_job(host: &Host, args: CreateJobArgs) -> Result<JobSummary, JobFailure> {
     match &args.input_ref {
         InputRef::Document(reference) => {
             let document = host
@@ -943,7 +956,6 @@ fn job_input_digest_for_video(
     Ok(canonical_digest(&value))
 }
 
-
 /// Create a PDF Job at ``Stage::RenderPages`` from a granted source path.
 ///
 /// This is the product entry the PDF stage depends on: it stages the source
@@ -993,6 +1005,7 @@ pub(crate) fn create_pdf_job(
         quality: Quality::Standard,
         target_lang: target_lang.clone(),
         provider_profile_id: None,
+        source_lang: Some(source_lang.clone()),
         output_format: OutputFormat::None,
         bilingual: false,
         polish: false,
@@ -1285,6 +1298,7 @@ pub(crate) fn export_document(
         quality: Quality::Standard,
         target_lang: document.target_lang.clone(),
         provider_profile_id: None,
+        source_lang: None,
         output_format,
         bilingual: false,
         polish: false,
