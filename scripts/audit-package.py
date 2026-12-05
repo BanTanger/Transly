@@ -1081,6 +1081,7 @@ def check_zip_roundtrip(
     if artifact is None or not artifact.is_file():
         report.fail("zip round-trip needs the artifact zip (pass --artifact or --freeze)")
         return
+    failures_before = len(report.failures)
     with tempfile.TemporaryDirectory() as directory:
         result = subprocess.run(
             ["ditto", "-x", "-k", str(artifact), directory], capture_output=True, text=True
@@ -1116,9 +1117,8 @@ def check_zip_roundtrip(
             audited_dr is not None and dr == audited_dr,
             "zip round-trip restored a bundle with a different designated requirement",
         )
-        before = len(report.failures)
         verify_bundle_signature(restored, report)
-        if len(report.failures) == before:
+        if len(report.failures) == failures_before:
             report.note(f"zip round-trip restored the audited bundle from {artifact.name}")
 
 
@@ -1319,6 +1319,7 @@ def check_compatibility(
     if artifact_manifest is None or not artifact_manifest.is_file():
         report.fail("compatibility needs the external package-manifest.json")
         return
+    failures_before = len(report.failures)
     try:
         external = json.loads(artifact_manifest.read_text(encoding="utf-8-sig"))
     except (json.JSONDecodeError, OSError) as error:
@@ -1357,13 +1358,12 @@ def check_compatibility(
     if artifact is not None and artifact.is_file():
         digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
         recorded = external["artifact_sha256"].removeprefix("sha256:")
-        matches = digest == recorded
         report.require(
-            matches,
+            digest == recorded,
             f"artifact SHA-256 {digest} does not match the manifest {recorded}",
         )
-        if matches:
-            report.note(f"compatibility: {artifact.name} hashes to the recorded digest")
+    if len(report.failures) == failures_before and artifact is not None and artifact.is_file():
+        report.note(f"compatibility: {artifact.name} hashes to the recorded digest")
 
 
 def check_clean_install(
@@ -1739,7 +1739,14 @@ def validate_frozen_manifest(frozen_path: Path, repo_root: Path) -> list[str]:
     if not isinstance(packages, dict) or not packages:
         return [f"{frozen_path} has no packages object"]
     for key, entry in packages.items():
-        variants = entry.get("variants") if isinstance(entry, dict) else None
+        if not isinstance(entry, dict):
+            failures.append(f"{key}: not an object")
+            continue
+        variants = entry.get("variants")
+        if variants is None:
+            # A not-verified entry carries reasons, not frozen artifacts, so it
+            # has nothing to validate.
+            continue
         if not isinstance(variants, dict):
             failures.append(f"{key}: no variants object")
             continue
@@ -1794,7 +1801,7 @@ def freeze_gate_failures(checks_run: list[str], audit_ok: bool, record: dict) ->
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--package", required=True, type=Path, help=".app bundle or staged resource dir")
+    parser.add_argument("--package", type=Path, help=".app bundle or staged resource dir")
     parser.add_argument("--checks", default="resources,handshake,exit")
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument(
@@ -1829,6 +1836,8 @@ def main(argv: list[str] | None = None) -> int:
         print("validate-frozen-packages: " + ("ok" if not failures else "failed"))
         return 0 if not failures else 1
 
+    if args.package is None:
+        parser.error("--package is required unless --validate-frozen is given")
     report = Report()
     expected_commit = args.expect_commit or git_head(args.repo_root)
     evidence_dir = args.evidence.resolve() if args.evidence else None

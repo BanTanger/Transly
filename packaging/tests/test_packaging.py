@@ -920,7 +920,11 @@ class FrozenManifestValidatorTests(unittest.TestCase):
                                         "artifact_sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
                                     }
                                 },
-                            }
+                            },
+                            "windows-x86_64": {
+                                "status": "not-verified",
+                                "reasons": ["no Windows host"],
+                            },
                         },
                     }
                 ),
@@ -981,6 +985,10 @@ class ZipRoundtripBindingTests(unittest.TestCase):
             self.assertTrue(
                 any("differs" in failure or "restored build" in failure for failure in report.failures),
                 report.failures,
+            )
+            self.assertFalse(
+                any("restored the audited bundle" in note for note in report.notes),
+                report.notes,
             )
 
 
