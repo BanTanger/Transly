@@ -219,6 +219,22 @@ pub struct VideoDispatch<'a> {
     pub deadline: Duration,
 }
 
+/// One PDF unit call (`render_pages`). The frozen unit contract carries no PDF
+/// payload, so the engine resolves the granted source path from its workspace
+/// manifest (`pdf-<job>.json`); this dispatch carries only the frozen envelope.
+pub struct RenderPagesDispatch<'a> {
+    pub key: RouteKey,
+    pub supervisor: &'a EngineSupervisor,
+    pub job_id: Id,
+    pub generation: u32,
+    pub unit_key: Digest,
+    pub input_fingerprint: Digest,
+    pub execution_fingerprint: Digest,
+    pub input_refs: Vec<InputRef>,
+    pub options: JobOptions,
+    pub deadline: Duration,
+}
+
 pub type SegmentHandler =
     for<'a> fn(SegmentDispatch<'a>) -> Result<SegmentOutput, PipelineDispatchError>;
 pub type TranslateHandler =
@@ -233,6 +249,8 @@ pub type WebHandler =
     for<'a> fn(WebDispatch<'a>) -> Result<EmptyPayload, PipelineDispatchError>;
 pub type VideoHandler =
     for<'a> fn(VideoDispatch<'a>) -> Result<EmptyPayload, PipelineDispatchError>;
+pub type RenderPagesHandler =
+    for<'a> fn(RenderPagesDispatch<'a>) -> Result<EmptyPayload, PipelineDispatchError>;
 
 #[derive(Clone, Copy)]
 pub enum StageHandler {
@@ -248,6 +266,7 @@ pub enum StageHandler {
     ResolveLink(WebHandler),
     ExtractWeb(WebHandler),
     FetchImages(WebHandler),
+    RenderPages(RenderPagesHandler),
     ProbeMedia(VideoHandler),
     SelectSubtitle(VideoHandler),
     DownloadSubtitle(VideoHandler),
@@ -274,6 +293,7 @@ impl StageHandler {
             Self::ResolveLink(_) => Stage::ResolveLink,
             Self::ExtractWeb(_) => Stage::ExtractWeb,
             Self::FetchImages(_) => Stage::FetchImages,
+            Self::RenderPages(_) => Stage::RenderPages,
             Self::ProbeMedia(_) => Stage::ProbeMedia,
             Self::SelectSubtitle(_) => Stage::SelectSubtitle,
             Self::DownloadSubtitle(_) => Stage::DownloadSubtitle,

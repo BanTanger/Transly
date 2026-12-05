@@ -12,6 +12,9 @@ pub(crate) mod image;
 #[path = "pipeline_handlers/ocr.rs"]
 pub(crate) mod ocr;
 
+#[path = "pipeline_handlers/pdf.rs"]
+pub(crate) mod pdf;
+
 #[path = "pipeline_handlers/subtitle.rs"]
 pub(crate) mod subtitle;
 
