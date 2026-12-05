@@ -274,6 +274,7 @@ async function launch() {
     (line) => !line.includes(`${app}/Contents/MacOS/`),
   );
   record("L2a only this build runs", foreign.length === 0, foreign.join(" | ") || "single instance");
+  record("L2b process table", true, ourProcesses().join(" | ") || "none");
   await new Promise((done) => setTimeout(done, 1500));
   return ready;
 }
