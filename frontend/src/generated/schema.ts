@@ -69,6 +69,76 @@ export const contractsSchema: AnySchemaObject =   {
         ],
         "type": "object"
       },
+      "AsrCue": {
+        "additionalProperties": false,
+        "description": "One transcribed cue with absolute source time and a stable chunk locator. `adapter` names the closed ASR adapter that produced it (`sensevoice` for zh/yue, `turbo` for every other language), so a resumed run and the driver can prove the language routing without peeking at inference internals.",
+        "properties": {
+          "adapter": {
+            "type": "string"
+          },
+          "end_ms": {
+            "format": "uint64",
+            "minimum": 1.0,
+            "type": "integer"
+          },
+          "locator": {
+            "type": "string"
+          },
+          "start_ms": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "adapter",
+          "end_ms",
+          "locator",
+          "start_ms",
+          "text"
+        ],
+        "type": "object"
+      },
+      "AsrOutput": {
+        "additionalProperties": false,
+        "description": "`vad`/`transcribe` unit output. VAD persists chunk boundaries to the workspace artifact and returns no cues; `transcribe` returns the transcribed cues in source order. A resumed run returns only the chunks after the committed boundary, so a duplicate locator is a classified contract failure.",
+        "properties": {
+          "cues": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/AsrCue"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "AsrUnit": {
+        "additionalProperties": false,
+        "description": "`vad`/`transcribe` unit input: the granted media path, the source language that picks the ASR adapter, and the committed boundary a resumed run starts from. The host resolves the absolute path from the per-Job file grant and never accepts a path invented by the WebView. `resume_from_ms` is zero on a fresh run and names the last committed cue's end on a resumed one, so the adapter re-runs VAD from the boundary minus an overlap but never re-emits an already committed chunk.",
+        "properties": {
+          "media_path": {
+            "type": "string"
+          },
+          "resume_from_ms": {
+            "default": 0,
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "source_lang": {
+            "$ref": "#/$defs/Lang"
+          }
+        },
+        "required": [
+          "media_path",
+          "source_lang"
+        ],
+        "type": "object"
+      },
       "Asset": {
         "additionalProperties": false,
         "properties": {
@@ -5641,6 +5711,9 @@ export const contractsSchema: AnySchemaObject =   {
           },
           {
             "$ref": "#/$defs/OcrOutput"
+          },
+          {
+            "$ref": "#/$defs/AsrOutput"
           }
         ]
       },
@@ -5654,6 +5727,9 @@ export const contractsSchema: AnySchemaObject =   {
           },
           {
             "$ref": "#/$defs/OcrUnit"
+          },
+          {
+            "$ref": "#/$defs/AsrUnit"
           },
           {
             "$ref": "#/$defs/EmptyPayload"
@@ -5728,12 +5804,36 @@ export const contractsSchema: AnySchemaObject =   {
             "if": {
               "properties": {
                 "stage": {
+                  "enum": [
+                    "vad",
+                    "transcribe"
+                  ]
+                }
+              },
+              "required": [
+                "stage"
+              ]
+            },
+            "then": {
+              "properties": {
+                "payload": {
+                  "$ref": "#/$defs/AsrUnit"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "stage": {
                   "not": {
                     "enum": [
                       "translate",
                       "segment",
                       "detect_text",
-                      "ocr"
+                      "ocr",
+                      "vad",
+                      "transcribe"
                     ]
                   }
                 }
@@ -5876,12 +5976,36 @@ export const contractsSchema: AnySchemaObject =   {
             "if": {
               "properties": {
                 "stage": {
+                  "enum": [
+                    "vad",
+                    "transcribe"
+                  ]
+                }
+              },
+              "required": [
+                "stage"
+              ]
+            },
+            "then": {
+              "properties": {
+                "result": {
+                  "$ref": "#/$defs/AsrOutput"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "stage": {
                   "not": {
                     "enum": [
                       "translate",
                       "segment",
                       "detect_text",
-                      "ocr"
+                      "ocr",
+                      "vad",
+                      "transcribe"
                     ]
                   }
                 }
@@ -6016,12 +6140,36 @@ export const contractsSchema: AnySchemaObject =   {
             "if": {
               "properties": {
                 "stage": {
+                  "enum": [
+                    "vad",
+                    "transcribe"
+                  ]
+                }
+              },
+              "required": [
+                "stage"
+              ]
+            },
+            "then": {
+              "properties": {
+                "payload": {
+                  "$ref": "#/$defs/AsrUnit"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "stage": {
                   "not": {
                     "enum": [
                       "translate",
                       "segment",
                       "detect_text",
-                      "ocr"
+                      "ocr",
+                      "vad",
+                      "transcribe"
                     ]
                   }
                 }

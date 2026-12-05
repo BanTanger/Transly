@@ -381,6 +381,7 @@ pub enum UnitPayload {
     Translate(TranslateUnit),
     Segment(SegmentUnit),
     Ocr(OcrUnit),
+    Asr(AsrUnit),
     Empty(EmptyPayload),
 }
 
@@ -390,19 +391,22 @@ impl Validate for UnitPayload {
             UnitPayload::Translate(unit) => unit.validate(),
             UnitPayload::Segment(unit) => unit.validate(),
             UnitPayload::Ocr(unit) => unit.validate(),
+            UnitPayload::Asr(unit) => unit.validate(),
             UnitPayload::Empty(empty) => empty.validate(),
         }
     }
 }
 
 /// Closed stage/payload coupling. `translate` and `segment` each require their
-/// own payload; `detect_text` and `ocr` carry the granted page image; every
-/// other Stage carries no structured input.
+/// own payload; `detect_text` and `ocr` carry the granted page image; `vad` and
+/// `transcribe` carry the granted media path; every other Stage carries no
+/// structured input.
 fn stage_accepts_payload(stage: Stage, payload: &UnitPayload) -> bool {
     match stage {
         Stage::Translate => matches!(payload, UnitPayload::Translate(_)),
         Stage::Segment => matches!(payload, UnitPayload::Segment(_)),
         Stage::DetectText | Stage::Ocr => matches!(payload, UnitPayload::Ocr(_)),
+        Stage::Vad | Stage::Transcribe => matches!(payload, UnitPayload::Asr(_)),
         _ => matches!(payload, UnitPayload::Empty(_)),
     }
 }
@@ -548,6 +552,32 @@ impl Validate for OcrUnit {
     }
 }
 
+/// `vad`/`transcribe` unit input: the granted media path, the source language
+/// that picks the ASR adapter, and the committed boundary a resumed run starts
+/// from. The host resolves the absolute path from the per-Job file grant and
+/// never accepts a path invented by the WebView. `resume_from_ms` is zero on a
+/// fresh run and names the last committed cue's end on a resumed one, so the
+/// adapter re-runs VAD from the boundary minus an overlap but never re-emits an
+/// already committed chunk.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AsrUnit {
+    pub media_path: String,
+    pub source_lang: Lang,
+    #[serde(default)]
+    pub resume_from_ms: u64,
+}
+
+impl Validate for AsrUnit {
+    fn validate(&self) -> Validation {
+        if self.media_path.trim().is_empty() {
+            Err("INVALID_ARGUMENT")
+        } else {
+            Ok(())
+        }
+    }
+}
+
 /// Payload for stages that carry no structured unit input.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -596,6 +626,70 @@ impl Validate for OcrOutput {
     }
 }
 
+/// One transcribed cue with absolute source time and a stable chunk locator.
+/// `adapter` names the closed ASR adapter that produced it (`sensevoice` for
+/// zh/yue, `turbo` for every other language), so a resumed run and the driver
+/// can prove the language routing without peeking at inference internals.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AsrCue {
+    pub text: String,
+    #[schemars(range(min = 0))]
+    pub start_ms: u64,
+    #[schemars(range(min = 1))]
+    pub end_ms: u64,
+    pub locator: String,
+    pub adapter: String,
+}
+
+impl Validate for AsrCue {
+    fn validate(&self) -> Validation {
+        if self.text.is_empty() || self.text.len() > MAX_SEGMENT_SOURCE_BYTES {
+            return Err("INVALID_ARGUMENT");
+        }
+        if self.start_ms >= self.end_ms {
+            return Err("INVALID_ARGUMENT");
+        }
+        if self.locator.is_empty() || self.locator.len() > MAX_SEGMENT_LOCATOR_BYTES {
+            return Err("INVALID_ARGUMENT");
+        }
+        match self.adapter.as_str() {
+            "sensevoice" | "turbo" => {}
+            _ => return Err("INVALID_ARGUMENT"),
+        }
+        Ok(())
+    }
+}
+
+/// `vad`/`transcribe` unit output. VAD persists chunk boundaries to the
+/// workspace artifact and returns no cues; `transcribe` returns the transcribed
+/// cues in source order. A resumed run returns only the chunks after the
+/// committed boundary, so a duplicate locator is a classified contract failure.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AsrOutput {
+    #[serde(default)]
+    pub cues: Vec<AsrCue>,
+}
+
+impl Validate for AsrOutput {
+    fn validate(&self) -> Validation {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut previous_end = 0u64;
+        for cue in &self.cues {
+            cue.validate()?;
+            if !seen.insert(cue.locator.as_str()) {
+                return Err("DUPLICATE_ORIGIN_LOCATOR");
+            }
+            if cue.start_ms < previous_end {
+                return Err("INVALID_ARGUMENT");
+            }
+            previous_end = cue.end_ms;
+        }
+        Ok(())
+    }
+}
+
 /// A unit result. The tag is `type: "unit_result"`; `result` is the closed
 /// stage payload, for translate `{"segments":[{segment_id,text}]}` and for
 /// segment `{"segments":[{source_text,origin_locator,source_start,source_end}]}`.
@@ -631,11 +725,12 @@ impl Validate for UnitResult {
 pub enum UnitOutput {
     Translate(TranslateOutput),
     Segment(SegmentOutput),
-    // `Empty` precedes `Ocr` so a bare `{}` resolves to an empty output for
-    // stages without a payload; `Ocr`'s `warnings` default would otherwise
-    // swallow every empty result.
+    // `Empty` precedes `Ocr` and `Asr` so a bare `{}` resolves to an empty
+    // output for stages without a payload; their `#[serde(default)]` vectors
+    // would otherwise swallow every empty result.
     Empty(EmptyPayload),
     Ocr(OcrOutput),
+    Asr(AsrOutput),
 }
 
 impl Validate for UnitOutput {
@@ -644,6 +739,7 @@ impl Validate for UnitOutput {
             UnitOutput::Translate(output) => output.validate(),
             UnitOutput::Segment(output) => output.validate(),
             UnitOutput::Ocr(output) => output.validate(),
+            UnitOutput::Asr(output) => output.validate(),
             UnitOutput::Empty(empty) => empty.validate(),
         }
     }
@@ -654,6 +750,7 @@ fn stage_accepts_output(stage: Stage, output: &UnitOutput) -> bool {
         Stage::Translate => matches!(output, UnitOutput::Translate(_)),
         Stage::Segment => matches!(output, UnitOutput::Segment(_)),
         Stage::DetectText | Stage::Ocr => matches!(output, UnitOutput::Ocr(_)),
+        Stage::Vad | Stage::Transcribe => matches!(output, UnitOutput::Asr(_)),
         _ => matches!(output, UnitOutput::Empty(_)),
     }
 }
@@ -737,6 +834,7 @@ pub fn check_unit_exchange(exchange: &UnitExchange) -> Validation {
             check_segment_exchange(requested, produced)
         }
         (UnitPayload::Ocr(_), UnitOutput::Ocr(_)) => Ok(()),
+        (UnitPayload::Asr(_), UnitOutput::Asr(_)) => Ok(()),
         (UnitPayload::Empty(_), UnitOutput::Empty(_)) => Ok(()),
         _ => Err("INVALID_ARGUMENT"),
     }
