@@ -145,6 +145,22 @@ impl UiHost {
             host.shutdown();
         }
     }
+
+    /// The capture platform's current display layout, for the region picker
+    /// that must span the union of every display in global logical coordinates.
+    /// Empty when no host is mounted (a headless run).
+    pub(crate) fn display_layout(&self) -> Vec<transly_capture::Display> {
+        let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+        let Some(host) = guard.as_ref() else {
+            return Vec::new();
+        };
+        host.host()
+            .capture
+            .platform()
+            .displays()
+            .displays()
+            .to_vec()
+    }
 }
 
 /// Transport-free command entry. The Tauri command wrapper and the integration

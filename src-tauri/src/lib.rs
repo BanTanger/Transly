@@ -65,7 +65,11 @@ pub fn run() {
             quick_result::quick_result_trigger,
             quick_result::quick_result_close_window,
             speech_window::speech_bar_open,
-            speech_window::speech_bar_close
+            speech_window::speech_bar_close,
+            speech_window::speech_bar_open_region,
+            speech_window::speech_bar_close_region,
+            speech_window::speech_bar_resize,
+            speech_window::speech_bar_save_position
         ])
         .setup(|app| {
             bootstrap::install(&app.handle());

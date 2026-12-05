@@ -13,8 +13,8 @@
 
 import type { Unmount } from "../../app/mount-contract";
 import type { BarPosition, Settings, SpeechBarTextColor } from "../../generated/types";
-import type { BarRegion } from "../../ipc/speech-client";
 import type { SpeechMountContext } from "./mount";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 const TEXT_COLORS: readonly SpeechBarTextColor[] = [
   "follow_theme",
@@ -69,9 +69,17 @@ export function mountBarView(context: SpeechMountContext): Unmount {
   let disposed = false;
   let poll: ReturnType<typeof setInterval> | null = null;
   let sampleTimer: ReturnType<typeof setInterval> | null = null;
+  let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let currentSettings: Settings | null = null;
-  /** The last confirmed calibration region, reused when calibration re-enables. */
-  let lastRegion: BarRegion | null = null;
+  /** The last height applied to the window, so the poll never re-sends it. */
+  let lastHeight: number | null = null;
+
+  // The drag handle sits above the cue so an undecorated bar can still move;
+  // Tauri treats `data-tauri-drag-region` as a native drag start.
+  const dragEl = document.createElement("div");
+  dragEl.className = "speech-bar-drag";
+  dragEl.setAttribute("data-tauri-drag-region", "");
+  bar.appendChild(dragEl);
 
   const cueEl = document.createElement("div");
   cueEl.className = "speech-bar-cue";
@@ -108,7 +116,9 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     void speech.barNudge(500);
   });
   const calibrate = button("画面校准", "speech-bar-calibrate", () => {
-    openRegionPicker();
+    void speech.barOpenRegion().catch(() => {
+      /* a failure leaves calibration off; the next poll renders the remedy */
+    });
   });
   const exit = button("退出挂载", "speech-bar-exit", () => {
     void speech.barClose();
@@ -117,7 +127,10 @@ export function mountBarView(context: SpeechMountContext): Unmount {
   exit.style.minWidth = `${EXIT_MIN_PX}px`;
   exit.style.minHeight = `${EXIT_MIN_PX}px`;
 
-  controls.append(togglePlay, nudgeLeft, nudgeRight, calibrate, exit);
+  controls.append(togglePlay, nudgeLeft, nudgeRight, calibrate);
+  // The exit handle is persistent (idle and active) so an undecorated bar with
+  // no taskbar entry can always be closed before an SRT is imported.
+  bar.appendChild(exit);
 
   const styleRow = document.createElement("div");
   styleRow.className = "speech-bar-style";
@@ -220,17 +233,29 @@ export function mountBarView(context: SpeechMountContext): Unmount {
       }),
     );
     styleRow.appendChild(
-      numberField("位置 X", spec.position?.x ?? 0, -1_000_000, 1_000_000, 1, (next, value) => {
+      numberField("位置 X", spec.position?.x ?? 0, 0, 1, 0.01, (next, value) => {
         const position: BarPosition = { ...(value.desktop.speech_bar.position ?? { x: 0, y: 0 }), x: next };
         value.desktop.speech_bar.position = position;
       }),
     );
     styleRow.appendChild(
-      numberField("位置 Y", spec.position?.y ?? 0, -1_000_000, 1_000_000, 1, (next, value) => {
+      numberField("位置 Y", spec.position?.y ?? 0, 0, 1, 0.01, (next, value) => {
         const position: BarPosition = { ...(value.desktop.speech_bar.position ?? { x: 0, y: 0 }), y: next };
         value.desktop.speech_bar.position = position;
       }),
     );
+  };
+
+  // The bar is content-driven: its own layout height (already clamped by the
+  // CSS `min-height`/`max-height`) becomes the window height, so a two-line cue
+  // grows the window instead of clipping.
+  const syncHeight = (): void => {
+    const desired = bar.offsetHeight;
+    if (desired <= 0 || desired === lastHeight) return;
+    lastHeight = desired;
+    void speech.barApplyGeometry({ height: desired }).catch(() => {
+      /* a failed resize keeps the last frame */
+    });
   };
 
   const applyStyle = (value: Settings): void => {
@@ -243,18 +268,27 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     bar.style.width = `${spec.width_px}px`;
     bar.style.setProperty("--speech-font-scale", String(spec.font_scale));
     bar.dataset.textColor = spec.text_color;
+    // Width and position take effect immediately, not on the next open.
+    void speech
+      .barApplyGeometry({ width: spec.width_px, position: spec.position ?? undefined })
+      .catch(() => {
+        /* the window applies them on the next open if this fails */
+      });
+    syncHeight();
   };
 
   const renderCue = (text: string | null): void => {
     cueEl.textContent = "";
-    if (text === null) return;
-    const lines = text.split("\n").slice(0, 2);
-    for (const line of lines) {
-      const row = document.createElement("div");
-      row.className = "speech-bar-line";
-      row.textContent = line;
-      cueEl.appendChild(row);
+    if (text !== null) {
+      const lines = text.split("\n").slice(0, 2);
+      for (const line of lines) {
+        const row = document.createElement("div");
+        row.className = "speech-bar-line";
+        row.textContent = line;
+        cueEl.appendChild(row);
+      }
     }
+    syncHeight();
   };
 
   const renderStatus = (status: string): void => {
@@ -268,7 +302,8 @@ export function mountBarView(context: SpeechMountContext): Unmount {
 
   const setActive = (active: boolean): void => {
     // The import surface (a single persistent node) is the only idle content;
-    // the cue/status/controls/style show once a session is active.
+    // the cue/status/controls/style show once a session is active. The exit
+    // handle is never hidden: it stays clickable in the idle state.
     importLabel.hidden = active;
     importTextarea.hidden = active;
     importButton.hidden = active;
@@ -277,6 +312,7 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     statusEl.hidden = !active;
     controls.hidden = !active;
     styleRow.classList.toggle("speech-bar-style--active", active);
+    syncHeight();
   };
 
   const refresh = (): void => {
@@ -288,6 +324,7 @@ export function mountBarView(context: SpeechMountContext): Unmount {
           setActive(false);
           renderCue(null);
           renderStatus("");
+          stopSampling();
           return;
         }
         setActive(true);
@@ -339,92 +376,6 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     }
   };
 
-  // --- The calibration region picker (a drag-to-select overlay) ---
-  const openRegionPicker = (): void => {
-    const overlay = document.createElement("div");
-    overlay.className = "speech-bar-region";
-    const hint = document.createElement("p");
-    hint.className = "speech-bar-region-hint";
-    hint.textContent = "拖拽框选字幕区域";
-    const canvas = document.createElement("div");
-    canvas.className = "speech-bar-region-canvas";
-    const box = document.createElement("div");
-    box.className = "speech-bar-region-box";
-    canvas.appendChild(box);
-
-    let startX = 0;
-    let startY = 0;
-    let dragging = false;
-
-    const originOf = (event: MouseEvent): { x: number; y: number } => {
-      const rect = canvas.getBoundingClientRect();
-      return {
-        x: Math.max(0, Math.min(event.clientX - rect.left, rect.width)),
-        y: Math.max(0, Math.min(event.clientY - rect.top, rect.height)),
-      };
-    };
-    const place = (x0: number, y0: number, x1: number, y1: number): void => {
-      const left = Math.min(x0, x1);
-      const top = Math.min(y0, y1);
-      const width = Math.abs(x1 - x0);
-      const height = Math.abs(y1 - y0);
-      box.style.left = `${left}px`;
-      box.style.top = `${top}px`;
-      box.style.width = `${width}px`;
-      box.style.height = `${height}px`;
-    };
-
-    if (lastRegion !== null) {
-      place(lastRegion.x, lastRegion.y, lastRegion.x + lastRegion.width, lastRegion.y + lastRegion.height);
-    }
-
-    canvas.addEventListener("mousedown", (event) => {
-      dragging = true;
-      const origin = originOf(event);
-      startX = origin.x;
-      startY = origin.y;
-      place(startX, startY, startX, startY);
-    });
-    canvas.addEventListener("mousemove", (event) => {
-      if (!dragging) return;
-      const origin = originOf(event);
-      place(startX, startY, origin.x, origin.y);
-    });
-    const finish = (): void => {
-      dragging = false;
-    };
-    canvas.addEventListener("mouseup", finish);
-    canvas.addEventListener("mouseleave", finish);
-
-    const confirm = button("确认", "speech-bar-region-confirm", () => {
-      const width = Math.round(parseFloat(box.style.width) || 0);
-      const height = Math.round(parseFloat(box.style.height) || 0);
-      const x = Math.round(parseFloat(box.style.left) || 0);
-      const y = Math.round(parseFloat(box.style.top) || 0);
-      if (width < 1 || height < 1) {
-        hint.textContent = "请先拖拽框选区域";
-        return;
-      }
-      lastRegion = { x, y, width, height };
-      overlay.remove();
-      void enableCalibration(lastRegion);
-    });
-    const cancel = button("取消", "speech-bar-region-cancel", () => {
-      overlay.remove();
-    });
-    overlay.append(hint, canvas, confirm, cancel);
-    root.appendChild(overlay);
-  };
-
-  const enableCalibration = async (region: BarRegion): Promise<void> => {
-    try {
-      await speech.setCalibration(true, 0, region);
-      void refresh();
-    } catch {
-      /* a denial leaves calibration off; the next refresh renders the remedy */
-    }
-  };
-
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === "ArrowLeft") {
       event.preventDefault();
@@ -448,6 +399,29 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     poll = setInterval(refresh, POLL_MS);
   })();
 
+  // Persist the bar's position after a drag ends. The window emits `moved`
+  // events throughout the drag; a debounce writes only the resting spot.
+  let unlistenMoved: (() => void) | null = null;
+  try {
+    const current = getCurrentWindow();
+    void current.onMoved(() => {
+      if (saveTimer !== null) clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        void speech.barSavePosition().catch(() => {
+          /* a rejected write keeps the live window as-is */
+        });
+      }, 300);
+    }).then((unlisten) => {
+      if (disposed) {
+        unlisten();
+      } else {
+        unlistenMoved = unlisten;
+      }
+    });
+  } catch {
+    /* jsdom/test: no Tauri window, so no move listener */
+  }
+
   bar.addEventListener("keydown", onKeyDown);
   // The bar never steals focus, so the window body is the arrow-key target.
   document.addEventListener("keydown", onKeyDown);
@@ -455,7 +429,9 @@ export function mountBarView(context: SpeechMountContext): Unmount {
   return () => {
     disposed = true;
     if (poll !== null) clearInterval(poll);
+    if (saveTimer !== null) clearTimeout(saveTimer);
     stopSampling();
+    if (unlistenMoved !== null) unlistenMoved();
     document.removeEventListener("keydown", onKeyDown);
     bar.removeEventListener("keydown", onKeyDown);
     root.textContent = "";

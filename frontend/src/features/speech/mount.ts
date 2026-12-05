@@ -11,6 +11,7 @@ import type { FeatureMount, MountContext, Unmount } from "../../app/mount-contra
 import type { SpeechClient } from "../../ipc/speech-client";
 import { mountBarView } from "./bar-view";
 import { mountRecordingView } from "./recording-view";
+import { mountRegionPickerView } from "./region-picker-view";
 import "./speech.css";
 
 export interface SpeechMountContext extends MountContext {
@@ -18,6 +19,7 @@ export interface SpeechMountContext extends MountContext {
 }
 
 const SPEECH_BAR_LABEL = "speech-bar";
+const REGION_PICKER_LABEL = "speech-bar-region";
 
 const speech: FeatureMount = {
   id: "speech",
@@ -29,6 +31,9 @@ const speech: FeatureMount = {
     }
     if (widened.windowLabel === SPEECH_BAR_LABEL) {
       return mountBarView(widened);
+    }
+    if (widened.windowLabel === REGION_PICKER_LABEL) {
+      return mountRegionPickerView(widened);
     }
     return mountRecordingView(widened);
   },

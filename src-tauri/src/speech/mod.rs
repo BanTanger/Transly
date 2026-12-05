@@ -37,7 +37,7 @@ use crate::jobs::keywords::keyword_rules_version;
 use crate::jobs::text;
 use crate::jobs::util::{canonical_digest, label, new_id, now, sha256_str};
 
-use recording::{record, RecordingLimits, RecordingResult, RecordingSink};
+use recording::{record, RecordingEnd, RecordingLimits, RecordingResult, RecordingSink};
 
 /// The WAV file name a recording is stored under inside its Job generation.
 const RECORDING_FILE: &str = "recording.wav";
@@ -100,6 +100,10 @@ struct ActiveRecording {
     stop: Arc<AtomicBool>,
     wav_path: PathBuf,
     handle: Mutex<Option<JoinHandle<RecordingResult>>>,
+    /// How the capture thread ended, set as soon as the loop exits so the
+    /// recording view can surface a mid-recording device loss instead of a
+    /// timer that keeps counting against a dead device.
+    end: Arc<Mutex<Option<RecordingEnd>>>,
 }
 
 /// The frozen `desktop_start_capture` projection for an audio source.
@@ -192,20 +196,25 @@ fn start(host: &Host, source: AudioSource, device_id: Option<String>) -> Result<
         let sink = WavSink::open(&wav_path).map_err(|_| {
             api_error(ErrorCode::StorageError, "speech.capture_failed", true)
         })?;
+        let end = Arc::new(Mutex::new(None::<RecordingEnd>));
         let recording = Arc::new(ActiveRecording {
             capture_id: capture_id.clone(),
             started_at: now(),
             stop: Arc::clone(&stop),
             wav_path,
             handle: Mutex::new(None),
+            end: Arc::clone(&end),
         });
         let thread_stop = Arc::clone(&stop);
+        let thread_end = Arc::clone(&end);
         let thread = std::thread::Builder::new()
             .name("transly-audio-capture".to_owned())
             .spawn(move || {
                 let volume = wav_volume.clone();
                 let disk_free = Arc::new(move || free_disk(&volume));
-                record(stream, Box::new(sink), &limits, disk_free, thread_stop)
+                let result = record(stream, Box::new(sink), &limits, disk_free, thread_stop);
+                *thread_end.lock().unwrap_or_else(|p| p.into_inner()) = Some(result.end);
+                result
             })
             .expect("spawn audio capture");
         *recording.handle.lock().unwrap_or_else(|p| p.into_inner()) = Some(thread);
@@ -696,8 +705,10 @@ impl RecordingSink for WavSink {
 /// The audio surface's slice of `desktop_get_state`: capturable devices per
 /// source plus the active recording, if any. The recording view (T33) reads
 /// this to show the source before starting and the live indicator while
-/// recording; an overrun is reported through `desktop_stop_capture`'s
-/// `AUDIO_OVERRUN` code, never as a fabricated state.
+/// recording. A mid-recording device loss or permission revocation is surfaced
+/// as a terminal `state` so the view can stop its timer; an overrun is reported
+/// through `desktop_stop_capture`'s `AUDIO_OVERRUN` code, never as a fabricated
+/// state.
 pub(crate) fn desktop_state(host: &Host) -> Value {
     let platform = host.capture.platform();
     let recording = host
@@ -707,9 +718,14 @@ pub(crate) fn desktop_state(host: &Host) -> Value {
         .unwrap_or_else(|p| p.into_inner())
         .as_ref()
         .map(|active| {
+            let state = match *active.end.lock().unwrap_or_else(|p| p.into_inner()) {
+                Some(RecordingEnd::DeviceLost) => "device_lost",
+                Some(RecordingEnd::PermissionDenied) => "permission_denied",
+                _ => "recording",
+            };
             json!({
                 "capture_id": active.capture_id,
-                "state": "recording",
+                "state": state,
                 "started_at": active.started_at,
             })
         });

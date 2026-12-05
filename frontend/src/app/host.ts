@@ -40,6 +40,9 @@ export const FLOATING_BALL_LABEL = "floating-ball";
 /** Label of the subtitle-bar window (T33). */
 export const SPEECH_BAR_LABEL = "speech-bar";
 
+/** Label of the full-screen calibration region picker (T33). */
+export const SPEECH_REGION_LABEL = "speech-bar-region";
+
 /** Transport primitives that are their own Tauri commands. */
 const DIRECT_COMMANDS: ReadonlySet<string> = new Set([
   "desktop_subscribe",
@@ -55,6 +58,10 @@ const DIRECT_COMMANDS: ReadonlySet<string> = new Set([
   "quick_result_close_window",
   "speech_bar_open",
   "speech_bar_close",
+  "speech_bar_open_region",
+  "speech_bar_close_region",
+  "speech_bar_resize",
+  "speech_bar_save_position",
   "ui_status",
   "ui_commands",
 ]);
@@ -132,9 +139,9 @@ export async function startHost(
     });
   } else if (windowLabel === QUICK_RESULT_LABEL) {
     registry.register(quickResult);
-  } else if (windowLabel === SPEECH_BAR_LABEL) {
-    // The subtitle bar is its own always-on-top surface; the speech feature
-    // mounts the bar view for this label.
+  } else if (windowLabel === SPEECH_BAR_LABEL || windowLabel === SPEECH_REGION_LABEL) {
+    // The subtitle bar and the calibration region picker are the speech
+    // feature's own surfaces; the feature dispatches on the label.
     registry.register(speech);
   } else if (windowLabel === FLOATING_BALL_LABEL) {
     // The ball is its own tiny surface, not the launcher. It exists only when

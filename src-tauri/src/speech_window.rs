@@ -20,10 +20,13 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    AppHandle, LogicalPosition, LogicalSize, Manager, Position, Runtime, Size, State, WebviewUrl,
+    WebviewWindowBuilder,
+};
 
-use transly_capture::{Capability, PermissionStatus, Rect};
-use transly_core::{ApiError, ErrorCode, Label};
+use transly_capture::{Capability, Display, PermissionStatus, Rect};
+use transly_core::{ApiError, BarPosition, ErrorCode, Label};
 
 use crate::jobs::error::api_error;
 use crate::jobs::host::Host;
@@ -32,6 +35,12 @@ use crate::jobs::util::new_id;
 /// The bar's Tauri window label; the WebView host mounts the bar surface only
 /// for this label.
 pub(crate) const WINDOW_LABEL: &str = "speech-bar";
+
+/// The full-screen region-picker overlay (T33). It is a second always-on-top
+/// window that spans the union of every display so the user can box a subtitle
+/// region on any monitor; the chosen rect is mapped back to a display id plus
+/// that display's physical pixels before it reaches calibration.
+pub(crate) const REGION_WINDOW_LABEL: &str = "speech-bar-region";
 
 /// The fixed window geometry the bar respects. Width is the canonical setting
 /// (`desktop.speech_bar.width_px`); height is content-driven with the floor and
@@ -172,6 +181,9 @@ struct BarSession {
     /// the 2-second stillness pause.
     last_sample_text: Option<String>,
     text_unchanged_since: Option<Instant>,
+    /// Whether the clock was paused by stillness (not by the user), so a
+    /// frame that moves again can resume it (§22 §6 rule 3).
+    stillness_paused: bool,
 }
 
 impl BarSession {
@@ -186,6 +198,7 @@ impl BarSession {
             consecutive_mismatch: 0,
             last_sample_text: None,
             text_unchanged_since: None,
+            stillness_paused: false,
         }
     }
 
@@ -195,6 +208,23 @@ impl BarSession {
             .iter()
             .find(|cue| clock_ms >= cue.start_ms && clock_ms < cue.end_ms)
             .map(|cue| cue.text.clone())
+    }
+
+    /// Pause the clock for a still frame, remembering that stillness did it so
+    /// a frame that moves again can resume (§22 §6 rule 3).
+    fn pause_for_stillness(&mut self) {
+        if self.clock.playing {
+            self.clock.pause();
+            self.stillness_paused = true;
+        }
+    }
+
+    /// Resume a clock stillness paused, once the sampled frame changes.
+    fn resume_after_stillness(&mut self) {
+        if self.stillness_paused && !self.clock.playing {
+            self.clock.play();
+            self.stillness_paused = false;
+        }
     }
 }
 
@@ -562,12 +592,18 @@ pub fn open<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         return Ok(());
     }
     let spec = speech_bar_spec();
-    let width = app
+    let settings = app
         .try_state::<crate::ui_dispatch::UiHost>()
-        .and_then(|ui| ui.settings_snapshot())
+        .and_then(|ui| ui.settings_snapshot());
+    let width = settings
+        .as_ref()
         .map(|settings| settings.desktop.speech_bar.width_px as f64)
         .unwrap_or(720.0);
     let width = width.clamp(spec.min_width as f64, spec.max_width as f64);
+    let position = settings
+        .as_ref()
+        .and_then(|settings| settings.desktop.speech_bar.position);
+    let (x, y) = bar_position(app, position, width, spec.default_height as f64);
     WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("index.html".into()))
         .title("Transly 字幕条")
         .inner_size(width, spec.default_height as f64)
@@ -580,9 +616,64 @@ pub fn open<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         .skip_taskbar(true)
         .content_protected(true)
         .focused(false)
+        .position(x, y)
         .build()
         .map(|_| ())
         .map_err(|error| error.to_string())
+}
+
+/// The bar's restored logical top-left from a normalized workspace position
+/// (the `desktop.speech_bar.position` `[0, 1]` pair). `None` places the bar at
+/// the bottom-center of the primary display, matching the floating ball's
+/// fallback. The origin is included so a display at a negative origin still
+/// restores onto its visible area.
+fn bar_position<R: Runtime>(
+    app: &AppHandle<R>,
+    position: Option<BarPosition>,
+    width: f64,
+    height: f64,
+) -> (f64, f64) {
+    let (origin, display) = bar_primary_frame(app);
+    bar_position_from_frame(position, origin, display, width, height)
+}
+
+/// The pure restore rule, separated so the unit tests assert it without an
+/// `AppHandle`. `position` is the normalized `[0, 1]` workspace pair; `None`
+/// places the bar bottom-center of the display, matching the floating ball.
+fn bar_position_from_frame(
+    position: Option<BarPosition>,
+    origin: (f64, f64),
+    display: (f64, f64),
+    width: f64,
+    height: f64,
+) -> (f64, f64) {
+    let (origin_x, origin_y) = origin;
+    let (display_w, display_h) = display;
+    let max_x = origin_x + (display_w - width).max(0.0);
+    let max_y = origin_y + (display_h - height).max(0.0);
+    match position {
+        Some(p) if p.x.is_finite() && p.y.is_finite() => (
+            (origin_x + p.x * (display_w - width)).clamp(origin_x, max_x),
+            (origin_y + p.y * (display_h - height)).clamp(origin_y, max_y),
+        ),
+        _ => (
+            (origin_x + (display_w - width) / 2.0).clamp(origin_x, max_x),
+            (origin_y + display_h - height).max(origin_y),
+        ),
+    }
+}
+
+/// The primary monitor's logical origin and size, or a fixed fallback for a
+/// headless run (the same fallback the desktop-windows tests assert against).
+fn bar_primary_frame<R: Runtime>(app: &AppHandle<R>) -> ((f64, f64), (f64, f64)) {
+    let Some(monitor) = app.primary_monitor().ok().flatten() else {
+        return ((0.0, 0.0), (1440.0, 900.0));
+    };
+    let scale = monitor.scale_factor().max(0.0);
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let size = monitor.size().to_logical::<f64>(scale);
+    let origin = monitor.position().to_logical::<f64>(scale);
+    ((origin.x, origin.y), (size.width, size.height))
 }
 
 /// Destroy the bar window and release its session. The recognition subscription
@@ -621,6 +712,186 @@ pub fn speech_bar_close(app: AppHandle) -> Value {
             "ok": false,
             "error": { "code": "INTERNAL_ERROR", "message_key": "speech_bar.close_failed", "retryable": true, "detail": error }
         }),
+    }
+}
+
+/// The union frame of every display in global logical coordinates, so the
+/// region picker can box a region on any monitor: `(width, height, origin_x,
+/// origin_y)`. A headless run falls back to a fixed 1440×900 frame.
+fn region_picker_frame(displays: &[Display]) -> (f64, f64, f64, f64) {
+    if displays.is_empty() {
+        return (1440.0, 900.0, 0.0, 0.0);
+    }
+    let min_x = displays.iter().map(|d| d.bounds.x).min().unwrap_or(0);
+    let min_y = displays.iter().map(|d| d.bounds.y).min().unwrap_or(0);
+    let max_x = displays.iter().map(|d| d.bounds.right()).max().unwrap_or(0);
+    let max_y = displays.iter().map(|d| d.bounds.bottom()).max().unwrap_or(0);
+    (
+        (max_x - min_x).max(0) as f64,
+        (max_y - min_y).max(0) as f64,
+        min_x as f64,
+        min_y as f64,
+    )
+}
+
+/// Open (or focus) the full-screen region-picker overlay. It spans the union of
+/// every display in logical coordinates so the drag selector reaches any
+/// monitor; the WebView maps the chosen box back to a display id plus physical
+/// pixels before calling `speech_bar_set_calibration`.
+fn open_region_picker<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(REGION_WINDOW_LABEL) {
+        let _ = window.show();
+        return Ok(());
+    }
+    let displays = app
+        .try_state::<crate::ui_dispatch::UiHost>()
+        .map(|ui| ui.display_layout())
+        .unwrap_or_default();
+    let (width, height, x, y) = region_picker_frame(&displays);
+    WebviewWindowBuilder::new(app, REGION_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
+        .title("Transly 画面校准")
+        .inner_size(width, height)
+        .position(x, y)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(true)
+        .build()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+/// Tauri command: create or focus the full-screen region picker.
+#[tauri::command]
+pub fn speech_bar_open_region(app: AppHandle) -> Value {
+    match open_region_picker(&app) {
+        Ok(()) => json!({ "schema_version": 1, "ok": true, "data": null }),
+        Err(error) => json!({
+            "schema_version": 1,
+            "ok": false,
+            "error": { "code": "INTERNAL_ERROR", "message_key": "speech_bar.region_open_failed", "retryable": true, "detail": error }
+        }),
+    }
+}
+
+/// Tauri command: destroy the region picker overlay (after a confirm or a
+/// cancel).
+#[tauri::command]
+pub fn speech_bar_close_region(app: AppHandle) -> Value {
+    if let Some(window) = app.get_webview_window(REGION_WINDOW_LABEL) {
+        let _ = window.destroy();
+    }
+    json!({ "schema_version": 1, "ok": true, "data": null })
+}
+
+/// Normalize a moved bar's logical top-left back to the stored `[0, 1]`
+/// workspace coordinates, against the primary display's logical origin and
+/// size. `None` when the display cannot host the bar.
+fn normalize_bar_position(
+    position: (f64, f64),
+    origin: (f64, f64),
+    display: (f64, f64),
+    bar: (f64, f64),
+) -> Option<(f64, f64)> {
+    let width = display.0 - bar.0;
+    let height = display.1 - bar.1;
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    Some((
+        ((position.0 - origin.0) / width).clamp(0.0, 1.0),
+        ((position.1 - origin.1) / height).clamp(0.0, 1.0),
+    ))
+}
+
+fn geometry_fail(message_key: &'static str) -> Value {
+    json!({
+        "schema_version": 1,
+        "ok": false,
+        "error": { "code": "INTERNAL_ERROR", "message_key": message_key, "retryable": true }
+    })
+}
+
+/// The window's current logical size, or a fixed fallback.
+fn current_logical_size<R: Runtime>(window: &tauri::WebviewWindow<R>) -> (f64, f64) {
+    let scale = window.scale_factor().unwrap_or(1.0).max(0.0);
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    window
+        .inner_size()
+        .map(|size| {
+            let logical = size.to_logical::<f64>(scale);
+            (logical.width, logical.height)
+        })
+        .unwrap_or((720.0, 96.0))
+}
+
+/// Tauri command: apply bar geometry without a reopen. `width`/`height` are
+/// logical pixels (clamped to the §22 bounds); `position` is the normalized
+/// `[0, 1]` workspace pair from `desktop.speech_bar.position`. The WebView
+/// calls this for content-driven height, a width change and a position change.
+#[tauri::command]
+pub fn speech_bar_resize(app: AppHandle, args: GeometryArgs) -> Value {
+    let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
+        return geometry_fail("speech_bar.window_missing");
+    };
+    let spec = speech_bar_spec();
+    let (mut width, mut height) = current_logical_size(&window);
+    if let Some(next) = args.width {
+        width = next.clamp(spec.min_width as f64, spec.max_width as f64);
+    }
+    if let Some(next) = args.height {
+        height = next.clamp(spec.min_height as f64, spec.max_height as f64);
+    }
+    if window
+        .set_size(Size::Logical(LogicalSize::new(width, height)))
+        .is_err()
+    {
+        return geometry_fail("speech_bar.resize_failed");
+    }
+    if let Some(position) = args.position {
+        let (x, y) = bar_position(&app, Some(position), width, height);
+        if window
+            .set_position(Position::Logical(LogicalPosition::new(x, y)))
+            .is_err()
+        {
+            return geometry_fail("speech_bar.resize_failed");
+        }
+    }
+    json!({ "schema_version": 1, "ok": true, "data": null })
+}
+
+/// Tauri command: persist the bar's current position as the normalized
+/// `[0, 1]` workspace pair. Called after a drag ends; the next open restores
+/// the same spot.
+#[tauri::command]
+pub fn speech_bar_save_position(app: AppHandle, state: State<'_, crate::ui_dispatch::UiHost>) -> Value {
+    let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
+        return geometry_fail("speech_bar.window_missing");
+    };
+    let scale = window.scale_factor().unwrap_or(1.0).max(0.0);
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let Ok(position) = window.outer_position() else {
+        return geometry_fail("speech_bar.position_failed");
+    };
+    let logical = position.to_logical::<f64>(scale);
+    let (width, height) = current_logical_size(&window);
+    let (origin, display) = bar_primary_frame(&app);
+    let Some((x, y)) = normalize_bar_position(
+        (logical.x, logical.y),
+        origin,
+        display,
+        (width, height),
+    ) else {
+        return geometry_fail("speech_bar.position_failed");
+    };
+    let Some(mut settings) = state.settings_snapshot() else {
+        return geometry_fail("error.host_unavailable");
+    };
+    settings.desktop.speech_bar.position = Some(BarPosition { x, y });
+    match state.replace_settings(settings) {
+        Ok(_) => json!({ "schema_version": 1, "ok": true, "data": null }),
+        Err(_) => geometry_fail("settings.write_failed"),
     }
 }
 
@@ -681,6 +952,17 @@ struct CalibrationArgs {
     display_id: Option<u32>,
     #[serde(default)]
     rect: Option<Rect>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GeometryArgs {
+    #[serde(default)]
+    width: Option<f64>,
+    #[serde(default)]
+    height: Option<f64>,
+    #[serde(default)]
+    position: Option<BarPosition>,
 }
 
 fn import_srt(host: &Host, arguments: Value) -> Result<Value, ApiError> {
@@ -763,6 +1045,7 @@ fn play(host: &Host) -> Result<Value, ApiError> {
         ));
     };
     session.clock.play();
+    session.stillness_paused = false;
     drop(guard);
     Ok(state(host))
 }
@@ -781,6 +1064,7 @@ fn pause(host: &Host) -> Result<Value, ApiError> {
         ));
     };
     session.clock.pause();
+    session.stillness_paused = false;
     drop(guard);
     Ok(state(host))
 }
@@ -803,6 +1087,7 @@ fn toggle(host: &Host) -> Result<Value, ApiError> {
     } else {
         session.clock.play();
     }
+    session.stillness_paused = false;
     drop(guard);
     Ok(state(host))
 }
@@ -829,6 +1114,7 @@ fn nudge(host: &Host, arguments: Value) -> Result<Value, ApiError> {
         ));
     };
     session.clock.nudge(args.delta_ms);
+    session.stillness_paused = false;
     drop(guard);
     Ok(state(host))
 }
@@ -848,6 +1134,7 @@ fn seek(host: &Host, arguments: Value) -> Result<Value, ApiError> {
         ));
     };
     session.clock.seek(args.position_ms);
+    session.stillness_paused = false;
     drop(guard);
     Ok(state(host))
 }
@@ -992,17 +1279,19 @@ fn sample(host: &Host) -> Result<Value, ApiError> {
 
     // Stillness: pause once the sampled text has stayed unchanged for two
     // seconds, measured from when it last changed — not from the previous
-    // sample, which would never reach two seconds under a faster poll.
+    // sample, which would never reach two seconds under a faster poll. A frame
+    // that changes again resumes a stillness-paused clock (§22 §6 rule 3).
     let now = Instant::now();
     if session.last_sample_text.as_deref() != Some(ocr_text.as_str()) {
         session.text_unchanged_since = Some(now);
+        session.resume_after_stillness();
     }
     let unchanged_for = session
         .text_unchanged_since
         .map(|since| now.duration_since(since))
         .unwrap_or_default();
-    if unchanged_for.as_millis() >= 2000 && session.clock.playing {
-        session.clock.pause();
+    if unchanged_for.as_millis() >= 2000 {
+        session.pause_for_stillness();
     }
     session.last_sample_text = Some(ocr_text);
 
@@ -1274,5 +1563,74 @@ mod tests {
             .invoke("speech_bar_import_srt", json!({ "srt": bad }))
             .expect_err("reject");
         assert_eq!(error.message_key.as_str(), "speech_bar.srt_parse_failed.2");
+    }
+
+    #[test]
+    fn restores_a_persisted_position_and_defaults_to_bottom_center() {
+        let origin = (0.0, 0.0);
+        let display = (1440.0, 900.0);
+        let width = 720.0;
+        let height = 96.0;
+
+        // A normalized top-left maps back to the display's top-left.
+        let (x, y) = bar_position_from_frame(Some(BarPosition { x: 0.0, y: 0.0 }), origin, display, width, height);
+        assert_eq!((x, y), (0.0, 0.0));
+        // A normalized bottom-right maps to the bottom-right of the slack.
+        let (x, y) = bar_position_from_frame(Some(BarPosition { x: 1.0, y: 1.0 }), origin, display, width, height);
+        assert_eq!((x, y), (720.0, 804.0));
+        // No position falls back to bottom-center.
+        let (x, y) = bar_position_from_frame(None, origin, display, width, height);
+        assert_eq!((x, y), (360.0, 804.0));
+        // A display at a negative origin still restores onto the visible area.
+        let (x, y) = bar_position_from_frame(Some(BarPosition { x: 0.0, y: 0.0 }), (-1920.0, 0.0), display, width, height);
+        assert_eq!((x, y), (-1920.0, 0.0));
+    }
+
+    #[test]
+    fn normalizes_a_moved_bar_back_to_workspace_coordinates() {
+        let origin = (0.0, 0.0);
+        let display = (1440.0, 900.0);
+        let bar = (720.0, 96.0);
+        let got = normalize_bar_position((0.0, 0.0), origin, display, bar).expect("maps");
+        assert_eq!(got, (0.0, 0.0));
+        let got = normalize_bar_position((720.0, 804.0), origin, display, bar).expect("maps");
+        assert_eq!(got, (1.0, 1.0));
+        // A bar larger than the display cannot be normalized.
+        assert!(normalize_bar_position((0.0, 0.0), origin, (700.0, 80.0), bar).is_none());
+    }
+
+    #[test]
+    fn region_picker_frame_spans_the_display_union() {
+        fn display(x: i32, y: i32, width: u32, height: u32) -> Display {
+            Display {
+                id: transly_capture::DisplayId(0),
+                bounds: Rect::new(x, y, width, height),
+                scale: 1.0,
+                primary: false,
+            }
+        }
+        // A monitor left of the primary and one right of it.
+        let displays = vec![
+            display(-1920, 0, 1920, 1080),
+            display(0, 0, 1920, 1080),
+        ];
+        let (width, height, x, y) = region_picker_frame(&displays);
+        assert_eq!((width, height, x, y), (3840.0, 1080.0, -1920.0, 0.0));
+        // No displays falls back to a fixed frame.
+        let (width, height, x, y) = region_picker_frame(&[]);
+        assert_eq!((width, height, x, y), (1440.0, 900.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_stillness_pause_resumes_when_the_frame_moves() {
+        let mut session = BarSession::new(vec![cue(1, 0, 2000, "你好世界")]);
+        session.clock.play();
+        assert!(session.clock.playing);
+        session.pause_for_stillness();
+        assert!(!session.clock.playing);
+        assert!(session.stillness_paused);
+        session.resume_after_stillness();
+        assert!(session.clock.playing);
+        assert!(!session.stillness_paused);
     }
 }

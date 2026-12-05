@@ -4,6 +4,10 @@
   "commands": [
     {"name": "speech_bar_open", "implementation": "transly_app::speech_window::speech_bar_open"},
     {"name": "speech_bar_close", "implementation": "transly_app::speech_window::speech_bar_close"},
+    {"name": "speech_bar_open_region", "implementation": "transly_app::speech_window::speech_bar_open_region"},
+    {"name": "speech_bar_close_region", "implementation": "transly_app::speech_window::speech_bar_close_region"},
+    {"name": "speech_bar_resize", "implementation": "transly_app::speech_window::speech_bar_resize"},
+    {"name": "speech_bar_save_position", "implementation": "transly_app::speech_window::speech_bar_save_position"},
     {"name": "speech_bar_import_srt", "implementation": "transly_app::speech_window::invoke"},
     {"name": "speech_bar_mount_document", "implementation": "transly_app::speech_window::invoke"},
     {"name": "speech_bar_play", "implementation": "transly_app::speech_window::invoke"},

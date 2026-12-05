@@ -28,6 +28,7 @@ export function mountRecordingView(context: SpeechMountContext): Unmount {
   let assetId: string | null = null;
   let startedAt: number | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
+  let devicePoll: ReturnType<typeof setInterval> | null = null;
   let devices: readonly AudioDevice[] = [];
   let sourceLabel: string | null = null;
   let stopping = false;
@@ -162,6 +163,7 @@ export function mountRecordingView(context: SpeechMountContext): Unmount {
         sourceLabel = sourceLabelOf(source, deviceId);
         startedAt = Date.now();
         render();
+        startDevicePoll();
       } catch (error) {
         const message = messageOf(error);
         panel.textContent = "";
@@ -188,6 +190,7 @@ export function mountRecordingView(context: SpeechMountContext): Unmount {
       try {
         const result = await speech.stopCapture(id);
         stopTimer();
+        stopDevicePoll();
         captureId = null;
         jobId = result.job_id ?? null;
         assetId = result.asset_id ?? null;
@@ -224,6 +227,7 @@ export function mountRecordingView(context: SpeechMountContext): Unmount {
     // No explicit save: the queued Job's generation sweep already owns the
     // `job_temp` asset; nothing to write here. Clear the local view state.
     stopTimer();
+    stopDevicePoll();
     captureId = null;
     jobId = null;
     assetId = null;
@@ -235,6 +239,49 @@ export function mountRecordingView(context: SpeechMountContext): Unmount {
       clearInterval(timer);
       timer = null;
     }
+  };
+
+  const stopDevicePoll = (): void => {
+    if (devicePoll !== null) {
+      clearInterval(devicePoll);
+      devicePoll = null;
+    }
+  };
+
+  // A mid-recording device loss or permission revocation must stop the timer
+  // and surface the reason, never switch to the other microphone on its own.
+  const surfaceTermination = (reason: string): void => {
+    stopTimer();
+    stopDevicePoll();
+    captureId = null;
+    jobId = null;
+    assetId = null;
+    panel.textContent = "";
+    panel.appendChild(title("录制已终止"));
+    panel.appendChild(errorBox(reason));
+    panel.appendChild(button("返回", () => render(), "speech-recorder-back"));
+  };
+
+  const startDevicePoll = (): void => {
+    if (devicePoll !== null) return;
+    devicePoll = setInterval(() => {
+      if (disposed || captureId === null) return;
+      void speech
+        .state()
+        .then((state) => {
+          if (disposed || captureId === null) return;
+          const recording = state.recording;
+          if (recording === null || recording.capture_id !== captureId) return;
+          if (recording.state === "device_lost") {
+            surfaceTermination("设备丢失，录制已终止");
+          } else if (recording.state === "permission_denied") {
+            surfaceTermination("权限被撤销，录制已终止");
+          }
+        })
+        .catch(() => {
+          /* a transient state read keeps the live timer */
+        });
+    }, 500);
   };
 
   // Populate the microphone device list before the first paint.
@@ -251,14 +298,15 @@ export function mountRecordingView(context: SpeechMountContext): Unmount {
   return () => {
     disposed = true;
     stopTimer();
+    stopDevicePoll();
     root.textContent = "";
   };
 }
 
 function messageOf(error: unknown): string {
-  if (error instanceof Error && "code" in (error as { code?: unknown })) {
-    const messageKey = (error as { message_key?: unknown }).message_key;
-    if (typeof messageKey === "string" && messageKey !== "") return messageKey;
+  if (error instanceof Error && "messageKey" in (error as { messageKey?: unknown })) {
+    const key = (error as { messageKey?: unknown }).messageKey;
+    if (typeof key === "string" && key !== "") return key;
   }
   return error instanceof Error ? error.message : "未知错误";
 }

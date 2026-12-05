@@ -24,12 +24,20 @@ export interface RecordingState {
   readonly started_at: string;
 }
 
+export interface DisplayInfo {
+  readonly id: number;
+  readonly bounds: BarRegion;
+  readonly scale: number;
+  readonly primary: boolean;
+}
+
 export interface SpeechDesktopState {
   readonly audio_devices: {
     readonly system_audio: readonly AudioDevice[];
     readonly microphone: readonly AudioDevice[];
   };
   readonly recording: RecordingState | null;
+  readonly displays: readonly DisplayInfo[];
 }
 
 export interface StartCaptureResult {
@@ -61,6 +69,12 @@ export interface BarRegion {
   readonly y: number;
   readonly width: number;
   readonly height: number;
+}
+
+export interface BarGeometryArgs {
+  readonly width?: number;
+  readonly height?: number;
+  readonly position?: { readonly x: number; readonly y: number };
 }
 
 export interface BarState {
@@ -96,6 +110,13 @@ export interface SpeechClient {
   /** Transport primitives: create/destroy the bar window. */
   barOpen(): Promise<void>;
   barClose(): Promise<void>;
+  /** Open/close the full-screen region picker overlay. */
+  barOpenRegion(): Promise<void>;
+  barCloseRegion(): Promise<void>;
+  /** Apply bar geometry (content height, width, position) without a reopen. */
+  barApplyGeometry(args: BarGeometryArgs): Promise<void>;
+  /** Persist the bar's current position to `desktop.speech_bar.position`. */
+  barSavePosition(): Promise<void>;
 }
 
 async function read<T>(
@@ -137,5 +158,14 @@ export function createSpeechClient(transport: IpcTransport): SpeechClient {
     barState: () => read<BarState>(transport, "speech_bar_get_state", {}),
     barOpen: () => read<void>(transport, "speech_bar_open", {}),
     barClose: () => read<void>(transport, "speech_bar_close", {}),
+    barOpenRegion: () => read<void>(transport, "speech_bar_open_region", {}),
+    barCloseRegion: () => read<void>(transport, "speech_bar_close_region", {}),
+    barApplyGeometry: (args) =>
+      read<void>(transport, "speech_bar_resize", {
+        width: args.width,
+        height: args.height,
+        position: args.position,
+      }),
+    barSavePosition: () => read<void>(transport, "speech_bar_save_position", {}),
   };
 }

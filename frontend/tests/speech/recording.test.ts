@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountRecordingView } from "../../src/features/speech/recording-view";
 import type { SpeechMountContext } from "../../src/features/speech/mount";
@@ -317,5 +317,48 @@ describe("recording view", () => {
 
     const stopCalls = transport.calls.filter((c) => c.command === "desktop_stop_capture");
     expect(stopCalls).toHaveLength(1);
+  });
+
+  it("surfaces a device loss during recording", async () => {
+    vi.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      transport.on("desktop_get_state", () => ({
+        schema_version: 1,
+        ok: true,
+        data: {
+          audio_devices: { system_audio: [], microphone: [] },
+          recording: { capture_id: CAPTURE_ID, state: "device_lost", started_at: "2026-12-06T00:00:00.000Z" },
+          displays: [],
+        },
+      }));
+      transport.on("desktop_start_capture", () => ({
+        schema_version: 1,
+        ok: true,
+        data: {
+          capture_id: CAPTURE_ID,
+          source: "system_audio",
+          device_id: null,
+          state: "recording",
+          started_at: "2026-12-06T00:00:00.000Z",
+        },
+      }));
+      const root = mount(transport);
+      await settle();
+
+      (root.querySelector(".speech-recorder-source") as HTMLButtonElement).click();
+      await settle();
+
+      // The recording started; the 500 ms device poll reads device_lost.
+      await vi.advanceTimersByTimeAsync(500);
+      await settle();
+
+      expect(root.textContent).toContain("录制已终止");
+      expect(root.textContent).toContain("设备丢失");
+      // No stop command was issued: the device loss already ended the capture.
+      expect(transport.commands()).not.toContain("desktop_stop_capture");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -211,35 +211,20 @@ describe("subtitle bar view", () => {
     expect(nudges[1]?.args.delta_ms).toBe(500);
   });
 
-  it("selects a calibration region through the picker", async () => {
+  it("opens the full-screen region picker from the calibrate button", async () => {
     const transport = new FakeTransport();
     transport.on("settings_get", () => data(defaultSettings));
     transport.on("speech_bar_get_state", () => activeBarState("内容"));
-    const calibrationCalls: Array<Record<string, unknown>> = [];
-    transport.on("speech_bar_set_calibration", (args) => {
-      calibrationCalls.push(args);
-      return activeBarState("内容", "aligned", true);
-    });
+    transport.on("speech_bar_open_region", () => data(null));
     const root = mount(transport);
     await settle();
 
     (root.querySelector(".speech-bar-calibrate") as HTMLButtonElement).click();
     await settle();
-    const canvas = root.querySelector<HTMLElement>(".speech-bar-region-canvas");
-    expect(canvas).not.toBeNull();
-    canvas!.getBoundingClientRect = () =>
-      ({ left: 0, top: 0, width: 640, height: 360, right: 640, bottom: 360, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
 
-    canvas!.dispatchEvent(new MouseEvent("mousedown", { clientX: 10, clientY: 20, bubbles: true }));
-    canvas!.dispatchEvent(new MouseEvent("mousemove", { clientX: 210, clientY: 140, bubbles: true }));
-    canvas!.dispatchEvent(new MouseEvent("mouseup", { clientX: 210, clientY: 140, bubbles: true }));
-    (root.querySelector(".speech-bar-region-confirm") as HTMLButtonElement).click();
-    await settle();
-
-    expect(transport.commands()).toContain("speech_bar_set_calibration");
-    expect(calibrationCalls).toHaveLength(1);
-    expect(calibrationCalls[0]?.enabled).toBe(true);
-    expect(calibrationCalls[0]?.rect).toEqual({ x: 10, y: 20, width: 200, height: 120 });
+    expect(transport.commands()).toContain("speech_bar_open_region");
+    // The in-bar overlay is gone; the region picker is its own window.
+    expect(root.querySelector(".speech-bar-region")).toBeNull();
   });
 
   it("drives calibration sampling on a timer", async () => {
@@ -310,5 +295,65 @@ describe("subtitle bar view", () => {
     expect(state.current).toBe("来自文档");
     expect(transport.commands()).toContain("speech_bar_mount_document");
     expect(transport.calls[0]?.args.document_id).toBe("doc-123");
+  });
+
+  it("keeps the exit handle visible while idle", async () => {
+    const transport = new FakeTransport();
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("speech_bar_get_state", () =>
+      data({ session_active: false, cue_count: 0, clock_ms: 0, playing: false, current: null, calibration: null, status: "aligned" }),
+    );
+    const root = mount(transport);
+    await settle();
+
+    const exit = root.querySelector<HTMLButtonElement>(".speech-bar-exit");
+    expect(exit).not.toBeNull();
+    expect(exit!.hidden).toBe(false);
+    // The play/nudge/calibrate controls stay hidden, only the exit persists.
+    expect(root.querySelector<HTMLElement>(".speech-bar-controls")!.hidden).toBe(true);
+  });
+
+  it("resizes the window to fit a two-line cue", async () => {
+    const transport = new FakeTransport();
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("speech_bar_get_state", () => activeBarState("第一行\n第二行"));
+    const resizeCalls: Array<Record<string, unknown>> = [];
+    transport.on("speech_bar_resize", (args) => {
+      resizeCalls.push(args);
+      return data(null);
+    });
+    const root = mount(transport);
+    const bar = root.querySelector<HTMLElement>(".speech-bar");
+    expect(bar).not.toBeNull();
+    // jsdom does not lay out, so model a two-line content height.
+    Object.defineProperty(bar, "offsetHeight", { configurable: true, get: () => 140 });
+    await settle();
+
+    const heightCalls = resizeCalls.filter((call) => call.height !== undefined);
+    expect(heightCalls.length).toBeGreaterThan(0);
+    expect(heightCalls[0]?.height).toBe(140);
+  });
+
+  it("applies a width change immediately", async () => {
+    const transport = new FakeTransport();
+    const writtenRef: { value: Settings | null } = { value: null };
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("settings_set", (args) => {
+      writtenRef.value = args.value as Settings;
+      return data(args.value);
+    });
+    transport.on("speech_bar_get_state", () => activeBarState("内容"));
+    transport.on("speech_bar_resize", () => data(null));
+    const root = mount(transport);
+    await settle();
+
+    const widthInput = root.querySelector<HTMLInputElement>('.speech-bar-field input[aria-label="宽度"]');
+    widthInput!.value = "900";
+    widthInput!.dispatchEvent(new Event("change"));
+    await settle();
+
+    expect(writtenRef.value?.desktop.speech_bar.width_px).toBe(900);
+    const resizeCalls = transport.calls.filter((call) => call.command === "speech_bar_resize");
+    expect(resizeCalls.some((call) => call.args.width === 900)).toBe(true);
   });
 });
