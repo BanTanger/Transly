@@ -14,8 +14,8 @@ use std::collections::BTreeMap;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use transly_core::{
     Asset, Digest, Document, GlossaryTerm, HistoryEntry, Id, Job, JobState, ProviderProfile,
-    Segment, SelectedTranslationSummary, Settings, SubtitleCue, SubtitleCueSegment, TextBlock,
-    Time, Translation, Validate,
+    Retention, Segment, SelectedTranslationSummary, Settings, SubtitleCue, SubtitleCueSegment,
+    TextBlock, Time, Translation, Validate,
 };
 
 use crate::model_license::{LicenseDeclaration, ModelLicenseAcceptance};
@@ -1300,6 +1300,37 @@ impl<'a> WriterTx<'a> {
         self.insert_job(job)?;
         Ok((job.clone(), true))
     }
+
+    /// Flip an Asset's retention category and canonical path. `retain_recording`
+    /// promotes a `job_temp` audio Asset to `persistent` by moving it out of the
+    /// Job generation directory into `assets/<id>/`; this row update pairs with
+    /// the caller's file move.
+    pub fn set_asset_retention(
+        &self,
+        asset_id: &Id,
+        retention: &Retention,
+        relative_path: &str,
+    ) -> Result<(), StoreError> {
+        let affected = self.transaction.execute(
+            "UPDATE asset SET retention = ?1, relative_path = ?2 WHERE id = ?3",
+            params![retention.as_str(), relative_path, asset_id.as_str()],
+        )?;
+        // The row must still exist and still be a `job_temp` recording; a
+        // concurrent delete or promotion makes the rename above a dangling
+        // path, so a zero-row update is a conflict, not a silent no-op.
+        if affected == 0 {
+            return Err(StoreError::NotFound("asset"));
+        }
+        Ok(())
+    }
+
+    pub fn delete_asset(&self, asset_id: &Id) -> Result<(), StoreError> {
+        self.transaction.execute(
+            "DELETE FROM asset WHERE id = ?1",
+            params![asset_id.as_str()],
+        )?;
+        Ok(())
+    }
 }
 
 impl Database {
@@ -1356,6 +1387,19 @@ impl Database {
 
     pub fn update_job(&self, job: Job, expected_generation: u32) -> Result<(), StoreError> {
         self.write(move |tx| tx.update_job(&job, expected_generation))
+    }
+
+    pub fn set_asset_retention(
+        &self,
+        asset_id: Id,
+        retention: Retention,
+        relative_path: String,
+    ) -> Result<(), StoreError> {
+        self.write(move |tx| tx.set_asset_retention(&asset_id, &retention, &relative_path))
+    }
+
+    pub fn delete_asset(&self, asset_id: Id) -> Result<(), StoreError> {
+        self.write(move |tx| tx.delete_asset(&asset_id))
     }
 
     pub fn bump_document_revision(

@@ -300,6 +300,7 @@ fn execute(config: &Config) -> Result<(), String> {
         secrets: Arc::from(default_store()),
         capture: Arc::new(transly_capture::FakePlatform::new()),
         workspace: Some(root.clone()),
+        worker: true,
     })
     .map_err(|error| format!("open job host: {error:?}"))?;
 

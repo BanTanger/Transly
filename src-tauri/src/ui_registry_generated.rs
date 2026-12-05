@@ -74,6 +74,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "settings_get", surface: "preferences" },
     CommandSpec { name: "settings_set", surface: "preferences" },
     CommandSpec { name: "settings_reset", surface: "preferences" },
+    CommandSpec { name: "retain_recording", surface: "speech" },
     CommandSpec { name: "video_link_declaration", surface: "host" },
     CommandSpec { name: "open_preferences", surface: "preferences" },
     CommandSpec { name: "desktop_sync", surface: "preferences" },

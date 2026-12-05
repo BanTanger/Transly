@@ -18,6 +18,7 @@ use std::sync::Mutex;
 
 use transly_core::Accelerator;
 
+use crate::audio::{AudioCaptureError, AudioDevice, AudioPlatform, AudioSource, AudioStream};
 use crate::clipboard::{ClipboardPlatform, ClipboardSnapshot};
 use crate::geometry::{Display, DisplayId, DisplayLayout, Rect, Region};
 use crate::permissions::{Capability, PermissionPlatform, PermissionStatus};
@@ -174,6 +175,30 @@ extern "C" {
     fn objc_getClass(name: *const c_char) -> *mut c_void;
     fn sel_registerName(name: *const c_char) -> *mut c_void;
     fn objc_retain(obj: *mut c_void) -> *mut c_void;
+}
+
+// `dlopen` lives in libSystem, which is always linked. It is used to load the
+// AVFoundation and ScreenCaptureKit frameworks on demand; both ship in the dyld
+// shared cache, so a plain `-framework` link with no referenced symbol is
+// dead-stripped and `objc_getClass` would never find their classes.
+#[link(name = "System", kind = "dylib")]
+extern "C" {
+    fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
+}
+
+/// Load one system framework so [`objc_getClass`] finds its classes. Loading is
+/// idempotent and the handle is intentionally leaked (the framework stays
+/// loaded for the process lifetime, which is the point). Both frameworks are
+/// present on the macOS 13+ baseline.
+pub(crate) fn ensure_framework(name: &str) {
+    let path = std::ffi::CString::new(format!(
+        "/System/Library/Frameworks/{name}.framework/{name}"
+    ))
+    .expect("static framework name");
+    unsafe {
+        // RTLD_LAZY = 0x1.
+        dlopen(path.as_ptr(), 0x1);
+    }
 }
 
 type MsgSendId = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
@@ -485,7 +510,8 @@ impl PermissionPlatform for MacosPlatform {
                     PermissionStatus::Unknown
                 }
             }
-            Capability::SystemAudio | Capability::Microphone => PermissionStatus::Unsupported,
+            Capability::Microphone => microphone_permission_status(),
+            Capability::SystemAudio => system_audio_permission_status(),
         }
     }
 
@@ -513,9 +539,102 @@ impl PermissionPlatform for MacosPlatform {
                     PermissionStatus::Denied
                 }
             }
-            Capability::SystemAudio | Capability::Microphone => PermissionStatus::Unsupported,
+            Capability::Microphone => microphone_permission_request(),
+            Capability::SystemAudio => system_audio_permission_request(),
         }
     }
+}
+
+/// The `AVMediaTypeAudio` media-type string (`@"soun"`), created once and
+/// retained for the process lifetime. `AVCaptureDevice` reads it as an
+/// `NSString` through toll-free bridging.
+fn av_media_type_audio() -> *const c_void {
+    static TYPE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let ptr = *TYPE.get_or_init(|| {
+        let class = unsafe { objc_getClass(b"NSString\0".as_ptr() as *const c_char) };
+        let sel = unsafe { sel_registerName(b"stringWithUTF8String:\0".as_ptr() as *const c_char) };
+        type MsgSendString =
+            unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void;
+        let msg_send: MsgSendString = unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+        let string =
+            unsafe { msg_send(class, sel, b"soun\0".as_ptr() as *const c_char) };
+        // Retain once: the autoreleased NSString must survive for the process.
+        unsafe { objc_retain(string) as usize }
+    });
+    ptr as *const c_void
+}
+
+/// Map one AVFoundation `AVAuthorizationStatus` (from `AVCaptureDevice`) to the
+/// platform-independent [`PermissionStatus`]:
+/// `0` = NotDetermined, `1` = Restricted, `2` = Denied, `3` = Authorized.
+fn map_authorization_status(raw: isize) -> PermissionStatus {
+    match raw {
+        0 => PermissionStatus::Unknown,
+        1 => PermissionStatus::Restricted,
+        2 => PermissionStatus::Denied,
+        3 => PermissionStatus::Granted,
+        _ => PermissionStatus::Unknown,
+    }
+}
+
+/// The microphone's TCC status through `AVCaptureDevice`. A missing AVFoundation
+/// class is [`PermissionStatus::Unsupported`], never a fabricated grant.
+fn microphone_permission_status() -> PermissionStatus {
+    // AVFoundation ships in the shared cache; load it so the lazy lookup below
+    // actually finds `AVCaptureDevice`.
+    ensure_framework("AVFoundation");
+    let class = unsafe { objc_getClass(b"AVCaptureDevice\0".as_ptr() as *const c_char) };
+    if class.is_null() {
+        return PermissionStatus::Unsupported;
+    }
+    let sel = unsafe {
+        sel_registerName(b"authorizationStatusForMediaType:\0".as_ptr() as *const c_char)
+    };
+    type MsgSendStatus =
+        unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_void) -> isize;
+    let msg_send: MsgSendStatus = unsafe { std::mem::transmute(objc_msgSend as *const ()) };
+    let raw = unsafe { msg_send(class, sel, av_media_type_audio()) };
+    map_authorization_status(raw)
+}
+
+/// The microphone's prompt is the AudioQueue creation in `start_capture`: a
+/// previous denial or a managed restriction is surfaced here and sticks, and a
+/// not-yet-determined capability proceeds so the capture layer can open the
+/// real TCC prompt and classify a denial as `PermissionDenied`. No frame is
+/// fabricated by treating "not determined" as "granted".
+fn microphone_permission_request() -> PermissionStatus {
+    microphone_request_from_status(microphone_permission_status())
+}
+
+/// The request decision for one microphone preflight status, kept pure so the
+/// mapping is testable without a live TCC state.
+fn microphone_request_from_status(status: PermissionStatus) -> PermissionStatus {
+    match status {
+        PermissionStatus::Denied => PermissionStatus::Denied,
+        PermissionStatus::Restricted => PermissionStatus::Restricted,
+        PermissionStatus::Unsupported => PermissionStatus::Unsupported,
+        _ => PermissionStatus::Granted,
+    }
+}
+
+/// System-audio capture is Screen Capture Kit (macOS 13+). SCK has no
+/// independent TCC permission; the Screen Recording gate it shares with screen
+/// capture is surfaced through [`Capability::ScreenCapture`], and the SCK start
+/// classifies a denial. A host without the `SCStream` class has no system-audio
+/// path and is [`PermissionStatus::Unsupported`].
+fn system_audio_permission_status() -> PermissionStatus {
+    // ScreenCaptureKit ships in the shared cache; load it so `SCStream` is
+    // findable (see the microphone counterpart above).
+    ensure_framework("ScreenCaptureKit");
+    if unsafe { objc_getClass(b"SCStream\0".as_ptr() as *const c_char) }.is_null() {
+        PermissionStatus::Unsupported
+    } else {
+        PermissionStatus::NotRequired
+    }
+}
+
+fn system_audio_permission_request() -> PermissionStatus {
+    system_audio_permission_status()
 }
 
 impl ShortcutPlatform for MacosPlatform {
@@ -557,6 +676,24 @@ impl ShortcutPlatform for MacosPlatform {
         if let Some(hot_key) = ref_ptr {
             unsafe { UnregisterEventHotKey(hot_key as EventHotKeyRef) };
         }
+    }
+}
+
+// Real CoreAudio (microphone) and Screen Capture Kit (system-audio loopback)
+// capture. The FFI lives in `macos_audio` and is lazy/classified: a missing
+// device or Screen Capture Kit class is a classified error, never a fabricated
+// frame (real device read remains NOT VERIFIED on a build without devices).
+impl AudioPlatform for MacosPlatform {
+    fn audio_devices(&self, source: AudioSource) -> Vec<AudioDevice> {
+        crate::macos_audio::audio_devices(source)
+    }
+
+    fn start_capture(
+        &self,
+        source: AudioSource,
+        device_id: Option<&str>,
+    ) -> Result<Box<dyn AudioStream>, AudioCaptureError> {
+        crate::macos_audio::start_capture(source, device_id)
     }
 }
 
@@ -749,4 +886,80 @@ fn c_string(text: &str) -> std::ffi::CString {
         // boundary, so this is a defensive fallback only.
         std::ffi::CString::new(text.replace('\0', "")).expect("clipboard text")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The AVFoundation `AVAuthorizationStatus` values map to the tracker's
+    /// terminal states so a previous denial sticks and a not-yet-determined
+    /// capability is treated as unknown (prompt), never as an unconditional
+    /// `Unsupported` that would make the CoreAudio capture unreachable.
+    #[test]
+    fn authorization_status_maps_not_determined_to_unknown() {
+        assert_eq!(map_authorization_status(0), PermissionStatus::Unknown);
+    }
+
+    #[test]
+    fn authorization_status_maps_restricted_and_denied_terminal() {
+        assert_eq!(map_authorization_status(1), PermissionStatus::Restricted);
+        assert_eq!(map_authorization_status(2), PermissionStatus::Denied);
+    }
+
+    #[test]
+    fn authorization_status_maps_authorized_to_granted() {
+        assert_eq!(map_authorization_status(3), PermissionStatus::Granted);
+    }
+
+    /// An out-of-range value is defensive `Unknown`, never a fabricated grant.
+    #[test]
+    fn authorization_status_maps_unknown_values_to_unknown() {
+        assert_eq!(map_authorization_status(-1), PermissionStatus::Unknown);
+        assert_eq!(map_authorization_status(99), PermissionStatus::Unknown);
+    }
+
+    /// On macOS the microphone permission gate reaches `start_capture`: the
+    /// AVFoundation preflight returns a real TCC state (unknown/granted/denied/
+    /// restricted), never the `Unsupported` that would make the CoreAudio
+    /// capture unreachable. The preflight is read-only and opens no prompt.
+    #[test]
+    fn microphone_status_is_never_unsupported() {
+        let platform = MacosPlatform::new();
+        assert_ne!(
+            PermissionPlatform::status(&platform, Capability::Microphone),
+            PermissionStatus::Unsupported
+        );
+    }
+
+    /// On the macOS 13+ baseline Screen Capture Kit is present, so system audio
+    /// reaches `start_capture` as `NotRequired` instead of being blocked as
+    /// `Unsupported` at the permission gate.
+    #[test]
+    fn system_audio_status_is_not_required_when_sck_is_present() {
+        let platform = MacosPlatform::new();
+        assert_eq!(
+            PermissionPlatform::status(&platform, Capability::SystemAudio),
+            PermissionStatus::NotRequired
+        );
+    }
+
+    /// The microphone request gate never reports `Unsupported` for a
+    /// not-yet-determined capability: it proceeds so the AudioQueue creation
+    /// opens the real TCC prompt. A previous denial or restriction sticks.
+    #[test]
+    fn microphone_request_never_blocks_a_not_determined_capability() {
+        assert_eq!(
+            microphone_request_from_status(PermissionStatus::Unknown),
+            PermissionStatus::Granted
+        );
+        assert_eq!(
+            microphone_request_from_status(PermissionStatus::Denied),
+            PermissionStatus::Denied
+        );
+        assert_eq!(
+            microphone_request_from_status(PermissionStatus::Restricted),
+            PermissionStatus::Restricted
+        );
+    }
 }

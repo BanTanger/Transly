@@ -103,6 +103,18 @@ impl CaptureState {
         }
         Ok(())
     }
+
+    /// The injected platform seam, shared with the audio recording surface
+    /// (`crate::speech`) which captures through the same `Platform`.
+    pub(crate) fn platform(&self) -> &Arc<dyn Platform> {
+        &self.platform
+    }
+
+    /// The sticky permission tracker, so the speech surface asks the OS at most
+    /// once per capability per session.
+    pub(crate) fn permissions(&self) -> std::sync::MutexGuard<'_, PermissionTracker> {
+        self.permissions.lock().unwrap_or_else(|poison| poison.into_inner())
+    }
 }
 
 #[derive(Deserialize)]

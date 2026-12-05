@@ -1,21 +1,23 @@
 //! The single Job worker.
 //!
 //! One thread owns stage execution for the process. It reads the canonical Job,
-//! runs the delivered `capture` text stages through the fixed dispatcher, and
-//! persists every result under a generation/cancel precondition. A missing
-//! capability fails the Job with its typed error; it never fabricates a
-//! successful unit.
+//! runs the delivered `capture` text stages, the `speech` ASR stages, and the
+//! `video` media stages through the fixed dispatcher, and persists every result
+//! under a generation/cancel precondition. A missing capability fails the Job
+//! with its typed error; it never fabricates a successful unit. A pipeline
+//! without a worker here fails fast instead of sitting `queued` forever.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use transly_core::{
-    AsrCue, AsrOutput, AsrUnit, ContextMode, EmptyPayload, ErrorCode, ErrorDomain, Id,
-    InputAssetRef, InputAssetTag, InputRef, Job, JobError, JobErrorDetails, JobOptions, JobState,
-    Lang, Pipeline, Segment, SegmentFlags, SegmentKind, SegmentUnit, Stage, TerminalOutcome, Time,
-    TranslateInputSegment, TranslateOutput, TranslateUnit, Translation, TranslationContext,
-    TranslationOrigin, TranslationProvenance, TranslationQa, TranslationUsage, UnitOutput,
-    UnitPayload, UnitSpec, VideoLinkError,
+    AsrCheckpoint, AsrCue, AsrOutput, AsrUnit, ContextMode, EmptyPayload, ErrorCode, ErrorDomain,
+    Id, InputAssetRef, InputAssetTag, InputRef, InputSpeechRef, InputSpeechTag, Job, JobError,
+    JobErrorDetails, JobOptions, JobState, Lang, Pipeline, Segment, SegmentFlags, SegmentKind,
+    SegmentUnit, Stage, SubtitleAlignment, SubtitleCue, SubtitleCueSettings, SubtitleRole,
+    SubtitleSource, TerminalOutcome, Time, TranslateInputSegment, TranslateOutput, TranslateUnit,
+    Translation, TranslationContext, TranslationOrigin, TranslationProvenance, TranslationQa,
+    TranslationUsage, UnitOutput, UnitPayload, UnitSpec, VideoLinkError,
 };
 use transly_runtime::llm::{ProviderGate, TranslationRequest, TranslationSegment};
 use transly_runtime::engine::EngineSupervisor;
@@ -40,12 +42,32 @@ pub(crate) fn run(host: &Arc<Host>) {
             Ok(job) => job,
             Err(_) => continue,
         };
+        // A Job cancelled before the worker popped it is already `cancelling`
+        // (`cancel_job`), not `queued`; finish it here so it never sticks.
+        if job.cancel_requested && (job.state == JobState::Queued || job.state == JobState::Cancelling) {
+            finish(host, &mut job, JobState::Cancelled, None);
+            continue;
+        }
         if job.state != JobState::Queued {
             continue;
         }
-        if job.cancel_requested {
-            finish(host, &mut job, JobState::Cancelled, None);
-            continue;
+        match job.pipeline {
+            Pipeline::Capture | Pipeline::Speech | Pipeline::VideoLink => {}
+            _ => {
+                // A pipeline without a worker would sit `queued` forever; fail
+                // fast with a classified error instead.
+                finish(
+                    host,
+                    &mut job,
+                    JobState::Failed,
+                    Some(JobFailure::new(
+                        ErrorCode::InternalError,
+                        "pipeline.not_implemented",
+                        false,
+                    )),
+                );
+                continue;
+            }
         }
         job.state = JobState::Running;
         job.event_seq = job.event_seq.saturating_add(1);
@@ -54,25 +76,35 @@ pub(crate) fn run(host: &Arc<Host>) {
             continue;
         }
         let entry_stage = job.stage;
-        let outcome = match job.stage {
-            Stage::Segment => run_segment(host, &mut job),
-            Stage::RenderPages => run_render_pages(host, &mut job),
-            Stage::ScreenKeywords => Ok(()),
-            Stage::Translate => Ok(()),
-            Stage::Export => run_export(host, &mut job),
-            Stage::ProbeMedia
-            | Stage::SelectSubtitle
-            | Stage::DownloadSubtitle
-            | Stage::ParseSubtitle
-            | Stage::ExtractBitmapSubtitle
-            | Stage::OcrBitmapSubtitle
-            | Stage::DownloadAudio
-            | Stage::ExtractAudio => run_video(host, &mut job),
-            _ => Err(JobFailure::invalid("job.stage").at_stage(job.stage)),
+        let speech = job.pipeline == Pipeline::Speech;
+        let outcome = if speech {
+            run_speech(host, &mut job)
+        } else {
+            match job.stage {
+                Stage::Segment => run_segment(host, &mut job),
+                Stage::RenderPages => run_render_pages(host, &mut job),
+                Stage::ScreenKeywords => Ok(()),
+                Stage::Translate => Ok(()),
+                Stage::Export => run_export(host, &mut job),
+                Stage::ProbeMedia
+                | Stage::SelectSubtitle
+                | Stage::DownloadSubtitle
+                | Stage::ParseSubtitle
+                | Stage::ExtractBitmapSubtitle
+                | Stage::OcrBitmapSubtitle
+                | Stage::DownloadAudio
+                | Stage::ExtractAudio => run_video(host, &mut job),
+                _ => Err(JobFailure::invalid("job.stage").at_stage(job.stage)),
+            }
         };
         match outcome {
             Ok(()) => {
-                if job.cancel_requested {
+                if speech {
+                    // The delivered speech stages end at `transcribe`: the
+                    // complete transcription is committed and the Job succeeds.
+                    // `segment`/`translate`/`reflow`/`export` land with T33/T21.
+                    finish(host, &mut job, JobState::Succeeded, None);
+                } else if job.cancel_requested {
                     finish(host, &mut job, JobState::Cancelled, None);
                 } else if job.pipeline == Pipeline::VideoLink {
                     finish(host, &mut job, JobState::Succeeded, None);
@@ -442,6 +474,195 @@ fn video_cues_artifact(host: &Host, job_id: &Id, stage: &str) -> bool {
         Some(directory) => directory.join(format!("{stage}-{job_id}.json")).is_file(),
         None => false,
     }
+}
+
+/// Run the delivered `speech` stages: `vad` then `transcribe`, committing the
+/// complete transcribed cues (no partial events) as `asr` source cues. The
+/// recording WAV is the Job's `job_temp` audio Asset.
+fn run_speech(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+    let document_id = job
+        .document_id
+        .clone()
+        .ok_or_else(|| JobFailure::invalid("job.document"))?;
+    let document = host
+        .db
+        .get_document_entity(&document_id)
+        .map_err(JobFailure::from)?;
+    let (asset_id, relative_path) = store_ext::job_temp_assets(host.db.as_ref(), &job.id)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            JobFailure::new(ErrorCode::SourceUnavailable, "speech.asset_missing", false)
+        })?;
+    let media_path = host
+        .assets
+        .absolute(&relative_path)
+        .map_err(JobFailure::from)?;
+    let source_lang = document.source_lang.clone();
+    let committed_until_ms = job
+        .checkpoint
+        .asr
+        .as_ref()
+        .map(|checkpoint| checkpoint.committed_until_ms)
+        .unwrap_or(0);
+
+    let supervisor = host.supervisor.as_ref().ok_or_else(|| {
+        JobFailure::new(ErrorCode::ModelUnavailable, "error.engine_unavailable", false)
+            .at_stage(Stage::Vad)
+    })?;
+
+    // `vad` returns no cues; it persists the chunk boundaries to the workspace.
+    let _vad = dispatch_speech_asr(
+        host,
+        job,
+        &media_path,
+        &source_lang,
+        committed_until_ms,
+        supervisor,
+        Stage::Vad,
+    )?;
+    let transcribed = dispatch_speech_asr(
+        host,
+        job,
+        &media_path,
+        &source_lang,
+        committed_until_ms,
+        supervisor,
+        Stage::Transcribe,
+    )?;
+
+    commit_speech_cues(host, &document_id, &transcribed, &source_lang)?;
+
+    let committed_until_ms = transcribed
+        .cues
+        .iter()
+        .map(|cue| cue.end_ms)
+        .max()
+        .unwrap_or(committed_until_ms);
+    job.stage = Stage::Transcribe;
+    job.checkpoint.stage = Stage::Transcribe;
+    job.checkpoint.asr = Some(AsrCheckpoint {
+        asset_id,
+        committed_until_ms,
+        overlap_ms: 0,
+    });
+    job.progress.completed = u64::try_from(transcribed.cues.len()).unwrap_or(0);
+    job.progress.total = Some(job.progress.completed);
+    job.updated_at = now();
+    job.event_seq = job.event_seq.saturating_add(1);
+    persist(host, job)
+}
+
+/// Dispatch one ASR stage for the speech pipeline through the fixed dispatcher.
+fn dispatch_speech_asr(
+    host: &Arc<Host>,
+    job: &Job,
+    media_path: &std::path::Path,
+    source_lang: &Lang,
+    resume_from_ms: u64,
+    supervisor: &transly_runtime::engine::EngineSupervisor,
+    stage: Stage,
+) -> Result<AsrOutput, JobFailure> {
+    let unit = UnitSpec {
+        stage,
+        unit_key: sha256_str(&format!("speech.{:?}.{}:{}", stage, job.id, job.generation)),
+        input_fingerprint: job.input_fingerprint.clone(),
+        execution_fingerprint: job.execution_fingerprint.clone(),
+        payload: UnitPayload::Asr(AsrUnit {
+            media_path: media_path.to_string_lossy().into_owned(),
+            source_lang: source_lang.clone(),
+            resume_from_ms,
+        }),
+    };
+    let input_refs = vec![InputRef::Speech(InputSpeechRef {
+        kind: InputSpeechTag::Speech,
+        capture_token: label("speech"),
+    })];
+    let mut observer = HostObserver {
+        host: Arc::clone(host),
+        job_id: job.id.clone(),
+        generation: job.generation,
+        profile_id: job.provider_profile_id.clone(),
+        context_ids: Vec::new(),
+        redacted_ids: Vec::new(),
+    };
+    let call = StageCall {
+        pipeline: job.pipeline,
+        input_subtype: InputSubtype::Audio,
+        stage,
+        job_id: &job.id,
+        generation: job.generation,
+        unit: &unit,
+        options: &job.options,
+        input_refs: &input_refs,
+        supervisor,
+        translation: None,
+        observer: &mut observer,
+    };
+    match host.dispatcher.dispatch(call) {
+        Ok(UnitOutput::Asr(output)) => Ok(output),
+        Ok(_) => Err(JobFailure::new(
+            ErrorCode::InternalError,
+            "stage.invalid_output",
+            false,
+        )
+        .at_stage(stage)),
+        Err(failure) => Err(JobFailure::new(failure.code, failure.message_key, failure.retryable)
+            .at_stage(stage)),
+    }
+}
+
+/// Commit the complete transcribed cues as `asr` source SubtitleCues. A cue is
+/// a whole chunk; no partial event is ever written.
+fn commit_speech_cues(
+    host: &Arc<Host>,
+    document_id: &Id,
+    transcribed: &AsrOutput,
+    source_lang: &Lang,
+) -> Result<(), JobFailure> {
+    let track_key = label(&format!("speech:{}", document_id.as_str()));
+    let document_id_for_cue = document_id.clone();
+    let cues: Vec<SubtitleCue> = transcribed
+        .cues
+        .iter()
+        .enumerate()
+        .map(|(index, cue)| SubtitleCue {
+            id: deterministic_id(
+                "transly.speech.cue.v1",
+                &[document_id_for_cue.as_str(), &cue.locator],
+            ),
+            document_id: document_id_for_cue.clone(),
+            track_key: track_key.clone(),
+            role: SubtitleRole::Source,
+            source: Some(SubtitleSource::Asr),
+            ordinal: u32::try_from(index).unwrap_or(u32::MAX),
+            start_ms: cue.start_ms,
+            end_ms: cue.end_ms,
+            lines: vec![cue.text.clone()],
+            speaker: None,
+            alignment: SubtitleAlignment::VadWord,
+            fingerprint: sha256_str(&format!("speech.cue.v1:{}:{}", cue.locator, cue.text)),
+            settings: SubtitleCueSettings {
+                language: source_lang.clone(),
+                bilingual: false,
+                cps_limit: 20.0,
+                max_line_chars: 42,
+                min_duration_ms: 834,
+                max_duration_ms: 7_000,
+                gap_ms: 0,
+                qa_flags: Vec::new(),
+            },
+        })
+        .collect();
+    host.db
+        .write(move |tx| {
+            for cue in &cues {
+                tx.insert_subtitle_cue(cue)?;
+            }
+            Ok(())
+        })
+        .map_err(JobFailure::from)?;
+    Ok(())
 }
 
 fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
@@ -1289,6 +1510,10 @@ fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>
     if let Err(error) = persist(host, job) {
     }
     host.forget_token(&job.id);
+    // An unsaved recording is deleted with its Job generation; an explicit
+    // `retain_recording` already promoted the Asset to `persistent`, so it is
+    // left untouched by this sweep.
+    let _ = host.delete_job_temp_assets(&job.id);
 }
 
 /// Convert a dispatcher `StageFailure` into the job-layer failure, keeping any

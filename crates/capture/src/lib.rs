@@ -8,6 +8,7 @@
 //! the [`fixture::FakePlatform`]). Everything else is platform-independent logic
 //! with deterministic behaviour.
 
+pub mod audio;
 pub mod clipboard;
 pub mod fixture;
 pub mod geometry;
@@ -19,10 +20,20 @@ pub mod unsupported;
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod macos_audio;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+mod windows_audio;
 
 use std::sync::Arc;
 use std::time::Duration;
 
+pub use audio::{
+    AudioCaptureError, AudioDevice, AudioPlatform, AudioSource, AudioStream, PcmFrame,
+    PCM_FRAME_BYTES, PCM_FRAME_MILLIS, PCM_SAMPLE_RATE,
+};
 pub use clipboard::{
     assist, should_restore, ClipboardPlatform, ClipboardSnapshot,
 };
@@ -75,7 +86,7 @@ pub trait Clock: Send + Sync {
 /// One implementation backs the shipped app; [`fixture::FakePlatform`] backs
 /// tests and the non-interactive driver scenario with synthetic displays and
 /// scripted answers.
-pub trait Platform: ClipboardPlatform + PermissionPlatform + ShortcutPlatform {
+pub trait Platform: ClipboardPlatform + PermissionPlatform + ShortcutPlatform + AudioPlatform {
     /// The physical displays in their global logical layout.
     fn displays(&self) -> DisplayLayout;
 
@@ -110,7 +121,11 @@ pub fn product_platform() -> Arc<dyn Platform> {
     {
         Arc::new(macos::MacosPlatform::new())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        Arc::new(windows::WindowsPlatform::new())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         Arc::new(unsupported::UnsupportedPlatform)
     }

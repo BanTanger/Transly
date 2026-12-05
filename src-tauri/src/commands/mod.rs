@@ -14,6 +14,7 @@ pub(crate) mod jobs;
 pub(crate) mod portable;
 pub(crate) mod providers;
 pub(crate) mod settings;
+pub(crate) mod speech;
 pub(crate) mod video;
 
 /// Route one frozen command name to its capability module.
@@ -29,6 +30,23 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
             | "desktop_start_capture"
             | "desktop_stop_capture"
     ) {
+        // Audio kinds of `desktop_start_capture` and audio capture ids of
+        // `desktop_stop_capture` belong to the speech surface (T20); everything
+        // else stays on the visual capture surface (T12).
+        if command == "desktop_start_capture" {
+            if let Some(kind) = arguments.get("kind").and_then(Value::as_str) {
+                if kind == "system_audio" || kind == "microphone" {
+                    return speech::invoke(host, command, arguments);
+                }
+            }
+        }
+        if command == "desktop_stop_capture" {
+            if let Some(id) = arguments.get("capture_id").and_then(Value::as_str) {
+                if host.speech.active_capture_id().as_deref() == Some(id) {
+                    return speech::invoke(host, command, arguments);
+                }
+            }
+        }
         let auto_selection_enabled = host
             .db
             .get_settings()
@@ -36,12 +54,29 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
             .flatten()
             .map(|record| record.value.desktop.auto_selection_enabled)
             .unwrap_or(false);
+        if command == "desktop_get_state" {
+            // Merge the audio surface (devices + active recording) into the
+            // visual capture state, so the WebView sees one desktop state.
+            let mut state = capture::invoke(&host.capture, command, arguments, auto_selection_enabled)?;
+            if let Some(object) = state.as_object_mut() {
+                let speech = crate::speech::desktop_state(host);
+                if let Some(speech) = speech.as_object() {
+                    for (key, value) in speech {
+                        object.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+            return Ok(state);
+        }
         return capture::invoke(
             &host.capture,
             command,
             arguments,
             auto_selection_enabled,
         );
+    }
+    if command == "retain_recording" {
+        return speech::invoke(host, command, arguments);
     }
     if command.starts_with("settings_") {
         return settings::invoke(host, command, arguments);

@@ -51,7 +51,9 @@ fn transcribe(call: AsrDispatch<'_>) -> Result<AsrOutput, PipelineDispatchError>
 }
 
 /// Forward one ASR unit to the engine and prove the returned envelope matches.
-fn run_stage(call: AsrDispatch<'_>, stage: Stage) -> Result<AsrOutput, PipelineDispatchError> {
+/// Shared with the `speech` pipeline, whose `vad`/`transcribe` stages run the
+/// same adapter over the recorded WAV.
+pub(crate) fn run_stage(call: AsrDispatch<'_>, stage: Stage) -> Result<AsrOutput, PipelineDispatchError> {
     let AsrDispatch {
         supervisor,
         job_id,

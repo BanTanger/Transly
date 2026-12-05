@@ -12,6 +12,7 @@ mod pipeline_dispatch;
 mod pipeline_handlers;
 mod pipeline_registry;
 pub mod quick_result;
+pub mod speech;
 pub mod ui_dispatch;
 mod ui_registry;
 pub mod ui_subscription;

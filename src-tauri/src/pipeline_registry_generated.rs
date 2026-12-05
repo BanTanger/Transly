@@ -9,6 +9,7 @@ pub(crate) static HANDLER_ROUTES: &[&[crate::pipeline_registry::RouteDescriptor]
     crate::pipeline_registry::handlers::image::ROUTES,
     crate::pipeline_registry::handlers::ocr::ROUTES,
     crate::pipeline_registry::handlers::pdf::ROUTES,
+    crate::pipeline_registry::handlers::speech::ROUTES,
     crate::pipeline_registry::handlers::subtitle::ROUTES,
     crate::pipeline_registry::handlers::text::ROUTES,
     crate::pipeline_registry::handlers::video::ROUTES,

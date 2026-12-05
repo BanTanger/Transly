@@ -37,6 +37,21 @@ pub enum PermissionStatus {
     Unsupported,
 }
 
+/// The Windows permission mapping, kept pure and platform-independent so the
+/// mapping is testable on any host. WASAPI capture and loopback need no
+/// pre-granted permission, so the two audio capabilities are
+/// [`PermissionStatus::NotRequired`]; the visual capabilities (Graphics Capture
+/// / UIA / input monitoring) land with their own ticket and stay
+/// [`PermissionStatus::Unsupported`] until then.
+pub(crate) fn windows_permission_status(capability: Capability) -> PermissionStatus {
+    match capability {
+        Capability::Microphone | Capability::SystemAudio => PermissionStatus::NotRequired,
+        Capability::ScreenCapture | Capability::Accessibility | Capability::InputMonitoring => {
+            PermissionStatus::Unsupported
+        }
+    }
+}
+
 /// Tracks per-session permission state and guarantees a single prompt attempt.
 #[derive(Clone, Debug, Default)]
 pub struct PermissionTracker {
@@ -137,4 +152,36 @@ fn is_sticky(status: PermissionStatus) -> bool {
 pub trait PermissionPlatform: Send + Sync {
     fn status(&self, capability: Capability) -> PermissionStatus;
     fn request(&self, capability: Capability) -> PermissionStatus;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The two audio capabilities are `NotRequired` on Windows (WASAPI has no
+    /// pre-granted permission); the visual capabilities stay `Unsupported`
+    /// until their own ticket lands.
+    #[test]
+    fn windows_audio_capabilities_are_not_required_and_visual_ones_unsupported() {
+        assert_eq!(
+            windows_permission_status(Capability::Microphone),
+            PermissionStatus::NotRequired
+        );
+        assert_eq!(
+            windows_permission_status(Capability::SystemAudio),
+            PermissionStatus::NotRequired
+        );
+        assert_eq!(
+            windows_permission_status(Capability::ScreenCapture),
+            PermissionStatus::Unsupported
+        );
+        assert_eq!(
+            windows_permission_status(Capability::Accessibility),
+            PermissionStatus::Unsupported
+        );
+        assert_eq!(
+            windows_permission_status(Capability::InputMonitoring),
+            PermissionStatus::Unsupported
+        );
+    }
 }

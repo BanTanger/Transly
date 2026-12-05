@@ -3940,6 +3940,7 @@ name = "transly-app"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "fs2",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3961,6 +3962,7 @@ dependencies = [
  "serde",
  "serde_json",
  "transly-core",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3981,6 +3983,7 @@ dependencies = [
 name = "transly-driver"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
