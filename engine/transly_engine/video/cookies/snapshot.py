@@ -12,6 +12,7 @@ yt-dlp; only the disk-copy step is replaced.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from dataclasses import dataclass
 from os import PathLike
@@ -51,6 +52,29 @@ def source_identity(path: Path) -> SourceIdentity:
 
 def _wal_path(source: Path) -> Path:
     return source.with_name(source.name + "-wal")
+
+
+def assert_source_is_current_user_browser_database(source: Path) -> None:
+    """Refuse a cookie database that is not owned by the current OS user.
+
+    The product only reads the current user's own default profile directory
+    (docs/design/18-video-link.md §浏览器支持矩阵); a database owned by another
+    account must never be read. On POSIX this compares the file's ``st_uid``
+    with the effective uid. On Windows there is no cheap ownership check, so the
+    fixed current-user profile path resolution is the boundary.
+    """
+    if os.name != "posix":
+        return
+    try:
+        owner = source.stat().st_uid
+        current = os.geteuid()
+    except (AttributeError, OSError):
+        return
+    if owner != current:
+        raise CookieError(
+            VideoLinkError.BROWSER_NOT_FOUND,
+            detail="cookie database is not owned by the current user",
+        )
 
 
 def assert_wal_absent_or_empty(source: Path) -> None:
@@ -99,6 +123,7 @@ def open_cookie_database_memory(
             VideoLinkError.BROWSER_NOT_FOUND,
             detail="cookie database is not a regular file",
         )
+    assert_source_is_current_user_browser_database(source)
     if source.stat().st_size > MAX_DATABASE_BYTES:
         raise CookieError(
             VideoLinkError.COOKIE_DATABASE_TOO_LARGE,
@@ -152,6 +177,7 @@ def open_cookie_database_memory(
 __all__ = [
     "MAX_DATABASE_BYTES",
     "SourceIdentity",
+    "assert_source_is_current_user_browser_database",
     "assert_wal_absent_or_empty",
     "open_cookie_database_memory",
     "rewrite_wal_header",

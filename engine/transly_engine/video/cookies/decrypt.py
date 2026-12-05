@@ -105,7 +105,7 @@ def decrypt_chromium_value(
     ``v10``/``v11`` values go through the platform cipher; any other prefix is
     macOS "old data" stored as plaintext and is returned verbatim. Windows
     non-``v10`` values are DPAPI-encrypted and are *not* plaintext, so the
-    caller must pass them to :func:`windows_decrypt_dpapi` instead.
+    caller must pass them to :meth:`DpapiAdapter.unprotect` instead.
     """
     version = encrypted_value[:3]
     if version == _V10_PREFIX:

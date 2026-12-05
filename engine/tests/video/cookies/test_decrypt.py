@@ -161,3 +161,44 @@ def test_parse_binarycookies_rejects_non_safari_blob() -> None:
     with pytest.raises(CookieError) as error:
         parse_binarycookies(b"not a safari db")
     assert error.value.code is VideoLinkError.BROWSER_NOT_FOUND
+
+
+def test_parse_binarycookies_independent_fixture() -> None:
+    # One Cookie.binarycookies blob produced independently of this module's
+    # helpers: a 56-byte record header, then domain\0 name\0 path\0 value\0.
+    # It guards the round-trip builder above against a parser-and-builder bug
+    # that mirror each other (the offsets and the double are hardcoded here).
+    blob = bytes.fromhex(
+        "636f6f6b"  # "cook"
+        "00000001"  # page_count = 1 (big-endian)
+        "00000065"  # page_size = 101 (big-endian)
+        "00000100"  # page header
+        "01000000"  # cookie_count = 1 (little-endian)
+        "0c000000"  # record offset = 12
+        "59000000"  # record_size = 89
+        "00000000"  # unknown field 1
+        "00000000"  # flags = 0 (not secure)
+        "00000000"  # unknown field 2
+        "38000000"  # domain offset = 56
+        "45000000"  # name offset = 69
+        "49000000"  # path offset = 73
+        "4b000000"  # value offset = 75
+        "0000000000000000"  # unknown field 3
+        "000000401482c541"  # expires = 721692800.0 (seconds since 2001-01-01)
+        "000000401482c541"  # creation = 721692800.0
+        "2e6578616d706c652e636f6d00"  # ".example.com\0"
+        "53494400"  # "SID\0"
+        "2f00"  # "/\0"
+        "696e6469652d6669787475726500"  # "indie-fixture\0"
+    )
+    records = parse_binarycookies(blob)
+    assert records == (
+        CookieRecord(
+            name="SID",
+            value="indie-fixture",
+            domain=".example.com",
+            path="/",
+            secure=False,
+            expires=1_700_000_000,
+        ),
+    )

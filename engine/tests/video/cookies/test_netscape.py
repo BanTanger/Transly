@@ -46,6 +46,38 @@ def test_http_only_line_is_parsed() -> None:
     assert _jar_cookie_values(jar) == ["http-only-v"]
 
 
+def test_empty_cookie_value_accepted() -> None:
+    # A valid 7-field line with an empty value ends in a tab; it must not be
+    # rejected as a 6-field line.
+    data = _text(["# Netscape HTTP Cookie File", ".youtube.com\tTRUE\t/\tFALSE\t0\tSID\t"])
+    jar = import_cookie_jar(data, YOUTUBE_URL)
+    assert _jar_cookie_values(jar) == [""]
+
+
+def test_value_leading_and_trailing_spaces_preserved() -> None:
+    data = _text(
+        ["# Netscape HTTP Cookie File", ".youtube.com\tTRUE\t/\tFALSE\t0\tSID\t  padded  "]
+    )
+    jar = import_cookie_jar(data, YOUTUBE_URL)
+    assert _jar_cookie_values(jar) == ["  padded  "]
+
+
+def test_google_auth_cookie_kept_for_youtube() -> None:
+    # YouTube sign-in uses Google cookies; the fixed auth-domain whitelist keeps
+    # them even though .google.com is not a suffix of the target host.
+    data = _valid(domain=".google.com", value="auth-cookie")
+    jar = import_cookie_jar(data, YOUTUBE_URL)
+    assert _jar_cookie_values(jar) == ["auth-cookie"]
+
+
+def test_bare_public_suffix_domain_dropped() -> None:
+    # A cookie whose domain is a bare public suffix ("com") must never match.
+    data = _valid(domain="com", value="x")
+    with pytest.raises(CookieError) as error:
+        import_cookie_jar(data, YOUTUBE_URL)
+    assert error.value.code is VideoLinkError.COOKIE_FILE_NO_MATCH
+
+
 def test_invalid_header_rejected() -> None:
     with pytest.raises(CookieError) as error:
         import_cookie_jar(_text(["not a cookie file"]), YOUTUBE_URL)
@@ -132,6 +164,7 @@ def test_jar_never_writes_to_disk(tmp_path) -> None:
         ("www.youtube.com", "youtube.com", True),
         ("www.youtube.com", ".example.com", False),
         ("WWW.YOUTUBE.COM", ".youtube.com", True),
+        ("www.youtube.com", "com", False),
     ],
 )
 def test_host_matches(host: str, domain: str, expected: bool) -> None:

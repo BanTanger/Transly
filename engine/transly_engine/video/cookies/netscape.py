@@ -24,6 +24,16 @@ _HTTPONLY_PREFIX = "#HttpOnly_"
 _COMMENT_PREFIX = "#"
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
+# Fixed per-extractor authentication-domain whitelist
+# (docs/design/18-video-link.md §不落盘的内存读取适配). A cookie is kept only
+# when its domain matches the target host itself or one of these fixed auth
+# domains for the target site's extractor. YouTube sign-in uses Google cookies,
+# so ``.google.com`` is listed for the YouTube extractor rather than discovered
+# from a server response at runtime. The list is versioned with yt-dlp.
+_AUTH_DOMAINS: dict[str, tuple[str, ...]] = {
+    "youtube.com": (".google.com",),
+}
+
 
 class NetscapeCookieFile:
     """A parsed, validated Netscape file and its filtered cookie records."""
@@ -90,15 +100,17 @@ def _parse(text: str, url: str) -> tuple[CookieRecord, ...]:
     target_host = _target_host(url)
     records: list[CookieRecord] = []
     for line_number, raw_line in enumerate(lines[1:], start=2):
-        line = raw_line.strip()
-        if not line:
+        # Only the empty/comment decision strips; the value field must keep its
+        # leading and trailing spaces and an empty value must survive (a 7-field
+        # line ending in a tab has an empty final field).
+        if not raw_line.strip():
             continue
-        if line.startswith(_COMMENT_PREFIX) and not line.startswith(_HTTPONLY_PREFIX):
+        if raw_line.startswith(_COMMENT_PREFIX) and not raw_line.startswith(_HTTPONLY_PREFIX):
             continue
-        record = _parse_cookie_line(line, line_number)
+        record = _parse_cookie_line(raw_line, line_number)
         if record is None:
             continue
-        if not host_matches(target_host, record.domain):
+        if not _domain_allowed(target_host, record.domain):
             continue
         records.append(record)
     if len(records) > MAX_COOKIES:
@@ -176,16 +188,47 @@ def _target_host(url: str) -> str:
     return host.lower()
 
 
+def _target_site(host: str) -> str:
+    """Return the registrable (site) domain used to key the auth whitelist.
+
+    Conservative last-two-labels fallback. The only support-matrix site today
+    is ``youtube.com``, so this never returns a bare TLD; a full bundled Public
+    Suffix List is out of scope and the fallback keeps a narrower set for
+    unknown multi-label suffixes (``co.uk``), which is the safe direction.
+    """
+    labels = host.rstrip(".").lower().split(".")
+    return ".".join(labels[-2:]) if len(labels) >= 2 else host
+
+
+def _domain_allowed(target_host: str, cookie_domain: str) -> bool:
+    """Whether a cookie domain is kept for ``target_host``.
+
+    Keeps the target host's own domain (via :func:`host_matches`) plus the fixed
+    authentication-domain whitelist for the target site. Never accepts a server
+    response or a bare public suffix.
+    """
+    if host_matches(target_host, cookie_domain):
+        return True
+    host = cookie_domain.lstrip(".").rstrip(".").lower()
+    for auth_domain in _AUTH_DOMAINS.get(_target_site(target_host), ()):
+        if host_matches(host, auth_domain):
+            return True
+    return False
+
+
 def host_matches(host: str, cookie_domain: str) -> bool:
     """RFC 6265 domain match with a required dot boundary.
 
     ``host == domain`` or ``host`` is a subdomain of ``domain``. A bare suffix
     comparison (``evil-youtube.com`` vs ``youtube.com``) is rejected because the
-    match must land on a label boundary.
+    match must land on a label boundary, and a single-label domain (a public
+    suffix such as ``com``) is rejected outright.
     """
     host = host.rstrip(".").lower()
     domain = cookie_domain.lstrip(".").rstrip(".").lower()
     if not domain:
+        return False
+    if "." not in domain:
         return False
     return host == domain or host.endswith("." + domain)
 

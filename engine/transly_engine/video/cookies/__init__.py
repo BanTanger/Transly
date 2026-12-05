@@ -44,6 +44,7 @@ from .model import CookieRecord
 from .netscape import host_matches, import_cookie_jar
 from .snapshot import (
     SourceIdentity,
+    assert_source_is_current_user_browser_database,
     assert_wal_absent_or_empty,
     open_cookie_database_memory,
     source_identity,
@@ -63,6 +64,7 @@ __all__ = [
     "SafariCookieFile",
     "SourceIdentity",
     "VideoLinkError",
+    "assert_source_is_current_user_browser_database",
     "assert_wal_absent_or_empty",
     "can_initiate_read",
     "capability",

@@ -32,6 +32,16 @@ pub fn descriptors() -> Vec<ScenarioDescriptor> {
 
 fn run(arguments: &[String]) -> Result<(), String> {
     let args = parse_args(arguments)?;
+    if args.interactive {
+        // The interactive OS-authorization cells (macOS Keychain, Safari Full
+        // Disk Access, Windows DPAPI/ABE) are NOT VERIFIED in this PR: they
+        // need a real signed app on real macOS/Windows. The host canary audit
+        // below still runs and its result is unchanged.
+        println!(
+            "cookie-audit: interactive OS-authorization cells remain NOT VERIFIED \
+             (needs real macOS Keychain / Safari Full Disk Access / Windows)"
+        );
+    }
     // The Python audit runs with cwd=engine, so resolve user-relative paths to
     // absolute before handing them over.
     let canary_file = absolute_path(&args.canary_file)?;
@@ -94,11 +104,13 @@ fn absolute_path(path: &Path) -> Result<PathBuf, String> {
 struct Args {
     canary_file: PathBuf,
     evidence: PathBuf,
+    interactive: bool,
 }
 
 fn parse_args(arguments: &[String]) -> Result<Args, String> {
     let mut canary_file: Option<PathBuf> = None;
     let mut evidence: Option<PathBuf> = None;
+    let mut interactive = false;
 
     let mut index = 0;
     while index < arguments.len() {
@@ -111,6 +123,10 @@ fn parse_args(arguments: &[String]) -> Result<Args, String> {
                 set_once(&mut evidence, value_of(arguments, index)?, "--evidence")?;
                 index += 2;
             }
+            "--interactive" => {
+                interactive = true;
+                index += 1;
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
     }
@@ -118,6 +134,7 @@ fn parse_args(arguments: &[String]) -> Result<Args, String> {
     Ok(Args {
         canary_file: canary_file.ok_or("--canary-file <file> is required")?,
         evidence: evidence.ok_or("--evidence <dir> is required")?,
+        interactive,
     })
 }
 

@@ -71,6 +71,11 @@ def test_anonymous_is_never_a_cookie_read() -> None:
     assert not can_initiate_read(WINDOWS, Browser.NONE)
 
 
+def test_anonymous_requires_no_authorization() -> None:
+    assert not requires_authorization(MACOS, Browser.NONE)
+    assert not requires_authorization(WINDOWS, Browser.NONE)
+
+
 def test_preselect_firefox_when_installed() -> None:
     assert preselect(MACOS, frozenset({Browser.FIREFOX, Browser.CHROME})) is Browser.FIREFOX
     assert preselect(WINDOWS, frozenset({Browser.FIREFOX})) is Browser.FIREFOX

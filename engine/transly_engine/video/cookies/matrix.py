@@ -84,6 +84,13 @@ def can_initiate_read(platform: Platform, browser: Browser) -> bool:
 
 
 def requires_authorization(platform: Platform, browser: Browser) -> bool:
+    """Whether the cell needs an OS authorization before it may be read.
+
+    Anonymous parsing (``Browser.NONE``) reads no cookie database, so it never
+    needs authorization.
+    """
+    if browser is Browser.NONE:
+        return False
     return capability(platform, browser).status is CellStatus.REQUIRED
 
 

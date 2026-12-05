@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -94,4 +95,17 @@ def test_snapshot_rejects_invalid_header(tmp_path: Path) -> None:
 def test_snapshot_rejects_missing_file(tmp_path: Path) -> None:
     with pytest.raises(CookieError) as error:
         open_cookie_database_memory(tmp_path / "missing.sqlite")
+    assert error.value.code is VideoLinkError.BROWSER_NOT_FOUND
+
+
+@pytest.mark.skipif(os.name != "posix", reason="ownership check is POSIX-only")
+def test_snapshot_accepts_current_user_database(firefox_db: Path) -> None:
+    snap.assert_source_is_current_user_browser_database(firefox_db)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="ownership check is POSIX-only")
+def test_snapshot_refuses_other_owner_database(firefox_db: Path, monkeypatch) -> None:
+    monkeypatch.setattr(snap.os, "geteuid", lambda: snap.os.stat(firefox_db).st_uid + 1)
+    with pytest.raises(CookieError) as error:
+        open_cookie_database_memory(firefox_db)
     assert error.value.code is VideoLinkError.BROWSER_NOT_FOUND
