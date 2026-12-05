@@ -283,6 +283,7 @@ fn enqueue(host: &Host, recording: &ActiveRecording, result: RecordingResult) ->
         quality,
         target_lang: target_lang.clone(),
         provider_profile_id: None,
+        source_lang: None,
         output_format: OutputFormat::None,
         bilingual: false,
         polish: false,
