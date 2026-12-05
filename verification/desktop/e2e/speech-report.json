@@ -1,0 +1,48 @@
+{
+  "build_id": "964ef3005e4c-release-20261205T195513Z",
+  "suite": "speech",
+  "started_at": "2026-12-05T20:32:04.330Z",
+  "results": [
+    {
+      "name": "S0 registry in sync",
+      "ok": true,
+      "detail": "generate-ui-registry --check"
+    },
+    {
+      "name": "S1 speech mount listed",
+      "ok": true,
+      "detail": "backup,document,glossary,history,launcher,preferences,quick_result,speech"
+    },
+    {
+      "name": "S2 speech commands registered",
+      "ok": true,
+      "detail": "retain_recording,speech_bar_open,speech_bar_close,speech_bar_open_region,speech_bar_close_region,speech_bar_resize,speech_bar_save_position,speech_bar_import_srt,speech_bar_mount_document,speech_bar_play,speech_bar_pause,speech_bar_toggle,speech_bar_nudge,speech_bar_seek,speech_bar_set_calibration,speech_bar_sample,speech_bar_get_state,speech_bar_close_session"
+    },
+    {
+      "name": "S3 recording source/timer/stop",
+      "ok": null,
+      "detail": "NOT VERIFIED: no real audio device or capture session on this host"
+    },
+    {
+      "name": "S4 permission denial terminates without switching microphone",
+      "ok": null,
+      "detail": "NOT VERIFIED: no real audio device to provoke a microphone TCC denial"
+    },
+    {
+      "name": "S5 subtitle bar real window",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; no subtitle-bar window to observe"
+    },
+    {
+      "name": "S6 screen calibration (region + OCR match)",
+      "ok": null,
+      "detail": "NOT VERIFIED: no OCR model and no real screen region; session locked"
+    },
+    {
+      "name": "S7 unsaved recording leaves no history/audio",
+      "ok": null,
+      "detail": "NOT VERIFIED: no recording session; no real audio device"
+    }
+  ],
+  "app": "/private/tmp/transly-refreeze/.audit/refreeze/desktop/darwin-aarch64/variant-A/Transly.app"
+}

@@ -3,7 +3,8 @@
 这里记录 T28 在冻结包上执行的权限 / 资源 / 隐私 / 故障场景证据。核心验证在
 `tools/driver/src/scenarios/desktop.rs`（`desktop-acceptance` 场景）、
 `tests/desktop/verify_frozen.py` 与 `tests/security/audit-evidence.py`；
-本目录只存放**宿主侧证据**与复跑说明，不提交运行时生成的证据文件。
+本目录只存放**宿主侧证据**与复跑说明。`e2e/` 下的 E2E 报告随仓库提交（PR
+正文引用的机器可读证据）；其余运行时产物不提交。
 
 ## 复跑
 
@@ -36,6 +37,34 @@ python3 tests/security/audit-evidence.py verification/desktop/darwin-aarch64
 |---|---|---|
 | A | `964ef3005e4c-release-20261205T195513Z` | `7a38ec2ab65413cd685c59ef1f92ac52d6710a9270f78de516fd33a249ab8bda` |
 | B | `964ef3005e4c-release-20261205T200000Z` | `4670c53d2056f1dccf1bb2370c758210bfa866fcb14a71a44c007b3a8a4136b5` |
+
+本 README 与 `e2e/` 的更新是 evidence-only 提交：冻结包 zip 字节、A/B
+SHA-256 与 `frozen-packages.json` 均未变。
+
+## E2E（964ef30，variant-A）
+
+五个套件的机器可读报告在 `e2e/`，由 `frontend/tests/e2e-runner/host.mjs`
+在冻结包 A 上生成。报告里 `ok` 是三态：`true` = PASS，`false` = FAIL，
+`null` = NOT VERIFIED（环境阻止观测，不是产品失败）。套件整体结论为
+UNVERIFIED 时仍可能有 FAIL 门；下表逐门列出。
+
+| 套件 | 报告 | PASS | FAIL | NOT VERIFIED |
+|---|---|---|---|---|
+| host | `e2e/host-report.json` | H0–H4, H7 | — | H5, H6（会话锁定；`screencapture -l <window>` 报 `could not create image from window`） |
+| preferences | `e2e/preferences-report.json` | H0, H0b, H1, H7 | H2（实测 648×470，期望 720×520） | H3, H4, H5 theme heading, H5 theme grid, H6（会话锁定） |
+| glossary-history | `e2e/glossary-history-report.json` | G0–G4, G6 | — | G5（会话锁定；AX `list-buttons` 无 术语/历史） |
+| quick-result | `e2e/quick-result-report.json` | Q0–Q4, Q8 | — | Q5（会话锁定；AX `texts` 超时）, Q6（无 OCR 模型/真实屏幕区域）, Q7（无窗口交互） |
+| speech | `e2e/speech-report.json` | S0–S2 | — | S3–S7（无真实音频设备/OCR 模型或窗口观测） |
+
+在 `frontend/` 下复跑（`--out` 指向本目录的 `e2e/`）：
+
+```bash
+node tests/e2e-runner/host.mjs --suite host --app <Transly.app> --out ../verification/desktop/e2e
+node tests/e2e-runner/host.mjs --suite preferences-desktop --app <Transly.app> --out ../verification/desktop/e2e
+node tests/e2e-runner/host.mjs --suite glossary-history --app <Transly.app> --out ../verification/desktop/e2e
+node tests/e2e-runner/host.mjs --suite quick-result --app <Transly.app> --out ../verification/desktop/e2e
+node tests/e2e-runner/host.mjs --suite speech --app <Transly.app> --out ../verification/desktop/e2e
+```
 
 ## 证据绑定与失效
 

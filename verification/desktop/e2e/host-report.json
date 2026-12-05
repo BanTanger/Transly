@@ -1,0 +1,49 @@
+{
+  "build_id": "964ef3005e4c-release-20261205T195513Z",
+  "suite": "host",
+  "started_at": "2026-12-05T20:27:15.465Z",
+  "results": [
+    {
+      "name": "H0 bundle",
+      "ok": true,
+      "detail": "/private/tmp/transly-refreeze/.audit/refreeze/desktop/darwin-aarch64/variant-A/Transly.app"
+    },
+    {
+      "name": "H1 codesign",
+      "ok": true,
+      "detail": "ad-hoc signature verifies"
+    },
+    {
+      "name": "H2 process",
+      "ok": true,
+      "detail": "39705 /private/tmp/transly-refreeze/.audit/refreeze/desktop/darwin-aarch64/variant-A/Transly.app/Contents/MacOS/transly-app"
+    },
+    {
+      "name": "H3 job host",
+      "ok": true,
+      "detail": "job_host_ready"
+    },
+    {
+      "name": "H4 window",
+      "ok": true,
+      "detail": "id=123283"
+    },
+    {
+      "name": "H5 screenshot",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123283 failed: Error: Command failed: screencapture -x -l 123283 /private/tmp/transly-refreeze/.audit/refreeze/e2e/host-window.png could not create image from window"
+    },
+    {
+      "name": "H6 surface text",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; no window screenshot (screencapture -l 123283 failed: Error: Command failed: screencapture -x -l 123283 /private/tmp/transly-refreeze/.audit/refreeze/e2e/host-window.png could not create image from window)"
+    },
+    {
+      "name": "H7 no engine residue",
+      "ok": true,
+      "detail": "none"
+    }
+  ],
+  "app": "/private/tmp/transly-refreeze/.audit/refreeze/desktop/darwin-aarch64/variant-A/Transly.app",
+  "stderr_tail": "transly-app info engine_ready generation=1\ntransly-app info job_host_ready\ntransly-app warn startup_hotkey_conflicts [Launcher, Selection]\n"
+}

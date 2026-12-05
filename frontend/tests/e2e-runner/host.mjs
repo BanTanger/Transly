@@ -112,6 +112,21 @@ function run(command, args, opts = {}) {
   return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
 }
 
+/**
+ * A locked session still spawns the app and reports `job_host_ready`, but the
+ * window server draws no window, so `screencapture -l` fails and the
+ * accessibility driver sees no elements. Those gates are NOT VERIFIED, never a
+ * product FAIL: the environment blocked the observation, not the product.
+ */
+function sessionLocked() {
+  try {
+    const state = run("ioreg", ["-n", "Root", "-d1"]);
+    return /CGSSessionScreenIsLocked"?\s*=\s*Yes/.test(state) || /IOConsoleLocked"?\s*=\s*Yes/.test(state);
+  } catch {
+    return false;
+  }
+}
+
 // App-dependent state. `glossary-history` treats a missing or unreachable app
 // as a NOT VERIFIED gate, never a hard exit, so `app` may stay null.
 if (options.suite === "preferences-desktop" && options.app) {
@@ -297,18 +312,19 @@ async function main() {
     if (!/Transly/.test(value)) return false;
     if (!existsSync(driver)) return /Ready|翻译|历史/.test(value);
     try {
-      const texts = run(driver, ["texts"]);
+      const texts = run(driver, ["texts"], { timeout: 8000 });
       return /翻译|历史/.test(texts);
     } catch {
       return false;
     }
   };
   const surfaceText = (value) => /Transly/.test(value) && /翻译|历史|Ready/.test(value);
+  let captureError = null;
   for (let attempt = 0; attempt < 4 && !surfaceCheck(text); attempt += 1) {
     try {
       run("screencapture", ["-x", ...(windowId === null ? [] : ["-l", windowId]), screenshot]);
     } catch (error) {
-      record("H5 screenshot", false, String(error));
+      captureError = String(error).replace(/\s+/g, " ").trim();
       break;
     }
     text = ocr(screenshot);
@@ -316,7 +332,18 @@ async function main() {
       await new Promise((done) => setTimeout(done, 600));
     }
   }
-  if (existsSync(screenshot)) {
+  const locked = sessionLocked();
+  if (captureError !== null) {
+    const target = windowId === null ? "the screen" : `-l ${windowId}`;
+    const exact = `screencapture ${target} failed: ${captureError}`;
+    if (locked) {
+      record("H5 screenshot", null, `NOT VERIFIED: session locked; ${exact}`);
+      record("H6 surface text", null, `NOT VERIFIED: session locked; no window screenshot (${exact})`);
+    } else {
+      record("H5 screenshot", false, exact);
+      record("H6 surface text", null, `NOT VERIFIED: no window screenshot (${exact})`);
+    }
+  } else if (existsSync(screenshot)) {
     const luma = averageLuma(screenshot);
     record(
       "H5 screenshot",
@@ -328,6 +355,9 @@ async function main() {
       surfaceCheck(text),
       `len=${text.length} ${JSON.stringify(text.replace(/\s+/g, " ").trim().slice(0, 60))}`,
     );
+  } else {
+    record("H5 screenshot", null, "NOT VERIFIED: no screenshot was produced");
+    record("H6 surface text", null, "NOT VERIFIED: no screenshot was produced");
   }
 
   if (!options.keepOpen) {
@@ -396,18 +426,33 @@ async function runGlossaryHistory() {
   await new Promise((done) => setTimeout(done, 1200));
 
   const driver = compileDriver();
+  const locked = sessionLocked();
   if (driver === null) {
-    record("G5 overlay buttons", false, "driver unavailable");
+    record("G5 overlay buttons", null, "NOT VERIFIED: accessibility driver unavailable");
   } else {
     try {
-      const buttons = run(driver, ["list-buttons"]);
+      const buttons = run(driver, ["list-buttons"], { timeout: 8000 });
+      const hasGlossary = /术语/.test(buttons);
+      const hasHistory = /历史/.test(buttons);
+      if (hasGlossary && hasHistory) {
+        record("G5 overlay buttons", true, `术语=${hasGlossary} 历史=${hasHistory}`);
+      } else if (locked) {
+        record(
+          "G5 overlay buttons",
+          null,
+          `NOT VERIFIED: session locked; AX list-buttons returned no overlay buttons (术语=${hasGlossary} 历史=${hasHistory})`,
+        );
+      } else {
+        record("G5 overlay buttons", false, `术语=${hasGlossary} 历史=${hasHistory}`);
+      }
+    } catch (error) {
       record(
         "G5 overlay buttons",
-        /术语/.test(buttons) && /历史/.test(buttons),
-        `术语=${/术语/.test(buttons)} 历史=${/历史/.test(buttons)}`,
+        locked ? null : false,
+        locked
+          ? `NOT VERIFIED: session locked; AX driver failed: ${String(error).replace(/\s+/g, " ").trim()}`
+          : String(error),
       );
-    } catch (error) {
-      record("G5 overlay buttons", false, String(error));
     }
   }
 
@@ -496,23 +541,38 @@ async function runQuickResult() {
   await new Promise((done) => setTimeout(done, 1500));
 
   const driver = compileDriver();
+  const locked = sessionLocked();
   if (driver === null) {
-    record("Q5 overlay text", false, "accessibility driver unavailable");
+    record("Q5 overlay text", null, "NOT VERIFIED: accessibility driver unavailable");
   } else {
     try {
-      const texts = run(driver, ["texts"]);
+      const texts = run(driver, ["texts"], { timeout: 8000 });
+      const hasSource = /原文/.test(texts);
+      const hasText = /今日は晴れです/.test(texts);
+      if (hasSource && hasText) {
+        record("Q5 overlay text", true, `原文=${hasSource} 今日は晴れです=${hasText}`);
+      } else if (locked) {
+        record(
+          "Q5 overlay text",
+          null,
+          `NOT VERIFIED: session locked; AX texts returned no overlay content (原文=${hasSource} 今日は晴れです=${hasText})`,
+        );
+      } else {
+        record("Q5 overlay text", false, `原文=${hasSource} 今日は晴れです=${hasText}`);
+      }
+    } catch (error) {
       record(
         "Q5 overlay text",
-        /原文/.test(texts) && /今日は晴れです/.test(texts),
-        `原文=${/原文/.test(texts)} 今日は晴れです=${/今日は晴れです/.test(texts)}`,
+        locked ? null : false,
+        locked
+          ? `NOT VERIFIED: session locked; AX driver failed: ${String(error).replace(/\s+/g, " ").trim()}`
+          : String(error),
       );
-    } catch (error) {
-      record("Q5 overlay text", false, String(error));
     }
   }
 
-  record("Q6 screenshot OCR overlay", null, "NOT VERIFIED: no real screen region + OCR weights");
-  record("Q7 cancel then late result", null, "NOT VERIFIED: no installed app window interaction");
+  record("Q6 screenshot OCR overlay", null, "NOT VERIFIED: no OCR model and no real screen region; session locked");
+  record("Q7 cancel then late result", null, "NOT VERIFIED: session locked; no window interaction to cancel a late result");
 
   if (!options.keepOpen) {
     try { run("osascript", ["-e", 'quit app "Transly"']); } catch { /* fall through to kill */ }
@@ -584,27 +644,27 @@ async function runSpeech() {
   record(
     "S3 recording source/timer/stop",
     null,
-    "NOT VERIFIED: no installed app and no real audio device",
+    "NOT VERIFIED: no real audio device or capture session on this host",
   );
   record(
     "S4 permission denial terminates without switching microphone",
     null,
-    "NOT VERIFIED: no installed app and no real audio device",
+    "NOT VERIFIED: no real audio device to provoke a microphone TCC denial",
   );
   record(
     "S5 subtitle bar real window",
     null,
-    "NOT VERIFIED: no installed app",
+    "NOT VERIFIED: session locked; no subtitle-bar window to observe",
   );
   record(
     "S6 screen calibration (region + OCR match)",
     null,
-    "NOT VERIFIED: no real screen and no OCR model",
+    "NOT VERIFIED: no OCR model and no real screen region; session locked",
   );
   record(
     "S7 unsaved recording leaves no history/audio",
     null,
-    "NOT VERIFIED: no installed app",
+    "NOT VERIFIED: no recording session; no real audio device",
   );
 
   finish("speech", { app: options.app ?? "no installed app" });

@@ -1,0 +1,59 @@
+{
+  "build_id": "964ef3005e4c-release-20261205T195513Z",
+  "suite": "preferences",
+  "app": "/private/tmp/transly-refreeze/.audit/refreeze/desktop/darwin-aarch64/variant-A/Transly.app",
+  "started_at": "2026-12-05T20:27:20.108Z",
+  "results": [
+    {
+      "name": "H0 bundle",
+      "ok": true,
+      "detail": "/private/tmp/transly-refreeze/.audit/refreeze/desktop/darwin-aarch64/variant-A/Transly.app"
+    },
+    {
+      "name": "H0b job host",
+      "ok": true,
+      "detail": "job_host_ready in the app log"
+    },
+    {
+      "name": "H1 window",
+      "ok": true,
+      "detail": "id=123292"
+    },
+    {
+      "name": "H2 size",
+      "ok": false,
+      "detail": "648x470"
+    },
+    {
+      "name": "H3 screenshot",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123292 failed: Error: Command failed: screencapture -x -l 123292 /private/tmp/transly-refreeze/.audit/refreeze/e2e/preferences-window.png could not create image from window"
+    },
+    {
+      "name": "H4 five categories",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123292 failed: Error: Command failed: screencapture -x -l 123292 /private/tmp/transly-refreeze/.audit/refreeze/e2e/preferences-window.png could not create image from window"
+    },
+    {
+      "name": "H5 theme heading",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123292 failed: Error: Command failed: screencapture -x -l 123292 /private/tmp/transly-refreeze/.audit/refreeze/e2e/preferences-window.png could not create image from window"
+    },
+    {
+      "name": "H5 theme grid",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123292 failed: Error: Command failed: screencapture -x -l 123292 /private/tmp/transly-refreeze/.audit/refreeze/e2e/preferences-window.png could not create image from window"
+    },
+    {
+      "name": "H6 general controls",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123292 failed: Error: Command failed: screencapture -x -l 123292 /private/tmp/transly-refreeze/.audit/refreeze/e2e/preferences-window.png could not create image from window"
+    },
+    {
+      "name": "H7 no engine residue",
+      "ok": true,
+      "detail": "none"
+    }
+  ],
+  "stderr_tail": ""
+}
