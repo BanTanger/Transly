@@ -244,7 +244,8 @@ fn device_lost_via_commands() -> Result<(), String> {
             root.path().to_path_buf(),
             EngineLaunch::new("transly-driver-engine-unused"),
         )
-        .with_capture(platform.clone()),
+        .with_capture(platform.clone())
+        .without_worker(),
     )
     .map_err(|error| format!("open hermetic host: {error:?}"))?;
 

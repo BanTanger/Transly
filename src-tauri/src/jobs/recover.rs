@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use transly_core::{ApiError, Id, JobState};
+use transly_core::{ApiError, Id, JobState, Stage, TerminalOutcome};
 use transly_store::{Database, StoreError};
 
 use crate::jobs::error::JobFailure;
@@ -16,7 +16,9 @@ use crate::jobs::util::now;
 
 /// Interrupt every Job that claimed a running stage. `queued` Jobs are left for
 /// [`JobHost::open`](crate::jobs::host::JobHost::open) to enqueue again; a
-/// `cancelling` Job finishes as `cancelled`.
+/// `cancelling` Job finishes as `cancelled` with its terminal transition
+/// (`stage=cleanup`, `finished_at`, `terminal_outcome`) exactly as the worker's
+/// `finish` would, so a Job never sticks in a half-written terminal state.
 pub(crate) fn interrupt_stale(host: &Arc<Host>) -> Result<(), ApiError> {
     let ids = nonterminal_job_ids(host.db.as_ref()).map_err(|error| {
         let failure = JobFailure::from(error);
@@ -25,24 +27,31 @@ pub(crate) fn interrupt_stale(host: &Arc<Host>) -> Result<(), ApiError> {
     for id in ids {
         let database = Arc::clone(&host.db);
         let at = now();
-        let _ = database.write(move |tx| {
-            let Some(mut job) = tx.job(&id)? else {
-                return Ok(());
-            };
-            let next = match job.state {
-                JobState::Running => JobState::Interrupted,
-                JobState::Cancelling => JobState::Cancelled,
-                _ => return Ok(()),
-            };
-            job.state = next;
-            job.cancel_requested = true;
-            if next == JobState::Cancelled {
-                job.finished_at = Some(at.clone());
-            }
-            job.event_seq = job.event_seq.saturating_add(1);
-            job.updated_at = at.clone();
-            tx.update_job(&job, job.generation)
-        });
+        database
+            .write(move |tx| {
+                let Some(mut job) = tx.job(&id)? else {
+                    return Ok(());
+                };
+                let next = match job.state {
+                    JobState::Running => JobState::Interrupted,
+                    JobState::Cancelling => JobState::Cancelled,
+                    _ => return Ok(()),
+                };
+                job.state = next;
+                job.cancel_requested = true;
+                if next == JobState::Cancelled {
+                    job.stage = Stage::Cleanup;
+                    job.finished_at = Some(at.clone());
+                    job.terminal_outcome = Some(TerminalOutcome::Cancelled);
+                }
+                job.event_seq = job.event_seq.saturating_add(1);
+                job.updated_at = at.clone();
+                tx.update_job(&job, job.generation)
+            })
+            .map_err(|error| {
+                let failure = JobFailure::from(error);
+                failure.to_api()
+            })?;
     }
     Ok(())
 }

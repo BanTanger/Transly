@@ -279,6 +279,7 @@ impl Host {
             secrets: Arc::from(default_store()),
             capture: Arc::new(transly_capture::FakePlatform::new()),
             workspace: None,
+            worker: true,
         };
         let inner = JobHost::open(config).map_err(|error| format!("open job host: {error:?}"))?;
         let events = inner.subscribe();

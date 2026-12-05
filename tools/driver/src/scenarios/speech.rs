@@ -119,7 +119,8 @@ impl Host {
             root.to_path_buf(),
             EngineLaunch::new("transly-driver-engine-unused"),
         )
-        .with_capture(platform.clone());
+        .with_capture(platform.clone())
+        .without_worker();
         let inner = JobHost::open_hermetic(config)
             .map_err(|error| format!("open hermetic host: {error:?}"))?;
         Ok(Self { inner, platform })

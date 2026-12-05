@@ -1311,9 +1311,23 @@ impl<'a> WriterTx<'a> {
         retention: &Retention,
         relative_path: &str,
     ) -> Result<(), StoreError> {
-        self.transaction.execute(
+        let affected = self.transaction.execute(
             "UPDATE asset SET retention = ?1, relative_path = ?2 WHERE id = ?3",
             params![retention.as_str(), relative_path, asset_id.as_str()],
+        )?;
+        // The row must still exist and still be a `job_temp` recording; a
+        // concurrent delete or promotion makes the rename above a dangling
+        // path, so a zero-row update is a conflict, not a silent no-op.
+        if affected == 0 {
+            return Err(StoreError::NotFound("asset"));
+        }
+        Ok(())
+    }
+
+    pub fn delete_asset(&self, asset_id: &Id) -> Result<(), StoreError> {
+        self.transaction.execute(
+            "DELETE FROM asset WHERE id = ?1",
+            params![asset_id.as_str()],
         )?;
         Ok(())
     }
@@ -1382,6 +1396,10 @@ impl Database {
         relative_path: String,
     ) -> Result<(), StoreError> {
         self.write(move |tx| tx.set_asset_retention(&asset_id, &retention, &relative_path))
+    }
+
+    pub fn delete_asset(&self, asset_id: Id) -> Result<(), StoreError> {
+        self.write(move |tx| tx.delete_asset(&asset_id))
     }
 
     pub fn bump_document_revision(

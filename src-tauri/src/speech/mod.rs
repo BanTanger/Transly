@@ -35,7 +35,7 @@ use crate::jobs::error::api_error;
 use crate::jobs::host::Host;
 use crate::jobs::keywords::keyword_rules_version;
 use crate::jobs::text;
-use crate::jobs::util::{canonical_digest, label, new_id, now, sha256, sha256_str};
+use crate::jobs::util::{canonical_digest, label, new_id, now, sha256_str};
 
 use recording::{record, RecordingLimits, RecordingResult, RecordingSink};
 
@@ -95,21 +95,40 @@ fn start(host: &Host, source: AudioSource, device_id: Option<String>) -> Result<
         };
         let mut permissions = host.capture.permissions();
         let status = permissions.request(&**host.capture.platform(), capability);
-        if !matches!(
-            status,
-            transly_capture::PermissionStatus::Granted | transly_capture::PermissionStatus::NotRequired
-        ) {
-            return Err(api_error(
-                ErrorCode::PermissionDenied,
-                "speech.permission_denied",
-                false,
-            ));
+        match status {
+            transly_capture::PermissionStatus::Granted
+            | transly_capture::PermissionStatus::NotRequired => {}
+            // A platform without the source is a missing capability, never a
+            // user denial: the visual surface reports it as `SourceUnavailable`,
+            // and an unsupported audio source must not pretend the user refused.
+            transly_capture::PermissionStatus::Unsupported => {
+                return Err(api_error(
+                    ErrorCode::SourceUnavailable,
+                    "speech.unsupported_source",
+                    false,
+                ));
+            }
+            _ => {
+                return Err(api_error(
+                    ErrorCode::PermissionDenied,
+                    "speech.permission_denied",
+                    false,
+                ));
+            }
         }
 
-        // Preflight the disk before capture begins: below the floor the recording
-        // is refused, never started and then immediately aborted.
+        // The WAV is written to the temp directory; the preflight and the
+        // per-frame disk floor must check that volume, not the data root the
+        // copy later lands in. Below the floor the recording is refused, never
+        // started and then immediately aborted.
+        let capture_id = new_id().as_str().to_owned();
+        let wav_path = std::env::temp_dir().join(format!("transly-recording-{capture_id}.wav"));
+        let wav_volume = wav_path
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(std::env::temp_dir);
         let limits = RecordingLimits::default();
-        if free_disk(&host.data_root) < limits.min_free_disk {
+        if free_disk(&wav_volume) < limits.min_free_disk {
             return Err(api_error(
                 ErrorCode::StorageFull,
                 "speech.insufficient_disk",
@@ -133,7 +152,7 @@ fn start(host: &Host, source: AudioSource, device_id: Option<String>) -> Result<
                     false,
                 ),
                 transly_capture::AudioCaptureError::Unsupported => api_error(
-                    ErrorCode::InternalError,
+                    ErrorCode::SourceUnavailable,
                     "speech.unsupported_source",
                     false,
                 ),
@@ -142,8 +161,6 @@ fn start(host: &Host, source: AudioSource, device_id: Option<String>) -> Result<
                 }
             })?;
 
-        let capture_id = new_id().as_str().to_owned();
-        let wav_path = std::env::temp_dir().join(format!("transly-recording-{capture_id}.wav"));
         let stop = Arc::new(AtomicBool::new(false));
         let sink = WavSink::open(&wav_path).map_err(|_| {
             api_error(ErrorCode::StorageError, "speech.capture_failed", true)
@@ -156,11 +173,11 @@ fn start(host: &Host, source: AudioSource, device_id: Option<String>) -> Result<
             handle: Mutex::new(None),
         });
         let thread_stop = Arc::clone(&stop);
-        let data_root = host.data_root.clone();
         let thread = std::thread::Builder::new()
             .name("transly-audio-capture".to_owned())
             .spawn(move || {
-                let disk_free = Arc::new(move || free_disk(&data_root));
+                let volume = wav_volume.clone();
+                let disk_free = Arc::new(move || free_disk(&volume));
                 record(stream, Box::new(sink), &limits, disk_free, thread_stop)
             })
             .expect("spawn audio capture");
@@ -214,10 +231,11 @@ fn stop(host: &Host, capture_id: &str) -> Result<Value, ApiError> {
 /// and Job, and enqueue. The temp file is removed after it is copied into the
 /// Job generation directory.
 fn enqueue(host: &Host, recording: &ActiveRecording, result: RecordingResult) -> Result<Value, ApiError> {
-    let wav_bytes = std::fs::read(&recording.wav_path).map_err(|_| {
+    // Stream the WAV's SHA-256 instead of reading up to 2 GiB resident; the
+    // digest is what the Asset and fingerprints record.
+    let wav_sha = stream_sha256(&recording.wav_path).map_err(|_| {
         api_error(ErrorCode::StorageError, "speech.capture_failed", true)
     })?;
-    let wav_sha = sha256(&wav_bytes);
 
     let source_lang = auto_lang();
     // A recording never needs a provider to enqueue: transcription resolves
@@ -423,6 +441,7 @@ fn enqueue(host: &Host, recording: &ActiveRecording, result: RecordingResult) ->
         "byte_size": result.byte_size,
         "outcome": outcome_name(result.end),
         "reason": reason_name(result.end),
+        "code": transport_code(result.end),
     }))
 }
 
@@ -472,14 +491,28 @@ fn retain(host: &Host, asset_id: &Id) -> Result<Value, ApiError> {
             api_error(ErrorCode::StorageError, "speech.retain_failed", true)
         })?;
     }
-    std::fs::rename(&from, &to)
-        .map_err(|_| api_error(ErrorCode::StorageError, "speech.retain_failed", true))?;
+    // Commit the row first, then move the file. A failed write leaves the row
+    // untouched and the file in its old path; a failed rename rolls the row
+    // back so no `persistent` path dangles. `set_asset_retention` fails on a
+    // zero-row update, so a concurrent delete/promotion cannot silently pass.
     host.db
-        .set_asset_retention(asset_id.clone(), Retention::Persistent, new_relative)
+        .set_asset_retention(asset_id.clone(), Retention::Persistent, new_relative.clone())
         .map_err(|error| {
             let failure: crate::jobs::JobFailure = error.into();
             failure.to_api()
         })?;
+    if let Err(_) = std::fs::rename(&from, &to) {
+        let _ = host.db.set_asset_retention(
+            asset_id.clone(),
+            Retention::JobTemp,
+            asset.relative_path.clone(),
+        );
+        return Err(api_error(
+            ErrorCode::StorageError,
+            "speech.retain_failed",
+            true,
+        ));
+    }
 
     Ok(json!({
         "asset_id": asset_id,
@@ -514,6 +547,38 @@ fn reason_name(end: recording::RecordingEnd) -> &'static str {
     }
 }
 
+/// The frozen transport code a stop outcome reports over the transport. An
+/// overrun carries `AUDIO_OVERRUN` (the WebView maps it through
+/// `transport_job_error` to a cancelled outcome); a lost device carries
+/// `AUDIO_DEVICE_LOST`. Every other end has no transport code.
+fn transport_code(end: recording::RecordingEnd) -> Option<&'static str> {
+    match end {
+        recording::RecordingEnd::Overrun(_) => Some("AUDIO_OVERRUN"),
+        recording::RecordingEnd::DeviceLost => Some("AUDIO_DEVICE_LOST"),
+        _ => None,
+    }
+}
+
+/// Stream a file's SHA-256 without ever holding the whole file (up to 2 GiB)
+/// resident in memory.
+fn stream_sha256(path: &std::path::Path) -> std::io::Result<transly_core::Digest> {
+    use std::io::Read;
+    use sha2::{Digest as _, Sha256};
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let hex = format!("{:x}", hasher.finalize());
+    transly_core::Digest::of_hex(&hex)
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "sha256 hex"))
+}
+
 fn auto_lang() -> transly_core::Lang {
     transly_core::Lang::try_from("auto").expect("frozen language tag")
 }
@@ -531,8 +596,9 @@ fn speech_provider_defaults() -> ProviderDefaults {
     }
 }
 
-/// Free bytes at the data root. On an OS without a probe this reports "plenty"
-/// (u64::MAX), so the recording is only refused when a real floor is observable.
+/// Free bytes at a path (the WAV volume during capture). On an OS without a
+/// probe this reports "plenty" (u64::MAX), so the recording is only refused
+/// when a real floor is observable.
 fn free_disk(path: &std::path::Path) -> u64 {
     fs2::available_space(path).unwrap_or(u64::MAX)
 }
@@ -597,6 +663,35 @@ impl RecordingSink for WavSink {
     fn finish(self: Box<Self>) -> std::io::Result<u64> {
         self.writer.finalize().map(|(byte_size, _)| byte_size)
     }
+}
+
+/// The audio surface's slice of `desktop_get_state`: capturable devices per
+/// source plus the active recording, if any. The recording view (T33) reads
+/// this to show the source before starting and the live indicator while
+/// recording; an overrun is reported through `desktop_stop_capture`'s
+/// `AUDIO_OVERRUN` code, never as a fabricated state.
+pub(crate) fn desktop_state(host: &Host) -> Value {
+    let platform = host.capture.platform();
+    let recording = host
+        .speech
+        .active
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .map(|active| {
+            json!({
+                "capture_id": active.capture_id,
+                "state": "recording",
+                "started_at": active.started_at,
+            })
+        });
+    json!({
+        "audio_devices": {
+            "system_audio": platform.audio_devices(AudioSource::SystemAudio),
+            "microphone": platform.audio_devices(AudioSource::Microphone),
+        },
+        "recording": recording,
+    })
 }
 
 /// Handle one `desktop_*` / `retain_recording` command for the audio surface.

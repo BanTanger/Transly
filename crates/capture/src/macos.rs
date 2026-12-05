@@ -561,21 +561,21 @@ impl ShortcutPlatform for MacosPlatform {
     }
 }
 
-// Real Screen Capture Kit / CoreAudio capture is NOT VERIFIED here: this build
-// is exercised without audio devices, and the SCK/CoreAudio FFI arrives with
-// the OS capture layer (T33/T35). The seam classifies audio as `Unsupported`
-// rather than fabricating frames, exactly like the visual `UnsupportedPlatform`.
+// Real CoreAudio (microphone) and Screen Capture Kit (system-audio loopback)
+// capture. The FFI lives in `macos_audio` and is lazy/classified: a missing
+// device or Screen Capture Kit class is a classified error, never a fabricated
+// frame (real device read remains NOT VERIFIED on a build without devices).
 impl AudioPlatform for MacosPlatform {
-    fn audio_devices(&self, _source: AudioSource) -> Vec<AudioDevice> {
-        Vec::new()
+    fn audio_devices(&self, source: AudioSource) -> Vec<AudioDevice> {
+        crate::macos_audio::audio_devices(source)
     }
 
     fn start_capture(
         &self,
-        _source: AudioSource,
-        _device_id: Option<&str>,
+        source: AudioSource,
+        device_id: Option<&str>,
     ) -> Result<Box<dyn AudioStream>, AudioCaptureError> {
-        Err(AudioCaptureError::Unsupported)
+        crate::macos_audio::start_capture(source, device_id)
     }
 }
 

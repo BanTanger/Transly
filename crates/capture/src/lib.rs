@@ -20,6 +20,12 @@ pub mod unsupported;
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod macos_audio;
+#[cfg(target_os = "windows")]
+mod windows;
+#[cfg(target_os = "windows")]
+mod windows_audio;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -115,7 +121,11 @@ pub fn product_platform() -> Arc<dyn Platform> {
     {
         Arc::new(macos::MacosPlatform::new())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        Arc::new(windows::WindowsPlatform::new())
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         Arc::new(unsupported::UnsupportedPlatform)
     }

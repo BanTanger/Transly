@@ -24,8 +24,8 @@ use transly_runtime::secrets::{default_store, SecretRef, SecretStore};
 use transly_store::{Assets, Database, StoreError};
 
 use crate::jobs::dispatch::{ModelCallOutcome, StageDispatch};
-use crate::jobs::error::api_error;
-use crate::jobs::{recover, worker};
+use crate::jobs::error::{api_error, JobFailure};
+use crate::jobs::{recover, store_ext, worker};
 
 /// Builds an already-started local runtime for one validated model asset. The
 /// T09 scheduler or the T31 wiring supplies this; with no factory a local
@@ -65,6 +65,10 @@ pub struct JobHostConfig {
     /// `ocr-<job_id>.json` there; the quick-result flow reads that artifact
     /// instead of inventing block geometry in Rust.
     pub workspace: Option<PathBuf>,
+    /// Spawn the single Job worker thread. Product is `true`; a command-surface
+    /// test that never wants the worker to consume a queued Job sets this
+    /// `false` through [`Self::without_worker`].
+    pub worker: bool,
 }
 
 impl JobHostConfig {
@@ -81,7 +85,13 @@ impl JobHostConfig {
             secrets: Arc::from(default_store()),
             capture: transly_capture::product_platform(),
             workspace: None,
+            worker: true,
         }
+    }
+
+    pub fn without_worker(mut self) -> Self {
+        self.worker = false;
+        self
     }
 
     pub fn with_secret_store(mut self, secrets: Arc<dyn SecretStore>) -> Self {
@@ -309,6 +319,27 @@ impl Host {
         self.stopping.load(Ordering::SeqCst)
     }
 
+    /// Delete a Job's unsaved `job_temp` assets (row and file). Called when the
+    /// Job reaches a terminal state and at exit, so a recording the user never
+    /// explicitly saved is removed instead of leaking into history or exports.
+    /// `retain_recording` promotes the Asset to `persistent` first, so an
+    /// explicit save survives this sweep untouched.
+    pub(crate) fn delete_job_temp_assets(&self, job_id: &Id) -> Result<(), JobFailure> {
+        let assets = store_ext::job_temp_assets(self.db.as_ref(), job_id)?;
+        for (asset_id, relative_path) in assets {
+            match self.assets.absolute(&relative_path) {
+                Ok(path) => {
+                    let _ = std::fs::remove_file(&path);
+                }
+                Err(_) => {}
+            }
+            self.db
+                .delete_asset(asset_id)
+                .map_err(JobFailure::from)?;
+        }
+        Ok(())
+    }
+
     /// Resolve the credential a cloud request may use. The in-memory credential
     /// wins when set; otherwise the profile's `api_key_ref` is parsed and read
     /// from the OS secret store. A `SecretError` or a missing secret yields
@@ -437,20 +468,34 @@ impl JobHost {
 
         recover::interrupt_stale(&host)?;
 
-        let worker_host = Arc::clone(&host);
-        let handle = thread::Builder::new()
-            .name("transly-job-worker".to_owned())
-            .spawn(move || worker::run(&worker_host))
-            .map_err(|_| api_error(ErrorCode::InternalError, "error.worker_spawn", true))?;
+        // Crash leftovers: an unsaved recording whose file or row survived a
+        // previous process is swept before the worker accepts any Job. The sweep
+        // never touches a referenced file, so an explicit save stays untouched.
+        let _ = host.db.cleanup_orphans(&host.assets);
 
-        // Queue anything the store already has in `queued` (a clean restart).
-        for job_id in recover::queued_job_ids(host.db.as_ref())? {
-            host.enqueue(job_id);
+        let spawn_worker = config.worker;
+        let worker_host = Arc::clone(&host);
+        let handle = if spawn_worker {
+            Some(
+                thread::Builder::new()
+                    .name("transly-job-worker".to_owned())
+                    .spawn(move || worker::run(&worker_host))
+                    .map_err(|_| api_error(ErrorCode::InternalError, "error.worker_spawn", true))?,
+            )
+        } else {
+            None
+        };
+
+        if spawn_worker {
+            // Queue anything the store already has in `queued` (a clean restart).
+            for job_id in recover::queued_job_ids(host.db.as_ref())? {
+                host.enqueue(job_id);
+            }
         }
 
         Ok(Self {
             inner: host,
-            worker: Mutex::new(Some(handle)),
+            worker: Mutex::new(handle),
         })
     }
 
@@ -507,6 +552,14 @@ impl JobHost {
     pub fn shutdown(self) {
         self.inner.stopping.store(true, Ordering::SeqCst);
         self.inner.ready.notify_all();
+        // Closing the main window / floating ball never cancels queued Jobs,
+        // but the app is exiting: an unsaved recording that never reached a
+        // terminal state is deleted so it does not leak on the next start.
+        if let Ok(ids) = store_ext::nonterminal_job_ids(self.inner.db.as_ref()) {
+            for id in ids {
+                let _ = self.inner.delete_job_temp_assets(&id);
+            }
+        }
         {
             let tokens = self
                 .inner

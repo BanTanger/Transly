@@ -54,6 +54,20 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
             .flatten()
             .map(|record| record.value.desktop.auto_selection_enabled)
             .unwrap_or(false);
+        if command == "desktop_get_state" {
+            // Merge the audio surface (devices + active recording) into the
+            // visual capture state, so the WebView sees one desktop state.
+            let mut state = capture::invoke(&host.capture, command, arguments, auto_selection_enabled)?;
+            if let Some(object) = state.as_object_mut() {
+                let speech = crate::speech::desktop_state(host);
+                if let Some(speech) = speech.as_object() {
+                    for (key, value) in speech {
+                        object.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+            return Ok(state);
+        }
         return capture::invoke(
             &host.capture,
             command,
