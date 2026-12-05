@@ -9,6 +9,11 @@ pub(crate) struct CommandSpec {
 }
 
 pub(crate) static COMMANDS: &[CommandSpec] = &[
+    CommandSpec { name: "backup_list", surface: "preferences" },
+    CommandSpec { name: "backup_create", surface: "preferences" },
+    CommandSpec { name: "backup_verify", surface: "preferences" },
+    CommandSpec { name: "backup_restore", surface: "preferences" },
+    CommandSpec { name: "package_check", surface: "preferences" },
     CommandSpec { name: "desktop_get_state", surface: "host" },
     CommandSpec { name: "desktop_request_permission", surface: "host" },
     CommandSpec { name: "desktop_bind_shortcut", surface: "host" },
@@ -70,6 +75,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
 ];
 
 pub(crate) static MOUNTS: &[&str] = &[
+    "backup",
     "document",
     "glossary",
     "history",
