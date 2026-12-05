@@ -4,7 +4,7 @@
 [`docs/design/17-eval.md` §运行请求、adapter 与退出码](../../docs/design/17-eval.md)。
 
 - `diagnostic-core.json`：core 四类各取一条（`sub-01`、`com-01`、`web-01`、`pdf-01`）的
-  **云端替身**诊断运行（证据见仓库根 `../../.audit/t27/`）。翻译 POST 到已授权的 DeepSeek tokenhub 端点，
+  **云端替身**诊断运行。翻译 POST 到已授权的 DeepSeek tokenhub 端点，
   由 `provider_profile_snapshot.local=false, test_override=true` 与 `runtime.network=allow`
   显式声明；OCR/ASR/LaMa 权重缺失被正确分类为 `E_EXECUTION`/NOT VERIFIED。
   这不是发布候选，不能用于 `baseline`，也绝不冒充离线/本地/GPU 证据。

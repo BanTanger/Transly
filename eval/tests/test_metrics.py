@@ -523,3 +523,68 @@ def test_q06_single_sample_ocr_increase_drift_fails():
     result = evaluate_gate([sample], POLICY, baseline)
     assert result["gate"] == "fail"
     assert any(f.get("metric") == "ocr_cer" for f in result["hard_failures"])
+
+
+# --------------------------------------------------------------------------
+# Q07 per-sample drift clauses (finding 3): fill_iou drop + overflow block-rate
+# --------------------------------------------------------------------------
+
+def _q07_metrics(fill_iou_value, block_rate):
+    return {
+        "fill_iou": {"metric": "fill_iou", "value": fill_iou_value, "per_sample_pass": True},
+        "overflow": {
+            "metric": "overflow", "pixel_rate": 0.0, "block_rate": block_rate, "value": 0.0,
+            "per_sample_pass": True, "protected_intrusion": 0, "missing_glyph": 0,
+            "truncated_glyph": 0, "below_min_font": 0,
+        },
+    }
+
+
+def _q07_baseline(fill_iou_value, block_rate):
+    return _samples_baseline(
+        {
+            "feature": "comic", "sample_id": "com-01", "quality": "standard",
+            "metrics": _q07_metrics(fill_iou_value, block_rate),
+        }
+    )
+
+
+def test_q07_fill_iou_per_sample_drop_beyond_fails():
+    sample = _sample("comic", "com-01", _q07_metrics(0.80, 0.0), required=["fill_iou", "overflow"])
+    result = evaluate_gate([sample], POLICY, _q07_baseline(0.90, 0.0))
+    assert result["gate"] == "fail"
+    assert any(f.get("metric") == "fill_iou" for f in result["hard_failures"])
+
+
+def test_q07_fill_iou_per_sample_drop_within_passes():
+    sample = _sample("comic", "com-01", _q07_metrics(0.88, 0.0), required=["fill_iou", "overflow"])
+    result = evaluate_gate([sample], POLICY, _q07_baseline(0.90, 0.0))
+    assert result["gate"] == "pass"
+
+
+def test_q07_overflow_block_increase_beyond_fails():
+    sample = _sample("comic", "com-01", _q07_metrics(1.0, 0.02), required=["fill_iou", "overflow"])
+    result = evaluate_gate([sample], POLICY, _q07_baseline(1.0, 0.0))
+    assert result["gate"] == "fail"
+    assert any(f.get("metric") == "overflow_block_rate" for f in result["hard_failures"])
+
+
+def test_q07_overflow_block_increase_within_passes():
+    sample = _sample("comic", "com-01", _q07_metrics(1.0, 0.005), required=["fill_iou", "overflow"])
+    result = evaluate_gate([sample], POLICY, _q07_baseline(1.0, 0.0))
+    assert result["gate"] == "pass"
+
+
+# --------------------------------------------------------------------------
+# missing_human dedupe (finding 4): structure + visual pending -> one entry
+# --------------------------------------------------------------------------
+
+def test_missing_human_deduped_when_structure_and_visual_pending():
+    metrics = _region_metrics(
+        structure={"metric": "structure", "structure_compliance": None, "missing_human": True},
+        visual={"metric": "visual", "visual_defects": None, "missing_human": True},
+    )
+    sample = _sample("pdf", "pdf-01", metrics, required=["fill_iou", "overflow", "structure", "visual"])
+    result = evaluate_gate([sample], POLICY, None)
+    assert result["gate"] == "review_required"
+    assert result["missing_human"] == ["pdf/pdf-01/standard"]

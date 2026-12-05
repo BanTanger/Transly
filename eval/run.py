@@ -57,6 +57,7 @@ PURPOSES = ("diagnostic", "release", "bootstrap")
 QUALITIES = ("fast", "standard", "refined")
 SUITES = ("core", "full")
 NETWORK_MODES = ("none", "allow")
+VARIANT_NAMES = ("end_to_end", "gold_text", "gold_translation")
 
 # The inference backend this eval host reports. A release baseline must not mix
 # backends (#17 §流程: report per backend, never blend them into one baseline).
@@ -147,6 +148,22 @@ def validate_request(request: dict) -> list[str]:
                 "request.runtime.network=none is an offline local run; a cloud stand-in "
                 "must declare network=allow"
             )
+    # Variants: diagnostic gold injections are fault-location only; a release
+    # request must never carry them (design line 343: diagnostic variants block
+    # release).
+    variants = request.get("variants")
+    if variants is not None:
+        if not isinstance(variants, list) or not variants:
+            errors.append("request.variants must be a non-empty list")
+        else:
+            unknown = [v for v in variants if v not in VARIANT_NAMES]
+            if unknown:
+                errors.append(f"unknown variants: {unknown}")
+            diagnostic = [v for v in variants if v != "end_to_end"]
+            if request.get("purpose") == "release" and diagnostic:
+                errors.append(
+                    "release must not carry diagnostic variants (gold_text/gold_translation)"
+                )
     # release/bootstrap run the full corpus at every quality tier.
     if request.get("purpose") == "release":
         if request.get("samples"):
@@ -353,6 +370,9 @@ def _run_selected(
                         if variant in ("gold_text", "gold_translation"):
                             prepared["injected_segments"] = _inject_gold(
                                 manifest, variant, work_dir
+                            )
+                            prepared["glossary_terms"] = _inject_glossary(
+                                manifest, work_dir
                             )
                         execution = adapter.execute(
                             prepared, request["candidate"], quality, variant, work_dir
@@ -565,6 +585,18 @@ def _inject_gold(manifest: dict, variant: str, work_dir: Path) -> list[dict]:
             }
         )
     return segments
+
+
+def _inject_glossary(manifest: dict, work_dir: Path) -> list[dict]:
+    """Inject the golden glossary terms for diagnostic variants.
+
+    Diagnostic gold_text/gold_translation runs translate with the golden term
+    translations (``source`` → ``preferred_target``), isolating extraction and
+    typeset errors without the product glossary. Read by the eval phase only.
+    """
+
+    golden = _load_golden(manifest, work_dir)
+    return golden["content"].get("glossary_terms", [])
 
 
 # --------------------------------------------------------------------------
@@ -808,6 +840,9 @@ def _load_human(path: Path):
 
 
 def _bind_human(report: dict, records: list[dict], run_id: str, run_dir: Path) -> dict:
+    from metrics import region
+    from metrics import rubric
+
     by_key: dict[tuple, list[dict]] = {}
     for record in records:
         if record["run_id"] != run_id:
@@ -830,17 +865,19 @@ def _bind_human(report: dict, records: list[dict], run_id: str, run_dir: Path) -
             for r in matching
             if authoritative is not None and r["actual_sha256"] == authoritative
         ]
-        if not valid:
-            continue
-        sample["actual_sha256"] = authoritative
-        from metrics import region
-        from metrics import rubric
-
-        sample["metrics"]["rubric"] = rubric.rubric_metrics(valid)
-        if "structure" in sample["metrics"]:
-            sample["metrics"]["structure"] = region.structure_metrics(valid)
-        if "visual" in sample["metrics"]:
-            sample["metrics"]["visual"] = region.visual_metrics(valid)
+        if authoritative is not None:
+            sample["actual_sha256"] = authoritative
+        # Re-bind every human-checkable metric from the supplied human file on
+        # every finalize. A sample with no matching record (empty file, stale
+        # hash) must revert to missing_human and can never keep an old rubric
+        # pass. This recompute is the whole point of a re-run finalize.
+        metrics = sample.setdefault("metrics", {})
+        if "rubric" in metrics:
+            metrics["rubric"] = rubric.rubric_metrics(valid)
+        if "structure" in metrics:
+            metrics["structure"] = region.structure_metrics(valid)
+        if "visual" in metrics:
+            metrics["visual"] = region.visual_metrics(valid)
     return report
 
 

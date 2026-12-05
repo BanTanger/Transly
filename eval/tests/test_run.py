@@ -454,3 +454,87 @@ def test_design_doc_network_enum_matches_implementation():
     match = re.search(r'runtime:\s*\{network:\s*"([^"]+)"', doc)
     assert match is not None
     assert match.group(1) in run_mod.NETWORK_MODES
+
+
+# --------------------------------------------------------------------------
+# Fix round 3: finalize re-binds every time (finding 1) and variant validation
+# (finding 2)
+# --------------------------------------------------------------------------
+
+def _human_record(run_id, actual_sha256, reviewer="A. Reviewer"):
+    return {
+        "run_id": run_id,
+        "feature": "subtitle",
+        "sample_id": "sub-01",
+        "quality": "standard",
+        "actual_sha256": actual_sha256,
+        "reviewer": reviewer,
+        "reviewed_at": "2026-12-06",
+        "adequacy": 5,
+        "fluency": 5,
+        "terminology": 5,
+        "defects": [],
+    }
+
+
+def _write_finalizable_run(runs_root, run_id):
+    run_dir, _req = _write_run_dir(runs_root, run_id, [_complete_sample()])
+    sample_dir = run_dir / "samples" / "subtitle" / "sub-01" / "standard"
+    sample_dir.mkdir(parents=True)
+    (sample_dir / "actual.json").write_text('{"segments": []}', encoding="utf-8")
+    authoritative = _sha(b'{"segments": []}')
+    return run_dir, authoritative
+
+
+def test_finalize_rerun_empty_human_clears_rubric_returns_4(runs_root, tmp_path):
+    run_dir, authoritative = _write_finalizable_run(runs_root, "fin-rerun-empty")
+    valid = tmp_path / "valid.jsonl"
+    valid.write_text(
+        json.dumps(_human_record("fin-rerun-empty", authoritative)) + "\n",
+        encoding="utf-8",
+    )
+    assert run_mod.finalize(run_dir, valid) == run_mod.EXIT_OK
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("", encoding="utf-8")
+    assert run_mod.finalize(run_dir, empty) == run_mod.EXIT_REVIEW_REQUIRED
+    report = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
+    assert report["gate"] == "review_required"
+    assert report["samples"][0]["metrics"]["rubric"]["missing_human"] is True
+
+
+def test_finalize_rerun_stale_hash_clears_rubric_returns_4(runs_root, tmp_path):
+    run_dir, authoritative = _write_finalizable_run(runs_root, "fin-rerun-stale")
+    valid = tmp_path / "valid.jsonl"
+    valid.write_text(
+        json.dumps(_human_record("fin-rerun-stale", authoritative)) + "\n",
+        encoding="utf-8",
+    )
+    assert run_mod.finalize(run_dir, valid) == run_mod.EXIT_OK
+    stale = tmp_path / "stale.jsonl"
+    stale.write_text(
+        json.dumps(_human_record("fin-rerun-stale", "a" * 64)) + "\n",
+        encoding="utf-8",
+    )
+    assert run_mod.finalize(run_dir, stale) == run_mod.EXIT_REVIEW_REQUIRED
+    report = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
+    assert report["gate"] == "review_required"
+    assert report["samples"][0]["metrics"]["rubric"]["missing_human"] is True
+
+
+def test_unknown_variant_rejected():
+    errors = run_mod.validate_request(_request({"variants": ["bogus"]}))
+    assert any("unknown variants" in e for e in errors)
+
+
+def test_release_rejects_diagnostic_variants():
+    request = _request(
+        {
+            "purpose": "release",
+            "features": ["subtitle", "comic", "web", "pdf"],
+            "qualities": ["fast", "standard", "refined"],
+            "samples": [],
+            "variants": ["end_to_end", "gold_text"],
+        }
+    )
+    errors = run_mod.validate_request(request)
+    assert any("diagnostic variants" in e for e in errors)

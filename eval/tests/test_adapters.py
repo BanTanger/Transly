@@ -319,3 +319,71 @@ def test_local_translation_unavailable_status_is_e_execution(monkeypatch):
             glossary_fingerprint="0" * 64,
         )
     assert "not wired" in str(info.value) or "unavailable" in str(info.value)
+
+
+# --------------------------------------------------------------------------
+# Diagnostic variants consume injected gold (fix round 3, finding 2)
+# --------------------------------------------------------------------------
+
+def test_subtitle_execute_consumes_injected_gold(monkeypatch, tmp_path):
+    from adapters.subtitle import SubtitleAdapter
+
+    monkeypatch.setattr("adapters.subtitle.translate_segments", _fake_translations)
+    manifest = _manifest("subtitle", "sub-01")
+    adapter = SubtitleAdapter()
+    prepared = adapter.prepare(manifest, tmp_path)
+    prepared["injected_segments"] = [
+        {"segment_id": "sub-01-s01", "source_text": "おはよう", "gold_source": "source_text"},
+    ]
+    execution = adapter.execute(prepared, _candidate(), "standard", "gold_text", tmp_path)
+    assert execution["routes"] == ["gold_text", "translate"]
+    assert execution["segments"][0]["segment_id"] == "sub-01-s01"
+    assert execution["segments"][0]["source_text"] == "おはよう"
+
+
+def test_subtitle_project_injected_variant_no_reflow(monkeypatch, tmp_path):
+    from adapters.subtitle import SubtitleAdapter
+
+    monkeypatch.setattr("adapters.subtitle.translate_segments", _fake_translations)
+    manifest = _manifest("subtitle", "sub-01")
+    adapter = SubtitleAdapter()
+    prepared = adapter.prepare(manifest, tmp_path)
+    prepared["injected_segments"] = [
+        {"segment_id": "sub-01-s01", "source_text": "おはよう", "gold_source": "source_text"},
+    ]
+    execution = adapter.execute(prepared, _candidate(), "standard", "gold_text", tmp_path)
+    actual = adapter.project(execution, tmp_path)
+    assert actual["subtitle_cues"] == []
+    assert actual["artifacts"] == []
+
+
+def test_web_execute_consumes_injected_gold(monkeypatch, tmp_path):
+    from adapters.web import WebAdapter
+
+    monkeypatch.setattr("adapters.web.translate_segments", _fake_translations)
+    manifest = _manifest("web", "web-01")
+    adapter = WebAdapter()
+    prepared = adapter.prepare(manifest, tmp_path)
+    prepared["injected_segments"] = [
+        {"segment_id": "web-01-s01", "source_text": "見出し", "gold_source": "source_text"},
+    ]
+    execution = adapter.execute(prepared, _candidate(), "standard", "gold_text", tmp_path)
+    assert execution["routes"] == ["gold_text", "translate"]
+    assert execution["units"] == []
+    assert execution["segments"][0]["segment_id"] == "web-01-s01"
+
+
+def test_web_project_injected_variant_no_export(monkeypatch, tmp_path):
+    from adapters.web import WebAdapter
+
+    monkeypatch.setattr("adapters.web.translate_segments", _fake_translations)
+    manifest = _manifest("web", "web-01")
+    adapter = WebAdapter()
+    prepared = adapter.prepare(manifest, tmp_path)
+    prepared["injected_segments"] = [
+        {"segment_id": "web-01-s01", "source_text": "見出し", "gold_source": "source_text"},
+    ]
+    execution = adapter.execute(prepared, _candidate(), "standard", "gold_text", tmp_path)
+    actual = adapter.project(execution, tmp_path)
+    assert actual["web_units"] == []
+    assert actual["artifacts"] == []

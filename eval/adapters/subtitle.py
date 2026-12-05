@@ -70,9 +70,18 @@ class SubtitleAdapter:
         manifest = prepared["manifest"]
         source_lang = prepared["source_lang"]
         target_lang = prepared["target_lang"]
-        glossary = self._glossary(manifest, work_dir, variant)
+        injected = prepared.get("injected_segments")
 
-        if prepared["mode"] == "asr":
+        if injected is not None:
+            # Diagnostic variant: the eval phase injected the golden source or
+            # reference text, so skip parse/ASR and translate the injected
+            # segments directly. The gold_text/gold_translation routes isolate
+            # extraction errors; the adapter never touches golden itself.
+            segments = injected
+            transcription = []
+            subtitle_path = None
+            routes = ["gold_text", "translate"]
+        elif prepared["mode"] == "asr":
             transcription = self._transcribe(prepared, work_dir)
             segments = [
                 {"segment_id": f"{manifest['id']}-a{i:02d}", "source_text": cue["text"]}
@@ -98,7 +107,7 @@ class SubtitleAdapter:
             target_lang=target_lang,
             quality=quality,
             candidate=candidate,
-            glossary_terms=glossary,
+            glossary_terms=prepared.get("glossary_terms", []),
             prompt_template_version=candidate.get("prompt_template_version", "1"),
             glossary_fingerprint=candidate.get("glossary_sha256", "0" * 64),
         )
@@ -133,7 +142,7 @@ class SubtitleAdapter:
             )
 
         cues = []
-        if execution["mode"] == "subtitle":
+        if execution["mode"] == "subtitle" and execution.get("subtitle_path"):
             data = Path(execution["subtitle_path"]).read_bytes()
             document = parse_local_srt(data)
             translation_map = {t["segment_id"]: t["text"] for t in execution["translations"]}
@@ -185,13 +194,6 @@ class SubtitleAdapter:
                 f"ASR transcription unavailable: {type(error).__name__}: {error}"
             ) from error
         return result.get("cues", [])
-
-    def _glossary(self, manifest: dict, work_dir: Path, variant: str) -> list[dict]:
-        if variant == "end_to_end":
-            return []
-        # gold_text / gold_translation inject the golden terms via the eval phase;
-        # adapters never read golden in end_to_end.
-        return []
 
     def _export(self, reflowed, execution, work_dir) -> list[dict]:
         settings = CueSettings(language=execution["source_lang"], bilingual=False)

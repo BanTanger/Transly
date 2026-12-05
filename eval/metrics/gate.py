@@ -290,7 +290,7 @@ def evaluate_gate(
     """
 
     groups: list[dict[str, Any]] = []
-    missing_human: list[str] = []
+    missing_human: set[str] = set()
     hard_failures: list[dict[str, Any]] = []
     group_values: dict[tuple, list[float]] = {}
 
@@ -344,7 +344,7 @@ def evaluate_gate(
         rubric_result = metrics.get("rubric")
         if rubric_result:
             if rubric_result.get("missing_human"):
-                missing_human.append(sample_id)
+                missing_human.add(sample_id)
             else:
                 critical = rubric_result.get("critical", 0) or 0
                 if critical > 0:
@@ -564,7 +564,7 @@ def evaluate_gate(
         structure = metrics.get("structure")
         if structure:
             if structure.get("missing_human"):
-                missing_human.append(sample_id)
+                missing_human.add(sample_id)
             else:
                 compliance = structure.get("structure_compliance")
                 if isinstance(compliance, (int, float)) and compliance < 1.0:
@@ -579,7 +579,7 @@ def evaluate_gate(
         visual = metrics.get("visual")
         if visual:
             if visual.get("missing_human"):
-                missing_human.append(sample_id)
+                missing_human.add(sample_id)
             else:
                 defects = visual.get("visual_defects") or 0
                 if defects > 0:
@@ -652,7 +652,7 @@ def evaluate_gate(
     return {
         "gate": gate,
         "groups": groups,
-        "missing_human": missing_human,
+        "missing_human": sorted(missing_human),
         "hard_failures": hard_failures,
         "drift_reviews": drift_reviews,
         "comet_calibrated": is_comet_calibrated(policy),
@@ -753,12 +753,14 @@ def _apply_sample_drift(
     baseline: dict[str, Any],
     policy: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Per-sample drift against the baseline for the Q01/Q03/Q04/Q06 clauses.
+    """Per-sample drift against the baseline for the Q01/Q03/Q04/Q06/Q07 clauses.
 
     The group drift above compares aggregate means; these clauses compare each
     sample against its baseline counterpart: Q01 ``single_sample_drop`` (rubric
     axes), Q03 ``p95_increase_ms`` (subtitle boundary timing), Q04/Q06
-    ``single_sample_increase_pp`` (ASR CER/WER and OCR CER). All are hard
+    ``single_sample_increase_pp`` (ASR CER/WER and OCR CER), Q07
+    ``fill_iou_per_sample_drop`` (region fill IoU) and
+    ``overflow_block_increase_pp`` (overflow block rate). All are hard
     regressions (gate ``fail``).
     """
 
@@ -859,5 +861,62 @@ def _apply_sample_drift(
                             "threshold": threshold,
                         }
                     )
+
+        # Q07: per-sample region fill IoU drop and overflow block-rate increase.
+        cur_fill = metrics.get("fill_iou")
+        prev_fill = base_metrics.get("fill_iou")
+        if (
+            cur_fill
+            and prev_fill
+            and not cur_fill.get("not_applicable")
+            and not prev_fill.get("not_applicable")
+        ):
+            cur_value = cur_fill.get("value")
+            prev_value = prev_fill.get("value")
+            threshold = _absolute(
+                policy_gate(policy, "Q07")["drift"], "fill_iou_per_sample_drop"
+            )
+            if (
+                isinstance(cur_value, (int, float))
+                and isinstance(prev_value, (int, float))
+                and prev_value - cur_value > threshold
+            ):
+                failures.append(
+                    {
+                        "metric": "fill_iou",
+                        "sample": sample_id,
+                        "value": cur_value,
+                        "baseline": prev_value,
+                        "threshold": threshold,
+                    }
+                )
+
+        cur_overflow = metrics.get("overflow")
+        prev_overflow = base_metrics.get("overflow")
+        if (
+            cur_overflow
+            and prev_overflow
+            and not cur_overflow.get("not_applicable")
+            and not prev_overflow.get("not_applicable")
+        ):
+            cur_block = cur_overflow.get("block_rate")
+            prev_block = prev_overflow.get("block_rate")
+            threshold = _absolute(
+                policy_gate(policy, "Q07")["drift"], "overflow_block_increase_pp"
+            )
+            if (
+                isinstance(cur_block, (int, float))
+                and isinstance(prev_block, (int, float))
+                and cur_block - prev_block > threshold
+            ):
+                failures.append(
+                    {
+                        "metric": "overflow_block_rate",
+                        "sample": sample_id,
+                        "value": cur_block,
+                        "baseline": prev_block,
+                        "threshold": threshold,
+                    }
+                )
 
     return failures
