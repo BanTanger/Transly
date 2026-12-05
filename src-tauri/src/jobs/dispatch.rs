@@ -21,16 +21,18 @@ use transly_runtime::llm::{
     TranslationRequest,
 };
 
-/// The input subtype that picks a text handler inside the fixed registry.
+/// The input subtype that picks a handler inside the fixed registry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputSubtype {
     Text,
+    Page,
 }
 
 impl InputSubtype {
     pub fn as_str(self) -> &'static str {
         match self {
             InputSubtype::Text => "text",
+            InputSubtype::Page => "page",
         }
     }
 }

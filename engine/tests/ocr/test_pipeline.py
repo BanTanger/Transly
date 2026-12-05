@@ -9,6 +9,7 @@ import pytest
 
 from transly_engine.ocr import (
     LOW_CONFIDENCE_THRESHOLD,
+    DuplicateLocatorError,
     MissingModelError,
     OcrPageResult,
     resolve_model_assets,
@@ -103,3 +104,38 @@ def test_missing_manga_model_pauses_without_fixture():
             model_assets=resolve_model_assets(Path("/nonexistent-models")),
             fixture_path=None,
         )
+
+
+def test_duplicate_locator_is_rejected(tmp_path):
+    # Two regions sharing the same (panel, bubble, line) address resolve to the
+    # same durable locator and must be refused, never silently re-attached.
+    fixture = _write_detector(
+        tmp_path,
+        [
+            _region(100, 100, 200, 300, "一"),
+            _region(320, 100, 420, 300, "二"),
+        ],
+    )
+    with pytest.raises(DuplicateLocatorError):
+        run_ocr(
+            MANGA_PAGE,
+            model_assets=resolve_model_assets(Path(".")),
+            fixture_path=fixture,
+        )
+
+
+def test_needs_review_reflects_geometry_ambiguity(tmp_path):
+    # Two overlapping regions make the order ambiguous; the sorter flags review.
+    fixture = _write_detector(
+        tmp_path,
+        [
+            {"polygon": [[100, 100], [600, 100], [600, 600], [100, 600]], "confidence": 0.95, "panel": 0, "bubble": 0, "line": 0, "text": "一"},
+            {"polygon": [[500, 500], [900, 500], [900, 900], [500, 900]], "confidence": 0.95, "panel": 0, "bubble": 1, "line": 0, "text": "二"},
+        ],
+    )
+    result = run_ocr(
+        MANGA_PAGE,
+        model_assets=resolve_model_assets(Path(".")),
+        fixture_path=fixture,
+    )
+    assert result.needs_review is True

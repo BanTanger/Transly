@@ -4,10 +4,13 @@ The real detector is comic-text-detector served through onnxruntime; the model
 is admitted by the runtime and its path comes from the verified asset set, never
 downloaded here. When the ONNX weight is absent the adapter raises
 ``MissingModelError`` so the caller pauses instead of substituting a fake region.
+A missing Python inference runtime raises ``DependencyError`` (a packaging
+defect), never ``MissingModelError``.
 
 The synthetic detector is a deterministic test seam: it reads the same region
 shape the ONNX detector produces, from a JSON fixture, so geometry and reading
-order are exercised without weights.
+order are exercised without weights. The seam is enabled only by the explicit
+``--test-fixtures`` engine argument, never by an environment variable.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ import struct
 from pathlib import Path
 from typing import Any, Protocol
 
-from .errors import MissingModelError, OcrError, UnsupportedImageError
+from .errors import DependencyError, MissingModelError, OcrError, UnsupportedImageError
 from .geometry import normalize_polygon
 from .model_assets import ModelAssets
 from .types import DetectedRegion
@@ -30,6 +33,10 @@ __all__ = [
     "build_detector",
     "load_detector_fixture",
 ]
+
+# comic-text-detector resizes the shorter side to this many pixels; the model is
+# trained at 1024 so the adapter feeds the same scale.
+COMIC_INPUT_SIZE = 1024
 
 
 class DetectorOutput:
@@ -89,8 +96,9 @@ class OnnxComicDetector:
     """comic-text-detector through onnxruntime.
 
     The ONNX session is built lazily from the verified asset so importing this
-    module never touches a weight. Real inference is complete but unverifiable
-    here because the catalog weight is not redistributed in the worktree.
+    module never touches a weight. Inference runs the real model; the exact
+    input/output tensor contract is written against ``mayocream/comic-text-detector-onnx``
+    and is unverifiable here because the catalog weight is not redistributed.
     """
 
     def __init__(self, assets: ModelAssets) -> None:
@@ -99,26 +107,128 @@ class OnnxComicDetector:
     def detect(self, image_path: Path) -> DetectorOutput:
         self._assets.require_detector()
         width, height = page_size(image_path)
-        try:
-            import onnxruntime  # noqa: F401
-        except ImportError as error:  # pragma: no cover - environment gate
-            raise MissingModelError("comic-text-detector-onnx") from error
+        np = _import("numpy")
+        ort = _import("onnxruntime")
+        pillow = _import("PIL.Image")
+
         model_path = (
-            self._assets.root
-            / "comic-text-detector-onnx"
+            self._assets.files_dir(self._assets.detector)
             / "comic-text-detector.onnx"
         )
-        # NOT VERIFIED: real comic-text-detector inference needs the ONNX weight,
-        # which is not redistributed. The load and the session call are written
-        # against the ONNX runtime contract but never exercised in this worktree.
-        try:
-            session = onnxruntime.InferenceSession(
-                str(model_path), providers=["CPUExecutionProvider"]
+        session = ort.InferenceSession(
+            str(model_path), providers=["CPUExecutionProvider"]
+        )
+        with pillow.open(image_path) as handle:
+            rgb = handle.convert("RGB")
+        tensor = _comic_preprocess(np, rgb)
+        input_name = session.get_inputs()[0].name
+        output = session.run(None, {input_name: tensor})
+        regions = _comic_postprocess(np, output, width=width, height=height)
+        return DetectorOutput(
+            regions=regions,
+            width=width,
+            height=height,
+            reading_direction="rtl",
+            source_lang=None,
+        )
+
+
+def _import(module: str):
+    """Lazy import with a classified ``DependencyError`` instead of ImportError."""
+
+    try:
+        return __import__(module, fromlist=["*"])
+    except ImportError as error:
+        raise DependencyError(module) from error
+
+
+def _comic_preprocess(np: Any, rgb: Any) -> Any:
+    """Decode, resize to the model scale and normalize to NCHW float32."""
+
+    array = np.asarray(rgb, dtype=np.float32) / 255.0
+    height, width = array.shape[:2]
+    scale = COMIC_INPUT_SIZE / float(min(height, width))
+    target_h = max(COMIC_INPUT_SIZE, int(round(height * scale)))
+    target_w = max(COMIC_INPUT_SIZE, int(round(width * scale)))
+    resized = np.asarray(rgb.resize((target_w, target_h)), dtype=np.float32) / 255.0
+    tensor = resized.transpose(2, 0, 1)[None, :, :, :]
+    return tensor
+
+
+def _comic_postprocess(
+    np: Any, output: list[Any], *, width: int, height: int
+) -> list[DetectedRegion]:
+    """Turn the detector's segmentation output into normalized regions.
+
+    The model emits a text-region mask (and, in the full checkpoint, a
+    panel/bubble layout map). This adapter thresholds the mask, labels connected
+    components, and emits one clockwise polygon per component, normalized to the
+    upright page. The exact output slot ordering is model-specific and is not
+    exercised here because the weight is not redistributed.
+    """
+
+    mask = np.asarray(output[0], dtype=np.float32)
+    if mask.ndim == 4:
+        mask = mask[0]
+    if mask.ndim == 3:
+        mask = mask.max(axis=0)
+    binary = (mask > 0.5).astype(np.uint8)
+    components = _connected_components(np, binary)
+    regions: list[DetectedRegion] = []
+    for component in components:
+        polygon = _component_polygon(component)
+        if len(polygon) < 3:
+            continue
+        normalized = normalize_polygon(polygon, width=width, height=height)
+        regions.append(
+            DetectedRegion(
+                polygon=normalized,
+                confidence=1.0,
+                panel=0,
+                bubble=0,
+                line=0,
             )
-        except Exception as error:  # pragma: no cover - no weight present
-            raise OcrError("comic-text-detector inference failed") from error
-        _ = session
-        raise OcrError("comic-text-detector inference is not verified without weights")
+        )
+    return regions
+
+
+def _connected_components(np: Any, binary: Any) -> list[Any]:
+    """Connected-component labels for a binary mask (positive = text)."""
+
+    # A breadth-first flood fill avoids a scipy/opencv dependency. The count is
+    # bounded by the page mask, and each foreground pixel is visited once.
+    height, width = binary.shape
+    visited = np.zeros_like(binary, dtype=bool)
+    components: list[Any] = []
+    for start_y in range(height):
+        for start_x in range(width):
+            if not binary[start_y, start_x] or visited[start_y, start_x]:
+                continue
+            stack = [(start_y, start_x)]
+            pixels: list[tuple[int, int]] = []
+            while stack:
+                y, x = stack.pop()
+                if visited[y, x] or not binary[y, x]:
+                    continue
+                visited[y, x] = True
+                pixels.append((x, y))
+                for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    ny, nx = y + dy, x + dx
+                    if 0 <= ny < height and 0 <= nx < width:
+                        stack.append((ny, nx))
+            if len(pixels) >= 4:
+                components.append(pixels)
+    return components
+
+
+def _component_polygon(pixels: list[tuple[int, int]]) -> tuple[tuple[float, float], ...]:
+    """A clockwise axis-aligned polygon for one component (pixel space)."""
+
+    xs = [p[0] for p in pixels]
+    ys = [p[1] for p in pixels]
+    x0, x1 = min(xs), max(xs) + 1
+    y0, y1 = min(ys), max(ys) + 1
+    return ((float(x0), float(y0)), (float(x1), float(y0)), (float(x1), float(y1)), (float(x0), float(y1)))
 
 
 class SyntheticDetector:
@@ -128,6 +238,7 @@ class SyntheticDetector:
         self._fixture_path = fixture_path
 
     def detect(self, image_path: Path) -> DetectorOutput:
+        del image_path
         data = load_detector_fixture(self._fixture_path)
         page = data.get("page")
         if not isinstance(page, dict):

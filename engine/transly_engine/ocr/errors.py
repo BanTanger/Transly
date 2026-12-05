@@ -8,7 +8,13 @@ the caller pauses the Job instead of running a placeholder recognition.
 
 from __future__ import annotations
 
-__all__ = ["MissingModelError", "OcrError", "UnsupportedImageError"]
+__all__ = [
+    "DependencyError",
+    "DuplicateLocatorError",
+    "MissingModelError",
+    "OcrError",
+    "UnsupportedImageError",
+]
 
 
 class OcrError(Exception):
@@ -21,6 +27,28 @@ class MissingModelError(OcrError):
     def __init__(self, model_id: str) -> None:
         super().__init__(f"required OCR model is missing: {model_id}")
         self.model_id = model_id
+
+
+class DependencyError(OcrError):
+    """An inference runtime is not importable in this engine.
+
+    Distinct from ``MissingModelError``: the weights are present but the Python
+    package (``onnxruntime``, ``transformers``, ``torch``, ``numpy``, ``pillow``)
+    that runs them is not installed, so the failure is a packaging defect, not a
+    missing model.
+    """
+
+    def __init__(self, dependency: str) -> None:
+        super().__init__(f"OCR inference dependency is not installed: {dependency}")
+        self.dependency = dependency
+
+
+class DuplicateLocatorError(OcrError):
+    """Two OCR blocks resolved to the same durable locator on one page."""
+
+    def __init__(self, locator: str) -> None:
+        super().__init__(f"duplicate OCR locator: {locator}")
+        self.locator = locator
 
 
 class UnsupportedImageError(OcrError):

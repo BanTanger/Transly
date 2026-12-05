@@ -37,6 +37,13 @@ def test_panels_run_right_to_left():
     assert [b.source_text for b in result.blocks] == ["右", "左"]
 
 
+def test_stacked_panels_band_top_to_bottom_not_input_order():
+    top = block("上", (0.7, 0.1, 0.9, 0.4), panel=0)
+    bottom = block("下", (0.7, 0.6, 0.9, 0.9), panel=1)
+    result = order_comic_blocks([bottom, top])
+    assert [b.source_text for b in result.blocks] == ["上", "下"]
+
+
 def test_bubbles_run_top_to_bottom_within_a_panel():
     top = block("上", (0.8, 0.1, 0.9, 0.3), panel=0, bubble=0)
     bottom = block("下", (0.8, 0.6, 0.9, 0.8), panel=0, bubble=1)
@@ -58,6 +65,17 @@ def test_lines_within_a_column_run_top_to_bottom():
     assert [b.source_text for b in result.blocks] == ["上", "下"]
 
 
+def test_mixed_orientation_keeps_vertical_columns_contiguous():
+    vertical = block(
+        "縦", (0.8, 0.1, 0.9, 0.9), panel=0, bubble=0, writing_mode="vertical_rl"
+    )
+    horizontal = block(
+        "横", (0.1, 0.1, 0.6, 0.3), panel=0, bubble=0, writing_mode="horizontal_ltr"
+    )
+    result = order_comic_blocks([horizontal, vertical])
+    assert [b.source_text for b in result.blocks] == ["縦", "横"]
+
+
 def test_ordinals_are_dense_and_zero_based():
     blocks = [
         block("三", (0.8, 0.1, 0.9, 0.3), panel=0, bubble=0),
@@ -68,13 +86,35 @@ def test_ordinals_are_dense_and_zero_based():
     assert [b.ordinal for b in result.blocks] == [0, 1, 2]
 
 
-def test_user_order_is_not_overwritten_by_a_re_run():
+def test_user_order_stays_at_its_position_not_hoisted_to_front():
     manual = block("手动", (0.1, 0.1, 0.2, 0.3), panel=1, bubble=0, order_source="user")
     sortable = block("自动", (0.8, 0.1, 0.9, 0.3), panel=0, bubble=0)
     result = order_comic_blocks([sortable, manual])
-    # The user-ordered block is never re-sorted into RTL position.
-    assert result.blocks[0].order_source == "user"
-    assert result.blocks[0].source_text == "手动"
+    # The user-ordered block keeps its input position (index 1), never re-sorted.
+    assert result.blocks[1].order_source == "user"
+    assert result.blocks[1].source_text == "手动"
+    assert result.blocks[0].source_text == "自动"
+
+
+def test_all_user_blocks_keep_their_relative_order():
+    first = block("一", (0.8, 0.1, 0.9, 0.3), panel=0, bubble=0, order_source="user")
+    second = block("二", (0.1, 0.1, 0.2, 0.3), panel=1, bubble=0, order_source="user")
+    result = order_comic_blocks([second, first])
+    assert [b.source_text for b in result.blocks] == ["二", "一"]
+
+
+def test_overlapping_blocks_flag_review():
+    a = block("A", (0.1, 0.1, 0.6, 0.6), panel=0, bubble=0)
+    b = block("B", (0.5, 0.5, 0.9, 0.9), panel=0, bubble=1)
+    result = order_comic_blocks([a, b])
+    assert result.needs_review is True
+
+
+def test_disjoint_blocks_do_not_flag_review():
+    a = block("A", (0.1, 0.1, 0.4, 0.4), panel=0)
+    b = block("B", (0.6, 0.6, 0.9, 0.9), panel=1)
+    result = order_comic_blocks([a, b])
+    assert result.needs_review is False
 
 
 def test_empty_input_orders_to_empty():

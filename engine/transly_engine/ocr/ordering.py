@@ -1,11 +1,13 @@
 """Comic reading order.
 
-``docs/design/15-data-model.md`` §2.5.6 fixes the manga order: panels first
-(right-to-left), then within a panel bubbles are grouped into horizontal bands
-read top-to-bottom and right-to-left inside a band, then within a bubble the
-vertical text columns run right-to-left and lines inside a column run
-top-to-bottom. The sorter writes dense 0-based ordinals and does not overwrite a
-``user`` order source, so a manual reorder survives a re-run of OCR.
+``docs/design/15-data-model.md`` §2.5.6 fixes the manga order: panels are banded
+into horizontal rows top-to-bottom and read right-to-left inside a row, bubbles
+repeat the same row rule inside a panel, and vertical text columns run
+right-to-left with lines top-to-bottom inside a column. The sorter writes dense
+0-based ordinals. A block the user already ordered (``order_source="user"``)
+keeps its position, so a manual reorder survives a re-run of OCR. When geometry
+is ambiguous (overlapping blocks) the sorter sets ``needs_review`` instead of
+guessing.
 """
 
 from __future__ import annotations
@@ -24,6 +26,10 @@ __all__ = [
 ]
 
 T = TypeVar("T")
+
+# Two blocks whose bounding boxes overlap by more than this fraction of the
+# smaller block are ambiguous: the sorter cannot pick a confident order.
+_OVERLAP_REVIEW_THRESHOLD = 0.05
 
 
 def _x0(block: OcrBlock) -> float:
@@ -127,22 +133,150 @@ def _bubble(block: OcrBlock) -> int:
     return path[2] if len(path) > 2 else 0
 
 
+def _vertical_order(blocks: Sequence[OcrBlock]) -> list[OcrBlock]:
+    """Vertical text: columns right-to-left, lines top-to-bottom inside each."""
+
+    ordered: list[OcrBlock] = []
+    for column in reversed(vertical_columns(blocks)):
+        ordered.extend(sorted(column, key=_y0))
+    return ordered
+
+
+def _horizontal_order(
+    blocks: Sequence[OcrBlock], *, reading_direction: ReadingDirection
+) -> list[OcrBlock]:
+    """Horizontal text: bands top-to-bottom, right-to-left (or left-to-right)."""
+
+    ordered: list[OcrBlock] = []
+    for band in horizontal_bands(blocks):
+        ordered.extend(sorted(band, key=_x0, reverse=(reading_direction == "rtl")))
+    return ordered
+
+
 def _order_within_bubble(
     blocks: Sequence[OcrBlock],
     *,
     reading_direction: ReadingDirection,
 ) -> list[OcrBlock]:
-    """Order lines inside one bubble: columns RTL for vertical, bands otherwise."""
+    """Order lines inside one bubble.
 
-    if blocks and all(block.writing_mode == "vertical_rl" for block in blocks):
-        ordered: list[OcrBlock] = []
-        for column in reversed(vertical_columns(blocks)):
-            ordered.extend(sorted(column, key=_y0))
-        return ordered
-    ordered = []
-    for band in horizontal_bands(blocks):
-        ordered.extend(sorted(band, key=_x0, reverse=(reading_direction == "rtl")))
+    Vertical columns stay contiguous as one right-to-left group; horizontal
+    lines are banded separately, so a mixed-orientation bubble never interleaves
+    a column with a horizontal line.
+    """
+
+    vertical = [block for block in blocks if block.writing_mode.startswith("vertical")]
+    horizontal = [block for block in blocks if not block.writing_mode.startswith("vertical")]
+    if not horizontal:
+        return _vertical_order(vertical)
+    if not vertical:
+        return _horizontal_order(horizontal, reading_direction=reading_direction)
+    return _vertical_order(vertical) + _horizontal_order(
+        horizontal, reading_direction=reading_direction
+    )
+
+
+def _banded_ranges(
+    boxes: dict[int, tuple[float, float, float, float]],
+    ids: list[int],
+) -> list[list[int]]:
+    """Group panel/bubble ids into top-to-bottom horizontal bands by y-overlap."""
+
+    order = sorted(ids, key=lambda identity: boxes[identity][1])
+    bands: list[list[int]] = []
+    lo: list[float] = []
+    hi: list[float] = []
+    for identity in order:
+        x0, y0, x1, y1 = boxes[identity]
+        placed = False
+        for index, band in enumerate(bands):
+            if _overlap(y0, y1, lo[index], hi[index]):
+                band.append(identity)
+                hi[index] = max(hi[index], y1)
+                placed = True
+                break
+        if not placed:
+            bands.append([identity])
+            lo.append(y0)
+            hi.append(y1)
+    return bands
+
+
+def _container_boxes(
+    grouped: dict[int, list[OcrBlock]],
+) -> dict[int, tuple[float, float, float, float]]:
+    """One bounding box per container id, from its blocks."""
+
+    return {
+        identity: (
+            min(_x0(block) for block in blocks),
+            min(_y0(block) for block in blocks),
+            max(_x1(block) for block in blocks),
+            max(_y1(block) for block in blocks),
+        )
+        for identity, blocks in grouped.items()
+    }
+
+
+def _order_containers(
+    grouped: dict[int, list[OcrBlock]], *, reading_direction: ReadingDirection
+) -> list[int]:
+    """Band container ids top-to-bottom, then right-to-left within a band."""
+
+    boxes = _container_boxes(grouped)
+    ordered: list[int] = []
+    for band in _banded_ranges(boxes, list(grouped)):
+        ordered.extend(
+            sorted(band, key=lambda identity: boxes[identity][0], reverse=(reading_direction == "rtl"))
+        )
     return ordered
+
+
+def _sort_sortable(
+    blocks: Sequence[OcrBlock], *, reading_direction: ReadingDirection
+) -> list[OcrBlock]:
+    """Geometrically order the non-user blocks: panels, then bubbles, then lines."""
+
+    if not blocks:
+        return []
+    panels: dict[int, list[OcrBlock]] = defaultdict(list)
+    for block in blocks:
+        panels[_panel(block)].append(block)
+
+    ordered: list[OcrBlock] = []
+    for panel in _order_containers(panels, reading_direction=reading_direction):
+        bubbles: dict[int, list[OcrBlock]] = defaultdict(list)
+        for block in panels[panel]:
+            bubbles[_bubble(block)].append(block)
+        for bubble in _order_containers(bubbles, reading_direction=reading_direction):
+            ordered.extend(
+                _order_within_bubble(
+                    bubbles[bubble], reading_direction=reading_direction
+                )
+            )
+    return ordered
+
+
+def _ambiguous(blocks: Sequence[OcrBlock]) -> bool:
+    """True when two blocks overlap enough to make their order ambiguous."""
+
+    for index, left in enumerate(blocks):
+        x0, y0, x1, y1 = left.bbox
+        left_area = max((x1 - x0) * (y1 - y0), 0.0)
+        for right in blocks[index + 1 :]:
+            rx0, ry0, rx1, ry1 = right.bbox
+            ix0 = max(x0, rx0)
+            iy0 = max(y0, ry0)
+            ix1 = min(x1, rx1)
+            iy1 = min(y1, ry1)
+            if ix1 <= ix0 or iy1 <= iy0:
+                continue
+            intersection = (ix1 - ix0) * (iy1 - iy0)
+            right_area = max((rx1 - rx0) * (ry1 - ry0), 0.0)
+            smaller = min(left_area, right_area)
+            if smaller > 0.0 and intersection / smaller > _OVERLAP_REVIEW_THRESHOLD:
+                return True
+    return False
 
 
 def order_comic_blocks(
@@ -152,45 +286,27 @@ def order_comic_blocks(
 ) -> OrderedBlocks:
     """Full comic order.
 
-    ``order_source=user`` blocks keep their relative input position; they are
-    never re-sorted, so a manual reorder is authoritative across re-OCR runs.
+    ``order_source="user"`` blocks keep their exact input position (a stable
+    merge), so a manual reorder is authoritative across re-OCR runs; the
+    remaining blocks fill the open positions in geometric order.
     """
 
     if not blocks:
         return OrderedBlocks((), False)
 
-    user_blocks = [block for block in blocks if block.order_source == "user"]
-    sortable = [block for block in blocks if block.order_source != "user"]
-
-    panels: dict[int, list[OcrBlock]] = defaultdict(list)
-    for block in sortable:
-        panels[_panel(block)].append(block)
-
-    ordered: list[OcrBlock] = []
-    # Right-to-left panels: rightmost panel first.
-    panel_order = sorted(
-        panels, key=lambda p: min(_x0(b) for b in panels[p]), reverse=True
+    sortable = _sort_sortable(
+        [block for block in blocks if block.order_source != "user"],
+        reading_direction=reading_direction,
     )
-    for panel in panel_order:
-        bubbles: dict[int, list[OcrBlock]] = defaultdict(list)
-        for block in panels[panel]:
-            bubbles[_bubble(block)].append(block)
-        # One representative block per bubble, then band the representatives.
-        representatives = [
-            min(lines, key=lambda b: (_y0(b), _x0(b)))
-            for lines in bubbles.values()
-        ]
-        ordered_bubbles: list[OcrBlock] = []
-        for band in horizontal_bands(representatives):
-            ordered_bubbles.extend(
-                sorted(band, key=_x0, reverse=(reading_direction == "rtl"))
-            )
-        for representative in ordered_bubbles:
-            lines = bubbles[_bubble(representative)]
-            ordered.extend(
-                _order_within_bubble(lines, reading_direction=reading_direction)
-            )
 
-    # A user-ordered block keeps its manual position; user blocks sort first.
-    final = list(user_blocks) + ordered
-    return OrderedBlocks(_reorder(final), needs_review=False)
+    # Stable merge: user blocks stay where the user put them; auto blocks fill
+    # the gaps in their sorted order.
+    result: list[OcrBlock] = []
+    iterator = iter(sortable)
+    for block in blocks:
+        if block.order_source == "user":
+            result.append(block)
+        else:
+            result.append(next(iterator))
+
+    return OrderedBlocks(_reorder(result), needs_review=_ambiguous(blocks))

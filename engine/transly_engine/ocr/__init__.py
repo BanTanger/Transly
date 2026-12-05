@@ -11,7 +11,13 @@ geometry and ordering pipeline deterministically.
 from __future__ import annotations
 
 from .detect import DetectorOutput
-from .errors import MissingModelError, OcrError, UnsupportedImageError
+from .errors import (
+    DependencyError,
+    DuplicateLocatorError,
+    MissingModelError,
+    OcrError,
+    UnsupportedImageError,
+)
 from .geometry import GeometryError
 from .model_assets import ModelAssets, resolve_model_assets
 from .ordering import order_comic_blocks
@@ -25,8 +31,10 @@ from .types import (
 from .warnings import LOW_CONFIDENCE_THRESHOLD
 
 __all__ = [
+    "DependencyError",
     "DetectedRegion",
     "DetectorOutput",
+    "DuplicateLocatorError",
     "GeometryError",
     "LOW_CONFIDENCE_THRESHOLD",
     "MissingModelError",

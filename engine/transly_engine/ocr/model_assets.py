@@ -1,17 +1,21 @@
 """Verified model-asset resolution from the runtime, never a download.
 
-The runtime grants a directory that already contains the admitted models (the
-Rust catalog and installer are the sole owners of fetching and admission, see
-``docs/design/16-model-manager.md`` §1). The adapter only checks that the files
-the recognition/detection runtimes need are present and match their catalog
-SHA-256; it never fetches, extracts or imports an untrusted path.
+The runtime grants the models root (``appLocalDataDir/models``) that already
+contains the admitted models. The Rust installer (``design/16`` §1) writes each
+model as ``installed/<asset_id>/manifest.json`` plus its members under
+``installed/<asset_id>/files/<member path>``; the catalog ``id`` is the
+``manifest.id``. This module only maps a catalog id to that installed directory
+and proves the required members match their catalog SHA-256. It never fetches,
+extracts or imports an untrusted path, and a missing or tampered weight raises
+``MissingModelError`` so the caller pauses.
 
-Layout under the granted root: ``<root>/<model_id>/<relative file path>``.
+Layout under the granted root: ``<root>/installed/<asset_id>/files/<member path>``.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,9 +32,6 @@ class ModelRequirement:
     model_id: str
     files: tuple[tuple[str, str], ...]  # (relative path, sha256)
 
-    def directory(self, root: Path) -> Path:
-        return root / self.model_id
-
 
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
@@ -40,14 +41,45 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _verify(requirement: ModelRequirement, root: Path) -> None:
-    directory = requirement.directory(root)
+def _find_files_dir(requirement: ModelRequirement, root: Path) -> Path:
+    """Map a catalog id to ``installed/<asset_id>/files`` under the models root.
+
+    The asset id is a UUID minted at install time, so the adapter cannot know it
+    ahead of time. It scans the receipts' ``manifest.json`` for the catalog id
+    and returns the matching members directory. An absent or malformed receipt
+    is a missing model, never a best-effort path guess.
+    """
+
+    installed_root = root / "installed"
+    if not installed_root.is_dir():
+        raise MissingModelError(requirement.model_id)
+    for asset_dir in installed_root.iterdir():
+        if not asset_dir.is_dir():
+            continue
+        manifest_path = asset_dir / "manifest.json"
+        if not manifest_path.is_file():
+            continue
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            continue
+        if not isinstance(manifest, dict):
+            continue
+        if manifest.get("id") != requirement.model_id:
+            continue
+        return asset_dir / "files"
+    raise MissingModelError(requirement.model_id)
+
+
+def _verify(requirement: ModelRequirement, root: Path) -> Path:
+    directory = _find_files_dir(requirement, root)
     for relative, expected in requirement.files:
         candidate = directory / relative
         if not candidate.is_file():
             raise MissingModelError(requirement.model_id)
         if _sha256(candidate) != expected:
             raise MissingModelError(requirement.model_id)
+    return directory
 
 
 # Catalog hashes from catalog/models.json; the adapter never downloads, it only
@@ -106,14 +138,15 @@ class ModelAssets:
     manga_ocr: ModelRequirement = MANGA_OCR
     rapid_ocr: ModelRequirement = RAPID_OCR
 
-    @property
-    def has_manga(self) -> bool:
-        """True when the manga recognition weight is present and verified."""
+    def files_dir(self, requirement: ModelRequirement) -> Path:
+        """Resolve one requirement's installed members directory.
 
-        return all(
-            (self.root / MANGA_OCR.model_id / relative).is_file()
-            for relative, _ in MANGA_OCR.files
-        )
+        This only maps the catalog id to ``installed/<asset_id>/files``; hash
+        verification is the ``require_*`` entry point, which the adapters call
+        before touching any file here.
+        """
+
+        return _find_files_dir(requirement, self.root)
 
     def require_manga(self) -> None:
         _verify(MANGA_OCR, self.root)
@@ -126,7 +159,7 @@ class ModelAssets:
 
 
 def resolve_model_assets(root: Path) -> ModelAssets:
-    """Build the verified asset view for a granted directory.
+    """Build the verified asset view for a granted models root.
 
     An empty or missing directory still resolves: the per-model ``require_*``
     checks then raise ``MissingModelError``, which the caller maps to a pause.

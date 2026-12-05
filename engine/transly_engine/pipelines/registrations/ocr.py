@@ -1,17 +1,18 @@
 """Delivered OCR routes for the `capture` pipeline.
 
 `detect_text` and `ocr` run the real OCR adapter in Python. The adapter resolves
-model assets from the directory the runtime grants through ``TRANSLY_MODEL_ASSETS``
+model assets from the models root the runtime grants through ``TRANSLY_MODEL_ASSETS``
 and never downloads; a missing required weight raises ``CapabilityUnavailable``
 so the protocol worker classifies the pause instead of fabricating a region or a
-translation. Low confidence and empty recognition keep the original image and
-attach a warning; they never become an empty success.
+translation. A missing inference runtime raises ``DependencyError`` (distinct
+from a missing model) and propagates as a classified engine failure. Low
+confidence and empty recognition keep the original image and attach a warning;
+they never become an empty success.
 
-The frozen ``UnitOutput`` for non-translate/non-segment stages is ``Empty``, so a
-handler returns ``{}`` and writes its structured result to the granted workspace
-(``TRANSLY_WORKSPACE``) for the downstream segment stage and for the driver's
-evidence. The synthetic fixture seam (``TRANSLY_OCR_FIXTURE``) exercises the full
-pipeline without redistributed weights.
+The synthetic fixture seam is enabled only by the explicit ``--test-fixtures``
+engine argument (see ``transly_engine.ocr.fixtures``); the inherited
+``TRANSLY_OCR_FIXTURE`` environment variable is ignored, so a product launch
+cannot switch on the seam by accident.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from transly_engine.ocr import (
     run_detect_text,
     run_ocr,
 )
+from transly_engine.ocr.fixtures import test_fixtures_dir
 from transly_engine.pipelines.registry import Route
 from transly_engine.protocol.errors import CapabilityUnavailable
 
@@ -42,13 +44,16 @@ def _env(name: str) -> str | None:
 
 
 def _resolve(context: Any) -> tuple[Path, Path | None]:
-    """Resolve the granted image path and optional fixture seam."""
+    """Resolve the granted image path and the argv-gated fixture seam."""
 
     image = _env("TRANSLY_OCR_IMAGE")
     if not image:
         raise CapabilityUnavailable("OCR image path is not granted by the runtime")
-    fixture = _env("TRANSLY_OCR_FIXTURE")
-    return Path(image), Path(fixture) if fixture else None
+    fixture: Path | None = None
+    fixtures_dir = test_fixtures_dir()
+    if fixtures_dir is not None:
+        fixture = fixtures_dir / f"{Path(image).stem}.detector.json"
+    return Path(image), fixture
 
 
 def _model_assets() -> Any:

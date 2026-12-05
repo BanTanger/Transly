@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from transly_engine.ocr.fixtures import configure_test_fixtures
 from transly_engine.pipelines.dispatch import build_dispatcher
 from transly_engine.pipelines.registry import (
     PipelineRegistry,
@@ -17,6 +18,13 @@ from transly_engine.pipelines.registry import (
 from transly_engine.protocol.errors import CapabilityUnavailable
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "visual"
+
+
+@pytest.fixture(autouse=True)
+def _reset_fixtures():
+    configure_test_fixtures(None)
+    yield
+    configure_test_fixtures(None)
 
 
 @dataclass
@@ -99,10 +107,8 @@ def test_unknown_ocr_input_subtype_is_rejected():
 
 def test_dispatcher_routes_ocr_stage_through_the_real_handler(monkeypatch):
     monkeypatch.setenv("TRANSLY_OCR_IMAGE", str(FIXTURE_ROOT / "manga-page-01.png"))
-    monkeypatch.setenv(
-        "TRANSLY_OCR_FIXTURE", str(FIXTURE_ROOT / "manga-page-01.detector.json")
-    )
     monkeypatch.setenv("TRANSLY_MODEL_ASSETS", str(Path(".")))
+    configure_test_fixtures(FIXTURE_ROOT)
     dispatcher = build_dispatcher()
     output = dispatcher.dispatch(page_context("detect_text"))
     assert output == {}
@@ -110,15 +116,30 @@ def test_dispatcher_routes_ocr_stage_through_the_real_handler(monkeypatch):
 
 def test_dispatcher_missing_model_is_capability_unavailable_not_success(monkeypatch):
     monkeypatch.setenv("TRANSLY_OCR_IMAGE", str(FIXTURE_ROOT / "manga-page-01.png"))
-    monkeypatch.delenv("TRANSLY_OCR_FIXTURE", raising=False)
     monkeypatch.setenv("TRANSLY_MODEL_ASSETS", "/nonexistent-models")
+    configure_test_fixtures(None)
     dispatcher = build_dispatcher()
+    with pytest.raises(CapabilityUnavailable):
+        dispatcher.dispatch(page_context("ocr"))
+
+
+def test_fixture_env_var_alone_does_not_enable_the_seam(monkeypatch):
+    monkeypatch.setenv("TRANSLY_OCR_IMAGE", str(FIXTURE_ROOT / "manga-page-01.png"))
+    monkeypatch.setenv(
+        "TRANSLY_OCR_FIXTURE", str(FIXTURE_ROOT / "manga-page-01.detector.json")
+    )
+    monkeypatch.setenv("TRANSLY_MODEL_ASSETS", "/nonexistent-models")
+    configure_test_fixtures(None)
+    dispatcher = build_dispatcher()
+    # The inherited environment variable is ignored: without --test-fixtures the
+    # real adapter runs and pauses on the missing weight.
     with pytest.raises(CapabilityUnavailable):
         dispatcher.dispatch(page_context("ocr"))
 
 
 def test_dispatcher_ungranted_image_is_capability_unavailable(monkeypatch):
     monkeypatch.delenv("TRANSLY_OCR_IMAGE", raising=False)
+    configure_test_fixtures(None)
     dispatcher = build_dispatcher()
     with pytest.raises(CapabilityUnavailable):
         dispatcher.dispatch(page_context("detect_text"))

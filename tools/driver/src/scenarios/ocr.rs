@@ -1,9 +1,11 @@
 // Real OCR Job stage round trip from `docs/implementation.md` T13.
 //
-// One real Python engine over IPC, dispatched through the frozen Stage routing:
-// the driver sends `detect_text` and `ocr` units to the engine, the Python
-// dispatcher resolves them to the OCR registration, and the adapter runs the
-// synthetic detector/recognizer over the fixture page. The driver never calls
+// The scenario starts from the product Stage entry (`StageDispatch` on the
+// delivered `PipelineDispatcher`) and sends `detect_text` and `ocr` units to the
+// real engine over IPC. The Python dispatcher resolves them to the OCR
+// registration, which runs the adapter over the fixture page through the
+// synthetic detector/recognizer seam. The seam is enabled only by the explicit
+// `--test-fixtures <dir>` engine argument this driver passes; nothing here calls
 // the adapter directly, so a missing or duplicate route surfaces as a classified
 // failure instead of a fabricated success. Real manga-ocr/RapidOCR weights are
 // not redistributed, so real recognition is exercised only through the failure
@@ -13,11 +15,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::Value;
-use transly_core::{
-    Digest, EmptyPayload, EngineRunParams, Id, InputAssetRef, InputAssetTag, InputRef, JobOptions,
-    Label, Lang, OutputFormat, Quality, Stage, UnitPayload, UnitSpec,
+use transly_app::jobs::{
+    InputSubtype, ModelCallOutcome, StageCall, StageDispatch, StageFailure, StageObserver,
 };
-use transly_runtime::engine::{EngineError, EngineLaunch, EngineSettings, EngineSupervisor};
+use transly_app::PipelineDispatcher;
+use transly_core::{
+    Digest, EmptyPayload, ErrorCode, Id, InputAssetRef, InputAssetTag, InputRef, JobOptions,
+    Label, Lang, OutputFormat, Pipeline, Quality, Stage, UnitOutput, UnitPayload, UnitSpec,
+};
+use transly_runtime::engine::{EngineLaunch, EngineSettings, EngineSupervisor};
 use uuid::Uuid;
 
 use crate::scenario_registry::ScenarioDescriptor;
@@ -28,8 +34,8 @@ usage: transly-driver scenario ocr --fixtures <dir>
 
 Real OCR stage acceptance over the frozen Stage routing. --fixtures names the
 tests/fixtures/visual directory holding the manga page and its synthetic detector
-output. --model-assets names a granted model directory; without it the manga
-pause path is exercised. --python defaults to TRANSLY_TEST_PYTHON or python3.";
+output. --model-assets names the granted models root; without it the manga pause
+path is exercised. --python defaults to TRANSLY_TEST_PYTHON or python3.";
 
 pub fn descriptors() -> Vec<ScenarioDescriptor> {
     vec![ScenarioDescriptor {
@@ -139,26 +145,61 @@ fn options() -> JobOptions {
     }
 }
 
-fn ocr_params(job_id: &Id, stage: Stage, asset_id: &Id) -> EngineRunParams {
-    EngineRunParams {
-        job_id: job_id.clone(),
-        generation: 1,
-        input_refs: vec![InputRef::Asset(InputAssetRef {
-            kind: InputAssetTag::Asset,
-            asset_id: asset_id.clone(),
-        })],
-        options: options(),
-        unit: UnitSpec {
-            stage,
-            unit_key: digest(1),
-            input_fingerprint: digest(2),
-            execution_fingerprint: digest(3),
-            payload: UnitPayload::Empty(EmptyPayload {}),
-        },
+fn unit_spec(stage: Stage) -> UnitSpec {
+    UnitSpec {
+        stage,
+        unit_key: digest(1),
+        input_fingerprint: digest(2),
+        execution_fingerprint: digest(3),
+        payload: UnitPayload::Empty(EmptyPayload {}),
     }
 }
 
-fn launch(config: &Config) -> Result<EngineLaunch, String> {
+/// One OCR stage through the product dispatcher, never a direct engine call.
+fn dispatch_ocr(
+    dispatcher: &PipelineDispatcher,
+    supervisor: &EngineSupervisor,
+    job_id: &Id,
+    asset_id: &Id,
+    stage: Stage,
+) -> Result<(), String> {
+    let unit = unit_spec(stage);
+    let input_refs = vec![InputRef::Asset(InputAssetRef {
+        kind: InputAssetTag::Asset,
+        asset_id: asset_id.clone(),
+    })];
+    let options = options();
+    let mut observer = QuietObserver;
+    let call = StageCall {
+        pipeline: Pipeline::Capture,
+        input_subtype: InputSubtype::Page,
+        stage,
+        job_id,
+        generation: 1,
+        unit: &unit,
+        options: &options,
+        input_refs: &input_refs,
+        supervisor,
+        translation: None,
+        observer: &mut observer,
+    };
+    match dispatcher.dispatch(call) {
+        Ok(UnitOutput::Empty(_)) => Ok(()),
+        Ok(_) => Err(format!("{stage:?} returned a non-empty result")),
+        Err(failure) => Err(format!(
+            "{stage:?} was refused: {} ({})",
+            failure.message_key,
+            failure.code.as_str()
+        )),
+    }
+}
+
+fn engine_launch(
+    config: &Config,
+    workspace: &Path,
+    with_fixtures: bool,
+    model_assets: Option<&Path>,
+) -> Result<EngineLaunch, String> {
     let engine = repo_root().join("engine");
     let entry = engine.join("entry.py");
     if !entry.is_file() {
@@ -166,28 +207,31 @@ fn launch(config: &Config) -> Result<EngineLaunch, String> {
     }
     let page = std::fs::canonicalize(config.fixtures.join("manga-page-01.png"))
         .map_err(|error| format!("resolve fixture page: {error}"))?;
-    let detector = std::fs::canonicalize(config.fixtures.join("manga-page-01.detector.json"))
-        .map_err(|error| format!("resolve detector fixture: {error}"))?;
     let mut launch = EngineLaunch::new(&config.python)
         .arg(&entry)
         .cwd(engine.clone())
         .env("PYTHONPATH", engine.clone())
-        .resource(&entry)
         .env("TRANSLY_OCR_IMAGE", page.clone())
-        .env("TRANSLY_OCR_FIXTURE", detector.clone())
-        .resource(&page)
-        .resource(&detector);
-    if let Some(assets) = &config.model_assets {
-        let assets = std::fs::canonicalize(assets)
-            .map_err(|error| format!("resolve --model-assets: {error}"))?;
-        launch = launch.env("TRANSLY_MODEL_ASSETS", assets.clone()).resource(&assets);
+        .env("TRANSLY_WORKSPACE", workspace)
+        .resource(&entry)
+        .resource(&page);
+    if with_fixtures {
+        let fixtures = std::fs::canonicalize(&config.fixtures)
+            .map_err(|error| format!("resolve --fixtures: {error}"))?;
+        launch = launch.arg("--test-fixtures").arg(&fixtures).resource(&fixtures);
     }
-    if let Some(workspace) = &config.workspace {
-        std::fs::create_dir_all(workspace)
-            .map_err(|error| format!("create --workspace {}: {error}", workspace.display()))?;
-        let workspace = std::fs::canonicalize(workspace)
-            .map_err(|error| format!("resolve --workspace: {error}"))?;
-        launch = launch.env("TRANSLY_WORKSPACE", workspace.clone());
+    if let Some(assets) = model_assets {
+        // A granted directory is canonicalized and added as a containment
+        // resource; a deliberately missing path (the pause probe) is passed
+        // through so the adapter classifies the missing model itself.
+        match std::fs::canonicalize(assets) {
+            Ok(canonical) => {
+                launch = launch
+                    .env("TRANSLY_MODEL_ASSETS", canonical.clone())
+                    .resource(&canonical);
+            }
+            Err(_) => launch = launch.env("TRANSLY_MODEL_ASSETS", assets),
+        }
     }
     Ok(launch)
 }
@@ -200,80 +244,90 @@ fn execute(config: &Config) -> Result<(), String> {
             .path()
             .to_path_buf(),
     };
-    let config_with_workspace = Config {
-        fixtures: config.fixtures.clone(),
-        python: config.python.clone(),
-        model_assets: config.model_assets.clone(),
-        workspace: Some(workspace.clone()),
-    };
-    let supervisor = EngineSupervisor::start(launch(&config_with_workspace)?, EngineSettings::default())
-        .map_err(|error| format!("start engine: {error}"))?;
-    let deadline = Duration::from_secs(60);
+    std::fs::create_dir_all(&workspace)
+        .map_err(|error| format!("create --workspace {}: {error}", workspace.display()))?;
+    let workspace = std::fs::canonicalize(&workspace)
+        .map_err(|error| format!("resolve --workspace: {error}"))?;
+
+    let dispatcher = PipelineDispatcher::builtin();
+    if let Some(error) = dispatcher.registry_error() {
+        return Err(format!("the delivered registry is invalid: {error}"));
+    }
+
+    let supervisor = EngineSupervisor::start(
+        engine_launch(config, &workspace, true, config.model_assets.as_deref())?,
+        EngineSettings::default(),
+    )
+    .map_err(|error| format!("start engine: {error}"))?;
 
     let asset_id = id();
     let job_id = id();
 
-    // --- detect_text through the dispatcher ---------------------------------
-    let detect = supervisor
-        .run(ocr_params(&job_id, Stage::DetectText, &asset_id), deadline)
-        .map_err(|error| format!("detect_text failed: {error}"))?;
-    require_empty(&detect, "detect_text")?;
+    dispatch_ocr(
+        &dispatcher,
+        &supervisor,
+        &job_id,
+        &asset_id,
+        Stage::DetectText,
+    )?;
+    dispatch_ocr(&dispatcher, &supervisor, &job_id, &asset_id, Stage::Ocr)?;
 
-    // --- ocr through the dispatcher ----------------------------------------
-    let ocr = supervisor
-        .run(ocr_params(&job_id, Stage::Ocr, &asset_id), deadline)
-        .map_err(|error| format!("ocr failed: {error}"))?;
-    require_empty(&ocr, "ocr")?;
-
-    // --- the adapter produced ordered blocks in the workspace --------------
     let result = read_json(&workspace.join(format!("ocr-{job_id}.json")))?;
     assert_rtl_order(&result)?;
 
     // --- missing manga model is a classified pause, never a fake success ----
     // A fresh engine without the fixture seam and without model assets must
     // classify the missing weight instead of returning an empty translation.
-    let missing = EngineSupervisor::start(
-        {
-            let engine = repo_root().join("engine");
-            let entry = engine.join("entry.py");
-            let page = config.fixtures.join("manga-page-01.png");
-            EngineLaunch::new(&config.python)
-                .arg(&entry)
-                .cwd(engine.clone())
-                .env("PYTHONPATH", engine.clone())
-                .env("TRANSLY_OCR_IMAGE", page.clone())
-                .env("TRANSLY_MODEL_ASSETS", Path::new("/nonexistent-models"))
-                .resource(&entry)
-                .resource(&page)
-        },
+    let missing_supervisor = EngineSupervisor::start(
+        engine_launch(
+            config,
+            &workspace,
+            false,
+            Some(Path::new("/nonexistent-models")),
+        )?,
         EngineSettings::default(),
     )
     .map_err(|error| format!("start engine: {error}"))?;
-    let outcome = missing.run(ocr_params(&job_id, Stage::Ocr, &asset_id), deadline);
-    match outcome {
-        Err(EngineError::NotReady) => {}
-        other => {
+    let missing_unit = unit_spec(Stage::Ocr);
+    let missing_input_refs = vec![InputRef::Asset(InputAssetRef {
+        kind: InputAssetTag::Asset,
+        asset_id: asset_id.clone(),
+    })];
+    let missing_options = options();
+    let mut missing_observer = QuietObserver;
+    let missing = dispatcher.dispatch(StageCall {
+        pipeline: Pipeline::Capture,
+        input_subtype: InputSubtype::Page,
+        stage: Stage::Ocr,
+        job_id: &job_id,
+        generation: 1,
+        unit: &missing_unit,
+        options: &missing_options,
+        input_refs: &missing_input_refs,
+        supervisor: &missing_supervisor,
+        translation: None,
+        observer: &mut missing_observer,
+    });
+    match missing {
+        Err(StageFailure { code: ErrorCode::ModelUnavailable, .. }) => {}
+        Err(failure) => {
             return Err(format!(
-                "missing manga model must be a classified pause, got {other:?}"
+                "missing manga model must be a classified pause, got {} ({})",
+                failure.message_key,
+                failure.code.as_str()
             ))
         }
+        Ok(_) => return Err("missing manga model produced a successful result".to_owned()),
     }
 
     supervisor
         .shutdown(Duration::from_secs(3))
         .map_err(|error| format!("shutdown: {error}"))?;
-    missing
+    missing_supervisor
         .shutdown(Duration::from_secs(3))
         .map_err(|error| format!("shutdown: {error}"))?;
     println!("ocr: RTL order, normalized geometry and missing-model pause verified");
     Ok(())
-}
-
-fn require_empty(unit: &transly_core::UnitResult, stage: &str) -> Result<(), String> {
-    match &unit.result {
-        transly_core::UnitOutput::Empty(_) => Ok(()),
-        _ => Err(format!("{stage} returned a non-empty result")),
-    }
 }
 
 fn read_json(path: &Path) -> Result<Value, String> {
@@ -314,4 +368,12 @@ fn assert_rtl_order(result: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+struct QuietObserver;
+
+impl StageObserver for QuietObserver {
+    fn model_request_started(&mut self, _: Stage, _: &[Id], _: &Id) {}
+
+    fn model_request_finished(&mut self, _: Stage, _: ModelCallOutcome, _: Option<&str>) {}
 }
