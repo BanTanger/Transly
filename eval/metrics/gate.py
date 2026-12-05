@@ -119,11 +119,21 @@ def _asr_cer_wer(
         value = text.cer(hypothesis, reference)
     else:
         value = text.wer(hypothesis, reference)
+    silence_hallucinations = 0
+    intervals = golden_asr.get("speech_intervals_ms") or []
+    for cue in asr.get("cues") or []:
+        start = cue.get("start_ms")
+        end = cue.get("end_ms")
+        if not (isinstance(start, int) and isinstance(end, int)):
+            continue
+        if not any(start < iv_end and end > iv_start for iv_start, iv_end in intervals):
+            silence_hallucinations += 1
     return {
         "metric": "asr_cer_wer",
         "value": value,
         "language": lang,
         "stratum": _asr_stratum(manifest),
+        "silence_hallucinations": silence_hallucinations,
     }
 
 
@@ -410,6 +420,14 @@ def evaluate_gate(
         # Q04 ASR CER/WER: per-sample ceiling + silence hallucination.
         asr = metrics.get("asr_cer_wer")
         if asr and not asr.get("not_applicable"):
+            if (asr.get("silence_hallucinations") or 0) > 0:
+                hard_failures.append(
+                    {
+                        "metric": "silence_hallucination",
+                        "sample": sample_id,
+                        "zero_tolerance": True,
+                    }
+                )
             value = asr.get("value")
             if isinstance(value, (int, float)):
                 stratum = asr.get("stratum") or _asr_stratum(sample)

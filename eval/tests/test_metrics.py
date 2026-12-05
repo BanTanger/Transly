@@ -307,3 +307,15 @@ def test_proper_noun_preferred_target_hit_rate_enforced():
     sample = _sample("comic", "com-01", metrics, required=["proper_noun"])
     result = evaluate_gate([sample], POLICY, None)
     assert result["gate"] == "fail"
+
+
+def test_asr_silence_hallucination_zero_tolerance():
+    metrics = {
+        "asr_cer_wer": {
+            "metric": "asr_cer_wer", "value": 0.01, "language": "ja",
+            "stratum": "clean", "silence_hallucinations": 1,
+        }
+    }
+    sample = _sample("subtitle", "sub-15", metrics, required=["asr_cer"], tags=["asr_required", "clean_audio"])
+    result = evaluate_gate([sample], POLICY, None)
+    assert result["gate"] == "fail"
