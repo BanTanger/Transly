@@ -232,7 +232,7 @@ request.json:
 		sampling: {seed: 17, temperature, top_p, top_k, max_tokens}
 		engine_versions: object          # llama.cpp、OCR、ASR、PDF、提取器、字体
 	metric_versions: object             # 包、COMET 权重、normalization、分词 signature
-	runtime: {network: "deny", gpu_concurrency: 1, sample_timeout_seconds: 1800}
+	runtime: {network: "none", gpu_concurrency: 1, sample_timeout_seconds: 1800}
 ```
 
 `context_tokens` 默认 16384，KV 默认 q8_0，模型一进程。测别的候选配置必须显式记录，不悄改默认。adapter 执行前不接触翻译参考，读取 golden 的工作由独立评测阶段完成。诊断变体只注入其明确需要的 gold 输入。构建产物包含未提交修改时用 `working_tree_sha256` 固定实际内容，不能只记 commit。
