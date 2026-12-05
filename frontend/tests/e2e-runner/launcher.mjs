@@ -366,6 +366,14 @@ async function main() {
     const startShot = screenshot("launcher-start");
     const startLuma = windowLuma(startShot);
     record("L4 painted", startLuma !== null && startLuma > 5, `luma=${startLuma}`);
+    const startDump = dumpAx("launcher-start");
+    const modes = ["字幕", "音频", "链接", "语音", "屏幕", "视频"];
+    const missingModes = modes.filter((mode) => !startDump.includes(mode));
+    record(
+      "L4a six modes",
+      startDump.includes("要翻什么") && missingModes.length === 0,
+      missingModes.length === 0 ? "six mode chips visible" : `missing ${missingModes.join(",")}`,
+    );
 
     // Recording starts after the app is up: an avfoundation capture taken first
     // keeps LaunchServices from starting the process we mean to drive.
@@ -401,6 +409,11 @@ async function main() {
     screenshot("launcher-result");
     const resultDump = dumpAx("launcher-result");
     record("L8 result view", finished, finished ? "document view mounted" : "no 返回首页 button");
+    record(
+      "L8a inspector entry",
+      resultDump.includes("检查器"),
+      resultDump.includes("检查器") ? "inspector toggle visible" : "no 检查器 control",
+    );
     record(
       "L9 source visible",
       resultDump.includes("今日") || resultDump.includes("図書館"),
