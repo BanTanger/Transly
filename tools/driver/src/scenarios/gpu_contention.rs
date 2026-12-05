@@ -11,9 +11,13 @@
 // contention. With the weights absent each capability is classified
 // `NOT VERIFIED` and no runtime process is spawned. When the weights are
 // verified present (exact size + sha256 against the catalog entrypoint), the
-// runtime process (llama-server / whisper-cli / onnxruntime) is actually
-// spawned under the single lease, its PID/start/stop is recorded, and the lease
-// is handed off only after the previous child is confirmed stopped.
+// LLM and GPU ASR runtime processes (llama-server / whisper-cli) are actually
+// spawned under the single lease, their PID/start/stop is recorded, and the
+// lease is handed off only after the previous child is confirmed stopped. LaMa
+// is never spawned as a process: the product LaMa is an in-process Python
+// `onnxruntime.InferenceSession(providers=["CPUExecutionProvider"])`
+// (engine/transly_engine/image/lama.py), so GPU LaMa is not delivered and is
+// classified NOT VERIFIED instead of claimed as a GPU contender.
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -55,11 +59,12 @@ const GPU_ASR_ASSET_ID: &str = "019ba100-0000-7000-8000-0000000000a2";
 const LAMA_ASSET_ID: &str = "019ba100-0000-7000-8000-0000000000a3";
 const CPU_ASR_ASSET_ID: &str = "019ba100-0000-7000-8000-0000000000a4";
 
-/// Default runtime binary per capability, matching the catalog `runtime` kind
-/// (llama.cpp -> llama-server, whisper.cpp -> whisper-cli, onnxruntime).
+/// Default runtime binary per GPU process capability, matching the catalog
+/// `runtime` kind (llama.cpp -> llama-server, whisper.cpp -> whisper-cli).
+/// LaMa is deliberately absent: the product LaMa is an in-process Python CPU
+/// `onnxruntime` session, never a standalone binary to spawn.
 const LLM_BINARY: &str = "llama-server";
 const GPU_ASR_BINARY: &str = "whisper-cli";
-const LAMA_BINARY: &str = "onnxruntime";
 
 pub fn descriptors() -> Vec<ScenarioDescriptor> {
     vec![ScenarioDescriptor {
@@ -73,7 +78,6 @@ struct Spec {
     model_assets: Option<PathBuf>,
     llama_binary: Option<String>,
     asr_binary: Option<String>,
-    lama_binary: Option<String>,
     evidence: PathBuf,
     faults: bool,
 }
@@ -147,9 +151,15 @@ fn run(args: &[String]) -> Result<(), String> {
     // The real cross-capability path: spawn and stop actual runtimes only when
     // the weights are verified present. Otherwise the capabilities stay at
     // NOT VERIFIED and nothing is fabricated.
-    let concurrency = drive_concurrency(&resolve_binaries(&spec), &assets)?;
+    let concurrency = drive_concurrency(&SystemRuntimeSpawner, &resolve_binaries(&spec), &assets)?;
 
-    let (oom_record, oom_assertions) = run_oom_contract(&assets, &snapshot)?;
+    // The OOM contract re-reads the budget from a fresh probe after release,
+    // never from the same immutable snapshot twice.
+    let budget_before = snapshot.gpu_effective_budget();
+    let oom_runtime_build = llm.runtime_build.clone();
+    let (oom_record, oom_assertions) = run_oom_contract(&assets, budget_before, || {
+        probe_system(&binary, &SystemProcessRunner, oom_runtime_build.clone()).gpu_effective_budget()
+    })?;
     assertions.extend(oom_assertions);
 
     let (cloud_record, cloud_assertions) = if spec.faults {
@@ -171,7 +181,6 @@ fn parse(args: &[String]) -> Result<Spec, String> {
         model_assets: None,
         llama_binary: None,
         asr_binary: None,
-        lama_binary: None,
         evidence: PathBuf::new(),
         faults: false,
     };
@@ -186,9 +195,6 @@ fn parse(args: &[String]) -> Result<Spec, String> {
             }
             "--asr-binary" => {
                 spec.asr_binary = Some(arguments.next().ok_or("missing --asr-binary path")?.clone());
-            }
-            "--lama-binary" => {
-                spec.lama_binary = Some(arguments.next().ok_or("missing --lama-binary path")?.clone());
             }
             "--evidence" => {
                 spec.evidence = PathBuf::from(arguments.next().ok_or("missing --evidence dir")?);
@@ -388,7 +394,16 @@ fn classify(
                 Some(AssetState::Tampered { actual_size, .. }) => ("tampered", Some(*actual_size), None),
                 _ => ("absent", None, None),
             };
-            let (verdict, reason) = if !gpu_available {
+            // LaMa is CPU-only in the product (in-process Python onnxruntime
+            // with CPUExecutionProvider). It never contends for the GPU lease,
+            // so it is always classified NOT VERIFIED as a GPU capability,
+            // regardless of the catalog's advertised backends or weight state.
+            let (verdict, reason) = if manifest.id == LAMA_MANIFEST {
+                (
+                    "NOT VERIFIED",
+                    Some("product LaMa is in-process CPU onnxruntime; GPU LaMa not delivered".into()),
+                )
+            } else if !gpu_available {
                 ("NOT VERIFIED", Some("no GPU device reported by the runtime probe".into()))
             } else if !backend_available {
                 ("NOT VERIFIED", Some(format!("no matching GPU backend among {:?}", backends)))
@@ -433,7 +448,6 @@ fn resolve_binaries(spec: &Spec) -> BTreeMap<String, PathBuf> {
     BTreeMap::from([
         (LLM_MANIFEST.to_string(), PathBuf::from(spec.llama_binary.as_deref().unwrap_or(LLM_BINARY))),
         (GPU_ASR_MANIFEST.to_string(), PathBuf::from(spec.asr_binary.as_deref().unwrap_or(GPU_ASR_BINARY))),
-        (LAMA_MANIFEST.to_string(), PathBuf::from(spec.lama_binary.as_deref().unwrap_or(LAMA_BINARY))),
     ])
 }
 
@@ -444,10 +458,34 @@ fn unix_ms() -> u128 {
         .unwrap_or(0)
 }
 
+/// A spawned runtime child, abstracted so tests can inject a fake and observe
+/// the spawn/stop/handoff ordering without real binaries or weights.
+trait RuntimeChild {
+    fn pid(&self) -> u32;
+    /// Terminate and wait for exit; returns (stopped_at_ms, exit_code). On `Ok`
+    /// the child is confirmed gone, so the caller may honestly confirm the
+    /// scheduler stop.
+    fn stop(&mut self) -> Result<(u128, Option<i32>), String>;
+}
+
+/// Spawns a runtime child for one capability. Production uses
+/// [`SystemRuntimeSpawner`]; tests inject a fake to record the ordering.
+trait RuntimeSpawner {
+    fn spawn(&self, binary: &Path, model: &Path) -> Result<Box<dyn RuntimeChild>, String>;
+}
+
+/// Production spawner: a real OS child (kill + wait on stop).
+struct SystemRuntimeSpawner;
+
+impl RuntimeSpawner for SystemRuntimeSpawner {
+    fn spawn(&self, binary: &Path, model: &Path) -> Result<Box<dyn RuntimeChild>, String> {
+        RuntimeProcess::spawn(binary, model).map(|process| Box::new(process) as Box<dyn RuntimeChild>)
+    }
+}
+
 /// A spawned GPU runtime child with its observed lifecycle.
 struct RuntimeProcess {
     pid: u32,
-    started_at_ms: u128,
     child: Child,
 }
 
@@ -462,16 +500,15 @@ impl RuntimeProcess {
             .spawn()
             .map_err(|error| format!("spawn {} -m {}: {error}", binary.display(), model.display()))?;
         let pid = child.id();
-        Ok(Self {
-            pid,
-            started_at_ms: unix_ms(),
-            child,
-        })
+        Ok(Self { pid, child })
+    }
+}
+
+impl RuntimeChild for RuntimeProcess {
+    fn pid(&self) -> u32 {
+        self.pid
     }
 
-    /// Terminate the child and wait for the OS process to actually exit. On `Ok`
-    /// the child is confirmed gone; the caller may then honestly confirm the
-    /// scheduler stop.
     fn stop(&mut self) -> Result<(u128, Option<i32>), String> {
         self.child
             .kill()
@@ -484,26 +521,33 @@ impl RuntimeProcess {
     }
 }
 
-/// The real cross-capability path. When all three weights are verified present,
-/// spawn each runtime under the single GPU lease, record PID/start/stop, and
-/// hand off only after the previous child is confirmed stopped. Otherwise no
-/// process is spawned and the run stays at the NOT VERIFIED classification.
+/// The real cross-capability path. When the LLM and GPU ASR weights are
+/// verified present, spawn each runtime under the single GPU lease, record
+/// PID/start/stop, and hand off only after the previous child is confirmed
+/// stopped. LaMa is CPU-only in the product and is recorded as such, never
+/// spawned. Otherwise no process is spawned and the run stays at the
+/// NOT VERIFIED classification.
 fn drive_concurrency(
+    spawner: &dyn RuntimeSpawner,
     binaries: &BTreeMap<String, PathBuf>,
     assets: &BTreeMap<String, AssetState>,
 ) -> Result<Value, String> {
     let caps: Vec<(&'static str, Id)> = vec![
         (LLM_MANIFEST, capability_asset_id(LLM_MANIFEST)),
         (GPU_ASR_MANIFEST, capability_asset_id(GPU_ASR_MANIFEST)),
-        (LAMA_MANIFEST, capability_asset_id(LAMA_MANIFEST)),
     ];
     let all_verified = caps
         .iter()
         .all(|(manifest_id, _)| matches!(assets.get(*manifest_id), Some(AssetState::Verified { .. })));
+    let lama = json!({
+        "gpu_process": false,
+        "reason": "product LaMa is in-process CPU onnxruntime; GPU LaMa not delivered",
+    });
     if !all_verified {
         return Ok(json!({
             "run": false,
             "reason": "weights not verified present; no runtime process spawned",
+            "lama": lama,
             "records": [],
         }));
     }
@@ -511,8 +555,8 @@ fn drive_concurrency(
     let clock = Arc::new(ManualClock::new());
     let mut scheduler = RuntimeScheduler::with_defaults(clock);
 
-    // Submit all three concurrently; the scheduler grants a single GPU lease and
-    // queues the other two in submission order.
+    // Submit both GPU capabilities concurrently; the scheduler grants a single
+    // GPU lease and queues the other in submission order.
     for (_, asset) in &caps {
         match scheduler.submit(gpu_request(Priority::Interactive, asset.clone())).map_err(|error| error.to_string())? {
             SubmitOutcome::Granted { .. } | SubmitOutcome::Queued { .. } => {}
@@ -539,9 +583,9 @@ fn drive_concurrency(
             Some(AssetState::Verified { path, .. }) => path,
             _ => return Err(format!("{manifest_id} weights not verified")),
         };
-        let mut process = RuntimeProcess::spawn(binary, model)?;
-        let start = process.started_at_ms;
-        let pid = process.pid;
+        let mut process = spawner.spawn(binary, model)?;
+        let start = unix_ms();
+        let pid = process.pid();
 
         // Honest release: mark stopping, actually kill + wait for the child,
         // then confirm only after the OS process is gone.
@@ -559,9 +603,9 @@ fn drive_concurrency(
     }
 
     if scheduler.active_lease(Resource::Gpu).is_some() {
-        return Err("GPU lease leaked after all three runtimes stopped".into());
+        return Err("GPU lease leaked after all runtimes stopped".into());
     }
-    Ok(json!({ "run": true, "records": records }))
+    Ok(json!({ "run": true, "lama": lama, "records": records }))
 }
 
 // ---------------------------------------------------------------------------
@@ -830,11 +874,14 @@ fn run_lease_contract() -> Result<BTreeMap<String, String>, String> {
 /// Exercise the OOM conversion on a real leased scheduler. OOM stops the
 /// runtime, waits, releases the lease, re-reads the budget and grants the next
 /// request, asserting no lease leak and no duplicate submission. The fixed chain
-/// pauses on the first missing verified Asset instead of downloading or falling
-/// back to cloud.
+/// either pauses on a missing verified Asset or lowers the config and hands off;
+/// both branches release cleanly. `budget_reader` re-reads the budget from a
+/// fresh source (a new hardware probe in production), never the same immutable
+/// snapshot twice.
 fn run_oom_contract(
     assets: &BTreeMap<String, AssetState>,
-    snapshot: &HardwareSnapshot,
+    budget_before: u64,
+    budget_reader: impl Fn() -> u64,
 ) -> Result<(Value, BTreeMap<String, String>), String> {
     let mut assertions = BTreeMap::new();
 
@@ -848,8 +895,8 @@ fn run_oom_contract(
     )?;
 
     // The runtime reports OOM. The fixed chain asks whether the next candidate's
-    // verified Asset is present; on this host none are verified, so it pauses on
-    // the first missing candidate.
+    // verified Asset is present. Both outcomes release the lease cleanly; they
+    // differ only in the decision recorded.
     let mut tracker = OomTracker::new(OomStep::S0);
     let decision = tracker.on_failure(false, |candidate| {
         matches!(assets.get(candidate.model_manifest_id), Some(AssetState::Verified { .. }))
@@ -861,18 +908,36 @@ fn run_oom_contract(
                 format!("first OOM paused on missing verified Asset {}", candidate.model_manifest_id),
             );
             json!({
-                "from": "S0",
+                "from": tracker.current_step().as_str(),
                 "decision": "missing_model",
                 "candidate_manifest_id": candidate.model_manifest_id,
                 "candidate_backend": candidate.backend.as_str(),
                 "transitions_used": tracker.transitions_used(),
             })
         }
-        other => return Err(format!("first OOM did not pause on the missing model, got {other:?}")),
+        OomDecision::Lowered { from, to, candidate, transitions_used } => {
+            assertions.insert(
+                "oom_lowered_budget_handoff".into(),
+                format!(
+                    "OOM lowered {} -> {} ({}); the lease is released and the lower config re-admitted",
+                    from.as_str(),
+                    to.as_str(),
+                    candidate.model_manifest_id,
+                ),
+            );
+            json!({
+                "from": from.as_str(),
+                "to": to.as_str(),
+                "decision": "lowered",
+                "candidate_manifest_id": candidate.model_manifest_id,
+                "candidate_backend": candidate.backend.as_str(),
+                "transitions_used": transitions_used,
+            })
+        }
+        other => return Err(format!("unexpected first OOM decision {other:?}")),
     };
 
     // OOM stops the runtime, waits, releases the lease.
-    let budget_before = snapshot.gpu_effective_budget();
     scheduler.request_stop(llm_lease.clone()).map_err(|error| error.to_string())?;
     scheduler.confirm_stopped(llm_lease).map_err(|error| error.to_string())?;
     if scheduler.active_lease(Resource::Gpu).is_some() {
@@ -883,8 +948,8 @@ fn run_oom_contract(
         "OOM stop + confirm freed the GPU lease with no leak".into(),
     );
 
-    // Re-read the budget and grant the next request.
-    let budget_after = snapshot.gpu_effective_budget();
+    // Re-read the budget from a fresh source and grant the next request.
+    let budget_after = budget_reader();
     let next_asset = capability_asset_id(GPU_ASR_MANIFEST);
     let next_request = gpu_request(Priority::Interactive, next_asset.clone());
     let next_id = next_request.request_id.clone();
@@ -1123,6 +1188,8 @@ fn print_summary(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
 
     #[test]
     fn lease_contract_holds_single_lease_and_hands_off_in_order() {
@@ -1156,11 +1223,19 @@ mod tests {
         for class in classes {
             assert_eq!(class.verdict, "NOT VERIFIED");
             assert_eq!(class.asset_state, "absent");
-            assert!(
-                class.reason.as_deref().unwrap_or("").contains("weights"),
-                "unexpected reason: {:?}",
-                class.reason
-            );
+            if class.manifest_id == LAMA_MANIFEST {
+                assert!(
+                    class.reason.as_deref().unwrap_or("").contains("GPU LaMa not delivered"),
+                    "unexpected LaMa reason: {:?}",
+                    class.reason
+                );
+            } else {
+                assert!(
+                    class.reason.as_deref().unwrap_or("").contains("weights"),
+                    "unexpected reason: {:?}",
+                    class.reason
+                );
+            }
         }
     }
 
@@ -1180,25 +1255,88 @@ mod tests {
         assert!(matches!(assets.get(LLM_MANIFEST), Some(AssetState::Tampered { .. })));
     }
 
+    fn verified_asset(manifest_id: &'static str) -> (String, AssetState) {
+        (
+            manifest_id.to_string(),
+            AssetState::Verified {
+                path: PathBuf::from(format!("{manifest_id}.bin")),
+                size_bytes: 1,
+                sha256: Digest::of_hex(&"0".repeat(64)).unwrap(),
+            },
+        )
+    }
+
+    struct FakeChild {
+        pid: u32,
+        events: Rc<RefCell<Vec<String>>>,
+        running: Rc<Cell<bool>>,
+    }
+
+    impl RuntimeChild for FakeChild {
+        fn pid(&self) -> u32 {
+            self.pid
+        }
+
+        fn stop(&mut self) -> Result<(u128, Option<i32>), String> {
+            assert!(
+                self.running.get(),
+                "child pid={} was stopped twice or never started",
+                self.pid
+            );
+            self.running.set(false);
+            self.events.borrow_mut().push(format!("stop:pid={}", self.pid));
+            Ok((100, Some(0)))
+        }
+    }
+
+    /// Records spawn/stop and enforces that at most one child runs at a time:
+    /// a spawn while the previous child is still running, or a double stop,
+    /// panics. This makes the handoff ordering observable without real binaries.
+    struct FakeSpawner {
+        events: Rc<RefCell<Vec<String>>>,
+        running: Rc<Cell<bool>>,
+        next_pid: Cell<u32>,
+    }
+
+    impl Default for FakeSpawner {
+        fn default() -> Self {
+            Self {
+                events: Rc::new(RefCell::new(Vec::new())),
+                running: Rc::new(Cell::new(false)),
+                next_pid: Cell::new(0),
+            }
+        }
+    }
+
+    impl RuntimeSpawner for FakeSpawner {
+        fn spawn(&self, binary: &Path, model: &Path) -> Result<Box<dyn RuntimeChild>, String> {
+            assert!(
+                !self.running.get(),
+                "a runtime was spawned before the previous one stopped"
+            );
+            self.running.set(true);
+            let pid = self.next_pid.get();
+            self.next_pid.set(pid + 1);
+            self.events.borrow_mut().push(format!(
+                "spawn:{} -m {} -> pid={}",
+                binary.display(),
+                model.display(),
+                pid
+            ));
+            Ok(Box::new(FakeChild {
+                pid,
+                events: self.events.clone(),
+                running: self.running.clone(),
+            }))
+        }
+    }
+
     #[test]
-    fn oom_releases_the_lease_and_grants_the_next_request() {
-        use transly_core::Time;
-        let snapshot = HardwareSnapshot {
-            os: "macos".into(),
-            arch: "aarch64".into(),
-            physical_ram_bytes: None,
-            available_ram_bytes: None,
-            cpu_features: vec![],
-            devices: vec![],
-            probe: ProbeResult::Available,
-            diagnostics: vec![],
-            runtime_build: "llama.cpp-b12973".into(),
-            probed_at: Time::try_from("2026-12-05T00:00:00.000Z".to_string()).unwrap(),
-            fingerprint: Digest::of_hex(&"0".repeat(64)).unwrap(),
-        };
+    fn oom_missing_model_releases_the_lease_and_grants_the_next_request() {
         let assets = BTreeMap::new();
-        let (record, assertions) = run_oom_contract(&assets, &snapshot).expect("oom contract");
+        let (record, assertions) = run_oom_contract(&assets, 1000, || 900).expect("oom contract");
         assert_eq!(record["decision"], "missing_model");
+        assert_eq!(record["from"], "S0");
         for name in [
             "oom_missing_weights_pause",
             "oom_releases_lease_without_leak",
@@ -1207,5 +1345,100 @@ mod tests {
         ] {
             assert!(assertions.contains_key(name), "missing {name}");
         }
+        assert!(
+            assertions["oom_next_request_granted"].contains("1000 -> 900"),
+            "fresh budget re-read not reflected: {}",
+            assertions["oom_next_request_granted"]
+        );
+    }
+
+    #[test]
+    fn oom_lowered_budget_releases_and_hands_off() {
+        // With the LLM weights verified, the fixed chain lowers the config
+        // instead of pausing on a missing model.
+        let assets = BTreeMap::from([verified_asset(LLM_MANIFEST)]);
+        let (record, assertions) = run_oom_contract(&assets, 1000, || 900).expect("oom contract");
+        assert_eq!(record["decision"], "lowered");
+        assert_eq!(record["from"], "S0");
+        assert_eq!(record["to"], "S1");
+        for name in [
+            "oom_lowered_budget_handoff",
+            "oom_releases_lease_without_leak",
+            "oom_next_request_granted",
+            "oom_no_duplicate_submission",
+        ] {
+            assert!(assertions.contains_key(name), "missing {name}");
+        }
+        assert!(
+            assertions["oom_next_request_granted"].contains("1000 -> 900"),
+            "fresh budget re-read not reflected: {}",
+            assertions["oom_next_request_granted"]
+        );
+    }
+
+    #[test]
+    fn drive_concurrency_spawns_stops_and_hands_off_in_order() {
+        let binaries = BTreeMap::from([
+            (LLM_MANIFEST.to_string(), PathBuf::from("/fake/llama-server")),
+            (GPU_ASR_MANIFEST.to_string(), PathBuf::from("/fake/whisper-cli")),
+        ]);
+        let mut assets = BTreeMap::from([verified_asset(LLM_MANIFEST), verified_asset(GPU_ASR_MANIFEST)]);
+        // A verified LaMa weight must still never spawn a process (CPU-only).
+        assets.insert(
+            LAMA_MANIFEST.to_string(),
+            AssetState::Verified {
+                path: PathBuf::from("model.onnx"),
+                size_bytes: 1,
+                sha256: Digest::of_hex(&"0".repeat(64)).unwrap(),
+            },
+        );
+
+        let spawner = FakeSpawner::default();
+        let result = drive_concurrency(&spawner, &binaries, &assets).expect("drive concurrency");
+
+        assert_eq!(result["run"], json!(true));
+        assert_eq!(result["lama"]["gpu_process"], json!(false));
+        let records = result["records"].as_array().expect("records array");
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["manifest_id"], LLM_MANIFEST);
+        assert_eq!(records[0]["pid"], 0);
+        assert_eq!(records[0]["exit_code"], 0);
+        assert_eq!(records[1]["manifest_id"], GPU_ASR_MANIFEST);
+        assert_eq!(records[1]["pid"], 1);
+        assert_eq!(records[1]["exit_code"], 0);
+
+        // Each child is spawned then stopped before the next is spawned
+        // (request_stop -> kill+wait -> confirm_stopped -> next grant), so no
+        // two runtimes overlap and the lease never leaks.
+        assert_eq!(
+            *spawner.events.borrow(),
+            vec![
+                "spawn:/fake/llama-server -m qwen3-8b-q4_k_m.bin -> pid=0".to_string(),
+                "stop:pid=0".to_string(),
+                "spawn:/fake/whisper-cli -m whisper-turbo-ggml.bin -> pid=1".to_string(),
+                "stop:pid=1".to_string(),
+            ]
+        );
+        assert!(!spawner.running.get(), "a runtime was left running after handoff");
+    }
+
+    #[test]
+    fn drive_concurrency_all_verified_gate_blocks_spawn() {
+        let binaries = BTreeMap::from([
+            (LLM_MANIFEST.to_string(), PathBuf::from("/fake/llama-server")),
+            (GPU_ASR_MANIFEST.to_string(), PathBuf::from("/fake/whisper-cli")),
+        ]);
+        // LLM verified but GPU ASR absent -> not all verified -> no spawn.
+        let assets = BTreeMap::from([verified_asset(LLM_MANIFEST)]);
+
+        let spawner = FakeSpawner::default();
+        let result = drive_concurrency(&spawner, &binaries, &assets).expect("drive concurrency");
+
+        assert_eq!(result["run"], json!(false));
+        assert!(result["records"].as_array().expect("records array").is_empty());
+        assert!(
+            spawner.events.borrow().is_empty(),
+            "no runtime may be spawned when the weights are not all verified"
+        );
     }
 }

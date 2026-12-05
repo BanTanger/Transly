@@ -13,12 +13,15 @@
   --faults all --evidence verification/runtime-contention/host` 把 LLM、GPU ASR
   variant 与 LaMa 作为三个 GPU 重任务并发提交，采集设备/租约/进程记录并分类缺测。
   权重经 catalog 逐项校验（大小 + sha256）通过后才会真正拉起运行时进程
-  （llama-server / whisper-cli / onnxruntime）并记录 PID/起止时间。
+  （llama-server / whisper-cli）并记录 PID/起止时间。LaMa 不拉起进程：产品 LaMa
+  是进程内 Python `onnxruntime.InferenceSession(providers=["CPUExecutionProvider"])`，
+  不争夺 GPU 租约，标记 `NOT VERIFIED`（`GPU LaMa not delivered`），绝不 spawn
+  不存在的 `onnxruntime` 可执行文件。
 - **缺测分类**：本宿主具备真实 Metal GPU 与 `llama-server`、`whisper-cli` 二进制，
-  缺失的只有 Qwen3/Whisper/LaMa 权重。三项能力均标记 `NOT VERIFIED`
-  （`no <model> weights`），空文件报 `empty <model> weights`、篡改报
-  `<model> weights size/hash mismatch`；不下载权重、不以 CPU ASR 或 fake 代替 GPU
-  竞争。
+  缺失的只有 Qwen3/Whisper/LaMa 权重。LLM 与 GPU ASR 标记 `NOT VERIFIED`
+  （`no <model> weights`），LaMa 标记 `NOT VERIFIED`（`GPU LaMa not delivered`）；
+  空文件报 `empty <model> weights`、篡改报 `<model> weights size/hash mismatch`；
+  不下载权重、不以 CPU ASR 或 fake 代替 GPU 竞争。
 
 ## 复跑
 
