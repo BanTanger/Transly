@@ -25,7 +25,7 @@
 use std::time::Duration;
 
 use transly_core::{
-    stage_in_pipeline, AsrOutput, Digest, Id, InputRef, JobOptions, Lang, OcrOutput,
+    stage_in_pipeline, AsrOutput, Digest, EmptyPayload, Id, InputRef, JobOptions, Lang, OcrOutput,
     OutputFormat, Pipeline, ProviderProfile, SegmentOutput, Stage, TranslateOutput,
 };
 use transly_runtime::engine::EngineSupervisor;
@@ -162,6 +162,22 @@ pub struct AsrDispatch<'a> {
     pub deadline: Duration,
 }
 
+/// One image unit call (`repair_image`, `typeset` or `export`). The frozen unit
+/// contract carries no image payload, so the engine resolves the page state from
+/// its workspace; this dispatch carries only the frozen envelope.
+pub struct ImageDispatch<'a> {
+    pub key: RouteKey,
+    pub supervisor: &'a EngineSupervisor,
+    pub job_id: Id,
+    pub generation: u32,
+    pub unit_key: Digest,
+    pub input_fingerprint: Digest,
+    pub execution_fingerprint: Digest,
+    pub input_refs: Vec<InputRef>,
+    pub options: JobOptions,
+    pub deadline: Duration,
+}
+
 pub type SegmentHandler =
     for<'a> fn(SegmentDispatch<'a>) -> Result<SegmentOutput, PipelineDispatchError>;
 pub type TranslateHandler =
@@ -170,6 +186,8 @@ pub type OcrHandler =
     for<'a> fn(OcrDispatch<'a>) -> Result<OcrOutput, PipelineDispatchError>;
 pub type AsrHandler =
     for<'a> fn(AsrDispatch<'a>) -> Result<AsrOutput, PipelineDispatchError>;
+pub type ImageHandler =
+    for<'a> fn(ImageDispatch<'a>) -> Result<EmptyPayload, PipelineDispatchError>;
 
 #[derive(Clone, Copy)]
 pub enum StageHandler {
@@ -179,6 +197,9 @@ pub enum StageHandler {
     Ocr(OcrHandler),
     Vad(AsrHandler),
     Transcribe(AsrHandler),
+    RepairImage(ImageHandler),
+    Typeset(ImageHandler),
+    Export(ImageHandler),
 }
 
 impl StageHandler {
@@ -190,6 +211,9 @@ impl StageHandler {
             Self::Ocr(_) => Stage::Ocr,
             Self::Vad(_) => Stage::Vad,
             Self::Transcribe(_) => Stage::Transcribe,
+            Self::RepairImage(_) => Stage::RepairImage,
+            Self::Typeset(_) => Stage::Typeset,
+            Self::Export(_) => Stage::Export,
         }
     }
 }
@@ -328,6 +352,10 @@ mod tests {
         )))
     }
 
+    fn image_stub(_call: ImageDispatch<'_>) -> Result<EmptyPayload, PipelineDispatchError> {
+        Ok(EmptyPayload {})
+    }
+
     #[test]
     fn builtin_registry_advertises_ocr_routes() {
         let registry = PipelineRegistry::builtin().expect("builtin registry");
@@ -349,6 +377,58 @@ mod tests {
             ))
             .expect("ocr page route");
         assert!(matches!(ocr, StageHandler::Ocr(_)));
+    }
+
+    #[test]
+    fn builtin_registry_advertises_image_routes() {
+        let registry = PipelineRegistry::builtin().expect("builtin registry");
+        let repair = registry
+            .resolve(RouteKey::new(
+                Pipeline::Capture,
+                Stage::RepairImage,
+                InputSubtype::Page,
+                OutputFormat::None,
+            ))
+            .expect("repair_image page route");
+        assert!(matches!(repair, StageHandler::RepairImage(_)));
+        let typeset = registry
+            .resolve(RouteKey::new(
+                Pipeline::Capture,
+                Stage::Typeset,
+                InputSubtype::Page,
+                OutputFormat::None,
+            ))
+            .expect("typeset page route");
+        assert!(matches!(typeset, StageHandler::Typeset(_)));
+        for format in [OutputFormat::Png, OutputFormat::Webp, OutputFormat::Pdf] {
+            let export = registry
+                .resolve(RouteKey::new(
+                    Pipeline::Capture,
+                    Stage::Export,
+                    InputSubtype::Page,
+                    format,
+                ))
+                .expect("export page route");
+            assert!(matches!(export, StageHandler::Export(_)));
+        }
+    }
+
+    #[test]
+    fn image_stage_outside_capture_is_rejected() {
+        let route = RouteDescriptor {
+            key: RouteKey::new(
+                Pipeline::Speech,
+                Stage::Typeset,
+                InputSubtype::Page,
+                OutputFormat::None,
+            ),
+            handler: StageHandler::Typeset(image_stub),
+        };
+        let error = PipelineRegistry::from_groups(&[&[route]]);
+        assert!(
+            matches!(error, Err(PipelineDispatchError::StageNotInPipeline(_))),
+            "typeset is not in the speech pipeline"
+        );
     }
 
     #[test]

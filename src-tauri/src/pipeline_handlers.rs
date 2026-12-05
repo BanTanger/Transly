@@ -6,6 +6,9 @@
 #[path = "pipeline_handlers/asr.rs"]
 pub(crate) mod asr;
 
+#[path = "pipeline_handlers/image.rs"]
+pub(crate) mod image;
+
 #[path = "pipeline_handlers/ocr.rs"]
 pub(crate) mod ocr;
 
