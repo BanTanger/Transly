@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 use transly_app::jobs::{JobHost, JobHostConfig};
-use transly_app::ui_dispatch::{invoke_checked, UiHost};
+use transly_app::ui_dispatch::{invoke_checked, invoke_envelope, UiHost};
 use transly_core::{Id, ProviderProfile};
 use transly_runtime::engine::EngineLaunch;
 use transly_runtime::llm::ProviderCredential;
@@ -137,4 +137,24 @@ fn text_job_can_be_created_paged_and_cancelled_through_the_command_table() {
     assert!(unknown.is_err(), "unknown command was accepted");
 
     host.shutdown();
+}
+
+#[test]
+fn invoke_envelope_wraps_success_and_failure_as_data() {
+    let host = UiHost::new(None);
+
+    // Registered command, no host mounted: the failure is an envelope, not a
+    // rejected promise.
+    let unavailable = invoke_envelope(&host, "get_job", None);
+    assert_eq!(unavailable["schema_version"], 1);
+    assert_eq!(unavailable["ok"], false);
+    assert_eq!(unavailable["error"]["code"], "INTERNAL_ERROR");
+    assert_eq!(unavailable["error"]["retryable"], true);
+    assert!(unavailable["error"]["message_key"].is_string());
+
+    // A name outside the frozen table is `INVALID_ARGUMENT`.
+    let unknown = invoke_envelope(&host, "not_a_command", None);
+    assert_eq!(unknown["ok"], false);
+    assert_eq!(unknown["error"]["code"], "INVALID_ARGUMENT");
+    assert_eq!(unknown["error"]["retryable"], false);
 }

@@ -115,13 +115,31 @@ pub fn invoke_checked(host: &UiHost, command: &str, args: Option<Value>) -> Resu
     host.invoke(command, args.unwrap_or(Value::Object(serde_json::Map::new())))
 }
 
+/// The WebView command entry: every reply is the §2.9 `Result<T>` envelope, and
+/// a failure is data (`ok:false`) rather than a rejected promise, so the
+/// adapter keeps one code path.
+pub fn invoke_envelope(host: &UiHost, command: &str, args: Option<Value>) -> Value {
+    match invoke_checked(host, command, args) {
+        Ok(data) => json!({ "schema_version": 1, "ok": true, "data": data }),
+        Err(error) => json!({
+            "schema_version": 1,
+            "ok": false,
+            "error": {
+                "code": error.code,
+                "message_key": error.message_key,
+                "retryable": error.retryable,
+            },
+        }),
+    }
+}
+
 #[tauri::command]
 pub fn ui_invoke(
     state: State<'_, UiHost>,
     command: String,
     args: Option<Value>,
-) -> Result<Value, ApiError> {
-    invoke_checked(&state, &command, args)
+) -> Value {
+    invoke_envelope(&state, &command, args)
 }
 
 #[tauri::command]
