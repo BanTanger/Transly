@@ -11,6 +11,7 @@ from transly_engine.web.errors import PrivateTargetError, UrlValidationError
 from transly_engine.web.urls import (
     _urllib_fetch,
     check_redirects,
+    fetch_public,
     is_public_ip,
     resolve_host,
     validate_public_url,
@@ -98,6 +99,83 @@ def test_real_resolver_resolves_localhost_to_private():
     addresses = resolve_host("localhost", 443)
     assert addresses
     assert all(not is_public_ip(address) for address in addresses)
+
+
+REDIRECT_ADDRESSES = {
+    "public.test": ["8.8.8.8"],
+    "www.public.test": ["1.1.1.1"],
+    "private.test": ["10.0.0.5"],
+}
+
+
+def redirect_resolver(host: str, port: int):
+    return REDIRECT_ADDRESSES.get(host, [])
+
+
+def test_public_redirect_chain_follows_and_revalidates_each_hop():
+    # A public http -> https -> www chain is normal for a pasted link: the body
+    # must come from the canonical final URL, and each hop is pinned to its own
+    # freshly validated addresses rather than a re-resolution.
+    chain = {
+        "http://public.test/start": ("https://public.test/moved", 302),
+        "https://public.test/moved": ("https://www.public.test/article", 301),
+    }
+    calls: list[tuple[str, tuple[str, ...]]] = []
+
+    def fetch(url: str, addresses: list[str]):
+        calls.append((url, tuple(addresses)))
+        target = chain.get(url)
+        if target is not None:
+            location, status = target
+            return b"", status, {"location": location}
+        return b"<html>body</html>", 200, {"Content-Type": "text/html"}
+
+    body, canonical, status, _headers = fetch_public(
+        "http://public.test/start", resolver=redirect_resolver, fetch=fetch
+    )
+    assert body == b"<html>body</html>"
+    assert status == 200
+    assert canonical.url == "https://www.public.test/article"
+    assert calls == [
+        ("http://public.test/start", ("8.8.8.8",)),
+        ("https://public.test/moved", ("8.8.8.8",)),
+        ("https://www.public.test/article", ("1.1.1.1",)),
+    ]
+
+
+def test_public_redirect_to_private_is_refused_before_fetching_it():
+    calls: list[str] = []
+
+    def fetch(url: str, addresses: list[str]):
+        calls.append(url)
+        return b"", 302, {"Location": "http://private.test/landing"}
+
+    with pytest.raises(PrivateTargetError):
+        fetch_public("https://public.test/start", resolver=redirect_resolver, fetch=fetch)
+    # The private hop is classified from its validated resolution and never
+    # dialed.
+    assert calls == ["https://public.test/start"]
+
+
+def test_redirect_without_location_is_refused():
+    def fetch(url: str, addresses: list[str]):
+        return b"", 302, {}
+
+    with pytest.raises(UrlValidationError):
+        fetch_public("https://public.test/start", resolver=redirect_resolver, fetch=fetch)
+
+
+def test_redirect_chain_has_a_hop_limit():
+    def fetch(url: str, addresses: list[str]):
+        return b"", 302, {"Location": "https://public.test/again"}
+
+    with pytest.raises(UrlValidationError):
+        fetch_public(
+            "https://public.test/start",
+            resolver=redirect_resolver,
+            fetch=fetch,
+            max_hops=2,
+        )
 
 
 class _Redirector(http.server.BaseHTTPRequestHandler):

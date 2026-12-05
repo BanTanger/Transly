@@ -13,8 +13,11 @@ browser) classifies instead of failing with a bare ``ImportError``.
 
 from __future__ import annotations
 
+import os
 import shutil
-from pathlib import Path
+import sys
+from pathlib import PureWindowsPath
+from typing import Callable, Mapping
 
 from .errors import BrowserNotFoundError, DependencyError
 
@@ -25,39 +28,93 @@ __all__ = ["detect_supported_browser", "render_spa"]
 # is deliberately absent rather than silently launching Playwright's bundled
 # WebKit (a different engine from the user's Safari).
 _BROWSER_CANDIDATES = (
-    ("chrome", "google-chrome", "chrome", "Google Chrome"),
-    ("edge", "msedge", "microsoft-edge", "Microsoft Edge"),
+    ("chrome", ("google-chrome", "google-chrome-stable", "chrome"), "Google Chrome"),
+    ("edge", ("microsoft-edge", "microsoft-edge-stable", "msedge"), "Microsoft Edge"),
 )
 
+# Windows installers do not add chrome.exe / msedge.exe to PATH, so the
+# standard per-machine and per-user install locations are the only reliable
+# signal there. The variable name is matched case-insensitively because Windows
+# environment names are, while ``os.environ`` preserves the spelling it was set
+# with (``ProgramFiles`` vs ``PROGRAMFILES``).
+_WINDOWS_INSTALLS = {
+    "chrome": (
+        ("PROGRAMFILES", r"Google\Chrome\Application\chrome.exe"),
+        ("PROGRAMFILES(X86)", r"Google\Chrome\Application\chrome.exe"),
+        ("LOCALAPPDATA", r"Google\Chrome\Application\chrome.exe"),
+    ),
+    "edge": (
+        ("PROGRAMFILES(X86)", r"Microsoft\Edge\Application\msedge.exe"),
+        ("PROGRAMFILES", r"Microsoft\Edge\Application\msedge.exe"),
+        ("LOCALAPPDATA", r"Microsoft\Edge\Application\msedge.exe"),
+    ),
+}
 
-def _macos_app_bundle(name: str) -> Path:
-    return Path("/Applications") / f"{name}.app"
+_SUPPORTED_CHANNELS = frozenset({"chrome", "edge"})
+
+# The rest of the engine speaks "chrome"/"edge", but Playwright's chromium
+# channel for Edge is "msedge" and rejects the shorter name with
+# ``Unsupported chromium channel "edge"``. Chrome keeps its own name.
+_PLAYWRIGHT_CHANNELS = {"chrome": "chrome", "edge": "msedge"}
+
+Which = Callable[[str], "str | None"]
+Exists = Callable[[str], bool]
 
 
-def detect_supported_browser() -> str | None:
-    """Return the channel name of a supported system browser, or ``None``.
+def _windows_environ(environ: Mapping[str, str], name: str) -> str | None:
+    """Read a Windows environment variable with case-insensitive name matching."""
 
-    Chromium channels (Chrome, Edge) are supported because Playwright drives
-    them headless over CDP; a system with neither returns ``None``.
-    """
-
-    for channel, command, _alt, app in _BROWSER_CANDIDATES:
-        if shutil.which(command) or shutil.which(_alt):
-            return channel
-        if _macos_app_bundle(app).is_dir():
-            return channel
+    wanted = name.lower()
+    for key, value in environ.items():
+        if key.lower() == wanted:
+            return value
     return None
 
 
-_SUPPORTED_CHANNELS = frozenset({"chrome", "edge"})
+def detect_supported_browser(
+    *,
+    system: str | None = None,
+    which: Which | None = None,
+    exists: Exists | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> str | None:
+    """Return the channel name of a supported system browser, or ``None``.
+
+    Chromium channels (Chrome, Edge) are supported because Playwright drives
+    them headless over CDP; a system with neither returns ``None``. Detection
+    checks ``PATH`` everywhere, the macOS application bundle on macOS and the
+    standard installer locations on Windows, where the executables are not on
+    ``PATH``. The seams default to the real system and exist so the resolution
+    is testable on a fake filesystem.
+    """
+
+    system = sys.platform if system is None else system
+    which = shutil.which if which is None else which
+    exists = os.path.exists if exists is None else exists
+    environ = os.environ if environ is None else environ
+    for channel, commands, app in _BROWSER_CANDIDATES:
+        if any(which(command) for command in commands):
+            return channel
+        if system == "darwin" and exists(f"/Applications/{app}.app"):
+            return channel
+        if system.startswith("win"):
+            for variable, relative in _WINDOWS_INSTALLS[channel]:
+                folder = _windows_environ(environ, variable)
+                if not folder:
+                    continue
+                candidate = PureWindowsPath(folder, *relative.split("\\"))
+                if exists(str(candidate)):
+                    return channel
+    return None
 
 
 def render_spa(url: str, *, channel: str | None = None) -> str:
     """Render one URL in a fresh isolated context and return the DOM HTML.
 
-    ``channel`` defaults to the detected system browser. No user profile,
-    storage state or cookie is attached; the context is closed before the DOM
-    string is returned.
+    ``channel`` defaults to the detected system browser and names the engine's
+    browser ("chrome" or "edge"); it is mapped to Playwright's chromium channel
+    name before launch. No user profile, storage state or cookie is attached;
+    the context is closed before the DOM string is returned.
     """
 
     browser = channel or detect_supported_browser()
@@ -70,7 +127,7 @@ def render_spa(url: str, *, channel: str | None = None) -> str:
     try:
         with sync_playwright() as playwright:
             context = playwright.chromium.launch(
-                channel=browser, headless=True
+                channel=_PLAYWRIGHT_CHANNELS[browser], headless=True
             ).new_context()
             try:
                 page = context.new_page()

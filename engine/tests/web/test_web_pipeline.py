@@ -19,6 +19,7 @@ from transly_engine.web.errors import (
     PrivateTargetError,
 )
 from transly_engine.web.pipeline import (
+    FetchedPage,
     build_fixture_seams,
     run_extract_web,
     run_resolve_link,
@@ -157,3 +158,48 @@ def test_clean_url_resolves():
         "https://article.test/static", resolver=s["resolver"], fetcher=s["fetcher"]
     )
     assert canonical.url == "https://article.test/static"
+
+
+def test_extraction_uses_the_canonical_url_after_a_public_redirect():
+    # The real fetcher follows validated redirects; extraction, rendering and
+    # relative image resolution must use the final URL, not the http first hop.
+    s = seams("static")
+
+    def redirected(url: str) -> FetchedPage:
+        page = s["fetch_html"](url)
+        return FetchedPage(url="https://www.article.test/static", html=page.html)
+
+    document = run_extract_web(
+        "http://article.test/static",
+        fetch_html=redirected,
+        extract=s["extract"],
+        render=s["render"],
+    )
+    assert document.url == "https://www.article.test/static"
+    image = next(unit for unit in document.units if unit.kind == "image")
+    assert image.image_src == "https://www.article.test/images/cover.png"
+
+
+def test_real_fetch_reports_the_canonical_url(monkeypatch):
+    from transly_engine.web import urls
+    from transly_engine.web.pipeline import _real_fetch_html
+
+    def fake_fetch_public(url: str):
+        assert url == "http://article.test/start"
+        return (
+            b"<html><body><p>body</p></body></html>",
+            urls.CanonicalUrl(
+                url="https://www.article.test/start",
+                scheme="https",
+                host="www.article.test",
+                port=None,
+                path="/start",
+            ),
+            200,
+            {},
+        )
+
+    monkeypatch.setattr(urls, "fetch_public", fake_fetch_public)
+    page = _real_fetch_html("http://article.test/start")
+    assert page.url == "https://www.article.test/start"
+    assert "body" in page.html

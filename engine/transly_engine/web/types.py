@@ -27,7 +27,9 @@ def redact_query(url: str) -> str:
     A signed or session-token image URL carries a query that is only valid for
     the page's own fetch; persisting it verbatim would store an expiring
     credential. The download uses the full URL, but every persisted form
-    (``image_src``, the ``fetch_images`` ``src``) keeps only the durable base.
+    (``image_src``, the ``fetch_images`` ``src`` and ``links[].href``) keeps only
+    the durable base. A retained body link is not re-fetched, so its query is
+    dropped too: design 15 §2.4 keeps the target, never its parameters.
     """
 
     if not url:
@@ -106,7 +108,8 @@ class WebUnit:
             payload["image_title"] = self.image_title
         if self.links:
             payload["links"] = [
-                {"href": link.href, "text": link.text} for link in self.links
+                {"href": redact_query(link.href), "text": link.text}
+                for link in self.links
             ]
         return payload
 

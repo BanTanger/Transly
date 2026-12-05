@@ -14,6 +14,9 @@ dependencies = [
     # system Chrome/Edge over CDP and never bundles a browser itself. Both are
     # imported lazily so a stripped engine still classifies a missing runtime.
     "trafilatura>=1.8,<3",
+    # Trafilatura returns its body as an lxml element; the extractor serializes
+    # it directly, so lxml is declared rather than left as a transitive dep.
+    "lxml>=5,<7",
     "playwright>=1.40,<2",
 ]
 

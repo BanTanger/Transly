@@ -10,6 +10,9 @@ The check runs in two layers:
 2. ``check_redirects`` re-runs the address check for every redirect hop so a
    public-looking URL that bounces to ``127.0.0.1`` is refused before any body
    is fetched.
+3. ``fetch_public`` fetches the body the same way: every redirect hop is
+   re-validated and dialed only at the addresses that validation approved, and
+   the body comes from the canonical final URL.
 
 The resolver and fetcher are small injectable seams so the driver and the unit
 suite can test the exact classification without the network; the product path
@@ -34,6 +37,7 @@ __all__ = [
     "CanonicalUrl",
     "check_redirects",
     "fetch_pinned",
+    "fetch_public",
     "is_public_ip",
     "resolve_host",
     "validate_public_url",
@@ -128,16 +132,15 @@ def _split(url: str) -> urllib.parse.SplitResult:
         raise UrlValidationError(f"malformed URL: {error}") from error
 
 
-def validate_public_url(
+def _parse_public(
     url: str,
-    *,
-    resolver: Resolver | None = None,
-) -> CanonicalUrl:
-    """Parse, canonicalize and public-check one URL.
+    resolver: Resolver | None,
+) -> tuple[CanonicalUrl, list[str]]:
+    """Validate one URL and return its canonical form plus validated addresses.
 
-    Refuses a missing scheme, userinfo, a fragment, a query, an empty host or a
-    hostname that resolves to a non-public address. Returns the canonical URL
-    with any port normalized into the authority.
+    The addresses are the ones the public check ran on, so a caller can pin the
+    fetch to exactly those and never re-resolve a hostname that could rebind
+    between validation and use.
     """
 
     if not isinstance(url, str) or not url.strip():
@@ -157,7 +160,9 @@ def validate_public_url(
     if host.endswith("."):
         host = host[:-1]
     port = parts.port
-    resolved = (resolver if resolver is not None else resolve_host)(host, port or 443)
+    resolved = list(
+        (resolver if resolver is not None else resolve_host)(host, port or 443)
+    )
     if not resolved:
         raise UrlValidationError(f"host {host!r} does not resolve")
     for address in resolved:
@@ -165,13 +170,32 @@ def validate_public_url(
             raise PrivateTargetError(f"host {host!r} resolves to a non-public address")
     authority = f"{host}:{port}" if port is not None else host
     canonical = urllib.parse.urlunsplit((parts.scheme, authority, parts.path, "", ""))
-    return CanonicalUrl(
-        url=canonical,
-        scheme=parts.scheme,
-        host=host,
-        port=port,
-        path=parts.path or "/",
+    return (
+        CanonicalUrl(
+            url=canonical,
+            scheme=parts.scheme,
+            host=host,
+            port=port,
+            path=parts.path or "/",
+        ),
+        resolved,
     )
+
+
+def validate_public_url(
+    url: str,
+    *,
+    resolver: Resolver | None = None,
+) -> CanonicalUrl:
+    """Parse, canonicalize and public-check one URL.
+
+    Refuses a missing scheme, userinfo, a fragment, a query, an empty host or a
+    hostname that resolves to a non-public address. Returns the canonical URL
+    with any port normalized into the authority.
+    """
+
+    canonical, _addresses = _parse_public(url, resolver)
+    return canonical
 
 
 def check_redirects(
@@ -311,8 +335,9 @@ def fetch_pinned(
 
     The request dials one of ``addresses`` while the ``Host`` header and TLS SNI
     keep the URL's hostname, so a DNS rebind between validation and fetch cannot
-    steer the request to a private target. Redirects are not followed: the
-    caller re-validates every hop through :func:`check_redirects`. A connection
+    steer the request to a private target. Redirects are not followed here:
+    :func:`fetch_public` re-validates every hop and calls this per hop, while a
+    caller that only probes uses :func:`check_redirects`. A connection
     failure on one address falls through to the next validated address; an HTTP
     response (including an error status) is returned as-is.
     """
@@ -340,3 +365,49 @@ def fetch_pinned(
         except Exception as error:  # noqa: BLE001 - classified by the caller
             last_error = error
     raise UrlValidationError(f"pinned fetch failed: {last_error}") from last_error
+
+
+PinnedFetcher = Callable[[str, list[str]], tuple[bytes, int, dict[str, str]]]
+
+
+def _header(headers: dict[str, str], name: str) -> str | None:
+    """Read one response header case-insensitively."""
+
+    wanted = name.lower()
+    for key, value in headers.items():
+        if key.lower() == wanted:
+            return value
+    return None
+
+
+def fetch_public(
+    url: str,
+    *,
+    resolver: Resolver | None = None,
+    fetch: PinnedFetcher | None = None,
+    max_hops: int = 5,
+) -> tuple[bytes, CanonicalUrl, int, dict[str, str]]:
+    """Fetch ``url``, following only validated public redirects.
+
+    A public http to https (or host canonicalization) redirect is normal for a
+    pasted link, so every 3xx ``Location`` is re-validated and the next hop is
+    fetched pinned to that hop's own validated addresses. A redirect to a
+    private address is refused before it is dialed. Returns the final body, the
+    canonical URL that produced it, the final status and its headers.
+    """
+
+    fetch = fetch_pinned if fetch is None else fetch
+    current, addresses = _parse_public(url, resolver)
+    for _ in range(max_hops + 1):
+        body, status, headers = fetch(current.url, addresses)
+        if 300 <= status < 400:
+            location = _header(headers, "location")
+            if not location:
+                raise UrlValidationError(
+                    f"HTTP {status} redirect without a Location header"
+                )
+            target = urllib.parse.urljoin(current.url, location)
+            current, addresses = _parse_public(target, resolver)
+            continue
+        return body, current, status, headers
+    raise UrlValidationError(f"redirect chain exceeds {max_hops} hops")

@@ -1787,6 +1787,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "jsonschema" },
+    { name = "lxml" },
     { name = "playwright" },
     { name = "trafilatura" },
     { name = "yt-dlp" },
@@ -1819,6 +1820,7 @@ requires-dist = [
     { name = "faster-whisper", marker = "extra == 'asr'", specifier = ">=1.0,<2" },
     { name = "fugashi", marker = "extra == 'ocr'", specifier = ">=1.2.2" },
     { name = "jsonschema", specifier = "==4.25.1" },
+    { name = "lxml", specifier = ">=5,<7" },
     { name = "numpy", marker = "extra == 'asr'", specifier = ">=1.26,<3" },
     { name = "numpy", marker = "extra == 'ocr'", specifier = ">=1.26,<3" },
     { name = "numpy", marker = "extra == 'test'", specifier = ">=1.26,<3" },

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
@@ -19,7 +20,6 @@ from .errors import (
     ExtractionError,
     ImageFetchError,
     LoginWallError,
-    PrivateTargetError,
 )
 from .extract import (
     MIN_OUTPUT_SIZE,
@@ -33,6 +33,7 @@ from .types import WebDocument
 from .urls import CanonicalUrl, check_redirects
 
 __all__ = [
+    "FetchedPage",
     "build_fixture_seams",
     "detect_login_wall",
     "run_extract_web",
@@ -40,9 +41,18 @@ __all__ = [
     "run_resolve_link",
 ]
 
-HtmlFetcher = Callable[[str], str]
+HtmlFetcher = Callable[[str], "FetchedPage"]
 Extractor = Callable[[str, str, bool], WebDocument]
 Renderer = Callable[[str], str]
+
+
+@dataclass(frozen=True, slots=True)
+class FetchedPage:
+    """One fetched page: the canonical URL after validated redirects, and its HTML."""
+
+    url: str
+    html: str
+
 
 # A page is a login wall when it exposes a password field and carries no
 # meaningful article body: the login form is the whole page.
@@ -71,24 +81,21 @@ def _body_text_length(html: str) -> int:
     return len(re.sub(r"\s+", "", stripped))
 
 
-def _real_fetch_html(url: str) -> str:
-    import urllib.parse
+def _real_fetch_html(url: str) -> FetchedPage:
+    """Fetch the page, following only validated public redirects.
 
-    from .urls import fetch_pinned, is_public_ip, resolve_host
+    A pasted public link commonly redirects http to https or to the ``www``
+    host. `fetch_public` re-validates and pins every hop, so the body arrives
+    from the canonical URL instead of the first hop's 301 being classified as a
+    failed page.
+    """
 
-    parts = urllib.parse.urlsplit(url)
-    host = parts.hostname or ""
-    port = parts.port or (443 if parts.scheme == "https" else 80)
-    addresses = resolve_host(host, port)
-    if not addresses:
-        raise ExtractionError(f"host {host!r} does not resolve")
-    for address in addresses:
-        if not is_public_ip(address):
-            raise PrivateTargetError(f"host {host!r} resolves to a non-public address")
-    body, status, _headers = fetch_pinned(url, addresses)
+    from .urls import fetch_public
+
+    body, canonical, status, _headers = fetch_public(url)
     if not 200 <= status < 300:
         raise ExtractionError(f"page fetch returned HTTP {status}")
-    return body.decode("utf-8", errors="replace")
+    return FetchedPage(url=canonical.url, html=body.decode("utf-8", errors="replace"))
 
 
 def _real_extract(html: str, url: str, rendered: bool) -> WebDocument:
@@ -129,28 +136,32 @@ def run_extract_web(
 ) -> WebDocument:
     """Fetch, extract, render on the SPA signal, and return the ordered body.
 
-    The page is fetched once and statically extracted. An empty or near-empty
-    body is the SPA signal: the page is rendered in a fresh isolated context and
-    re-extracted. A login wall is refused before any rendering, and a missing
-    browser surfaces as :class:`BrowserNotFoundError` from the renderer.
+    The page is fetched once and statically extracted. Public redirects are
+    followed inside the real fetcher, so every later step (extraction, rendering
+    and relative image resolution) uses the canonical page URL the body came
+    from. An empty or near-empty body is the SPA signal: the page is rendered in
+    a fresh isolated context and re-extracted. A login wall is refused before
+    any rendering, and a missing browser surfaces as
+    :class:`BrowserNotFoundError` from the renderer.
     """
 
     fetch_html = fetch_html or _real_fetch_html
     extract = extract or _real_extract
     render = render or render_spa
-    html = fetch_html(url)
+    page = fetch_html(url)
+    html = page.html
     if detect_login_wall(html):
         raise LoginWallError("page requires authentication")
     try:
-        document = extract(html, url, False)
+        document = extract(html, page.url, False)
     except ExtractionError:
         document = None
     if document is not None and _is_substantial(document):
         return document
-    rendered_html = render(url)
+    rendered_html = render(page.url)
     if detect_login_wall(rendered_html):
         raise LoginWallError("rendered page requires authentication")
-    return extract(rendered_html, url, True)
+    return extract(rendered_html, page.url, True)
 
 
 def _is_substantial(document: WebDocument) -> bool:
@@ -210,9 +221,9 @@ def build_fixture_seams(fixture_dir: Path, fixture: str):
             return chain[0], "302"
         return url, "200"
 
-    def fetch_html(url: str) -> str:
+    def fetch_html(url: str) -> FetchedPage:
         html = (fixture_dir / f"{fixture}.html").read_text(encoding="utf-8")
-        return html
+        return FetchedPage(url=url, html=html)
 
     def render(url: str) -> str:
         rendered = fixture_dir / f"{fixture}.rendered.html"

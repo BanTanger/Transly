@@ -168,10 +168,11 @@ def fetch_images(context: Any) -> Mapping[str, Any]:
         manifest = _manifest(context)
         seam = build_fixture_seams(fixture, manifest.get("fixture", "images"))
         downloader = seam["downloader"]
+    document = _document(payload, url)
     downloaded, failed = run_fetch_images(
-        _document(payload, url),
+        document,
         downloader=downloader,
-        referer=url,
+        referer=document.url,
     )
     _write_result(
         context,
@@ -218,7 +219,7 @@ def _document(payload: dict, url: str) -> WebDocument:
         if isinstance(unit, dict)
     )
     return WebDocument(
-        url=url,
+        url=payload.get("url") or url,
         title=payload.get("title", ""),
         language=payload.get("language", "und"),
         units=units,

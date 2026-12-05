@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from transly_engine.web.extract import extract_body, parse_blocks, struct_to_document
-from transly_engine.web.types import redact_query, WebUnit
+from transly_engine.web.types import redact_query, WebLink, WebUnit
 
 
 HTML = """\
@@ -119,3 +119,22 @@ def test_query_bearing_image_url_is_redacted_when_serialized():
     assert unit.as_dict()["image_src"] == "https://cdn.test/i.png"
     assert redact_query("https://cdn.test/i.png#frag") == "https://cdn.test/i.png"
     assert redact_query("") == ""
+
+
+def test_query_bearing_link_href_is_redacted_when_serialized():
+    # design 15 §2.4 keeps a retained body link's target but never its query
+    # parameters: a query can carry a per-session token.
+    unit = WebUnit(
+        ordinal=0,
+        kind="paragraph",
+        text="A paragraph with a link.",
+        dom_path="body/article/p[0]",
+        links=(
+            WebLink(href="https://site.test/article?session=secret", text="read more"),
+            WebLink(href="https://site.test/plain", text="plain"),
+        ),
+    )
+    assert unit.as_dict()["links"] == [
+        {"href": "https://site.test/article", "text": "read more"},
+        {"href": "https://site.test/plain", "text": "plain"},
+    ]
