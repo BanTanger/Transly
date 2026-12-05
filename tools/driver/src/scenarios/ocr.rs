@@ -20,8 +20,8 @@ use transly_app::jobs::{
 };
 use transly_app::PipelineDispatcher;
 use transly_core::{
-    Digest, EmptyPayload, ErrorCode, Id, InputAssetRef, InputAssetTag, InputRef, JobOptions,
-    Label, Lang, OutputFormat, Pipeline, Quality, Stage, UnitOutput, UnitPayload, UnitSpec,
+    Digest, ErrorCode, Id, InputAssetRef, InputAssetTag, InputRef, JobOptions, Label, Lang,
+    OcrUnit, OutputFormat, Pipeline, Quality, Stage, UnitOutput, UnitPayload, UnitSpec,
 };
 use transly_runtime::engine::{EngineLaunch, EngineSettings, EngineSupervisor};
 use uuid::Uuid;
@@ -145,13 +145,15 @@ fn options() -> JobOptions {
     }
 }
 
-fn unit_spec(stage: Stage) -> UnitSpec {
+fn unit_spec(stage: Stage, image_path: &Path) -> UnitSpec {
     UnitSpec {
         stage,
         unit_key: digest(1),
         input_fingerprint: digest(2),
         execution_fingerprint: digest(3),
-        payload: UnitPayload::Empty(EmptyPayload {}),
+        payload: UnitPayload::Ocr(OcrUnit {
+            image_path: image_path.to_string_lossy().into_owned(),
+        }),
     }
 }
 
@@ -161,9 +163,10 @@ fn dispatch_ocr(
     supervisor: &EngineSupervisor,
     job_id: &Id,
     asset_id: &Id,
+    page: &Path,
     stage: Stage,
 ) -> Result<(), String> {
-    let unit = unit_spec(stage);
+    let unit = unit_spec(stage, page);
     let input_refs = vec![InputRef::Asset(InputAssetRef {
         kind: InputAssetTag::Asset,
         asset_id: asset_id.clone(),
@@ -184,8 +187,8 @@ fn dispatch_ocr(
         observer: &mut observer,
     };
     match dispatcher.dispatch(call) {
-        Ok(UnitOutput::Empty(_)) => Ok(()),
-        Ok(_) => Err(format!("{stage:?} returned a non-empty result")),
+        Ok(UnitOutput::Ocr(_)) => Ok(()),
+        Ok(_) => Err(format!("{stage:?} returned a non-OCR result")),
         Err(failure) => Err(format!(
             "{stage:?} was refused: {} ({})",
             failure.message_key,
@@ -197,6 +200,7 @@ fn dispatch_ocr(
 fn engine_launch(
     config: &Config,
     workspace: &Path,
+    page: &Path,
     with_fixtures: bool,
     model_assets: Option<&Path>,
 ) -> Result<EngineLaunch, String> {
@@ -205,16 +209,13 @@ fn engine_launch(
     if !entry.is_file() {
         return Err(format!("engine entry is missing: {}", entry.display()));
     }
-    let page = std::fs::canonicalize(config.fixtures.join("manga-page-01.png"))
-        .map_err(|error| format!("resolve fixture page: {error}"))?;
     let mut launch = EngineLaunch::new(&config.python)
         .arg(&entry)
         .cwd(engine.clone())
         .env("PYTHONPATH", engine.clone())
-        .env("TRANSLY_OCR_IMAGE", page.clone())
         .env("TRANSLY_WORKSPACE", workspace)
         .resource(&entry)
-        .resource(&page);
+        .resource(page);
     if with_fixtures {
         let fixtures = std::fs::canonicalize(&config.fixtures)
             .map_err(|error| format!("resolve --fixtures: {error}"))?;
@@ -254,8 +255,11 @@ fn execute(config: &Config) -> Result<(), String> {
         return Err(format!("the delivered registry is invalid: {error}"));
     }
 
+    let page = std::fs::canonicalize(config.fixtures.join("manga-page-01.png"))
+        .map_err(|error| format!("resolve fixture page: {error}"))?;
+
     let supervisor = EngineSupervisor::start(
-        engine_launch(config, &workspace, true, config.model_assets.as_deref())?,
+        engine_launch(config, &workspace, &page, true, config.model_assets.as_deref())?,
         EngineSettings::default(),
     )
     .map_err(|error| format!("start engine: {error}"))?;
@@ -268,9 +272,10 @@ fn execute(config: &Config) -> Result<(), String> {
         &supervisor,
         &job_id,
         &asset_id,
+        &page,
         Stage::DetectText,
     )?;
-    dispatch_ocr(&dispatcher, &supervisor, &job_id, &asset_id, Stage::Ocr)?;
+    dispatch_ocr(&dispatcher, &supervisor, &job_id, &asset_id, &page, Stage::Ocr)?;
 
     let result = read_json(&workspace.join(format!("ocr-{job_id}.json")))?;
     assert_rtl_order(&result)?;
@@ -282,13 +287,14 @@ fn execute(config: &Config) -> Result<(), String> {
         engine_launch(
             config,
             &workspace,
+            &page,
             false,
             Some(Path::new("/nonexistent-models")),
         )?,
         EngineSettings::default(),
     )
     .map_err(|error| format!("start engine: {error}"))?;
-    let missing_unit = unit_spec(Stage::Ocr);
+    let missing_unit = unit_spec(Stage::Ocr, &page);
     let missing_input_refs = vec![InputRef::Asset(InputAssetRef {
         kind: InputAssetTag::Asset,
         asset_id: asset_id.clone(),

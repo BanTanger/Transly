@@ -126,3 +126,100 @@ def test_missing_inference_dependency_is_not_a_missing_model():
 
     with pytest.raises(DependencyError, match="transly_engine_never_installed_xyz"):
         _import("transly_engine_never_installed_xyz")
+
+
+def test_detector_postprocess_assigns_unique_layout_addresses():
+    # Two separated text components on one real page must land in distinct
+    # (panel, bubble, line) addresses, never the old all-zero collision.
+    from transly_engine.ocr.detect import _assign_layout
+
+    layout = _assign_layout(
+        [
+            (100.0, 100.0, 200.0, 300.0),   # left component
+            (320.0, 100.0, 420.0, 300.0),   # right component, same row
+        ]
+    )
+    assert len(layout) == 2
+    assert len(set(layout)) == 2  # unique addresses
+
+
+def test_detector_postprocess_stacked_components_get_distinct_lines():
+    from transly_engine.ocr.detect import _assign_layout
+
+    # Two components in the same panel and bubble (overlapping y-band) must
+    # differ by line ordinal, so their durable locators never collide.
+    layout = _assign_layout(
+        [
+            (100.0, 100.0, 300.0, 260.0),   # top line
+            (100.0, 140.0, 300.0, 300.0),   # bottom line, same bubble
+        ]
+    )
+    assert len(set(layout)) == 2
+    assert layout[0][:2] == layout[1][:2]  # same panel and bubble
+    assert layout[0][2] != layout[1][2]    # different line ordinal
+
+
+def test_model_assets_require_uses_the_instance_field(tmp_path):
+    # A custom requirement on the instance must be verified, not the module
+    # constant; otherwise a swapped requirement silently verifies the wrong id.
+    from transly_engine.ocr.model_assets import ModelRequirement
+
+    content = b"fake-detector-bytes"
+    digest = hashlib.sha256(content).hexdigest()
+    requirement = ModelRequirement("fake-det", (("fake-det.onnx", digest),))
+    root = tmp_path / "models"
+    files_dir = root / "installed" / "asset-1" / "files"
+    files_dir.mkdir(parents=True)
+    (root / "installed" / "asset-1" / "manifest.json").write_text(
+        json.dumps({"id": "fake-det"}), encoding="utf-8"
+    )
+    (files_dir / "fake-det.onnx").write_bytes(content)
+
+    assets = ModelAssets(root=root, detector=requirement)
+    assert assets.require_detector() is None  # resolves the custom id, not the constant
+    assert assets.files_dir(requirement) == files_dir
+
+
+def test_rec_alphabet_reads_onnx_metadata_not_a_key_file():
+    from transly_engine.ocr.recognize import _rec_alphabet
+
+    assert _rec_alphabet({"character": "a\nb\nc"}) == ["a", "b", "c"]
+
+
+def test_rec_alphabet_missing_metadata_is_a_missing_model():
+    from transly_engine.ocr.recognize import _rec_alphabet
+
+    with pytest.raises(MissingModelError, match="rapidocr-ppocrv5-onnx"):
+        _rec_alphabet({})
+
+
+def test_rapid_ocr_catalog_layout_does_not_require_a_key_file(tmp_path):
+    # A catalog-shaped install (rec/inference.onnx, no ppocr_keys_v1.txt) must
+    # clear the requirement and fail only on the missing onnxruntime runtime,
+    # never on a key file the installer does not write.
+    from transly_engine.ocr.model_assets import ModelRequirement
+    from transly_engine.ocr.recognize import RapidOcrRecognizer
+    from transly_engine.ocr.types import DetectedRegion
+
+    content = b"onnx-bytes"
+    digest = hashlib.sha256(content).hexdigest()
+    requirement = ModelRequirement(
+        "rapidocr-ppocrv5-onnx", (("rec/inference.onnx", digest),)
+    )
+    root = tmp_path / "models"
+    files_dir = root / "installed" / "asset-1" / "files" / "rec"
+    files_dir.mkdir(parents=True)
+    (root / "installed" / "asset-1" / "manifest.json").write_text(
+        json.dumps({"id": "rapidocr-ppocrv5-onnx"}), encoding="utf-8"
+    )
+    (files_dir / "inference.onnx").write_bytes(content)
+
+    recognizer = RapidOcrRecognizer(
+        ModelAssets(root=root, rapid_ocr=requirement)
+    )
+    region = DetectedRegion(
+        polygon=((0.1, 0.1), (0.2, 0.1), (0.2, 0.2), (0.1, 0.2)),
+        confidence=1.0,
+    )
+    with pytest.raises(DependencyError):
+        recognizer.recognize(Path("page.png"), region)

@@ -23,6 +23,10 @@ ocr = [
     "pillow>=10,<12",
     "torch>=2.3,<3",
     "transformers>=4.44,<5",
+    # manga-ocr tokenizer runtime: a missing fugashi/unidic-lite makes the
+    # tokenizer import fail, which the adapter classifies as a DependencyError.
+    "fugashi>=1.2.2",
+    "unidic-lite>=1.0.8",
 ]
 
 [build-system]

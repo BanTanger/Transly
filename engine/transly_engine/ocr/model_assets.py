@@ -149,13 +149,13 @@ class ModelAssets:
         return _find_files_dir(requirement, self.root)
 
     def require_manga(self) -> None:
-        _verify(MANGA_OCR, self.root)
+        _verify(self.manga_ocr, self.root)
 
     def require_detector(self) -> None:
-        _verify(COMIC_DETECTOR, self.root)
+        _verify(self.detector, self.root)
 
     def require_rapid_ocr(self) -> None:
-        _verify(RAPID_OCR, self.root)
+        _verify(self.rapid_ocr, self.root)
 
 
 def resolve_model_assets(root: Path) -> ModelAssets:

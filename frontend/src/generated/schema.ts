@@ -3102,6 +3102,50 @@ export const contractsSchema: AnySchemaObject =   {
         ],
         "type": "string"
       },
+      "OcrOutput": {
+        "additionalProperties": false,
+        "description": "`detect_text`/`ocr` unit output. The blocks land in the workspace artifact and every non-fatal observation (low confidence, empty recognition) reaches the Job through ``warnings`` instead of being dropped.",
+        "properties": {
+          "warnings": {
+            "default": [],
+            "items": {
+              "$ref": "#/$defs/OcrWarning"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "OcrUnit": {
+        "additionalProperties": false,
+        "description": "`detect_text`/`ocr` unit input: the granted page image the engine reads. The host resolves this absolute path from the per-Job file grant and never accepts a path invented by the WebView.",
+        "properties": {
+          "image_path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "image_path"
+        ],
+        "type": "object"
+      },
+      "OcrWarning": {
+        "additionalProperties": false,
+        "description": "One non-fatal OCR observation surfaced to the Job, never a silent success.",
+        "properties": {
+          "code": {
+            "$ref": "#/$defs/WarningCode"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "type": "object"
+      },
       "OrderSource": {
         "enum": [
           "extractor",
@@ -5594,6 +5638,9 @@ export const contractsSchema: AnySchemaObject =   {
           },
           {
             "$ref": "#/$defs/EmptyPayload"
+          },
+          {
+            "$ref": "#/$defs/OcrOutput"
           }
         ]
       },
@@ -5604,6 +5651,9 @@ export const contractsSchema: AnySchemaObject =   {
           },
           {
             "$ref": "#/$defs/SegmentUnit"
+          },
+          {
+            "$ref": "#/$defs/OcrUnit"
           },
           {
             "$ref": "#/$defs/EmptyPayload"
@@ -5656,10 +5706,34 @@ export const contractsSchema: AnySchemaObject =   {
             "if": {
               "properties": {
                 "stage": {
+                  "enum": [
+                    "detect_text",
+                    "ocr"
+                  ]
+                }
+              },
+              "required": [
+                "stage"
+              ]
+            },
+            "then": {
+              "properties": {
+                "payload": {
+                  "$ref": "#/$defs/OcrUnit"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "stage": {
                   "not": {
                     "enum": [
                       "translate",
-                      "segment"
+                      "segment",
+                      "detect_text",
+                      "ocr"
                     ]
                   }
                 }
@@ -5780,10 +5854,34 @@ export const contractsSchema: AnySchemaObject =   {
             "if": {
               "properties": {
                 "stage": {
+                  "enum": [
+                    "detect_text",
+                    "ocr"
+                  ]
+                }
+              },
+              "required": [
+                "stage"
+              ]
+            },
+            "then": {
+              "properties": {
+                "result": {
+                  "$ref": "#/$defs/OcrOutput"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "stage": {
                   "not": {
                     "enum": [
                       "translate",
-                      "segment"
+                      "segment",
+                      "detect_text",
+                      "ocr"
                     ]
                   }
                 }
@@ -5896,10 +5994,34 @@ export const contractsSchema: AnySchemaObject =   {
             "if": {
               "properties": {
                 "stage": {
+                  "enum": [
+                    "detect_text",
+                    "ocr"
+                  ]
+                }
+              },
+              "required": [
+                "stage"
+              ]
+            },
+            "then": {
+              "properties": {
+                "payload": {
+                  "$ref": "#/$defs/OcrUnit"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "stage": {
                   "not": {
                     "enum": [
                       "translate",
-                      "segment"
+                      "segment",
+                      "detect_text",
+                      "ocr"
                     ]
                   }
                 }

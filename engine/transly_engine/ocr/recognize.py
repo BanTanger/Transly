@@ -95,11 +95,16 @@ class MangaOcrRecognizer:
         model = transformers.VisionEncoderDecoderModel.from_pretrained(
             str(files_dir)
         )
-        tokenizer = transformers.AutoTokenizer.from_pretrained(str(files_dir))
+        # The manga-ocr tokenizer is a real ``transformers`` tokenizer; loading
+        # it can raise ImportError when its fugashi/unidic-lite runtime is not
+        # installed, which is a packaging defect, never a missing model.
+        try:
+            tokenizer = transformers.AutoTokenizer.from_pretrained(str(files_dir))
+        except ImportError as error:
+            dependency = getattr(error, "name", None) or "fugashi/unidic-lite"
+            raise DependencyError(dependency) from error
         crop = _crop_region(image_path, region)
-        # Model input is one RGB crop as NCHW float32 in [0, 1].
-        pixels = torch.from_numpy(_pil_to_array(crop)).float() / 255.0
-        pixels = pixels.permute(2, 0, 1).unsqueeze(0)
+        pixels = _manga_preprocess(torch, crop)
         generated = model.generate(
             pixel_values=pixels,
             max_new_tokens=64,
@@ -136,14 +141,41 @@ class RapidOcrRecognizer:
         tensor = _rec_preprocess(np, crop)
         input_name = session.get_inputs()[0].name
         output = session.run(None, {input_name: tensor})[0]
-        alphabet = _rec_alphabet(np, files_dir)
+        alphabet = _rec_alphabet(_rec_metadata(session))
         text, confidence = _rec_decode(np, output, alphabet)
         return Recognition(text=text, confidence=confidence)
 
 
-def _pil_to_array(rgb: Any) -> Any:
+def _rec_metadata(session: Any) -> dict[str, str]:
+    """The recognition ONNX model's metadata, which carries the character dict.
+
+    The PP-OCRv5 rec export embeds its vocabulary under the ``character``
+    metadata key (this is the same source RapidOCR reads); the catalog installs
+    no separate ``ppocr_keys_v1.txt``, so the adapter never requires one.
+    """
+
+    modelmeta = session.get_modelmeta()
+    custom = getattr(modelmeta, "custom_metadata_map", None)
+    if isinstance(custom, dict):
+        return custom
+    # Older onnxruntime builds expose the same data as metadata_props.
+    props = getattr(modelmeta, "metadata_props", None) or ()
+    return {entry.key: entry.value for entry in props}
+
+
+def _manga_preprocess(torch: Any, crop: Any) -> Any:
+    """manga-ocr image input: grayscale-as-RGB, resize 224, mean/std 0.5.
+
+    The DeiT vision encoder used by manga-ocr-base is trained on 224×224 crops
+    normalized with a 0.5 mean and 0.5 std, so the adapter feeds that exact
+    contract instead of a raw RGB/255 NCHW tensor.
+    """
+
     np = _import("numpy")
-    return np.asarray(rgb, dtype=np.float32)
+    rgb = crop.convert("L").convert("RGB").resize((224, 224))
+    array = np.asarray(rgb, dtype=np.float32) / 255.0
+    normalized = (array - 0.5) / 0.5
+    return torch.from_numpy(normalized).permute(2, 0, 1).unsqueeze(0)
 
 
 def _rec_preprocess(np: Any, crop: Any) -> Any:
@@ -161,19 +193,18 @@ def _rec_preprocess(np: Any, crop: Any) -> Any:
     return normalized[None, None, :, :]
 
 
-def _rec_alphabet(np: Any, files_dir: Path) -> list[str]:
-    """The recognition alphabet, from the model's key file or a built-in set."""
+def _rec_alphabet(meta: dict[str, str]) -> list[str]:
+    """The recognition alphabet from the model's ONNX metadata.
 
-    del np
-    key_path = files_dir / "rec" / "ppocr_keys_v1.txt"
-    if key_path.is_file():
-        try:
-            return key_path.read_text(encoding="utf-8").splitlines()
-        except (OSError, UnicodeDecodeError):
-            pass
-    # A real install ships the full alphabet; the adapter refuses to guess a
-    # production mapping, so recognition fails classified when it is absent.
-    raise MissingModelError("rapidocr-ppocrv5-onnx")
+    ``character`` is the newline-separated PP-OCR key list embedded by the
+    export; when it is absent the model is incomplete and the adapter refuses to
+    guess a production mapping, so recognition fails classified instead.
+    """
+
+    character = meta.get("character")
+    if not character:
+        raise MissingModelError("rapidocr-ppocrv5-onnx")
+    return character.splitlines()
 
 
 def _rec_decode(np: Any, output: Any, alphabet: list[str]) -> tuple[str, float]:

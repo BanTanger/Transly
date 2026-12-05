@@ -14,7 +14,7 @@
 use std::sync::Mutex;
 
 use transly_core::{
-    transport_job_error, EmptyPayload, ErrorCode, Id, Stage, TranslateOutput, UnitOutput,
+    transport_job_error, ErrorCode, Id, OcrOutput, Stage, TranslateOutput, UnitOutput,
     UnitPayload,
 };
 use transly_runtime::engine::EngineError;
@@ -153,10 +153,10 @@ impl StageDispatch for PipelineDispatcher {
                 dispatch_translate(handler, call, key).map(UnitOutput::Translate)
             }
             (StageHandler::DetectText(handler), Stage::DetectText) => {
-                dispatch_ocr(handler, call, key).map(UnitOutput::Empty)
+                dispatch_ocr(handler, call, key).map(UnitOutput::Ocr)
             }
             (StageHandler::Ocr(handler), Stage::Ocr) => {
-                dispatch_ocr(handler, call, key).map(UnitOutput::Empty)
+                dispatch_ocr(handler, call, key).map(UnitOutput::Ocr)
             }
             (handler, _) => Err(failure(PipelineDispatchError::HandlerStageMismatch {
                 key,
@@ -238,12 +238,12 @@ fn dispatch_ocr(
     handler: crate::pipeline_registry::OcrHandler,
     call: StageCall<'_>,
     key: RouteKey,
-) -> Result<EmptyPayload, StageFailure> {
+) -> Result<OcrOutput, StageFailure> {
     let unit = call.unit;
-    match &unit.payload {
-        UnitPayload::Empty(_) => {}
+    let image_path = match &unit.payload {
+        UnitPayload::Ocr(payload) => payload.image_path.clone(),
         _ => return Err(invalid_argument("stage.payload")),
-    }
+    };
     handler(OcrDispatch {
         key,
         supervisor: call.supervisor,
@@ -254,6 +254,7 @@ fn dispatch_ocr(
         execution_fingerprint: unit.execution_fingerprint.clone(),
         input_refs: call.input_refs.to_vec(),
         options: call.options.clone(),
+        image_path,
         deadline: OCR_DEADLINE,
     })
     .map_err(failure)

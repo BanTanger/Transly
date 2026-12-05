@@ -1,14 +1,15 @@
 //! Delivered OCR routes for the `capture` pipeline.
 //!
 //! `detect_text` and `ocr` run the real Python OCR adapter through the engine.
-//! Rust only forwards the frozen unit envelope (``EmptyPayload``); the engine
-//! resolves the granted image and model assets and performs detection and
-//! recognition. A missing model, low confidence or empty recognition is handled
-//! by the engine, never by fabricating a region or a translation here.
+//! Rust forwards the frozen unit envelope and the granted page image path
+//! (resolved from the per-Job file grant); the engine resolves model assets and
+//! performs detection and recognition. A missing model, low confidence or empty
+//! recognition is handled by the engine and reported through the returned
+//! warnings, never by fabricating a region or a translation here.
 
 use transly_core::{
-    EmptyPayload, EngineRunParams, OutputFormat, Pipeline, Stage, UnitOutput, UnitPayload,
-    UnitSpec, Validate,
+    EngineRunParams, OcrOutput, OcrUnit, OutputFormat, Pipeline, Stage, UnitOutput,
+    UnitPayload, UnitSpec, Validate,
 };
 
 use crate::pipeline_registry::{
@@ -36,11 +37,11 @@ pub(crate) static ROUTES: &[RouteDescriptor] = &[
     },
 ];
 
-fn detect_text(call: OcrDispatch<'_>) -> Result<EmptyPayload, PipelineDispatchError> {
+fn detect_text(call: OcrDispatch<'_>) -> Result<OcrOutput, PipelineDispatchError> {
     run_stage(call, Stage::DetectText)
 }
 
-fn ocr(call: OcrDispatch<'_>) -> Result<EmptyPayload, PipelineDispatchError> {
+fn ocr(call: OcrDispatch<'_>) -> Result<OcrOutput, PipelineDispatchError> {
     run_stage(call, Stage::Ocr)
 }
 
@@ -48,7 +49,7 @@ fn ocr(call: OcrDispatch<'_>) -> Result<EmptyPayload, PipelineDispatchError> {
 fn run_stage(
     call: OcrDispatch<'_>,
     stage: Stage,
-) -> Result<EmptyPayload, PipelineDispatchError> {
+) -> Result<OcrOutput, PipelineDispatchError> {
     let OcrDispatch {
         supervisor,
         job_id,
@@ -58,6 +59,7 @@ fn run_stage(
         execution_fingerprint,
         input_refs,
         options,
+        image_path,
         deadline,
         ..
     } = call;
@@ -66,7 +68,7 @@ fn run_stage(
         unit_key: unit_key.clone(),
         input_fingerprint: input_fingerprint.clone(),
         execution_fingerprint: execution_fingerprint.clone(),
-        payload: UnitPayload::Empty(EmptyPayload {}),
+        payload: UnitPayload::Ocr(OcrUnit { image_path }),
     };
     let params = EngineRunParams {
         job_id: job_id.clone(),
@@ -91,7 +93,7 @@ fn run_stage(
         ));
     }
     match result.result {
-        UnitOutput::Empty(output) => Ok(output),
+        UnitOutput::Ocr(output) => Ok(output),
         _ => Err(PipelineDispatchError::InvalidOutput(
             "engine returned a payload for another stage",
         )),

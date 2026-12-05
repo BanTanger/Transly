@@ -25,7 +25,7 @@
 use std::time::Duration;
 
 use transly_core::{
-    stage_in_pipeline, Digest, EmptyPayload, Id, InputRef, JobOptions, Lang, OutputFormat,
+    stage_in_pipeline, Digest, Id, InputRef, JobOptions, Lang, OcrOutput, OutputFormat,
     Pipeline, ProviderProfile, SegmentOutput, Stage, TranslateOutput,
 };
 use transly_runtime::engine::EngineSupervisor;
@@ -123,9 +123,9 @@ pub struct TranslateDispatch<'a> {
     pub observer: &'a mut dyn StageObserver,
 }
 
-/// One OCR unit call (`detect_text` or `ocr`). The image and model assets are
-/// resolved by the engine from the runtime-granted resources; this dispatch only
-/// carries the frozen unit envelope and the input refs.
+/// One OCR unit call (`detect_text` or `ocr`). The granted page image path is
+/// resolved by the caller from the per-Job file grant and carried here; the
+/// engine resolves model assets from its runtime-granted resources.
 pub struct OcrDispatch<'a> {
     pub key: RouteKey,
     pub supervisor: &'a EngineSupervisor,
@@ -136,6 +136,7 @@ pub struct OcrDispatch<'a> {
     pub execution_fingerprint: Digest,
     pub input_refs: Vec<InputRef>,
     pub options: JobOptions,
+    pub image_path: String,
     pub deadline: Duration,
 }
 
@@ -144,7 +145,7 @@ pub type SegmentHandler =
 pub type TranslateHandler =
     for<'a> fn(TranslateDispatch<'a>) -> Result<TranslateOutput, PipelineDispatchError>;
 pub type OcrHandler =
-    for<'a> fn(OcrDispatch<'a>) -> Result<EmptyPayload, PipelineDispatchError>;
+    for<'a> fn(OcrDispatch<'a>) -> Result<OcrOutput, PipelineDispatchError>;
 
 #[derive(Clone, Copy)]
 pub enum StageHandler {
@@ -284,8 +285,10 @@ mod tests {
         }
     }
 
-    fn detect_text_stub(_call: OcrDispatch<'_>) -> Result<EmptyPayload, PipelineDispatchError> {
-        Ok(EmptyPayload {})
+    fn detect_text_stub(_call: OcrDispatch<'_>) -> Result<OcrOutput, PipelineDispatchError> {
+        Ok(OcrOutput {
+            warnings: Vec::new(),
+        })
     }
 
     fn translate_stub(_call: TranslateDispatch<'_>) -> Result<TranslateOutput, PipelineDispatchError> {

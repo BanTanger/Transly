@@ -1,12 +1,14 @@
 """Delivered OCR routes for the `capture` pipeline.
 
-`detect_text` and `ocr` run the real OCR adapter in Python. The adapter resolves
-model assets from the models root the runtime grants through ``TRANSLY_MODEL_ASSETS``
-and never downloads; a missing required weight raises ``CapabilityUnavailable``
-so the protocol worker classifies the pause instead of fabricating a region or a
-translation. A missing inference runtime raises ``DependencyError`` (distinct
-from a missing model) and propagates as a classified engine failure. Low
-confidence and empty recognition keep the original image and attach a warning;
+`detect_text` and `ocr` run the real OCR adapter in Python. The granted page
+image arrives through the closed ``OcrUnit`` stage payload (``image_path``); the
+adapter resolves model assets from the models root the runtime grants through
+``TRANSLY_MODEL_ASSETS`` and never downloads. A missing required weight raises
+``CapabilityUnavailable`` so the protocol worker classifies the pause instead of
+fabricating a region or a translation. A missing inference runtime raises
+``DependencyError`` (distinct from a missing model) and propagates as a
+classified engine failure. Low confidence and empty recognition keep the
+original image and attach a warning that the stage result returns to the Job;
 they never become an empty success.
 
 The synthetic fixture seam is enabled only by the explicit ``--test-fixtures``
@@ -44,10 +46,16 @@ def _env(name: str) -> str | None:
 
 
 def _resolve(context: Any) -> tuple[Path, Path | None]:
-    """Resolve the granted image path and the argv-gated fixture seam."""
+    """Resolve the granted image path and the argv-gated fixture seam.
 
-    image = _env("TRANSLY_OCR_IMAGE")
-    if not image:
+    The image path arrives through the closed ``OcrUnit`` stage payload (the
+    Rust host resolved it from the per-Job file grant); a missing path is a
+    classified ``CapabilityUnavailable``, never a fallback to process env.
+    """
+
+    payload = getattr(context, "payload", None)
+    image = payload.get("image_path") if isinstance(payload, Mapping) else None
+    if not image or not isinstance(image, str):
         raise CapabilityUnavailable("OCR image path is not granted by the runtime")
     fixture: Path | None = None
     fixtures_dir = test_fixtures_dir()
@@ -104,11 +112,15 @@ def detect_text(context: Any) -> Mapping[str, Any]:
     except MissingModelError as error:
         raise CapabilityUnavailable(str(error)) from error
     _write_result(context, "detect_text", _page_of_detection(output))
-    return {}
+    return {"warnings": []}
 
 
 def ocr(context: Any) -> Mapping[str, Any]:
-    """Run detection and recognition, persist ordered blocks, return ``Empty``."""
+    """Run detection and recognition, persist ordered blocks, return warnings.
+
+    Every non-fatal observation (low confidence, empty recognition) reaches the
+    Job through the returned ``warnings`` field, never only a workspace file.
+    """
 
     image, fixture = _resolve(context)
     try:
@@ -118,7 +130,12 @@ def ocr(context: Any) -> Mapping[str, Any]:
     except MissingModelError as error:
         raise CapabilityUnavailable(str(error)) from error
     _write_result(context, "ocr", result.as_dict())
-    return {}
+    return {
+        "warnings": [
+            {"code": warning.code, "message": warning.message}
+            for warning in result.warnings
+        ]
+    }
 
 
 ROUTES = (

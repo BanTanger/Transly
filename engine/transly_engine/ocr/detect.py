@@ -163,7 +163,9 @@ def _comic_postprocess(
     The model emits a text-region mask (and, in the full checkpoint, a
     panel/bubble layout map). This adapter thresholds the mask, labels connected
     components, and emits one clockwise polygon per component, normalized to the
-    upright page. The exact output slot ordering is model-specific and is not
+    upright page. Every component gets a distinct ``(panel, bubble, line)``
+    layout address (design 15 §2.5.6), so a real page never collides on a
+    durable locator. The exact output slot ordering is model-specific and is not
     exercised here because the weight is not redistributed.
     """
 
@@ -174,22 +176,137 @@ def _comic_postprocess(
         mask = mask.max(axis=0)
     binary = (mask > 0.5).astype(np.uint8)
     components = _connected_components(np, binary)
+    polygons = [_component_polygon(component) for component in components]
+    polygons = [polygon for polygon in polygons if len(polygon) >= 3]
+    layout = _assign_layout(
+        [_component_bbox(polygon) for polygon in polygons]
+    )
     regions: list[DetectedRegion] = []
-    for component in components:
-        polygon = _component_polygon(component)
-        if len(polygon) < 3:
-            continue
+    for polygon, (panel, bubble, line) in zip(polygons, layout):
         normalized = normalize_polygon(polygon, width=width, height=height)
         regions.append(
             DetectedRegion(
                 polygon=normalized,
                 confidence=1.0,
-                panel=0,
-                bubble=0,
-                line=0,
+                panel=panel,
+                bubble=bubble,
+                line=line,
             )
         )
     return regions
+
+
+# A horizontal gutter wider than this fraction of the page width separates two
+# panels in the same row; a vertical gutter wider than the same fraction of the
+# page height separates two bubbles in the same panel.
+_GUTTER_FRACTION = 0.12
+
+
+def _component_bbox(polygon: tuple[tuple[float, float], ...]) -> tuple[float, float, float, float]:
+    """Axis-aligned bbox of one component polygon in pixel space."""
+
+    xs = [point[0] for point in polygon]
+    ys = [point[1] for point in polygon]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def _band_indices(
+    indices: list[int],
+    boxes: list[tuple[float, float, float, float]],
+    *,
+    axis: str,
+) -> list[list[int]]:
+    """Group box indices into overlap bands along one axis (stable input order)."""
+
+    get_lo = (lambda box: box[1]) if axis == "y" else (lambda box: box[0])
+    get_hi = (lambda box: box[3]) if axis == "y" else (lambda box: box[2])
+    bands: list[list[int]] = []
+    lo: list[float] = []
+    hi: list[float] = []
+    for index in sorted(indices, key=lambda i: get_lo(boxes[i])):
+        box = boxes[index]
+        placed = False
+        for band_index, band in enumerate(bands):
+            if get_lo(box) < hi[band_index] and lo[band_index] < get_hi(box):
+                band.append(index)
+                hi[band_index] = max(hi[band_index], get_hi(box))
+                placed = True
+                break
+        if not placed:
+            bands.append([index])
+            lo.append(get_lo(box))
+            hi.append(get_hi(box))
+    return bands
+
+
+def _split_by_gap(
+    indices: list[int],
+    boxes: list[tuple[float, float, float, float]],
+    gap: float,
+) -> list[list[int]]:
+    """Split left-to-right ordered indices at horizontal gaps wider than ``gap``."""
+
+    ordered = sorted(indices, key=lambda i: boxes[i][0])
+    clusters: list[list[int]] = []
+    current: list[int] = [ordered[0]]
+    for index in ordered[1:]:
+        if boxes[index][0] - boxes[current[-1]][2] > gap:
+            clusters.append(current)
+            current = [index]
+        else:
+            current.append(index)
+    clusters.append(current)
+    return clusters
+
+
+def _assign_layout(
+    boxes: list[tuple[float, float, float, float]],
+) -> list[tuple[int, int, int]]:
+    """Assign a unique ``(panel, bubble, line)`` address to each component.
+
+    Panels are identified by banding components into horizontal rows
+    (top-to-bottom) and splitting each row into right-to-left panels at wide
+    gutters; bubbles repeat the same rule inside a panel; lines run top-to-bottom
+    inside a bubble. Every component lands in exactly one address, so two or more
+    text components can never share a durable locator.
+    """
+
+    if not boxes:
+        return []
+    page_width = max(box[2] for box in boxes) - min(box[0] for box in boxes) or 1.0
+    page_height = max(box[3] for box in boxes) - min(box[1] for box in boxes) or 1.0
+    panel_gap = page_width * _GUTTER_FRACTION
+    bubble_gap = page_height * _GUTTER_FRACTION
+
+    count = len(boxes)
+    panels: list[int] = [0] * count
+    bubbles: list[int] = [0] * count
+    lines: list[int] = [0] * count
+
+    panel_id = 0
+    panel_members: list[list[int]] = []
+    for row in _band_indices(list(range(count)), boxes, axis="y"):
+        clusters = _split_by_gap(row, boxes, panel_gap)
+        # Read panels right-to-left inside a row.
+        clusters.sort(key=lambda cluster: max(boxes[i][0] for i in cluster), reverse=True)
+        for cluster in clusters:
+            for index in cluster:
+                panels[index] = panel_id
+            panel_members.append(list(cluster))
+            panel_id += 1
+
+    bubble_id = 0
+    for members in panel_members:
+        for row in _band_indices(members, boxes, axis="y"):
+            clusters = _split_by_gap(row, boxes, bubble_gap)
+            clusters.sort(key=lambda cluster: max(boxes[i][0] for i in cluster), reverse=True)
+            for cluster in clusters:
+                for line, index in enumerate(sorted(cluster, key=lambda i: boxes[i][1])):
+                    bubbles[index] = bubble_id
+                    lines[index] = line
+                bubble_id += 1
+
+    return list(zip(panels, bubbles, lines))
 
 
 def _connected_components(np: Any, binary: Any) -> list[Any]:

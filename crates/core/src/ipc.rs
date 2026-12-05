@@ -380,6 +380,7 @@ impl Validate for UnitSpec {
 pub enum UnitPayload {
     Translate(TranslateUnit),
     Segment(SegmentUnit),
+    Ocr(OcrUnit),
     Empty(EmptyPayload),
 }
 
@@ -388,17 +389,20 @@ impl Validate for UnitPayload {
         match self {
             UnitPayload::Translate(unit) => unit.validate(),
             UnitPayload::Segment(unit) => unit.validate(),
+            UnitPayload::Ocr(unit) => unit.validate(),
             UnitPayload::Empty(empty) => empty.validate(),
         }
     }
 }
 
 /// Closed stage/payload coupling. `translate` and `segment` each require their
-/// own payload; every other Stage carries no structured input.
+/// own payload; `detect_text` and `ocr` carry the granted page image; every
+/// other Stage carries no structured input.
 fn stage_accepts_payload(stage: Stage, payload: &UnitPayload) -> bool {
     match stage {
         Stage::Translate => matches!(payload, UnitPayload::Translate(_)),
         Stage::Segment => matches!(payload, UnitPayload::Segment(_)),
+        Stage::DetectText | Stage::Ocr => matches!(payload, UnitPayload::Ocr(_)),
         _ => matches!(payload, UnitPayload::Empty(_)),
     }
 }
@@ -525,6 +529,25 @@ impl Validate for SegmentOutput {
     }
 }
 
+/// `detect_text`/`ocr` unit input: the granted page image the engine reads.
+/// The host resolves this absolute path from the per-Job file grant and never
+/// accepts a path invented by the WebView.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OcrUnit {
+    pub image_path: String,
+}
+
+impl Validate for OcrUnit {
+    fn validate(&self) -> Validation {
+        if self.image_path.trim().is_empty() {
+            Err("INVALID_ARGUMENT")
+        } else {
+            Ok(())
+        }
+    }
+}
+
 /// Payload for stages that carry no structured unit input.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -532,6 +555,43 @@ pub struct EmptyPayload {}
 
 impl Validate for EmptyPayload {
     fn validate(&self) -> Validation {
+        Ok(())
+    }
+}
+
+/// One non-fatal OCR observation surfaced to the Job, never a silent success.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OcrWarning {
+    pub code: WarningCode,
+    pub message: String,
+}
+
+impl Validate for OcrWarning {
+    fn validate(&self) -> Validation {
+        if self.message.trim().is_empty() {
+            Err("INVALID_ARGUMENT")
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// `detect_text`/`ocr` unit output. The blocks land in the workspace artifact
+/// and every non-fatal observation (low confidence, empty recognition) reaches
+/// the Job through ``warnings`` instead of being dropped.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OcrOutput {
+    #[serde(default)]
+    pub warnings: Vec<OcrWarning>,
+}
+
+impl Validate for OcrOutput {
+    fn validate(&self) -> Validation {
+        for warning in &self.warnings {
+            warning.validate()?;
+        }
         Ok(())
     }
 }
@@ -571,7 +631,11 @@ impl Validate for UnitResult {
 pub enum UnitOutput {
     Translate(TranslateOutput),
     Segment(SegmentOutput),
+    // `Empty` precedes `Ocr` so a bare `{}` resolves to an empty output for
+    // stages without a payload; `Ocr`'s `warnings` default would otherwise
+    // swallow every empty result.
     Empty(EmptyPayload),
+    Ocr(OcrOutput),
 }
 
 impl Validate for UnitOutput {
@@ -579,6 +643,7 @@ impl Validate for UnitOutput {
         match self {
             UnitOutput::Translate(output) => output.validate(),
             UnitOutput::Segment(output) => output.validate(),
+            UnitOutput::Ocr(output) => output.validate(),
             UnitOutput::Empty(empty) => empty.validate(),
         }
     }
@@ -588,6 +653,7 @@ fn stage_accepts_output(stage: Stage, output: &UnitOutput) -> bool {
     match stage {
         Stage::Translate => matches!(output, UnitOutput::Translate(_)),
         Stage::Segment => matches!(output, UnitOutput::Segment(_)),
+        Stage::DetectText | Stage::Ocr => matches!(output, UnitOutput::Ocr(_)),
         _ => matches!(output, UnitOutput::Empty(_)),
     }
 }
@@ -670,6 +736,7 @@ pub fn check_unit_exchange(exchange: &UnitExchange) -> Validation {
         (UnitPayload::Segment(requested), UnitOutput::Segment(produced)) => {
             check_segment_exchange(requested, produced)
         }
+        (UnitPayload::Ocr(_), UnitOutput::Ocr(_)) => Ok(()),
         (UnitPayload::Empty(_), UnitOutput::Empty(_)) => Ok(()),
         _ => Err("INVALID_ARGUMENT"),
     }
