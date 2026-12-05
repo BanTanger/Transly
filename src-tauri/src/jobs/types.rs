@@ -51,6 +51,22 @@ pub struct CreateTextJobArgs {
     pub options: OptionsArgs,
 }
 
+/// Create a PDF Job from a granted source path. The path is the file the native
+/// picker or drop target already produced; the desktop shell routes it through a
+/// file grant, the developer driver passes the fixture path directly. The Job
+/// starts at `render_pages`, so no translation provider is resolved.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreatePdfJobArgs {
+    pub client_request_id: Id,
+    pub pdf_path: String,
+    pub source_lang: Lang,
+    #[serde(default)]
+    pub target_lang: Option<Lang>,
+    #[serde(default)]
+    pub options: OptionsArgs,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateJobArgs {

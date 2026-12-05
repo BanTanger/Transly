@@ -17,6 +17,7 @@ __all__ = [
     "build_born_digital_pdf",
     "build_cross_page_pdf",
     "build_cropped_pdf",
+    "build_malformed_pdf",
     "build_mixed_pdf",
     "build_rotated_pdf",
     "build_scanned_pdf",
@@ -195,12 +196,48 @@ def build_cross_page_pdf(path: Path) -> Path:
     return path
 
 
-def build_cropped_pdf(path: Path) -> Path:
-    """A one-page born-digital PDF with a non-zero CropBox.
+def build_malformed_pdf(path: Path) -> Path:
+    """A two-page PDF whose second page has a malformed ``/MediaBox``.
 
-    The text sits at content (200, 400), inside the CropBox (100, 100, 512, 692),
+    Page 1 is a normal born-digital page; page 2 carries a three-element
+    ``/MediaBox`` array, which pdfplumber rejects with an unclassified
+    ``IndexError`` while pdfium tolerates. It exercises per-page isolation: page
+    1's segments survive and page 2 is marked for OCR with an ``ASSET_MISSING``
+    warning instead of revoking the whole document.
+    """
+
+    canvas = _reportlab()
+    c = canvas.Canvas(str(path), pagesize=(PAGE_WIDTH, PAGE_HEIGHT))
+    c.setFont("Helvetica", 24)
+    c.drawString(72, 720, "Good page text.")
+    c.showPage()
+    c.drawString(72, 720, "Broken page text.")
+    c.showPage()
+    c.save()
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.generic import ArrayObject, NameObject, NumberObject
+
+    writer = PdfWriter()
+    pages = PdfReader(str(path)).pages
+    pages[1][NameObject("/MediaBox")] = ArrayObject(
+        [NumberObject(0), NumberObject(0), NumberObject(int(PAGE_WIDTH))]
+    )
+    for page in pages:
+        writer.add_page(page)
+    with path.open("wb") as stream:
+        writer.write(stream)
+    return path
+
+
+def build_cropped_pdf(path: Path) -> Path:
+    """A one-page born-digital PDF with an asymmetric CropBox.
+
+    The text sits at content (200, 400), inside the CropBox (100, 100, 512, 500),
     so a stored position must normalize against the CropBox origin and size, not
-    the MediaBox (612 x 792).
+    the MediaBox (612 x 792). The CropBox is deliberately asymmetric (its top
+    edge is not ``MediaBox.height - bottom``), so the old
+    ``page.height - cropbox_y1`` formula would place the stored top edge at the
+    wrong point and the rendered-ink check catches it.
     """
 
     canvas = _reportlab()
@@ -214,7 +251,7 @@ def build_cropped_pdf(path: Path) -> Path:
     writer = PdfWriter()
     page = PdfReader(str(path)).pages[0]
     page.cropbox.lower_left = (100, 100)
-    page.cropbox.upper_right = (512, 692)
+    page.cropbox.upper_right = (512, 500)
     writer.add_page(page)
     with path.open("wb") as stream:
         writer.write(stream)

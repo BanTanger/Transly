@@ -7,6 +7,11 @@ pdfplumber reports word coordinates in the upright frame (it applies the page
 rotation) but against the full MediaBox; the CropBox origin and dimensions are
 applied here so a cropped page's stored positions agree with the rendered ink
 and the ``PageInfo`` upright dimensions, never the MediaBox.
+
+Known base-library behaviour, not fixed here: on 180°/270° rotations pdfplumber
+reports words in reversed reading order (``knI`` for ``Ink``), so those pages'
+line fragments keep the reversed character order. The upright geometry is still
+correct; a fix belongs to the text-layer post-processing, not this ticket.
 """
 
 from __future__ import annotations
@@ -60,17 +65,16 @@ def _writing_mode(direction: str, upright: bool) -> WritingMode:
 def _crop_frame(page) -> tuple[float, float, float, float]:
     """The upright CropBox as ``(left, top, width, height)`` in top-left points.
 
-    pdfplumber's ``page.cropbox`` is the upright CropBox in bottom-left PDF
-    points (it already applies the page rotation); ``page.height`` is the
-    upright MediaBox height. The top edge is ``page.height - cropbox_y1``, and
-    the dimensions are the CropBox size, so a cropped page normalizes against
-    its CropBox rather than the MediaBox.
+    pdfplumber's ``page.cropbox`` is already the upright CropBox in top-left
+    points (``_invert_box`` flips the PDF bottom-left origin before exposing it),
+    so ``cropbox[1]`` is the top edge. The CropBox dimensions are its own size,
+    so a cropped page normalizes against its CropBox rather than the MediaBox.
+    An asymmetric CropBox (top edge differs from ``MediaBox.height - bottom``)
+    must therefore use ``cropbox[1]`` directly.
     """
 
-    x0, _y0, x1, y1 = page.cropbox
-    width = x1 - x0
-    height = y1 - _y0
-    return x0, page.height - y1, width, height
+    x0, top, x1, bottom = page.cropbox
+    return x0, top, x1 - x0, bottom - top
 
 
 def _line_bbox(
@@ -161,24 +165,39 @@ def _extract_one(page, page_index: int) -> ExtractedPage:
 def extract_page(pdf_path: Path, page_index: int) -> ExtractedPage:
     """Extract one page's signals and line fragments.
 
-    Raises ``UnsupportedPdfError`` for an unopenable or encrypted source, a page
-    beyond the document, or a page whose text layer cannot be read.
+    Only the requested page is parsed, so a malformed sibling page never revokes
+    this one. Raises ``UnsupportedPdfError`` for an unopenable or encrypted
+    source, a page beyond the document, or a page whose text layer cannot be
+    read.
     """
 
     pdfplumber = _pdfplumber()
     try:
-        document = pdfplumber.open(pdf_path)
+        # pdfplumber's ``pages`` filter is 1-based and restricts construction to
+        # the requested page, so a malformed sibling page is never built (its
+        # ``/MediaBox`` is not read).
+        document = pdfplumber.open(pdf_path, pages=[page_index + 1])
     except Exception as error:  # noqa: BLE001 - decode failures are classified
         raise UnsupportedPdfError(str(error)) from error
+    parsed = False
     try:
-        if page_index >= len(document.pages):
-            raise UnsupportedPdfError(f"page {page_index} is beyond the document")
         try:
-            return _extract_one(document.pages[page_index], page_index)
+            pages = document.pages
+        except Exception as error:  # noqa: BLE001 - a corrupt page is isolated
+            raise UnsupportedPdfError(f"page {page_index}: {error}") from error
+        if not pages:
+            raise UnsupportedPdfError(f"page {page_index} is beyond the document")
+        parsed = True
+        try:
+            return _extract_one(pages[0], page_index)
         except Exception as error:  # noqa: BLE001 - a corrupt page is isolated
             raise UnsupportedPdfError(f"page {page_index}: {error}") from error
     finally:
-        document.close()
+        # A document whose requested page failed to parse is never closed:
+        # pdfplumber's ``close()`` re-parses every page and would re-raise the
+        # malformed page's ``IndexError``, masking the classified failure above.
+        if parsed:
+            document.close()
 
 
 def extract_pages(pdf_path: Path) -> tuple[ExtractedPage, ...]:
@@ -193,13 +212,19 @@ def extract_pages(pdf_path: Path) -> tuple[ExtractedPage, ...]:
         document = pdfplumber.open(pdf_path)
     except Exception as error:  # noqa: BLE001 - decode failures are classified
         raise UnsupportedPdfError(str(error)) from error
+    parsed = False
     try:
-        return tuple(
-            _extract_one(page, page_index)
-            for page_index, page in enumerate(document.pages)
-        )
+        pages = tuple(document.pages)
+        parsed = True
+        return tuple(_extract_one(page, page_index) for page_index, page in enumerate(pages))
+    except Exception as error:  # noqa: BLE001 - a corrupt page is classified
+        raise UnsupportedPdfError(str(error)) from error
     finally:
-        document.close()
+        # Close only when the page table was materialized: a failed page-table
+        # parse re-raises inside ``close()`` (it re-parses every page), so it is
+        # never closed and can never mask the classified failure above.
+        if parsed:
+            document.close()
 
 
 def make_text_blocks(lines: tuple[ExtractedLine, ...], page_index: int) -> tuple[PdfTextBlock, ...]:

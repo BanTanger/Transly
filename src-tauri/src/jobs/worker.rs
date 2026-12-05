@@ -642,8 +642,15 @@ fn run_render_pages(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         .at_stage(Stage::RenderPages)
     })?;
     let pdf_path = path.to_string_lossy().into_owned();
-    crate::pipeline_handlers::pdf::produce_pdf_manifest(workspace, &job.id, &pdf_path)
+    let translations = crate::pipeline_handlers::pdf::read_workspace_translations(workspace)
         .map_err(pdf_manifest_failure)?;
+    crate::pipeline_handlers::pdf::produce_pdf_manifest(
+        workspace,
+        &job.id,
+        &pdf_path,
+        translations.as_ref(),
+    )
+    .map_err(pdf_manifest_failure)?;
 
     let unit = UnitSpec {
         stage: Stage::RenderPages,

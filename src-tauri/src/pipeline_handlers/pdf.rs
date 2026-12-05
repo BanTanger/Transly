@@ -9,6 +9,7 @@
 //! renders the page images the OCR stages consume. A missing PDF library is a
 //! classified pause reported through the engine, never a fabricated page.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -42,10 +43,14 @@ fn render_pages(call: RenderPagesDispatch<'_>) -> Result<EmptyPayload, PipelineD
 /// The frozen unit contract carries no PDF payload, so the Job layer
 /// materializes the granted source PDF path into `pdf-<job>.json` before the
 /// stage runs. The engine then resolves the source from the workspace instead
-/// of pausing on a fabricated empty result.
+/// of pausing on a fabricated empty result. `translations` is the fixture seam:
+/// it is only written when a developer driver supplies the test translation
+/// map, and the engine honours it only under its own `--test-fixtures` seam.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PdfManifest {
     pdf_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    translations: Option<BTreeMap<String, String>>,
 }
 
 /// A missing or malformed PDF manifest, distinct from a missing model weight.
@@ -79,11 +84,13 @@ impl From<PdfManifestError> for PipelineDispatchError {
 /// This is the product-side producer the PDF stage depends on: it validates the
 /// granted source and writes the manifest the engine resolves. An empty path is
 /// `Malformed`; an absent source file is `Missing`; neither is a missing weight,
-/// so the dispatch can classify the pauses differently.
+/// so the dispatch can classify the pauses differently. `translations` is the
+/// developer-driver fixture seam; a product Job passes `None`.
 pub fn produce_pdf_manifest(
     workspace: &Path,
     job_id: &Id,
     pdf_path: &str,
+    translations: Option<&BTreeMap<String, String>>,
 ) -> Result<PathBuf, PdfManifestError> {
     if pdf_path.trim().is_empty() {
         return Err(PdfManifestError::Malformed(
@@ -95,12 +102,36 @@ pub fn produce_pdf_manifest(
     }
     let manifest = PdfManifest {
         pdf_path: pdf_path.to_owned(),
+        translations: translations.cloned(),
     };
     let path = workspace.join(format!("pdf-{job_id}.json"));
     let bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|error| PdfManifestError::Malformed(error.to_string()))?;
     std::fs::write(&path, bytes).map_err(PdfManifestError::Io)?;
     Ok(path)
+}
+
+/// Read the developer-driver translation fixture from the workspace, if present.
+///
+/// The file is `pdf-translations.json`, a JSON object mapping block locators to
+/// translated text (or `null` for "no translations this case"). It is absent in
+/// a product workspace, so a product manifest carries no `translations` field.
+pub fn read_workspace_translations(
+    workspace: &Path,
+) -> Result<Option<BTreeMap<String, String>>, PdfManifestError> {
+    let path = workspace.join("pdf-translations.json");
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(&path).map_err(PdfManifestError::Io)?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| PdfManifestError::Malformed(format!("pdf-translations.json: {error}")))?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    let translations = serde_json::from_value(value)
+        .map_err(|error| PdfManifestError::Malformed(format!("pdf-translations.json: {error}")))?;
+    Ok(Some(translations))
 }
 
 /// Forward one PDF unit to the engine and prove the returned envelope matches.
@@ -171,7 +202,7 @@ mod tests {
         let pdf = workspace.path().join("source.pdf");
         std::fs::write(&pdf, b"%PDF-1.4 test").expect("write pdf");
         let id = job_id();
-        let path = produce_pdf_manifest(workspace.path(), &id, pdf.to_str().unwrap())
+        let path = produce_pdf_manifest(workspace.path(), &id, pdf.to_str().unwrap(), None)
             .expect("produce");
         assert_eq!(path, workspace.path().join(format!("pdf-{id}.json")));
         let manifest: PdfManifest =
@@ -183,7 +214,7 @@ mod tests {
     fn an_empty_pdf_path_is_malformed() {
         let workspace = tempfile::tempdir().expect("workspace");
         let id = job_id();
-        let result = produce_pdf_manifest(workspace.path(), &id, "");
+        let result = produce_pdf_manifest(workspace.path(), &id, "", None);
         assert!(matches!(result, Err(PdfManifestError::Malformed(_))));
     }
 
@@ -195,6 +226,7 @@ mod tests {
             workspace.path(),
             &id,
             workspace.path().join("absent.pdf").to_str().unwrap(),
+            None,
         );
         assert!(matches!(result, Err(PdfManifestError::Missing)));
     }
@@ -207,5 +239,37 @@ mod tests {
             PipelineDispatchError::PdfManifest(PdfManifestError::Missing)
         ));
         assert!(!matches!(missing, PipelineDispatchError::Engine(_)));
+    }
+
+    #[test]
+    fn a_translation_map_is_written_into_the_manifest() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let pdf = workspace.path().join("source.pdf");
+        std::fs::write(&pdf, b"%PDF-1.4 test").expect("write pdf");
+        let id = job_id();
+        let mut translations = BTreeMap::new();
+        translations.insert("pdf:page:0:line:0".to_owned(), "Translated.".to_owned());
+        let path = produce_pdf_manifest(
+            workspace.path(),
+            &id,
+            pdf.to_str().unwrap(),
+            Some(&translations),
+        )
+        .expect("produce");
+        let manifest: PdfManifest =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("parse");
+        assert_eq!(
+            manifest.translations.as_ref().and_then(|m| m.get("pdf:page:0:line:0")).map(String::as_str),
+            Some("Translated.")
+        );
+    }
+
+    #[test]
+    fn missing_workspace_translations_yields_none() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        assert!(matches!(
+            read_workspace_translations(workspace.path()),
+            Ok(None)
+        ));
     }
 }

@@ -7,15 +7,16 @@
 //! a restart can re-run segmentation and every fingerprint stays reproducible.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use transly_core::{
-    Asset, AssetMetadata, AttemptReason, CaptureMethod, ContextMode, Digest,
+    Asset, AssetKind, AssetMetadata, AttemptReason, CaptureMethod, ContextMode, Digest,
     Document, DocumentFlags, DocumentKind, DocumentMetadata, DocumentSummary, ErrorCode, Id,
     InputRef, InputVideoRef, Job, JobAttempt, JobAttemptParameters, JobCheckpoint, JobExecution,
     JobOptions, JobState, JobSummary, Lang, OutputFormat, Pipeline, Progress, ProgressUnit,
-    ProviderDefaults, ProviderKind, ProviderProfile, Quality, ReadingDirection, Segment,
-    SourceAssetTag, SourceCaptureTag, SourceRef, SourceVideoTag, Stage, Time, TranslationOrigin,
-    VideoSourceRef,
+    ProviderDefaults, ProviderKind, ProviderProfile, Quality, ReadingDirection, Retention,
+    Segment, SourceAssetTag, SourceCaptureTag, SourceRef, SourceVideoTag, Stage, Time,
+    TranslationOrigin, VideoSourceRef,
 };
 use transly_runtime::llm::ProviderGate;
 use transly_core::Validate;
@@ -27,8 +28,8 @@ use crate::jobs::host::Host;
 use crate::jobs::keywords::{keyword_rules_version, RULE_TABLE_VERSION};
 use crate::jobs::store_ext;
 use crate::jobs::types::{
-    CreateJobArgs, CreateTextJobArgs, ExportDocumentArgs, JobIdArgs, OptionsArgs,
-    RetranslateArgs,
+    CreateJobArgs, CreatePdfJobArgs, CreateTextJobArgs, ExportDocumentArgs, JobIdArgs,
+    OptionsArgs, RetranslateArgs,
 };
 use crate::jobs::util::{
     canonical_digest, label, new_id, now, sha256, sha256_str,
@@ -196,7 +197,6 @@ pub(crate) fn resolve_options(
         quality,
         target_lang,
         provider_profile_id: Some(profile.id.clone()),
-        source_lang: Some(source_lang.clone()),
         output_format: args.output_format.unwrap_or(OutputFormat::None),
         bilingual: args.bilingual.unwrap_or(false),
         polish: args.polish.unwrap_or(false),
@@ -209,6 +209,7 @@ pub(crate) fn resolve_options(
     options
         .validate()
         .map_err(|_| JobFailure::invalid("options"))?;
+    let _ = source_lang;
     Ok(ResolvedOptions {
         options,
         profile,
@@ -364,37 +365,11 @@ fn new_job(
     checkpoint_document_revision: Option<u32>,
     at: Time,
 ) -> Job {
-    new_job_for_pipeline(
-        document_id,
-        client_request_id,
-        idempotency_key,
-        input_fingerprint,
-        options,
-        resolved,
-        stage,
-        checkpoint_document_revision,
-        Pipeline::Capture,
-        at,
-    )
-}
-
-fn new_job_for_pipeline(
-    document_id: Id,
-    client_request_id: Id,
-    idempotency_key: Digest,
-    input_fingerprint: Digest,
-    options: &JobOptions,
-    resolved: &ResolvedOptions,
-    stage: Stage,
-    checkpoint_document_revision: Option<u32>,
-    pipeline: Pipeline,
-    at: Time,
-) -> Job {
     let options_fingerprint = options_digest(options);
     Job {
         id: new_id(),
         document_id: Some(document_id),
-        pipeline,
+        pipeline: Pipeline::Capture,
         state: JobState::Queued,
         stage,
         attempt: 1,
@@ -598,7 +573,6 @@ impl ResolvedOptionsCopy {
                 quality: Quality::Standard,
                 target_lang: Lang::try_from("und").expect("unknown language tag"),
                 provider_profile_id: None,
-                source_lang: None,
                 output_format: OutputFormat::None,
                 bilingual: false,
                 polish: false,
@@ -661,20 +635,9 @@ fn same_request(
 }
 
 pub(crate) fn create_job(host: &Host, args: CreateJobArgs) -> Result<JobSummary, JobFailure> {
-    match (&args.pipeline, &args.input_ref) {
-        (Pipeline::VideoLink, InputRef::Video(video)) => create_video_job(
-            host,
-            args.client_request_id,
-            args.source_lang,
-            args.options,
-            video.clone(),
-        ),
-        (Pipeline::Capture, _) => create_capture_job(host, args),
-        _ => Err(JobFailure::invalid("pipeline.unsupported")),
+    if args.pipeline != Pipeline::Capture {
+        return Err(JobFailure::invalid("pipeline.unsupported"));
     }
-}
-
-fn create_capture_job(host: &Host, args: CreateJobArgs) -> Result<JobSummary, JobFailure> {
     match &args.input_ref {
         InputRef::Document(reference) => {
             let document = host
@@ -723,13 +686,6 @@ fn create_capture_job(host: &Host, args: CreateJobArgs) -> Result<JobSummary, Jo
     }
 }
 
-/// Create a queued video-link Job from one `video` input ref.
-///
-/// The video input is a transient ref (URL + browser, or a granted local media
-/// path) and is never persisted: the Job stores only a ``video`` Document with a
-/// canonical ``SourceRef::Video`` and an input fingerprint. The worker reads the
-/// transient ref back from the host for the current run; a restart that loses it
-/// fails as ``SOURCE_UNAVAILABLE`` (re-input, T18/T21).
 pub(crate) fn create_video_job(
     host: &Host,
     client_request_id: Id,
@@ -987,6 +943,236 @@ fn job_input_digest_for_video(
     Ok(canonical_digest(&value))
 }
 
+
+/// Create a PDF Job at ``Stage::RenderPages`` from a granted source path.
+///
+/// This is the product entry the PDF stage depends on: it stages the source
+/// bytes once as a persistent ``application/pdf`` Asset, creates the
+/// ``DocumentKind::Pdf`` document and queues a Job whose first stage is
+/// ``render_pages``. The worker resolves the granted source, materializes the
+/// manifest through ``produce_pdf_manifest`` and dispatches the empty unit, so
+/// the capability is reached only through the fixed Stage routing. No
+/// translation provider is resolved here: ``render_pages`` never translates.
+pub(crate) fn create_pdf_job(
+    host: &Host,
+    args: CreatePdfJobArgs,
+) -> Result<JobSummary, JobFailure> {
+    let pdf_path = args.pdf_path.trim();
+    if pdf_path.is_empty() {
+        return Err(JobFailure::invalid("pdf_path"));
+    }
+    let source = Path::new(pdf_path);
+    if !source.is_file() {
+        return Err(JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.source_unavailable",
+            false,
+        ));
+    }
+    let bytes = std::fs::read(source).map_err(|_| {
+        JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
+    })?;
+    let source_lang = args.source_lang;
+    let target_lang = match args.target_lang {
+        Some(lang) if !lang.is_unknown() => lang,
+        _ => {
+            let settings = host
+                .db
+                .get_settings()
+                .map_err(JobFailure::from)?
+                .map(|record| record.value)
+                .unwrap_or_default();
+            if settings.target_lang.is_unknown() {
+                return Err(JobFailure::invalid("options.target_lang"));
+            }
+            settings.target_lang
+        }
+    };
+    let input_fingerprint = sha256(&bytes);
+    let options = JobOptions {
+        quality: Quality::Standard,
+        target_lang: target_lang.clone(),
+        provider_profile_id: None,
+        output_format: OutputFormat::None,
+        bilingual: false,
+        polish: false,
+        allow_stale_user: false,
+        rerun_nonce: None,
+        selected_segment_ids: Vec::new(),
+        keyword_rules_version: keyword_rules_version(),
+        pipeline_schema_version: 1,
+    };
+    let options_fingerprint = options_digest(&options);
+    let document_id = new_id();
+    let idempotency_key = idempotency_digest(
+        &args.client_request_id,
+        &document_id,
+        Pipeline::Capture,
+        &input_fingerprint,
+        &options_fingerprint,
+    );
+
+    if let Some(existing) = fetch_by_request(host, &args.client_request_id)? {
+        return same_request(
+            existing,
+            &input_fingerprint,
+            &options_fingerprint,
+            &idempotency_key,
+        );
+    }
+
+    let asset_id = new_id();
+    let relative_path = transly_store::Assets::asset_relative_path(&asset_id, "source.pdf")
+        .map_err(JobFailure::from)?;
+    let staged = host
+        .assets
+        .prepare_bytes(&relative_path, &bytes)
+        .map_err(JobFailure::from)?;
+    let bytes_hash = staged.sha256().clone();
+    let bytes_size = staged.byte_size();
+    let published = staged.rename().map_err(JobFailure::from)?;
+
+    let created_at = now();
+    let title = source
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("PDF");
+    let document = Document {
+        id: document_id.clone(),
+        kind: DocumentKind::Pdf,
+        title: label(title),
+        source_lang: source_lang.clone(),
+        target_lang: target_lang.clone(),
+        source_ref: SourceRef::Asset(transly_core::AssetSourceRef {
+            kind: SourceAssetTag::Asset,
+            asset_id: asset_id.clone(),
+        }),
+        source_fingerprint: bytes_hash.clone(),
+        revision: 1,
+        flags: DocumentFlags {
+            keyword_blocked: false,
+            blocked_count: 0,
+            keyword_rules_version: keyword_rules_version(),
+        },
+        metadata: DocumentMetadata {
+            author: None,
+            published_at: None,
+            site_name: None,
+            description: None,
+            page_count: None,
+            reading_direction: ReadingDirection::Ltr,
+            extractor_version: label("pdf.v1"),
+            pipeline_schema_version: 1,
+        },
+        created_at: created_at.clone(),
+        updated_at: created_at.clone(),
+    };
+    let asset = Asset {
+        id: asset_id.clone(),
+        document_id: Some(document_id.clone()),
+        job_id: None,
+        parent_asset_id: None,
+        kind: AssetKind::Source,
+        retention: Retention::Persistent,
+        relative_path,
+        sha256: Some(bytes_hash),
+        mime_type: "application/pdf".to_owned(),
+        byte_size: bytes_size,
+        page_index: None,
+        width_px: None,
+        height_px: None,
+        duration_ms: None,
+        metadata: AssetMetadata {
+            coordinate_space: None,
+            derivation: None,
+            translation_ids: Vec::new(),
+            model: None,
+        },
+        created_at: created_at.clone(),
+    };
+    let execution = sha256_str(&format!("render_pages.v1:{}", document_id.as_str()));
+    let job = Job {
+        id: new_id(),
+        document_id: Some(document_id.clone()),
+        pipeline: Pipeline::Capture,
+        state: JobState::Queued,
+        stage: Stage::RenderPages,
+        attempt: 1,
+        generation: 1,
+        client_request_id: args.client_request_id.clone(),
+        idempotency_key: idempotency_key.clone(),
+        input_fingerprint: input_fingerprint.clone(),
+        options_fingerprint: options_fingerprint.clone(),
+        provider_profile_id: None,
+        provider_profile_revision: None,
+        execution_fingerprint: execution.clone(),
+        execution: JobExecution {
+            requested_fingerprint: execution.clone(),
+            attempts: vec![JobAttempt {
+                attempt: 1,
+                generation: 1,
+                effective_fingerprint: execution,
+                model_asset_id: None,
+                model_manifest_hash: None,
+                model_file_hashes: Vec::new(),
+                parameters: JobAttemptParameters {
+                    runtime: None,
+                    defaults: provider_defaults(),
+                    quality: Quality::Standard,
+                },
+                reason: AttemptReason::Initial,
+                committed_any: false,
+            }],
+        },
+        options: options.clone(),
+        checkpoint: JobCheckpoint {
+            version: 1,
+            stage: Stage::RenderPages,
+            input_fingerprint,
+            options_fingerprint,
+            document_revision: None,
+            committed_units: Vec::new(),
+            asr: None,
+            volatile_input_required: false,
+        },
+        progress: Progress {
+            completed: 0,
+            total: None,
+            unit: ProgressUnit::Segment,
+        },
+        warnings: Vec::new(),
+        error: None,
+        cancel_requested: false,
+        terminal_outcome: None,
+        event_seq: 0,
+        created_at: created_at.clone(),
+        updated_at: created_at,
+        finished_at: None,
+    };
+
+    let client_request_id = args.client_request_id.clone();
+    let job_for_tx = job.clone();
+    let outcome = host
+        .db
+        .write(move |tx| {
+            if let Some(existing) = tx.job_by_client_request_id(&client_request_id)? {
+                return Ok(Some(existing));
+            }
+            tx.insert_document(&document)?;
+            tx.insert_asset(&asset)?;
+            tx.insert_job(&job_for_tx)?;
+            Ok(None)
+        })
+        .map_err(JobFailure::from)?;
+    if let Some(existing) = outcome {
+        let _ = std::fs::remove_file(published.absolute());
+        return existing_or_conflict(existing, &idempotency_key);
+    }
+    host.enqueue(job.id.clone());
+    host.db.get_job(&job.id).map_err(JobFailure::from)
+}
+
 /// A Job that reuses an existing Document and its Segments (retranslate, export,
 /// or a document-asset create). Segment ids are never regenerated here.
 pub(crate) fn create_document_job(
@@ -1099,7 +1285,6 @@ pub(crate) fn export_document(
         quality: Quality::Standard,
         target_lang: document.target_lang.clone(),
         provider_profile_id: None,
-        source_lang: None,
         output_format,
         bilingual: false,
         polish: false,
@@ -1227,3 +1412,71 @@ fn unused_segment_probe(segment: &Segment) -> Option<&str> {
 
 #[allow(dead_code)]
 fn unused_marker(_: TranslationOrigin, _: CaptureMethod, _: SourceCaptureTag, _: DocumentSummary) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use transly_runtime::engine::EngineLaunch;
+
+    fn hermetic_pdf_host(workspace: &std::path::Path) -> crate::jobs::JobHost {
+        let root = tempfile::tempdir().expect("data root");
+        let config = crate::jobs::JobHostConfig::new(
+            root.path().to_path_buf(),
+            EngineLaunch::new("python3"),
+        )
+        .with_workspace(workspace);
+        let host = crate::jobs::JobHost::open_hermetic(config).expect("hermetic host");
+        std::mem::forget(root);
+        host
+    }
+
+    #[test]
+    fn create_pdf_job_queues_a_render_pages_job_for_a_pdf_document() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let pdf = workspace.path().join("source.pdf");
+        std::fs::write(&pdf, b"%PDF-1.4 test").expect("write pdf");
+        let host = hermetic_pdf_host(workspace.path());
+
+        let value = host
+            .invoke(
+                "create_pdf_job",
+                serde_json::json!({
+                    "client_request_id": Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap().as_str(),
+                    "pdf_path": pdf.to_string_lossy(),
+                    "source_lang": "en",
+                    "target_lang": "zh-Hans",
+                    "options": {},
+                }),
+            )
+            .expect("create_pdf_job");
+        let summary: JobSummary = serde_json::from_value(value).expect("JobSummary");
+
+        // The document is a PDF whose source is a persistent application/pdf
+        // asset, and the Job's checkpoint pins the render_pages entry stage even
+        // after the hermetic worker fails the dispatch (no engine).
+        let document_id = summary.document_id.expect("document_id");
+        let document = host
+            .host()
+            .db
+            .get_document_entity(&document_id)
+            .expect("document");
+        assert_eq!(document.kind, DocumentKind::Pdf);
+        assert_eq!(document.source_lang.as_str(), "en");
+        let asset_id = match &document.source_ref {
+            SourceRef::Asset(reference) => reference.asset_id.clone(),
+            other => panic!("unexpected source ref {other:?}"),
+        };
+        let asset = host.host().db.get_asset(&asset_id).expect("asset");
+        assert_eq!(asset.mime_type, "application/pdf");
+
+        let job = host
+            .host()
+            .db
+            .get_job_entity(&summary.id)
+            .expect("job entity");
+        assert_eq!(job.checkpoint.stage, Stage::RenderPages);
+
+        host.shutdown();
+    }
+}

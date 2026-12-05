@@ -105,5 +105,24 @@ def test_missing_manifest_is_capability_unavailable(monkeypatch, tmp_path):
 
     monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
     dispatcher = _build()
-    with pytest.raises(CapabilityUnavailable):
-        dispatcher.dispatch(FakeContext("render_pages", {}))
+    context = FakeContext("render_pages", {})
+    # A PDF asset ref yields the `page` input subtype, so the route resolves to
+    # the real `render_pages` handler; the failure below is the missing
+    # workspace manifest, never an unresolved route.
+    context.input_refs = ({"type": "asset", "asset_id": "asset-1"},)
+    with pytest.raises(CapabilityUnavailable) as exc_info:
+        dispatcher.dispatch(context)
+    assert "manifest" in str(exc_info.value)
+
+
+def test_malformed_manifest_is_capability_unavailable(monkeypatch, tmp_path):
+    from transly_engine.pipelines.dispatch import build_dispatcher as _build
+
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    (tmp_path / "pdf-job-1.json").write_text("{ not json", encoding="utf-8")
+    dispatcher = _build()
+    context = FakeContext("render_pages", {})
+    context.input_refs = ({"type": "asset", "asset_id": "asset-1"},)
+    with pytest.raises(CapabilityUnavailable) as exc_info:
+        dispatcher.dispatch(context)
+    assert "manifest" in str(exc_info.value)

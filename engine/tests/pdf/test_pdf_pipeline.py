@@ -12,6 +12,7 @@ from transly_engine.pdf.fixtures import (
     build_born_digital_pdf,
     build_cross_page_pdf,
     build_cropped_pdf,
+    build_malformed_pdf,
     build_mixed_pdf,
     build_rotated_pdf,
     build_scanned_pdf,
@@ -182,6 +183,21 @@ def test_geometry_failure_is_isolated_per_page(monkeypatch, fixtures_dir: Path):
     assert all(block.page_index == 0 for segment in result.segments for block in segment.blocks)
 
 
+def test_malformed_page_is_isolated(fixtures_dir: Path):
+    pdf_path = build_malformed_pdf(fixtures_dir / "malformed.pdf")
+    result = _render(pdf_path, fixtures_dir / "malformed-out")
+    # Page 0 is a normal born-digital page and keeps its segment; page 1's
+    # malformed /MediaBox revokes only its own extraction.
+    assert len(result.pages) == 2
+    assert result.pages[0].page_class == "born_digital"
+    assert result.pages[0].text_blocks
+    assert result.pages[1].needs_ocr
+    assert result.pages[1].text_blocks == ()
+    assert any(warning.code == "ASSET_MISSING" for warning in result.warnings)
+    assert result.segments
+    assert all(block.page_index == 0 for segment in result.segments for block in segment.blocks)
+
+
 def test_translated_pdf_is_assembled(fixtures_dir: Path):
     pdf_path = build_born_digital_pdf(fixtures_dir / "born.pdf")
     result = _render(
@@ -230,12 +246,13 @@ def test_cropped_page_normalizes_against_cropbox(fixtures_dir: Path):
     result = _render(pdf_path, fixtures_dir / "crop-out")
     page = result.pages[0]
     assert page.upright_width == 412
-    assert page.upright_height == 592
+    assert page.upright_height == 400
     block = page.text_blocks[0]
     x0, y0, x1, y1 = block.bbox
     # The stored position must agree with the rendered ink on the CropBox
     # canvas, never the MediaBox (which would shift the text by the CropBox
-    # origin and dilute it over 612 x 792).
+    # origin and dilute it over 612 x 792). The CropBox is asymmetric, so an
+    # incorrect ``page.height - cropbox_y1`` top edge would shift y by 192pt.
     ink_x, ink_y = _cropped_ink_centroid(pdf_path)
     assert (x0 + x1) / 2 == pytest.approx(ink_x / page.upright_width, abs=0.06)
     assert (y0 + y1) / 2 == pytest.approx(ink_y / page.upright_height, abs=0.06)
