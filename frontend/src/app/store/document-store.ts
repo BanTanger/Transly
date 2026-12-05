@@ -164,6 +164,7 @@ export class DocumentStore {
     const jobId = this.#options.jobId ?? null;
     if (jobId !== null) {
       this.#subscription = ipc.subscribe(this.#jobChannel, {
+        jobId,
         scheduleFrame: this.#frameScheduler,
         onEvent: (event) => this.applyJobEvent(event),
         onSnapshot: (snapshot) => this.#applyJobSnapshot(snapshot),

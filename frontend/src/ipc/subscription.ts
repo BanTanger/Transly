@@ -48,6 +48,12 @@ export interface IpcTransport {
 export type FrameScheduler = (callback: () => void) => () => void;
 
 export interface SubscribeOptions {
+  /**
+   * Canonical Job the snapshot and stream belong to. The Rust side reads the
+   * snapshot under the same lock that opens the receiver, so this is the only
+   * identity the subscription needs.
+   */
+  readonly jobId?: string;
   /** Resume point for a re-established subscription; the snapshot wins when newer. */
   readonly afterEventSeq?: number;
   readonly onEvent?: (event: JobEvent) => void;
@@ -290,10 +296,9 @@ export function subscribeJob(
     establishing = true;
     bind(channel);
     try {
-      const args: Record<string, unknown> =
-        afterEventSeq === undefined
-          ? { channel }
-          : { channel, after_event_seq: afterEventSeq };
+      const args: Record<string, unknown> = { channel };
+      if (options.jobId !== undefined) args["job_id"] = options.jobId;
+      if (afterEventSeq !== undefined) args["after_event_seq"] = afterEventSeq;
       const payload = readSubscribePayload(await transport.invoke("desktop_subscribe", args));
       subscriptionId = payload.subscription_id;
       if (snapshot !== null && snapshot.generation > payload.snapshot.generation) {
