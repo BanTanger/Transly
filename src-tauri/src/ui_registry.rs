@@ -11,3 +11,8 @@ pub(crate) fn is_registered(name: &str) -> bool {
 pub fn names() -> Vec<&'static str> {
     COMMANDS.iter().map(|command| command.name).collect()
 }
+
+/// Feature mount ids in table order, for diagnostics and the WebView self-check.
+pub fn mounts() -> Vec<&'static str> {
+    MOUNTS.to_vec()
+}

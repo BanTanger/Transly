@@ -148,6 +148,11 @@ pub fn ui_commands() -> Vec<&'static str> {
 }
 
 #[tauri::command]
+pub fn ui_mounts() -> Vec<&'static str> {
+    crate::ui_registry::mounts()
+}
+
+#[tauri::command]
 pub fn ui_status(state: State<'_, UiHost>) -> &'static str {
     state.status()
 }

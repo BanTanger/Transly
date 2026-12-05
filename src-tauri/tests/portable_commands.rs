@@ -18,11 +18,23 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// The packaged engine interpreter. Cargo runs this binary with cwd
+/// `src-tauri`, so a relative `TRANSLY_TEST_PYTHON` resolves against the
+/// workspace root rather than the test's cwd.
+fn test_python() -> PathBuf {
+    let raw = std::env::var("TRANSLY_TEST_PYTHON").expect("TRANSLY_TEST_PYTHON");
+    let path = PathBuf::from(raw);
+    if path.is_absolute() {
+        path
+    } else {
+        repo_root().join(path)
+    }
+}
+
 fn engine_launch() -> EngineLaunch {
     let engine = repo_root().join("engine");
     let entry = engine.join("entry.py");
-    let python = std::env::var("TRANSLY_TEST_PYTHON").expect("TRANSLY_TEST_PYTHON");
-    EngineLaunch::new(python)
+    EngineLaunch::new(test_python())
         .arg(&entry)
         .cwd(engine.clone())
         .env("PYTHONPATH", engine)
@@ -87,6 +99,9 @@ fn portable_dispatch_round_trips_through_the_command_table() {
     assert_eq!(created["source"], "dog");
     assert_eq!(created["target"], "狗");
     assert_eq!(created["revision"], 1);
+    // The omitted `enabled` defaults to an active term, never a silently
+    // disabled one.
+    assert_eq!(created["enabled"], true);
 
     let listed = invoke_checked(
         &host,

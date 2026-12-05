@@ -43,8 +43,14 @@ struct GlossaryUpsertArgs {
     case_sensitive: bool,
     #[serde(default)]
     note: String,
-    #[serde(default)]
+    /// A term added without an explicit `enabled` is active, so a caller that
+    /// only fills source/target/match_mode cannot silently disable a term.
+    #[serde(default = "default_true")]
     enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
