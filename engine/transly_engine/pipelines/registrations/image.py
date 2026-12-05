@@ -24,9 +24,11 @@ from pathlib import Path
 from typing import Any
 
 from transly_engine.image import (
+    FontError,
     ImageBlock,
     MissingModelError,
     PageInput,
+    bundled_font_dir,
     run_export,
     run_repair_image,
     run_typeset,
@@ -37,7 +39,7 @@ from transly_engine.image.fixtures import (
     test_fixtures_dir,
 )
 from transly_engine.pipelines.registry import Route
-from transly_engine.protocol.errors import CapabilityUnavailable, DispatchContractError
+from transly_engine.protocol.errors import CapabilityUnavailable
 
 __all__ = ["ROUTES", "export", "repair_image", "typeset"]
 
@@ -182,19 +184,36 @@ def repair_image(context: Any) -> Mapping[str, Any]:
 
 
 def typeset(context: Any) -> Mapping[str, Any]:
-    """Render translations into the clean plate and collect QA issues."""
+    """Render translations into the clean plate and collect QA issues.
+
+    Production typesets with a real bundled CJK font (``require_real``); a
+    missing font is a classified pause, never a synthetic-font blank success.
+    The synthetic metrics font stays reachable only through the explicit
+    ``--test-fixtures`` seam, so a product launch cannot fall back to it.
+    """
 
     page = _resolve_page(context)
     workspace = _workspace()
     clean_plate = workspace / f"clean-plate-{page.image_path.stem}.png"
     if not clean_plate.is_file():
         raise CapabilityUnavailable("clean plate is missing; run repair_image first")
-    result = run_typeset(
-        page,
-        clean_plate,
-        font_dir=None,
-        output_dir=workspace,
-    )
+    font_dir: Path | None = None
+    require_real = True
+    if test_fixtures_dir() is not None:
+        font_dir = None
+        require_real = False
+    else:
+        font_dir = bundled_font_dir()
+    try:
+        result = run_typeset(
+            page,
+            clean_plate,
+            font_dir=font_dir,
+            output_dir=workspace,
+            require_real=require_real,
+        )
+    except FontError as error:
+        raise CapabilityUnavailable(str(error)) from error
     _write_result(context, "typeset", result.as_dict())
     return {}
 

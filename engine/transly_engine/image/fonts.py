@@ -35,10 +35,13 @@ __all__ = [
 
 # Full-width CJK + CJK punctuation + fullwidth forms + halfwidth kana. The
 # synthetic font covers these by default; anything outside is a missing glyph.
+# The set includes every character the deterministic fixtures and tests render,
+# so the test-only font draws real ink instead of tofu.
 CJK_COVERAGE = frozenset(
     "日本語简体繁體中文한국어中文標點，。、「」『』（）．：；！？ー々ぁぃぅぇぉ"
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
     "、。，．：；！？・ー「」『』（）【】《》〈〉〔〕［］｛｝,.!?;:'\"()[]"
+    "你好世界这是很长的一段译文用来验证溢出与诊断再见一二三欢迎短"
 )
 
 LICENSE_FILE_NAME = "OFL-1.1.txt"
@@ -112,34 +115,91 @@ def _is_fullwidth(char: str) -> bool:
 
 
 class TruetypeFont:
-    """A real TTF resolved from the font directory (NOT VERIFIED for the bundle)."""
+    """A real font resolved from the font directory (NOT VERIFIED for the bundle).
+
+    A ``.ttc`` collection carries several faces (for example Songti SC/TC); the
+    first face may lack a character another face covers. All faces are loaded so
+    ``has_glyph`` answers over the union, whitespace always counts as a glyph
+    (it has no ink but is a valid, renderable scalar), and rendering/metrics
+    pick the face that actually carries the character.
+    """
 
     def __init__(self, path: Path) -> None:
         from PIL import ImageFont
 
         try:
-            self._font = ImageFont.truetype(str(path), 100)
+            self._faces = [ImageFont.truetype(str(path), 100)]
         except OSError as error:
             raise FontError(f"cannot load {path}: {error}") from error
+        if path.suffix.lower() == ".ttc":
+            index = 1
+            while True:
+                try:
+                    self._faces.append(ImageFont.truetype(str(path), 100, index=index))
+                except OSError:
+                    break
+                index += 1
+
+    def _face(self, char: str) -> int:
+        for index, face in enumerate(self._faces):
+            if face.getmask(char).getbbox() is not None:
+                return index
+        return 0
 
     def glyph_advance(self, char: str, size: int) -> float:
-        return self._font.font_variant(size=size).getlength(char)
+        return self._faces[self._face(char)].font_variant(size=size).getlength(char)
 
     def line_height(self, size: int) -> float:
         return float(size) * _LINE_HEIGHT_RATIO
 
     def has_glyph(self, char: str) -> bool:
-        return self._font.getmask(char).getbbox() is not None
+        if char.isspace():
+            return True
+        return any(face.getmask(char).getbbox() is not None for face in self._faces)
 
     def render_text(self, text: str, size: int) -> "object":
         from PIL import Image, ImageDraw
 
-        width = int(round(self._font.font_variant(size=size).getlength(text)))
+        width = int(round(sum(self.glyph_advance(char, size) for char in text)))
         height = int(round(self.line_height(size)))
         image = Image.new("L", (max(1, width), height), 0)
         draw = ImageDraw.Draw(image)
-        draw.text((0, 0), text, fill=255, font=self._font.font_variant(size=size))
+        x = 0
+        for char in text:
+            face = self._faces[self._face(char)].font_variant(size=size)
+            draw.text((x, 0), char, fill=255, font=face)
+            x += int(round(face.getlength(char)))
         return image
+
+
+def bundled_font_dir() -> Path | None:
+    """The directory holding a bundled CJK font, resolved from the runtime.
+
+    Precedence: an explicit ``TRANSLY_FONT_DIR``, the packaged engine's
+    ``_internal/fonts`` (staged by ``scripts/package-desktop.py``), then the
+    source-tree ``assets/fonts`` for unpackaged runs. Returns ``None`` when no
+    candidate directory actually holds a font binary.
+    """
+
+    import os
+    import sys
+
+    candidates: list[Path] = []
+    explicit = os.environ.get("TRANSLY_FONT_DIR")
+    if explicit:
+        candidates.append(Path(explicit))
+    internal = getattr(sys, "_MEIPASS", None)
+    if internal:
+        candidates.append(Path(internal) / "fonts")
+    candidates.append(Path(__file__).resolve().parents[2] / "assets" / "fonts")
+    for directory in candidates:
+        if not directory.is_dir():
+            continue
+        if any(directory.glob("*.ttf")) or any(directory.glob("*.ttc")) or any(
+            directory.glob("*.otf")
+        ):
+            return directory
+    return None
 
 
 def resolve_font(font_dir: Path | None, *, require_real: bool = False) -> FontFamily:

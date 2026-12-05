@@ -59,7 +59,7 @@ def collect_issues(block: ImageBlock, layout: Layout) -> tuple[QaIssue, ...]:
             QaIssue(
                 block.locator,
                 "LONG_TEXT",
-                "translation is much longer than the source and forces a small font",
+                "translation is much longer than the source text",
             )
         )
     if block.writing_mode.startswith("vertical") and has_vertical_punctuation(

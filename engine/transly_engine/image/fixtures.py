@@ -104,9 +104,9 @@ def synthesize_page(
 ) -> PageInput:
     """Write a solid or textured synthetic page and return its ``PageInput``.
 
-    The page carries four blocks: one short erasable, one long (overflow) block,
-    one vertical block with punctuation and one untranslated + keyword-blocked
-    pair whose original text must survive repair.
+    The page carries six blocks: one short erasable, one long (overflow) block,
+    one vertical block with punctuation, one missing-glyph sample, and an
+    untranslated + keyword-blocked pair whose original text must survive repair.
     """
 
     np = _np()
@@ -126,8 +126,9 @@ def synthesize_page(
     vertical_poly = [[20, 150], [90, 150], [90, 320], [20, 320]]
     untranslated_poly = [[20, 340], [200, 340], [200, 380], [20, 380]]
     keyword_poly = [[20, 400], [200, 400], [200, 440], [20, 440]]
+    missing_poly = [[20, 460], [200, 460], [200, 490], [20, 490]]
 
-    for polygon in (short_poly, long_poly, vertical_poly, untranslated_poly, keyword_poly):
+    for polygon in (short_poly, long_poly, vertical_poly, untranslated_poly, keyword_poly, missing_poly):
         _draw_text(page, polygon)
 
     image_path = out_dir / f"page-{kind}.png"
@@ -160,6 +161,7 @@ def synthesize_page(
         block("image:v1:block:2", "縦書き", VERTICAL_TRANSLATION, vertical_poly, "vertical_rl"),
         block("image:v1:block:3", "未訳", "", untranslated_poly, "horizontal_ltr"),
         block("image:v1:block:4", "漫画", "漫画", keyword_poly, "horizontal_ltr", keyword_blocked=True),
+        block("image:v1:block:5", "缺字", "你好𠮷", missing_poly, "horizontal_ltr"),
     )
     return PageInput(
         image_path=image_path,

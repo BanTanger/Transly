@@ -9,6 +9,7 @@ import pytest
 
 from transly_engine.image.fixtures import configure_test_fixtures, synthesize_page
 from transly_engine.image.pipeline import load_page, run_export, run_repair_image, run_typeset
+from transly_engine.image.typeset import fit_and_layout
 from transly_engine.image.errors import MissingModelError
 
 
@@ -110,3 +111,110 @@ def test_export_writes_png_webp_and_pdf(tmp_path):
     pdf = run_export(typeset.rendered_path, "pdf", tmp_path)
     for path in (png, webp, pdf):
         assert Path(path).is_file() and Path(path).stat().st_size > 0
+
+
+def _blank_page(blocks, width, height, tmp_path):
+    """A page whose clean plate is a flat blank image over the given blocks."""
+
+    from transly_engine.image.types import PageInput
+    from transly_engine.image.writers import write_png
+
+    plate = np.full((height, width, 3), 240, dtype=np.uint8)
+    plate_path = tmp_path / "blank-plate.png"
+    write_png(plate, plate_path)
+    return PageInput(plate_path, width, height, tuple(blocks)), plate_path
+
+
+def _read_gray(path):
+    from PIL import Image
+
+    with Image.open(path) as opened:
+        return np.array(opened.convert("L"), dtype=np.uint8)
+
+
+def _vertical_block(locator, text, polygon, bbox):
+    from transly_engine.image.types import ImageBlock
+
+    return ImageBlock(
+        locator=locator,
+        source_text="src",
+        translation=text,
+        polygon=tuple(polygon),
+        bbox=bbox,
+        writing_mode="vertical_rl",
+    )
+
+
+def test_vertical_typeset_renders_each_glyph_once(tmp_path):
+    """A vertical column draws one glyph per cell, never a duplicated line."""
+
+    from transly_engine.image.fonts import SyntheticCjkFont
+
+    block = _vertical_block(
+        "v:v1:0",
+        "一二三",
+        ((0.25, 0.1), (0.5, 0.1), (0.5, 0.9), (0.25, 0.9)),
+        (0.25, 0.1, 0.5, 0.9),
+    )
+    page, plate = _blank_page([block], 200, 300, tmp_path)
+    font = SyntheticCjkFont()
+    layout = fit_and_layout(
+        block, font, region_width=50.0, region_height=240.0
+    )
+    # The region fits three glyphs in a single column at a readable size.
+    assert layout.overflow is False
+    assert len(layout.lines) == 1
+
+    result = run_typeset(page, plate, font_dir=None, output_dir=tmp_path)
+    ink = _read_gray(result.mask_path) > 0
+    assert ink.any()  # rendered-pixel presence
+    ys, xs = np.nonzero(ink)
+    ink_width = int(xs.max()) - int(xs.min()) + 1
+    ink_height = int(ys.max()) - int(ys.min()) + 1
+    # One glyph per cell: the ink stays inside a single column (a duplicated
+    # horizontal line pasted once per character would be ~3x wider, ~160 px).
+    assert ink_width <= 60
+    assert ink_height <= 240
+    # The vertical block did not overflow.
+    assert "OVERFLOW" not in {issue.code for issue in result.issues}
+
+
+def test_vertical_overflow_is_flagged_from_real_ink(tmp_path):
+    """A column that cannot fit its glyphs in the region flags OVERFLOW."""
+
+    # A very narrow, short region: every column holds few glyphs, so the three
+    # characters span several columns and the ink spills past the region width.
+    block = _vertical_block(
+        "v:v1:0",
+        "这是一段很长的竖直译文",
+        ((0.1, 0.1), (0.3, 0.1), (0.3, 0.4), (0.1, 0.4)),
+        (0.1, 0.1, 0.3, 0.4),
+    )
+    page, plate = _blank_page([block], 200, 300, tmp_path)
+    result = run_typeset(page, plate, font_dir=None, output_dir=tmp_path)
+    codes = {issue.code for issue in result.issues}
+    assert "OVERFLOW" in codes
+
+
+def test_typeset_requires_a_real_font_in_production(tmp_path):
+    from transly_engine.image.errors import FontError
+
+    page = synthesize_page("solid", tmp_path)
+    repair = run_repair_image(page, model_assets_root=tmp_path, output_dir=tmp_path)
+    with pytest.raises(FontError):
+        run_typeset(
+            page,
+            repair.clean_plate_path,
+            font_dir=None,
+            output_dir=tmp_path,
+            require_real=True,
+        )
+
+
+def test_typeset_writes_uncropped_glyph_mask(tmp_path):
+    page = synthesize_page("solid", tmp_path)
+    repair = run_repair_image(page, model_assets_root=tmp_path, output_dir=tmp_path)
+    result = run_typeset(page, repair.clean_plate_path, font_dir=None, output_dir=tmp_path)
+    assert result.mask_path.is_file() and result.mask_path.stat().st_size > 0
+    ink = _read_gray(result.mask_path) > 0
+    assert ink.any()

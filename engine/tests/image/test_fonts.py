@@ -45,3 +45,42 @@ def test_synthetic_font_metrics_are_deterministic():
     assert font.glyph_advance("中", 20) == 20.0
     assert font.glyph_advance("a", 20) == 10.0
     assert font.line_height(20) == 24.0
+
+
+def test_synthetic_font_covers_the_fixture_characters():
+    font = SyntheticCjkFont()
+    for char in "你好这是很长的一段译文用来验证溢出与诊断一二三":
+        assert font.has_glyph(char), f"synthetic font must cover {char!r}"
+
+
+SONGTI_TTC = Path("/System/Library/Fonts/Supplemental/Songti.ttc")
+
+
+def test_truetype_has_glyph_covers_space_and_later_faces():
+    from transly_engine.image.fonts import TruetypeFont
+
+    if not SONGTI_TTC.is_file():
+        import pytest
+
+        pytest.skip("system Songti.ttc not present")
+    font = TruetypeFont(SONGTI_TTC)
+    # Whitespace is a valid glyph with no ink; the first TTC face only covers
+    # Simplified Chinese, so 語 (traditional) must be found in a later face.
+    assert font.has_glyph(" ")
+    assert font.has_glyph("語")
+    assert font.has_glyph("你")
+
+
+def test_bundled_font_dir_requires_a_font_binary(tmp_path, monkeypatch):
+    from transly_engine.image.fonts import bundled_font_dir
+
+    # The source tree assets/fonts holds only the license + manifest, no binary,
+    # so no bundled font directory resolves there.
+    font_dir = tmp_path / "fonts"
+    font_dir.mkdir()
+    monkeypatch.delenv("TRANSLY_FONT_DIR", raising=False)
+    # Without a binary the directory must not be reported.
+    assert bundled_font_dir() is None
+    (font_dir / "NotoSansCJK.ttf").write_bytes(b"placeholder")
+    monkeypatch.setenv("TRANSLY_FONT_DIR", str(font_dir))
+    assert bundled_font_dir() == font_dir

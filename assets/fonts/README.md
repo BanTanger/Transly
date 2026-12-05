@@ -15,6 +15,15 @@ and Source Han Serif, both under the SIL Open Font License 1.1 (see
 - `OFL-1.1.txt` must travel with every copy of the font; `MANIFEST.json` records
   the families, roles and the license they are under.
 
+## Packaging
+
+`scripts/package-desktop.py` stages this directory into the engine sidecar's
+`_internal/fonts`, so the packaged engine resolves the font from
+`bundled_font_dir()` and the OFL attribution ships next to the binary. The
+product typesets with `require_real=True`; an absent binary makes the packaged
+engine classify a missing font as a pause, never typeset tofu with the test-only
+synthetic font.
+
 ## Attribution
 
 The product must surface the OFL attribution. The Reserved Font Names are

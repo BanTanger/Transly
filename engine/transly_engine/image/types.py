@@ -26,7 +26,7 @@ __all__ = [
     "TypesetResult",
 ]
 
-RepairStrategy = Literal["color", "lama"]
+RepairStrategy = Literal["color", "lama", "protected"]
 QaCode = Literal["OVERFLOW", "MISSING_GLYPH", "LONG_TEXT", "VERTICAL_PUNCTUATION"]
 
 
@@ -86,10 +86,6 @@ class RepairResult:
 
     clean_plate_path: Path
     decisions: tuple[RepairDecision, ...]
-    # Locators whose region could not be repaired (missing LaMa weights while a
-    # textured region needed inpainting). The caller pauses instead of faking a
-    # clean plate.
-    paused_locators: tuple[str, ...] = ()
 
     def as_dict(self) -> dict:
         return {
@@ -102,20 +98,28 @@ class RepairResult:
                 }
                 for decision in self.decisions
             ],
-            "paused_locators": list(self.paused_locators),
         }
 
 
 @dataclass(frozen=True, slots=True)
 class TypesetResult:
-    """The outcome of one ``typeset`` run."""
+    """The outcome of one ``typeset`` run.
+
+    ``mask_path`` is the uncropped glyph ink mask at full page resolution: every
+    pixel the typesetter drew, so QA can detect ink that spilled outside a block
+    region instead of trusting the advance-based layout alone.
+    """
 
     rendered_path: Path
+    mask_path: Path
+    ink_pixels: int
     issues: tuple[QaIssue, ...]
 
     def as_dict(self) -> dict:
         return {
             "rendered_path": str(self.rendered_path),
+            "mask_path": str(self.mask_path),
+            "ink_pixels": self.ink_pixels,
             "issues": [
                 {"locator": issue.locator, "code": issue.code, "message": issue.message}
                 for issue in self.issues

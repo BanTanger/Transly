@@ -28,6 +28,7 @@ from .fonts import (
     FontFamily,
     SyntheticCjkFont,
     TruetypeFont,
+    bundled_font_dir,
     font_license_record,
     resolve_font,
 )
@@ -69,6 +70,7 @@ __all__ = [
     "UnsupportedImageError",
     "block_mask",
     "build_text_mask",
+    "bundled_font_dir",
     "classify_texture",
     "collect_issues",
     "fit_and_layout",

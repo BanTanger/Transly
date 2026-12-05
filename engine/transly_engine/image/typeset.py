@@ -185,8 +185,9 @@ def _layout_at(
             * font.line_height(size),
         )
         overflow = width > max_width or (
-            columns and any(
-                _text_width(column, font, size) > max_height for column in columns
+            columns
+            and any(
+                len(column) * font.line_height(size) > max_height for column in columns
             )
         )
         return Layout(size, columns, width, height, overflow, missing)
