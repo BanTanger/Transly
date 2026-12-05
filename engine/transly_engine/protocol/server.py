@@ -731,7 +731,7 @@ def _isolate_protocol_streams() -> tuple[BinaryIO, BinaryIO]:
 
 
 def _configure_test_fixtures(argv: list[str] | None) -> None:
-    """Enable the OCR/ASR fixture seams only through the explicit engine argument.
+    """Enable the OCR/ASR/image fixture seams only through the explicit engine argument.
 
     ``TRANSLY_OCR_FIXTURE`` and ``TRANSLY_ASR_FIXTURE`` are never read by the
     engine; the seams are reachable only when the process is launched with
@@ -754,10 +754,14 @@ def _configure_test_fixtures(argv: list[str] | None) -> None:
                 index += 1
         index += 1
     from transly_engine.asr.fixtures import configure_test_fixtures as configure_asr
+    from transly_engine.image.fixtures import (
+        configure_test_fixtures as configure_image_fixtures,
+    )
     from transly_engine.ocr.fixtures import configure_test_fixtures
 
     configure_test_fixtures(directory)
     configure_asr(directory)
+    configure_image_fixtures(directory)
 
 
 def main(

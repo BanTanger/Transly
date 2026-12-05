@@ -180,8 +180,32 @@ def build_sidecar(root: Path, python: Path) -> Path:
     internal = engine_dir / "_internal"
     if not internal.is_dir() or not any(internal.iterdir()):
         raise build.BuildError("PyInstaller onedir has no _internal contents")
+    stage_fonts(root, internal)
     build.assert_native_arch(executable)
     return resources
+
+
+def stage_fonts(root: Path, internal: Path) -> None:
+    """Copy the bundled CJK font + OFL license into the engine resources.
+
+    ``assets/fonts/`` holds the license record and manifest; the font binary
+    (Source Han Sans/Serif, OFL-1.1) is copied there at package time and travels
+    with every copy. The engine resolves the font from ``_internal/fonts``, so
+    the OFL attribution text always ships next to the binary. The staging is
+    additive: an absent binary is not an error, it makes the packaged engine
+    classify a missing font as a pause instead of typesetting tofu.
+    """
+
+    source = root / "assets" / "fonts"
+    if not source.is_dir():
+        raise build.BuildError(f"{source} is missing; run the fonts manifest first")
+    destination = internal / "fonts"
+    destination.mkdir(parents=True, exist_ok=True)
+    for path in source.iterdir():
+        if path.is_file():
+            shutil.copy2(path, destination / path.name)
+    if not (destination / "OFL-1.1.txt").is_file():
+        raise build.BuildError("the bundled font must travel with its OFL-1.1 license")
 
 
 def verify_frontend_layout(root: Path) -> None:

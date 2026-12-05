@@ -1,0 +1,29 @@
+{
+  "fonts": [
+    {
+      "family": "Source Han Sans SC",
+      "id": "source-han-sans-sc",
+      "role": "body / emphasis",
+      "language": "zh-Hans",
+      "license": "SIL Open Font License 1.1",
+      "license_file": "OFL-1.1.txt",
+      "source": "https://github.com/adobe-fonts/source-han-sans"
+    },
+    {
+      "family": "Source Han Serif SC",
+      "id": "source-han-serif-sc",
+      "role": "body",
+      "language": "zh-Hans",
+      "license": "SIL Open Font License 1.1",
+      "license_file": "OFL-1.1.txt",
+      "source": "https://github.com/adobe-fonts/source-han-serif"
+    }
+  ],
+  "license": {
+    "name": "SIL Open Font License 1.1",
+    "file": "OFL-1.1.txt",
+    "attribution_required": true,
+    "reserved_font_name": "Noto, Source, Sans, Serif",
+    "note": "Redistribution requires the OFL text to travel with the font and the Reserved Font Names not to be used in derivative names."
+  }
+}

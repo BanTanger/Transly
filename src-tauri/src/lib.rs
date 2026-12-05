@@ -22,6 +22,9 @@ pub use bootstrap::{
 /// unit through the same route table the Job uses. Product code reaches it
 /// through `JobHost`; nothing else outside this crate constructs one.
 pub use pipeline_dispatch::PipelineDispatcher;
+pub use pipeline_handlers::image::{
+    produce_page_manifest, PageManifest, PageManifestError,
+};
 
 use tauri::{Manager, Runtime};
 

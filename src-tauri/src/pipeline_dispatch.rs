@@ -14,8 +14,8 @@
 use std::sync::Mutex;
 
 use transly_core::{
-    transport_job_error, AsrOutput, ErrorCode, Id, OcrOutput, Stage, TranslateOutput, UnitOutput,
-    UnitPayload,
+    transport_job_error, AsrOutput, EmptyPayload, ErrorCode, Id, OcrOutput, Stage, TranslateOutput,
+    UnitOutput, UnitPayload,
 };
 use transly_runtime::engine::EngineError;
 use transly_runtime::llm::{Backend, FailureClass, LlmError};
@@ -24,8 +24,8 @@ use crate::jobs::{
     InputSubtype as JobInputSubtype, StageCall, StageDispatch, StageFailure,
 };
 use crate::pipeline_registry::{
-    AsrDispatch, InputSubtype, OcrDispatch, PipelineDispatchError, PipelineRegistry, RouteKey,
-    SegmentDispatch, StageHandler, TranslateDispatch,
+    AsrDispatch, ImageDispatch, InputSubtype, OcrDispatch, PipelineDispatchError, PipelineRegistry,
+    RouteKey, SegmentDispatch, StageHandler, TranslateDispatch,
 };
 
 /// Facade over one validated registry. Construction is infallible so the
@@ -164,6 +164,15 @@ impl StageDispatch for PipelineDispatcher {
             (StageHandler::Transcribe(handler), Stage::Transcribe) => {
                 dispatch_asr(handler, call, key).map(UnitOutput::Asr)
             }
+            (StageHandler::RepairImage(handler), Stage::RepairImage) => {
+                dispatch_image(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::Typeset(handler), Stage::Typeset) => {
+                dispatch_image(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::Export(handler), Stage::Export) => {
+                dispatch_image(handler, call, key).map(UnitOutput::Empty)
+            }
             (handler, _) => Err(failure(PipelineDispatchError::HandlerStageMismatch {
                 key,
                 handler_stage: handler.stage(),
@@ -298,6 +307,34 @@ fn dispatch_asr(
     .map_err(failure)
 }
 
+/// The image stages run the Python adapter on the workspace page state; 300 s
+/// matches the segment budget so a slow repair does not time out a page mid-run.
+const IMAGE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn dispatch_image(
+    handler: crate::pipeline_registry::ImageHandler,
+    call: StageCall<'_>,
+    key: RouteKey,
+) -> Result<EmptyPayload, StageFailure> {
+    let unit = call.unit;
+    if !matches!(unit.payload, UnitPayload::Empty(_)) {
+        return Err(invalid_argument("stage.payload"));
+    }
+    handler(ImageDispatch {
+        key,
+        supervisor: call.supervisor,
+        job_id: call.job_id.clone(),
+        generation: call.generation,
+        unit_key: unit.unit_key.clone(),
+        input_fingerprint: unit.input_fingerprint.clone(),
+        execution_fingerprint: unit.execution_fingerprint.clone(),
+        input_refs: call.input_refs.to_vec(),
+        options: call.options.clone(),
+        deadline: IMAGE_DEADLINE,
+    })
+    .map_err(failure)
+}
+
 fn registry_subtype(subtype: &JobInputSubtype) -> InputSubtype {
     match subtype {
         JobInputSubtype::Text => InputSubtype::Text,
@@ -350,6 +387,11 @@ fn failure(error: PipelineDispatchError) -> StageFailure {
         PipelineDispatchError::InvalidOutput(_) => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "stage.invalid_output",
+            retryable: false,
+        },
+        PipelineDispatchError::PageManifest(_) => StageFailure {
+            code: ErrorCode::SourceUnavailable,
+            message_key: "stage.page_manifest_unavailable",
             retryable: false,
         },
     }
