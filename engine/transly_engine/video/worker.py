@@ -23,6 +23,7 @@ reliable language and no candidate exist.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
@@ -53,12 +54,16 @@ __all__ = [
     "SUBTITLE_CANDIDATE_TIMEOUT_SECONDS",
     "SUBTITLE_TOTAL_TIMEOUT_SECONDS",
     "SubtitleSelection",
+    "assert_language_wait",
     "cleanup",
     "download_audio",
     "download_subtitle",
     "extract_audio",
     "extract_bitmap_subtitle",
     "language_match_level",
+    "language_wait_deadline",
+    "rate_limit_remaining",
+    "reset_rate_limit",
     "select_subtitle",
 ]
 
@@ -86,6 +91,60 @@ Downloader = Callable[[str, Path], Path]
 FFmpeg = Callable[[Sequence[str], Path], int]
 # A free-space probe returns the available bytes on the work directory's volume.
 FreeSpace = Callable[[Path], int]
+
+# Per-process 429 cooldown (docs/design/18-video-link.md §限速、超时与代理): one
+# rate-limited download pauses every later download until 60 s have elapsed. The
+# worker is single-threaded per Job, so a module-level timestamp is the whole
+# gate; it never grows into per-URL state.
+_rate_limited_at: float | None = None
+
+
+def rate_limit_remaining(now: float) -> float | None:
+    """Seconds left on the 429 cooldown, or ``None`` when it has expired."""
+
+    if _rate_limited_at is None:
+        return None
+    remaining = RATE_LIMIT_COOLDOWN_SECONDS - (now - _rate_limited_at)
+    return remaining if remaining > 0 else None
+
+
+def reset_rate_limit() -> None:
+    """Clear the cooldown so a test or a fresh Job can start clean."""
+
+    global _rate_limited_at
+    _rate_limited_at = None
+
+
+def _mark_rate_limited(now: float) -> None:
+    global _rate_limited_at
+    _rate_limited_at = now
+
+
+def _enforce_rate_limit(clock: Callable[[], float]) -> None:
+    remaining = rate_limit_remaining(clock())
+    if remaining is not None:
+        raise MediaError(
+            VideoLinkError.RATE_LIMITED,
+            detail=f"rate limited; retry in {max(1, int(remaining))}s",
+        )
+
+
+def language_wait_deadline(now: float) -> float:
+    """The monotonic deadline by which a source-language choice must arrive."""
+
+    return now + LANGUAGE_WAIT_SECONDS
+
+
+def assert_language_wait(deadline: float, now: float) -> None:
+    """Raise ``VL_TIMEOUT`` once an unresolved source-language wait has expired.
+
+    Rule 2 of ``docs/design/18-video-link.md`` §字幕与语言: a multi-language
+    wait with no reliable original language expires after 10 minutes and never
+    silently falls through to ASR.
+    """
+
+    if now >= deadline:
+        raise MediaError(VideoLinkError.TIMEOUT, detail="source language choice timed out")
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,6 +321,7 @@ def download_subtitle(
     work_dir: Path,
     cancel: object,
     downloader: Downloader,
+    clock: Callable[[], float] = time.monotonic,
 ) -> Path:
     """Download one chosen subtitle track into ``work_dir``.
 
@@ -269,11 +329,17 @@ def download_subtitle(
     re-enables the other subtitle classes to let the downloader decide.
     """
 
+    _enforce_rate_limit(clock)
     if choice.url is None:
         raise MediaError(VideoLinkError.EXTRACTION_FAILED, detail="subtitle has no url")
     if cancel is not None and getattr(cancel, "is_set", lambda: False)():
         raise JobCancelled()
-    return downloader(choice.url, work_dir)
+    try:
+        return downloader(choice.url, work_dir)
+    except MediaError as error:
+        if error.code is VideoLinkError.RATE_LIMITED:
+            _mark_rate_limited(clock())
+        raise
 
 
 def _audio_estimate(info: MediaInfo, fmt: AudioFormat) -> int:
@@ -307,6 +373,7 @@ def download_audio(
     cancel: object,
     downloader: Downloader,
     space: FreeSpace,
+    clock: Callable[[], float] = time.monotonic,
 ) -> Path:
     """Download the best pure-audio format, guarded by the fixed budgets.
 
@@ -315,6 +382,7 @@ def download_audio(
     space must cover the estimated audio plus a per-second margin plus 512 MiB.
     """
 
+    _enforce_rate_limit(clock)
     if info.duration_ms is not None and info.duration_ms > MAX_DURATION_MS:
         raise MediaError(VideoLinkError.MEDIA_TOO_LARGE, detail="media exceeds 4 hours")
     fmt = _select_audio_format(info)
@@ -328,7 +396,12 @@ def download_audio(
     _require_free_space(space, work_dir, needed)
     if cancel is not None and getattr(cancel, "is_set", lambda: False)():
         raise JobCancelled()
-    return downloader(fmt.url, work_dir)
+    try:
+        return downloader(fmt.url, work_dir)
+    except MediaError as error:
+        if error.code is VideoLinkError.RATE_LIMITED:
+            _mark_rate_limited(clock())
+        raise
 
 
 def extract_audio(media_path: str, work_dir: Path, ffmpeg: FFmpeg) -> Path:

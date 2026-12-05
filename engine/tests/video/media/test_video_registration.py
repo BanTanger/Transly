@@ -170,6 +170,26 @@ def test_dispatcher_auto_multi_language_requires_choice(monkeypatch, tmp_path):
     assert "source language is required" in str(exc.value)
 
 
+def test_dispatcher_source_language_wait_expires_into_timeout(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    dispatcher = build_dispatcher()
+    job = "auto-multi-timeout"
+    url = "https://fixture.test/multi_lang"
+    assert dispatcher.dispatch(video_context("probe_media", url=url, job_id=job)) == {}
+    with pytest.raises(CapabilityUnavailable):
+        dispatcher.dispatch(video_context("select_subtitle", url=url, job_id=job))
+
+    # Once the 10-minute bound expires without a choice, the wait is a classified
+    # VL_TIMEOUT, never an indefinite ENGINE_NOT_READY loop.
+    from transly_engine.pipelines.registrations import video as video_mod
+
+    video_mod._JOBS[job].language_wait_deadline = 0.0
+    with pytest.raises(CapabilityFailure) as exc:
+        dispatcher.dispatch(video_context("select_subtitle", url=url, job_id=job))
+    assert exc.value.domain_code == "VL_TIMEOUT"
+
+
 def test_dispatcher_empty_vtt_retries_next_candidate(monkeypatch, tmp_path):
     monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
     fixtures.configure_test_fixtures(FIXTURE_ROOT)
@@ -255,6 +275,18 @@ def test_dispatcher_playlist_is_classified_failure(monkeypatch, tmp_path):
             video_context("probe_media", url="https://fixture.test/playlist", job_id="playlist")
         )
     assert exc.value.domain_code == "VL_NOT_SINGLE_MEDIA"
+    assert exc.value.retryable is False
+
+
+def test_dispatcher_region_lock_is_classified_region_restricted(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    dispatcher = build_dispatcher()
+    with pytest.raises(CapabilityFailure) as exc:
+        dispatcher.dispatch(
+            video_context("probe_media", url="https://fixture.test/region_restricted", job_id="region")
+        )
+    assert exc.value.domain_code == "VL_REGION_RESTRICTED"
     assert exc.value.retryable is False
 
 

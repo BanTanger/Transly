@@ -227,3 +227,74 @@ def test_cleanup_surfaces_removal_failure(tmp_path, monkeypatch):
     with pytest.raises(MediaError) as exc:
         cleanup(target)
     assert exc.value.code is VideoLinkError.CLEANUP_FAILED
+
+
+def test_rate_limit_gate_blocks_a_second_download_within_the_cooldown(monkeypatch):
+    from transly_engine.video import worker
+
+    monkeypatch.setattr(worker, "_rate_limited_at", None)
+    info = _media_info(audio_formats=(AudioFormat(url="https://fixture.test/single_manual.m4a", abr=128, filesize=4096),))
+    store = _store()
+
+    # The first download is rate limited, which records the cooldown start.
+    def rate_limited(_url, _dir):
+        raise MediaError(VideoLinkError.RATE_LIMITED, detail="429")
+
+    with pytest.raises(MediaError) as exc:
+        download_audio(info, Path("/tmp/x"), _Cancel(), rate_limited, lambda _d: 10 ** 12, clock=lambda: 0.0)
+    assert exc.value.code is VideoLinkError.RATE_LIMITED
+
+    # A second download within 60 s is refused before any network work.
+    with pytest.raises(MediaError) as exc:
+        download_audio(info, Path("/tmp/x"), _Cancel(), _downloader(store), lambda _d: 10 ** 12, clock=lambda: 30.0)
+    assert exc.value.code is VideoLinkError.RATE_LIMITED
+    assert "retry in" in exc.value.detail
+
+
+def test_rate_limit_gate_resets_once_the_cooldown_elapses(monkeypatch, tmp_path):
+    from transly_engine.video import worker
+
+    monkeypatch.setattr(worker, "_rate_limited_at", None)
+    info = _media_info(audio_formats=(AudioFormat(url="https://fixture.test/single_manual.m4a", abr=128, filesize=4096),))
+    store = _store()
+
+    def rate_limited(_url, _dir):
+        raise MediaError(VideoLinkError.RATE_LIMITED, detail="429")
+
+    with pytest.raises(MediaError):
+        download_audio(info, Path("/tmp/x"), _Cancel(), rate_limited, lambda _d: 10 ** 12, clock=lambda: 0.0)
+
+    # After 60 s the gate is clear and the download proceeds.
+    path = download_audio(info, tmp_path, _Cancel(), _downloader(store), lambda _d: 10 ** 12, clock=lambda: 61.0)
+    assert path.is_file()
+
+
+def test_language_wait_deadline_is_ten_minutes():
+    from transly_engine.video.worker import LANGUAGE_WAIT_SECONDS, language_wait_deadline
+
+    assert language_wait_deadline(100.0) == 100.0 + LANGUAGE_WAIT_SECONDS
+
+
+def test_assert_language_wait_times_out_only_after_the_deadline():
+    from transly_engine.video.worker import assert_language_wait
+
+    # Before the deadline the wait is still open.
+    assert_language_wait(700.0, 699.9)
+    # At or past the deadline it becomes VL_TIMEOUT.
+    with pytest.raises(MediaError) as exc:
+        assert_language_wait(700.0, 700.0)
+    assert exc.value.code is VideoLinkError.TIMEOUT
+
+
+def test_select_subtitle_explicit_language_never_waits():
+    info = _media_info(
+        language=None,
+        subtitles=(
+            SubtitleTrack("zh-Hans", "manual", ("srt",), "https://x/zh.srt"),
+            SubtitleTrack("en", "manual", ("srt",), "https://x/en.srt"),
+        ),
+    )
+    selection = select_subtitle(info, "en")
+    assert selection.choice is not None
+    assert selection.choice.language == "en"
+    assert not selection.required_languages

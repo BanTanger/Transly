@@ -38,11 +38,13 @@ from transly_engine.video.resolve import MediaError, MediaInfo, SubtitleChoice, 
 from transly_engine.video.worker import (
     SUBTITLE_CANDIDATE_TIMEOUT_SECONDS,
     SUBTITLE_TOTAL_TIMEOUT_SECONDS,
+    assert_language_wait as worker_assert_language_wait,
     cleanup as worker_cleanup,
     download_audio as worker_download_audio,
     download_subtitle as worker_download_subtitle,
     extract_audio as worker_extract_audio,
     extract_bitmap_subtitle as worker_extract_bitmap_subtitle,
+    language_wait_deadline as worker_language_wait_deadline,
     select_subtitle as worker_select_subtitle,
 )
 
@@ -111,6 +113,7 @@ class _Job:
     subtitle_path: Path | None = None
     audio_path: Path | None = None
     bitmap_frames: tuple[Path, ...] = ()
+    language_wait_deadline: float | None = None
 
 
 _JOBS: dict[str, _Job] = {}
@@ -224,6 +227,17 @@ def select_subtitle(context: Any) -> Mapping[str, Any]:
         source_language = "auto"
     selection = worker_select_subtitle(job.info, source_language)
     if selection.choice is None and selection.required_languages:
+        # Hold a bounded source-language wait (design §字幕与语言 rule 2): the
+        # runtime presents the languages and resolves them via
+        # choose_source_language. The wait starts on first entry and expires at
+        # LANGUAGE_WAIT_SECONDS, becoming VL_TIMEOUT, never a silent ASR fallback.
+        now = time.monotonic()
+        if job.language_wait_deadline is None:
+            job.language_wait_deadline = worker_language_wait_deadline(now)
+        try:
+            worker_assert_language_wait(job.language_wait_deadline, now)
+        except MediaError as error:
+            _failure(error)
         raise CapabilityUnavailable(
             "source language is required: " + ",".join(selection.required_languages)
         )
@@ -235,11 +249,15 @@ def select_subtitle(context: Any) -> Mapping[str, Any]:
 
 
 def download_subtitle(context: Any) -> Mapping[str, Any]:
-    """Download the selected subtitle track into the workspace."""
+    """Download the selected subtitle track into the workspace.
+
+    A probe with no selected subtitle track falls through to the next source
+    (graphic/audio); it never fabricates a download or fails the Job.
+    """
 
     job = _job(context)
     if job.choice is None:
-        raise CapabilityUnavailable("no subtitle track was selected")
+        return {}
     cancel = getattr(context, "cancel", None)
     adapters = _adapters()
     work_dir = _workspace() / "media"
