@@ -181,6 +181,7 @@ impl StageDispatch for PipelineDispatcher {
             }
             (StageHandler::FetchImages(handler), Stage::FetchImages) => {
                 dispatch_web(handler, call, key).map(UnitOutput::Empty)
+            }
             (StageHandler::ProbeMedia(handler), Stage::ProbeMedia) => {
                 dispatch_video(handler, call, key).map(UnitOutput::Empty)
             }
@@ -500,6 +501,7 @@ fn failure(error: PipelineDispatchError) -> StageFailure {
             code: ErrorCode::SourceUnavailable,
             message_key: "stage.web_manifest_unavailable",
             retryable: false,
+            domain_code: None,
         },
     }
 }
