@@ -1,0 +1,438 @@
+import { describe, expect, it, vi } from "vitest";
+
+import providers, { mountProviderSection } from "../../src/features/preferences/providers/mount";
+import { mountPreferences } from "../../src/features/preferences/mount";
+import type { MountContext } from "../../src/app/mount-contract";
+import type { ProviderProfile, Settings } from "../../src/generated/types";
+import { failure, ok } from "../../src/ipc/envelope";
+import { createProviderClient } from "../../src/ipc/provider-client";
+import { createSettingsClient } from "../../src/ipc/settings-client";
+import { defaultSettings } from "../contracts/default-settings.generated";
+import { FakeTransport } from "../ipc/fake-transport";
+
+const STORED_PROFILE: ProviderProfile = {
+  api_key_ref: "keychain:transly/provider",
+  auth_style: "bearer",
+  base_url: "https://api.deepseek.com/v1",
+  capabilities: {
+    effort_levels: [],
+    json_object: false,
+    json_schema: false,
+    max_context: 65536,
+    stream: true,
+    thinking_toggle: false,
+    vision: false,
+  },
+  created_at: "2026-12-05T00:00:00.000Z",
+  defaults: {
+    effort: "none",
+    max_tokens: 4096,
+    response_format: "none",
+    temperature: 0.2,
+    thinking: false,
+  },
+  enabled: true,
+  headers: {},
+  id: "019ba100-0000-7000-8000-0000000000aa",
+  kind: "cloud",
+  limits: { concurrency: null, rpd: null, rpm: null, tpm: null },
+  model_ref: null,
+  models: { fast: null, structured: null, translate: "deepseek-chat", vision: null },
+  name: "DeepSeek",
+  pricing: { cache_read: null, currency: "USD", input: null, output: null },
+  protocol: "openai-chat",
+  revision: 1,
+  runtime: null,
+  transport: { max_retries: 2, proxy_ref: null, timeout_ms: 60000 },
+  updated_at: "2026-12-05T00:00:01.000Z",
+};
+
+const NEW_PROFILE_ID = "019ba100-0000-7000-8000-0000000000bb";
+
+type TestFailure = readonly [
+  "PROVIDER_DISABLED" | "INPUT_REQUIRED",
+  string,
+];
+
+interface Harness {
+  readonly transport: FakeTransport;
+  readonly root: HTMLElement;
+  readonly unmount: () => void;
+}
+
+function harness(
+  options: {
+    profile?: ProviderProfile;
+    settings?: Settings;
+    testFailure?: TestFailure;
+  } = {},
+): Harness {
+  const profile = options.profile ?? null;
+  const settings = options.settings ?? defaultSettings;
+  const transport = new FakeTransport()
+    .on("settings_get", () => ok(settings))
+    .on("settings_set", (args) => ok(args["value"]))
+    .on("provider_list", () =>
+      ok({
+        items: profile === null ? [] : [profile],
+        default_profile_id: profile?.id ?? null,
+      }),
+    )
+    .on("provider_upsert", (args) =>
+      ok({
+        ...STORED_PROFILE,
+        ...args,
+        id: typeof args["id"] === "string" ? args["id"] : NEW_PROFILE_ID,
+      }),
+    )
+    .on("provider_set_secret", () => ok(null))
+    .on("provider_clear_secret", () => ok(null))
+    .on("provider_test", () =>
+      options.testFailure === undefined
+        ? ok({
+            profile_id: profile?.id ?? NEW_PROFILE_ID,
+            protocol: "openai-chat",
+            auth_style: "bearer",
+            chat_path: "/chat/completions",
+            cloud_enabled: true,
+            has_secret: true,
+          })
+        : failure(options.testFailure[0], options.testFailure[1]),
+    );
+
+  const ipc = {
+    call: async () => {
+      throw new Error("unused");
+    },
+    subscribe: () => {
+      throw new Error("unused");
+    },
+  };
+  const context: MountContext = {
+    root: document.createElement("div"),
+    ipc,
+    settings: createSettingsClient(transport),
+    providers: createProviderClient(transport),
+    openPreferences: async () => {},
+    windowLabel: "preferences",
+    title: "Transly",
+  };
+  document.body.append(context.root);
+
+  const unmount = mountProviderSection(context.root, context);
+  return {
+    transport,
+    root: context.root,
+    unmount: () => {
+      unmount();
+      context.root.remove();
+    },
+  };
+}
+
+function control<T extends HTMLElement>(root: HTMLElement, testid: string): T {
+  const node = root.querySelector<T>(`[data-testid="${testid}"]`);
+  if (node === null) throw new Error(`missing ${testid}`);
+  return node;
+}
+
+function status(root: HTMLElement): string {
+  return control(root, "provider-status").textContent ?? "";
+}
+
+function commands(transport: FakeTransport): string[] {
+  return transport.calls.map((call) => call.command);
+}
+
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+describe("provider sub-view", () => {
+  it("renders the contracted controls and the five presets", async () => {
+    const { root, transport, unmount } = harness({ profile: STORED_PROFILE });
+
+    const view = control(root, "provider-view");
+    expect(view.tagName).toBe("SECTION");
+    await vi.waitFor(() =>
+      expect(control<HTMLSelectElement>(root, "provider-preset").value).toBe("deepseek"),
+    );
+
+    const select = control<HTMLSelectElement>(root, "provider-preset");
+    expect([...select.options].map((option) => option.value)).toEqual([
+      "deepseek",
+      "openai",
+      "anthropic",
+      "gemini",
+      "custom",
+    ]);
+    expect([...select.options].map((option) => option.textContent)).toEqual([
+      "预设: DeepSeek",
+      "预设: OpenAI",
+      "预设: Anthropic",
+      "预设: Gemini",
+      "预设: 自定义",
+    ]);
+    expect(control<HTMLInputElement>(root, "provider-base-url").value).toBe(
+      "https://api.deepseek.com/v1",
+    );
+    expect(control<HTMLInputElement>(root, "provider-model").value).toBe("deepseek-chat");
+    expect(control<HTMLInputElement>(root, "provider-key").type).toBe("password");
+    expect(control<HTMLInputElement>(root, "provider-key").value).toBe("");
+    expect(control<HTMLButtonElement>(root, "provider-save").textContent).toBe("保存");
+    expect(control<HTMLButtonElement>(root, "provider-test").textContent).toBe("测试连接");
+    expect(control<HTMLButtonElement>(root, "provider-clear").textContent).toBe("删除密钥");
+    expect(control<HTMLInputElement>(root, "cloud-toggle").type).toBe("checkbox");
+    expect(commands(transport)).toEqual(expect.arrayContaining(["settings_get", "provider_list"]));
+
+    unmount();
+  });
+
+  it("saves with the existing profile id, stores the key and clears the key input", async () => {
+    const { root, transport, unmount } = harness({ profile: STORED_PROFILE });
+    await vi.waitFor(() =>
+      expect(control<HTMLSelectElement>(root, "provider-preset").value).toBe("deepseek"),
+    );
+
+    const key = control<HTMLInputElement>(root, "provider-key");
+    key.value = "sk-typed-key";
+    control<HTMLButtonElement>(root, "provider-save").click();
+
+    await vi.waitFor(() => expect(status(root)).toBe("密钥已保存到系统凭据"));
+
+    const upsert = transport.calls.find((call) => call.command === "provider_upsert");
+    expect(upsert?.args).toMatchObject({
+      id: STORED_PROFILE.id,
+      name: "DeepSeek",
+      protocol: "openai-chat",
+      base_url: "https://api.deepseek.com/v1",
+      model: "deepseek-chat",
+    });
+    const secret = transport.calls.find((call) => call.command === "provider_set_secret");
+    expect(secret?.args).toEqual({ profile_id: STORED_PROFILE.id, secret: "sk-typed-key" });
+    expect(key.value).toBe("");
+
+    unmount();
+  });
+
+  it("omits the id when no profile exists and still stores the secret", async () => {
+    const { root, transport, unmount } = harness();
+    await vi.waitFor(() => expect(commands(transport)).toContain("provider_list"));
+
+    const baseUrl = control<HTMLInputElement>(root, "provider-base-url");
+    const model = control<HTMLInputElement>(root, "provider-model");
+    const key = control<HTMLInputElement>(root, "provider-key");
+    baseUrl.value = "https://api.example.com/v1";
+    model.value = "gpt-4o-mini";
+    key.value = "sk-new-key";
+    control<HTMLButtonElement>(root, "provider-save").click();
+
+    await vi.waitFor(() => expect(status(root)).toBe("密钥已保存到系统凭据"));
+
+    const upsert = transport.calls.find((call) => call.command === "provider_upsert");
+    expect(upsert?.args).not.toHaveProperty("id");
+    expect(upsert?.args).toMatchObject({
+      base_url: "https://api.example.com/v1",
+      model: "gpt-4o-mini",
+    });
+    expect(transport.calls.find((call) => call.command === "provider_set_secret")?.args).toEqual({
+      profile_id: NEW_PROFILE_ID,
+      secret: "sk-new-key",
+    });
+    expect(key.value).toBe("");
+
+    unmount();
+  });
+
+  it("refuses an empty key and makes no command", async () => {
+    const { root, transport, unmount } = harness({ profile: STORED_PROFILE });
+    await vi.waitFor(() =>
+      expect(control<HTMLSelectElement>(root, "provider-preset").value).toBe("deepseek"),
+    );
+    transport.calls.length = 0;
+
+    control<HTMLButtonElement>(root, "provider-save").click();
+    await vi.waitFor(() => expect(status(root)).toBe("请先填写 API Key"));
+    expect(transport.calls).toHaveLength(0);
+
+    unmount();
+  });
+
+  it("writes the cloud toggle as the full Settings value", async () => {
+    const settings: Settings = { ...defaultSettings, cloud_enabled: true };
+    const { root, transport, unmount } = harness({ settings, profile: STORED_PROFILE });
+
+    const toggle = control<HTMLInputElement>(root, "cloud-toggle");
+    await vi.waitFor(() => expect(toggle.checked).toBe(true));
+    transport.calls.length = 0;
+
+    toggle.click();
+    await vi.waitFor(() =>
+      expect(transport.calls.map((call) => call.command)).toContain("settings_set"),
+    );
+
+    const write = transport.calls.find((call) => call.command === "settings_set");
+    expect(write?.args["value"]).toEqual({ ...defaultSettings, cloud_enabled: false });
+    await vi.waitFor(() => expect(toggle.checked).toBe(false));
+
+    unmount();
+  });
+
+  it("maps typed test failures to Chinese copy instead of the raw code", async () => {
+    const cases: readonly [TestFailure, string][] = [
+      [["PROVIDER_DISABLED", "provider.cloud_disabled"], "云端已关闭，需在下方开启"],
+      [["INPUT_REQUIRED", "provider.missing_secret"], "请先填写 API Key"],
+    ];
+    for (const [testFailure, expected] of cases) {
+      const { root, unmount } = harness({ profile: STORED_PROFILE, testFailure });
+      await vi.waitFor(() =>
+        expect(control<HTMLSelectElement>(root, "provider-preset").value).toBe("deepseek"),
+      );
+
+      control<HTMLButtonElement>(root, "provider-test").click();
+      await vi.waitFor(() => expect(status(root)).toBe(expected));
+      expect(status(root)).not.toContain(testFailure[0]);
+
+      unmount();
+    }
+  });
+
+  it("clears the secret through the stored profile", async () => {
+    const { root, transport, unmount } = harness({ profile: STORED_PROFILE });
+    await vi.waitFor(() =>
+      expect(control<HTMLSelectElement>(root, "provider-preset").value).toBe("deepseek"),
+    );
+
+    control<HTMLButtonElement>(root, "provider-clear").click();
+    await vi.waitFor(() => expect(status(root)).toBe("已清除密钥"));
+    expect(transport.calls.find((call) => call.command === "provider_clear_secret")?.args).toEqual({
+      profile_id: STORED_PROFILE.id,
+    });
+
+    unmount();
+  });
+
+  it("fills the chosen preset and saves its protocol", async () => {
+    const { root, transport, unmount } = harness();
+    await vi.waitFor(() => expect(commands(transport)).toContain("provider_list"));
+
+    const preset = control<HTMLSelectElement>(root, "provider-preset");
+    preset.value = "anthropic";
+    preset.dispatchEvent(new Event("change"));
+
+    const baseUrl = control<HTMLInputElement>(root, "provider-base-url");
+    const model = control<HTMLInputElement>(root, "provider-model");
+    expect(baseUrl.value).toBe("https://api.anthropic.com/v1");
+    expect(model.value).toBe("claude-3-5-sonnet-latest");
+
+    control<HTMLInputElement>(root, "provider-key").value = "sk-anthropic";
+    control<HTMLButtonElement>(root, "provider-save").click();
+    await vi.waitFor(() => expect(status(root)).toBe("密钥已保存到系统凭据"));
+
+    expect(transport.calls.find((call) => call.command === "provider_upsert")?.args).toMatchObject({
+      name: "Anthropic",
+      protocol: "anthropic-messages",
+      base_url: "https://api.anthropic.com/v1",
+      model: "claude-3-5-sonnet-latest",
+    });
+
+    unmount();
+  });
+
+  it("exposes the standalone feature mount", async () => {
+    const transport = new FakeTransport()
+      .on("settings_get", () => ok(defaultSettings))
+      .on("provider_list", () => ok({ items: [], default_profile_id: null }));
+    const context: MountContext = {
+      root: document.createElement("div"),
+      ipc: {
+        call: async () => {
+          throw new Error("unused");
+        },
+        subscribe: () => {
+          throw new Error("unused");
+        },
+      },
+      settings: createSettingsClient(transport),
+      providers: createProviderClient(transport),
+      openPreferences: async () => {},
+    windowLabel: "preferences",
+      title: "Transly",
+    };
+    document.body.append(context.root);
+
+    expect(providers.id).toBe("providers");
+    expect(providers.version).toBe(1);
+    const unmount = providers.mount(context);
+    expect(context.root.querySelector('[data-testid="provider-view"]')).not.toBeNull();
+    if (typeof unmount === "function") unmount();
+    expect(context.root.childElementCount).toBe(0);
+
+    context.root.remove();
+  });
+
+  it("appears inside the language category of the preferences surface", async () => {
+    const transport = new FakeTransport()
+      .on("settings_get", () => ok(defaultSettings))
+      .on("provider_list", () =>
+        ok({ items: [STORED_PROFILE], default_profile_id: STORED_PROFILE.id }),
+      );
+    const context: MountContext = {
+      root: document.createElement("div"),
+      ipc: {
+        call: async () => {
+          throw new Error("unused");
+        },
+        subscribe: () => {
+          throw new Error("unused");
+        },
+      },
+      settings: createSettingsClient(transport),
+      providers: createProviderClient(transport),
+      openPreferences: async () => {},
+    windowLabel: "preferences",
+      title: "Transly",
+    };
+    document.body.append(context.root);
+
+    const unmount = mountPreferences(context);
+    await vi.waitFor(() =>
+      expect(context.root.querySelectorAll(".theme-swatch")).toHaveLength(6),
+    );
+    expect(context.root.querySelector('[data-testid="provider-view"]')).toBeNull();
+
+    context.root.querySelector<HTMLButtonElement>('[data-category="language"]')!.click();
+    expect(context.root.querySelector('[data-testid="provider-view"]')).not.toBeNull();
+
+    unmount();
+    expect(context.root.childElementCount).toBe(0);
+    context.root.remove();
+  });
+
+  it("removes every listener on unmount", async () => {
+    const { root, transport, unmount } = harness({ profile: STORED_PROFILE });
+    await vi.waitFor(() =>
+      expect(control<HTMLSelectElement>(root, "provider-preset").value).toBe("deepseek"),
+    );
+
+    const key = control<HTMLInputElement>(root, "provider-key");
+    const save = control<HTMLButtonElement>(root, "provider-save");
+    const toggle = control<HTMLInputElement>(root, "cloud-toggle");
+    const preset = control<HTMLSelectElement>(root, "provider-preset");
+    key.value = "sk-typed-key";
+
+    unmount();
+    transport.calls.length = 0;
+
+    save.click();
+    toggle.click();
+    preset.value = "openai";
+    preset.dispatchEvent(new Event("change"));
+    await nextTask();
+
+    expect(transport.calls).toHaveLength(0);
+    expect(root.childElementCount).toBe(0);
+  });
+});

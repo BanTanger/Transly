@@ -20,7 +20,7 @@ use transly_runtime::engine::{
 use transly_runtime::llm::{
     CancelToken, LocalLlmRuntime, LlmError, ProviderCredential,
 };
-use transly_runtime::secrets::{default_store, SecretStore};
+use transly_runtime::secrets::{default_store, SecretRef, SecretStore};
 use transly_store::{Assets, Database, StoreError};
 
 use crate::jobs::dispatch::{ModelCallOutcome, StageDispatch};
@@ -154,7 +154,7 @@ pub(crate) struct Host {
     pub(crate) data_root: PathBuf,
     pub(crate) db: Arc<Database>,
     pub(crate) assets: Assets,
-    pub(crate) supervisor: Arc<EngineSupervisor>,
+    pub(crate) supervisor: Option<Arc<EngineSupervisor>>,
     pub(crate) dispatcher: Arc<dyn StageDispatch>,
     pub(crate) profile: Option<ProviderProfile>,
     pub(crate) credential: Option<ProviderCredential>,
@@ -247,6 +247,39 @@ impl Host {
     pub(crate) fn shutting_down(&self) -> bool {
         self.stopping.load(Ordering::SeqCst)
     }
+
+    /// Resolve the credential a cloud request may use. The in-memory credential
+    /// wins when set; otherwise the profile's `api_key_ref` is parsed and read
+    /// from the OS secret store. A `SecretError` or a missing secret yields
+    /// `None`, so no caller can reach the network without a resolved key. The
+    /// secret is never logged or serialized here.
+    pub(crate) fn resolve_credential(
+        &self,
+        profile: &ProviderProfile,
+    ) -> Option<ProviderCredential> {
+        if let Some(credential) = &self.credential {
+            return Some(credential.clone());
+        }
+        let reference = SecretRef::parse(profile.api_key_ref.as_deref()?).ok()?;
+        match self.secrets.get(&reference) {
+            Ok(Some(secret)) => Some(ProviderCredential::new(secret)),
+            Ok(None) | Err(_) => None,
+        }
+    }
+
+    /// The effective cloud gate: the launch-time switch or the stored
+    /// `Settings.cloud_enabled`, whichever is on. Read at Job start so a window
+    /// that flips the preference affects the next Job without a restart.
+    pub(crate) fn cloud_enabled_effective(&self) -> bool {
+        self.cloud_enabled
+            || self
+                .db
+                .get_settings()
+                .ok()
+                .flatten()
+                .map(|record| record.value.cloud_enabled)
+                .unwrap_or(false)
+    }
 }
 
 pub struct JobHost {
@@ -259,6 +292,30 @@ impl JobHost {
     /// start the single Job worker. Queued jobs (including a prior clean shutdown
     /// with queued work) run; every other non-terminal job is interrupted.
     pub fn open(config: JobHostConfig) -> Result<Self, ApiError> {
+        let supervisor = match config.supervisor.clone() {
+            Some(supervisor) => Some(supervisor),
+            None => Some(Arc::new(
+                EngineSupervisor::start(config.engine.clone(), EngineSettings::default())
+                    .map_err(|_| {
+                        api_error(ErrorCode::ModelUnavailable, "error.engine_unavailable", true)
+                    })?,
+            )),
+        };
+        Self::open_with_supervisor(config, supervisor)
+    }
+
+    /// Open a host over the store without an engine: the store, secrets and
+    /// worker open, but no supervisor starts, so any dispatch fails with
+    /// `MODEL_UNAVAILABLE`. This is the command-surface test seam; production
+    /// always calls [`JobHost::open`].
+    pub fn open_hermetic(config: JobHostConfig) -> Result<Self, ApiError> {
+        Self::open_with_supervisor(config, None)
+    }
+
+    fn open_with_supervisor(
+        config: JobHostConfig,
+        supervisor: Option<Arc<EngineSupervisor>>,
+    ) -> Result<Self, ApiError> {
         std::fs::create_dir_all(&config.data_root).map_err(|_| {
             api_error(ErrorCode::StorageError, "error.storage_error", false)
         })?;
@@ -275,14 +332,6 @@ impl JobHost {
             ensure_profile_present(db.as_ref(), &profile)?;
         }
 
-        let supervisor = match config.supervisor {
-            Some(supervisor) => supervisor,
-            None => Arc::new(
-                EngineSupervisor::start(config.engine, EngineSettings::default()).map_err(|_| {
-                    api_error(ErrorCode::ModelUnavailable, "error.engine_unavailable", true)
-                })?,
-            ),
-        };
         let dispatcher: Arc<dyn StageDispatch> = match config.dispatcher {
             Some(dispatcher) => dispatcher,
             None => Arc::new(crate::pipeline_dispatch::PipelineDispatcher::builtin()),
@@ -347,12 +396,22 @@ impl JobHost {
     }
 
     pub fn engine_diagnostics(&self) -> EngineDiagnostics {
-        let phase = self.inner.supervisor.phase();
-        EngineDiagnostics {
-            ready: matches!(phase, EnginePhase::Ready),
-            pid: self.inner.supervisor.pid(),
-            generation: self.inner.supervisor.generation(),
-            protocol_version: PROTOCOL_VERSION,
+        match self.inner.supervisor.as_ref() {
+            Some(supervisor) => {
+                let phase = supervisor.phase();
+                EngineDiagnostics {
+                    ready: matches!(phase, EnginePhase::Ready),
+                    pid: supervisor.pid(),
+                    generation: supervisor.generation(),
+                    protocol_version: PROTOCOL_VERSION,
+                }
+            }
+            None => EngineDiagnostics {
+                ready: false,
+                pid: None,
+                generation: 0,
+                protocol_version: PROTOCOL_VERSION,
+            },
         }
     }
 
@@ -387,10 +446,9 @@ impl JobHost {
         {
             let _ = handle.join();
         }
-        let _ = self
-            .inner
-            .supervisor
-            .shutdown(std::time::Duration::from_secs(3));
+        if let Some(supervisor) = self.inner.supervisor.as_ref() {
+            let _ = supervisor.shutdown(std::time::Duration::from_secs(3));
+        }
         // Dropping `self.inner` releases the last `Arc<Database>`; `Database::drop`
         // stops and joins the writer thread so the caller may reopen the file.
     }

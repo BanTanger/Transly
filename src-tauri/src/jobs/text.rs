@@ -150,11 +150,11 @@ pub(crate) fn resolve_options(
         ));
     }
     let gate = ProviderGate {
-        cloud_enabled: host.cloud_enabled,
+        cloud_enabled: host.cloud_enabled_effective(),
         selected_profile_id: profile.id.clone(),
     };
     ensure_route(&profile, &gate).map_err(JobFailure::from)?;
-    if profile.kind == ProviderKind::Cloud && host.credential.is_none() {
+    if profile.kind == ProviderKind::Cloud && host.resolve_credential(&profile).is_none() {
         return Err(JobFailure::new(
             ErrorCode::ProviderDisabled,
             "error.provider_disabled",
