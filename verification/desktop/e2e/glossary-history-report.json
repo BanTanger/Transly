@@ -1,0 +1,44 @@
+{
+  "build_id": "964ef3005e4c-release-20261205T195513Z",
+  "suite": "glossary-history",
+  "started_at": "2026-12-05T20:34:37.183Z",
+  "results": [
+    {
+      "name": "G0 registry in sync",
+      "ok": true,
+      "detail": "generate-ui-registry --check"
+    },
+    {
+      "name": "G1 glossary mount listed",
+      "ok": true,
+      "detail": "backup,document,glossary,history,launcher,preferences,quick_result,speech"
+    },
+    {
+      "name": "G2 history mount listed",
+      "ok": true,
+      "detail": "backup,document,glossary,history,launcher,preferences,quick_result,speech"
+    },
+    {
+      "name": "G3 bundle",
+      "ok": true,
+      "detail": "/private/tmp/transly-refreeze/.audit/refreeze/desktop/darwin-aarch64/variant-A/Transly.app"
+    },
+    {
+      "name": "G4 job host",
+      "ok": true,
+      "detail": "job_host_ready"
+    },
+    {
+      "name": "G5 overlay buttons",
+      "ok": true,
+      "detail": "术语=true 历史=true"
+    },
+    {
+      "name": "G6 no engine residue",
+      "ok": true,
+      "detail": "none"
+    }
+  ],
+  "app": "/private/tmp/transly-refreeze/.audit/refreeze/desktop/darwin-aarch64/variant-A/Transly.app",
+  "stderr_tail": "transly-app info engine_ready generation=1\ntransly-app info job_host_ready\ntransly-app warn startup_hotkey_conflicts [Launcher, Selection]\n"
+}

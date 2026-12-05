@@ -72,11 +72,22 @@ const outDir = realpathSync(requestedOut);
 const results = [];
 function record(name, ok, detail) {
   results.push({ name, ok, detail });
-  console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
+  const label = ok === true ? "PASS" : ok === false ? "FAIL" : "UNVERIFIED";
+  console.log(`${label} ${name}${detail ? ` — ${detail}` : ""}`);
 }
 
 function run(command, args, opts = {}) {
   return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
+}
+
+/** A locked session draws no window; capture/AX gates are NOT VERIFIED, never a product FAIL. */
+function sessionLocked() {
+  try {
+    const state = run("ioreg", ["-n", "Root", "-d1"]);
+    return /CGSSessionScreenIsLocked"?\s*=\s*Yes/.test(state) || /IOConsoleLocked"?\s*=\s*Yes/.test(state);
+  } catch {
+    return false;
+  }
 }
 
 function averageLuma(png) {
@@ -174,22 +185,39 @@ async function main() {
   );
 
   const screenshot = join(outDir, "preferences-window.png");
+  const locked = sessionLocked();
   let text = "";
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    if (bounds !== null) {
-      try {
-        run("screencapture", ["-x", "-l", bounds.id, screenshot]);
-      } catch (error) {
-        record("H3 screenshot", false, String(error));
-        break;
-      }
+  let captureError = bounds === null ? "no Preferences window" : null;
+  for (let attempt = 0; attempt < 5 && captureError === null; attempt += 1) {
+    try {
+      run("screencapture", ["-x", "-l", bounds.id, screenshot]);
+    } catch (error) {
+      captureError = String(error).replace(/\s+/g, " ").trim();
+      break;
     }
     text = ocrRegion(screenshot, "380:1000:0:80");
     if (/通用/.test(text) && /快捷键/.test(text)) break;
     await new Promise((done) => setTimeout(done, 600));
   }
 
-  if (existsSync(screenshot)) {
+  if (locked) {
+    const reason =
+      captureError === null
+        ? "NOT VERIFIED: session locked; the screen was captured but the Preferences window is not composited"
+        : `NOT VERIFIED: session locked; ${bounds === null ? captureError : `screencapture -l ${bounds.id} failed: ${captureError}`}`;
+    record("H3 screenshot", null, reason);
+    record("H4 five categories", null, reason);
+    record("H5 theme heading", null, reason);
+    record("H5 theme grid", null, reason);
+    record("H6 general controls", null, reason);
+  } else if (captureError !== null) {
+    const exact = bounds === null ? captureError : `screencapture -l ${bounds.id} failed: ${captureError}`;
+    record("H3 screenshot", false, exact);
+    record("H4 five categories", null, `NOT VERIFIED: no window screenshot (${exact})`);
+    record("H5 theme heading", null, `NOT VERIFIED: no window screenshot (${exact})`);
+    record("H5 theme grid", null, `NOT VERIFIED: no window screenshot (${exact})`);
+    record("H6 general controls", null, `NOT VERIFIED: no window screenshot (${exact})`);
+  } else if (existsSync(screenshot)) {
     const luma = averageLuma(screenshot);
     record("H3 screenshot", luma !== null && luma > 8, luma === null ? "luma unreadable" : `YAVG=${luma.toFixed(1)}`);
     const categories = ["通用", "捕获", "语言", "输出", "快捷键"];
@@ -218,6 +246,13 @@ async function main() {
       /界面语言|开机/.test(controls),
       controls.replace(/\s+/g, " ").trim().slice(0, 60),
     );
+  } else {
+    const reason = "NOT VERIFIED: no window screenshot was produced";
+    record("H3 screenshot", null, reason);
+    record("H4 five categories", null, reason);
+    record("H5 theme heading", null, reason);
+    record("H5 theme grid", null, reason);
+    record("H6 general controls", null, reason);
   }
 
   try { run("osascript", ["-e", 'quit app "Transly"']); } catch { /* fall through */ }
