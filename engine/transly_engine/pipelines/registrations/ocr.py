@@ -7,7 +7,11 @@ adapter resolves model assets from the models root the runtime grants through
 ``CapabilityUnavailable`` so the protocol worker classifies the pause instead of
 fabricating a region or a translation. A missing inference runtime raises
 ``DependencyError`` (distinct from a missing model) and propagates as a
-classified engine failure. Low confidence and empty recognition keep the
+classified engine failure. A detector region that is not a valid normalized
+polygon raises ``InvalidGeometryError``; the handlers re-raise it as
+``DispatchContractError``, the worker's explicit "output violates the frozen
+unit contract" failure, so a bad mask is a classified failure and never a crash
+no one can name. Low confidence and empty recognition keep the
 original image and attach a warning that the stage result returns to the Job;
 they never become an empty success.
 
@@ -27,6 +31,7 @@ from typing import Any
 
 from transly_engine.ocr import (
     DetectorOutput,
+    InvalidGeometryError,
     OcrPageResult,
     MissingModelError,
     resolve_model_assets,
@@ -35,7 +40,7 @@ from transly_engine.ocr import (
 )
 from transly_engine.ocr.fixtures import test_fixtures_dir
 from transly_engine.pipelines.registry import Route
-from transly_engine.protocol.errors import CapabilityUnavailable
+from transly_engine.protocol.errors import CapabilityUnavailable, DispatchContractError
 
 __all__ = ["ROUTES", "detect_text", "ocr"]
 
@@ -111,6 +116,8 @@ def detect_text(context: Any) -> Mapping[str, Any]:
         )
     except MissingModelError as error:
         raise CapabilityUnavailable(str(error)) from error
+    except InvalidGeometryError as error:
+        raise DispatchContractError(str(error)) from error
     _write_result(context, "detect_text", _page_of_detection(output))
     return {"warnings": []}
 
@@ -129,6 +136,8 @@ def ocr(context: Any) -> Mapping[str, Any]:
         )
     except MissingModelError as error:
         raise CapabilityUnavailable(str(error)) from error
+    except InvalidGeometryError as error:
+        raise DispatchContractError(str(error)) from error
     _write_result(context, "ocr", result.as_dict())
     return {
         "warnings": [

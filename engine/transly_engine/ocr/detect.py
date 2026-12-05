@@ -20,10 +20,16 @@ import struct
 from pathlib import Path
 from typing import Any, Protocol
 
-from .errors import DependencyError, MissingModelError, OcrError, UnsupportedImageError
-from .geometry import normalize_polygon
+from .errors import (
+    DependencyError,
+    InvalidGeometryError,
+    MissingModelError,
+    OcrError,
+    UnsupportedImageError,
+)
+from .geometry import GeometryError, normalize_polygon
 from .model_assets import ModelAssets
-from .types import DetectedRegion
+from .types import DetectedRegion, Polygon
 
 __all__ = [
     "Detector",
@@ -123,7 +129,7 @@ class OnnxComicDetector:
         tensor = _comic_preprocess(np, rgb)
         input_name = session.get_inputs()[0].name
         output = session.run(None, {input_name: tensor})
-        regions = _comic_postprocess(np, output, width=width, height=height)
+        regions = _comic_postprocess(np, output)
         return DetectorOutput(
             regions=regions,
             width=width,
@@ -155,18 +161,22 @@ def _comic_preprocess(np: Any, rgb: Any) -> Any:
     return tensor
 
 
-def _comic_postprocess(
-    np: Any, output: list[Any], *, width: int, height: int
-) -> list[DetectedRegion]:
+def _comic_postprocess(np: Any, output: list[Any]) -> list[DetectedRegion]:
     """Turn the detector's segmentation output into normalized regions.
 
     The model emits a text-region mask (and, in the full checkpoint, a
     panel/bubble layout map). This adapter thresholds the mask, labels connected
-    components, and emits one clockwise polygon per component, normalized to the
-    upright page. Every component gets a distinct ``(panel, bubble, line)``
-    layout address (design 15 §2.5.6), so a real page never collides on a
-    durable locator. The exact output slot ordering is model-specific and is not
-    exercised here because the weight is not redistributed.
+    components, and emits one clockwise polygon per component. Every component
+    gets a distinct ``(panel, bubble, line)`` layout address (design 15 §2.5.6),
+    so a real page never collides on a durable locator. The exact output slot
+    ordering is model-specific and is not exercised here because the weight is
+    not redistributed.
+
+    The mask is the page's *resized copy*, so it is normalized against its own
+    dimensions, never the page's: a pixel fraction of the mask is the same
+    fraction of the page, which makes the resulting bbox identical at every
+    page size and keeps a page below ``COMIC_INPUT_SIZE`` from producing
+    coordinates outside ``[0, 1]``.
     """
 
     mask = np.asarray(output[0], dtype=np.float32)
@@ -175,6 +185,7 @@ def _comic_postprocess(
     if mask.ndim == 3:
         mask = mask.max(axis=0)
     binary = (mask > 0.5).astype(np.uint8)
+    mask_height, mask_width = binary.shape
     components = _connected_components(np, binary)
     polygons = [_component_polygon(component) for component in components]
     polygons = [polygon for polygon in polygons if len(polygon) >= 3]
@@ -183,7 +194,9 @@ def _comic_postprocess(
     )
     regions: list[DetectedRegion] = []
     for polygon, (panel, bubble, line) in zip(polygons, layout):
-        normalized = normalize_polygon(polygon, width=width, height=height)
+        normalized = _normalize_component(
+            polygon, mask_width=mask_width, mask_height=mask_height
+        )
         regions.append(
             DetectedRegion(
                 polygon=normalized,
@@ -194,6 +207,22 @@ def _comic_postprocess(
             )
         )
     return regions
+
+
+def _normalize_component(
+    polygon: tuple[tuple[float, float], ...], *, mask_width: int, mask_height: int
+) -> Polygon:
+    """Normalize one mask-space component, classifying an invalid region.
+
+    The mask comes from an external model, so a polygon that cannot be a valid
+    normalized region is a classified ``InvalidGeometryError``, not a bare
+    ``GeometryError`` from the geometry module and never a dropped region.
+    """
+
+    try:
+        return normalize_polygon(polygon, width=mask_width, height=mask_height)
+    except GeometryError as error:
+        raise InvalidGeometryError(str(error)) from error
 
 
 # A horizontal gutter wider than this fraction of the page width separates two

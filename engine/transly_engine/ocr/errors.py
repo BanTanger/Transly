@@ -11,6 +11,7 @@ from __future__ import annotations
 __all__ = [
     "DependencyError",
     "DuplicateLocatorError",
+    "InvalidGeometryError",
     "MissingModelError",
     "OcrError",
     "UnsupportedImageError",
@@ -41,6 +42,15 @@ class DependencyError(OcrError):
     def __init__(self, dependency: str) -> None:
         super().__init__(f"OCR inference dependency is not installed: {dependency}")
         self.dependency = dependency
+
+
+class InvalidGeometryError(OcrError):
+    """A detector emitted a region that is not a valid normalized polygon.
+
+    The model's mask is untrusted input, so the adapter validates every region it
+    derives from it. A violation is a classified failure (the stage cannot
+    produce a unit result) and never a silently dropped or clamped region.
+    """
 
 
 class DuplicateLocatorError(OcrError):

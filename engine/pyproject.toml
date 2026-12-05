@@ -12,11 +12,19 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest==8.3.4"]
-# The real OCR inference runtimes. Optional so the base test extra stays light;
-# the adapters import these lazily and raise a classified DependencyError when
-# the extra is not installed. Weights are never downloaded: the runtime grants
-# the verified assets, and a missing weight is a classified pause, not an import.
+test = [
+    "pytest==8.3.4",
+    # The detector postprocess is defined over numpy masks, and the
+    # scale-invariance test builds a real page through the PIL-backed
+    # preprocess, so the suite runs the same array code as inference.
+    "numpy>=1.26,<3",
+    "pillow>=10,<12",
+]
+# The real OCR inference runtimes. Optional because the heavy runtimes (torch,
+# onnxruntime) are only needed for real inference; the adapters import these
+# lazily and raise a classified DependencyError when the extra is not
+# installed. Weights are never downloaded: the runtime grants the verified
+# assets, and a missing weight is a classified pause, not an import.
 ocr = [
     "numpy>=1.26,<3",
     "onnxruntime>=1.19,<2",

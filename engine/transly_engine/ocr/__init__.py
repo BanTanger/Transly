@@ -14,6 +14,7 @@ from .detect import DetectorOutput
 from .errors import (
     DependencyError,
     DuplicateLocatorError,
+    InvalidGeometryError,
     MissingModelError,
     OcrError,
     UnsupportedImageError,
@@ -36,6 +37,7 @@ __all__ = [
     "DetectorOutput",
     "DuplicateLocatorError",
     "GeometryError",
+    "InvalidGeometryError",
     "LOW_CONFIDENCE_THRESHOLD",
     "MissingModelError",
     "ModelAssets",

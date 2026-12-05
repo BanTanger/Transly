@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from transly_engine.ocr.errors import InvalidGeometryError
 from transly_engine.ocr.fixtures import configure_test_fixtures
 from transly_engine.pipelines.dispatch import build_dispatcher
 from transly_engine.pipelines.registry import (
@@ -15,7 +16,7 @@ from transly_engine.pipelines.registry import (
     Route,
     load_builtin_registry,
 )
-from transly_engine.protocol.errors import CapabilityUnavailable
+from transly_engine.protocol.errors import CapabilityUnavailable, DispatchContractError
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "visual"
 
@@ -178,3 +179,20 @@ def test_empty_recognition_reaches_the_stage_result_as_a_warning(monkeypatch, tm
     configure_test_fixtures(tmp_path)
     output = ocr_handler(page_context("ocr", image_path=PAGE))
     assert any(warning["code"] == "OCR_LOW_CONFIDENCE" for warning in output["warnings"])
+
+
+def test_invalid_detector_geometry_is_a_classified_contract_failure(monkeypatch):
+    # A mask region outside the unit square must reach the worker as the
+    # deliberate "output violates the frozen contract" failure, not as an
+    # unnamed exception from the geometry module.
+    from transly_engine.pipelines.registrations import ocr as registration
+
+    def _broken_detect(*args, **kwargs):
+        raise InvalidGeometryError("coordinate 1.4 is outside [0, 1]")
+
+    monkeypatch.setattr(registration, "run_detect_text", _broken_detect)
+    monkeypatch.setattr(registration, "run_ocr", _broken_detect)
+    configure_test_fixtures(FIXTURE_ROOT)
+    for handler in (registration.detect_text, registration.ocr):
+        with pytest.raises(DispatchContractError):
+            handler(page_context("ocr", image_path=PAGE))
