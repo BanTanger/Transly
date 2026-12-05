@@ -40,6 +40,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "models_import_inspect", surface: "preferences" },
     CommandSpec { name: "models_import_commit", surface: "preferences" },
     CommandSpec { name: "models_import_offline_inspect", surface: "preferences" },
+    CommandSpec { name: "settings_get", surface: "preferences" },
+    CommandSpec { name: "settings_set", surface: "preferences" },
+    CommandSpec { name: "settings_reset", surface: "preferences" },
 ];
 
 pub(crate) static MOUNTS: &[&str] = &[

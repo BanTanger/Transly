@@ -319,7 +319,7 @@ impl JobHost {
         command: &str,
         arguments: serde_json::Value,
     ) -> Result<serde_json::Value, ApiError> {
-        crate::commands::jobs::invoke(&self.inner, command, arguments)
+        crate::commands::invoke(&self.inner, command, arguments)
     }
 
     pub fn subscribe(&self) -> mpsc::Receiver<JobHostEvent> {
