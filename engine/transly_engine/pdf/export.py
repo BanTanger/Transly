@@ -105,11 +105,11 @@ def _draw_overlay(
         # lower edge. Doing the descent offset in content space keeps it
         # perpendicular to the text run for every rotation, instead of pushing
         # a 90/270 column sideways along the run direction.
-        corners = (
-            upright_to_source((x0 * upright_w, y0 * upright_h), page.cropbox, page.rotation),
-            upright_to_source((x0 * upright_w, y1 * upright_h), page.cropbox, page.rotation),
-            upright_to_source((x1 * upright_w, y0 * upright_h), page.cropbox, page.rotation),
-            upright_to_source((x1 * upright_w, y1 * upright_h), page.cropbox, page.rotation),
+        corners = tuple(
+            upright_to_source(
+                (px * upright_w, py * upright_h), page.cropbox, page.rotation
+            )
+            for px, py in ((x0, y0), (x0, y1), (x1, y0), (x1, y1))
         )
         content_x = min(corner[0] for corner in corners)
         content_y = min(corner[1] for corner in corners) + descent

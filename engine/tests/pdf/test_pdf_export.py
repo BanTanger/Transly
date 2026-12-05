@@ -131,7 +131,9 @@ def _build_word_pdf(path: Path, rotation: int, cropbox: tuple | None) -> Path:
     return path
 
 
-def _ink_bbox_upright(path: Path, scale: float = 2.0) -> tuple[float, float, float, float]:
+def _ink_bbox_upright(
+    path: Path, scale: float = 2.0
+) -> tuple[float, float, float, float]:
     """The page's ink bounding box in upright points, rendered by pdfium."""
 
     import numpy as np
