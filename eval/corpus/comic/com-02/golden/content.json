@@ -1,0 +1,73 @@
+{
+  "segments": [
+    {
+      "segment_id": "com-02-s01",
+      "source_text": "この道、合ってる？",
+      "translations": [
+        "这条路对吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-02-b01",
+          "reading_order": 0,
+          "source_text": "この道、合ってる？",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-02-s02",
+      "source_text": "たぶん。",
+      "translations": [
+        "大概吧。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-02-b02",
+          "reading_order": 1,
+          "source_text": "たぶん。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-02-s03",
+      "source_text": "看板があった。",
+      "translations": [
+        "有块招牌。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-02-b03",
+          "reading_order": 2,
+          "source_text": "看板があった。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-02-s04",
+      "source_text": "じゃあ、こっちだ。",
+      "translations": [
+        "那走这边。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-02-b04",
+          "reading_order": 3,
+          "source_text": "じゃあ、こっちだ。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": []
+}

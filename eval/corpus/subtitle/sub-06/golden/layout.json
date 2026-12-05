@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-06-c01",
+      "segment_id": "sub-06-s01",
+      "start_ms": 900,
+      "end_ms": 5250,
+      "source_text": "ミナさん、この書類をハルさんに渡してください。",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        4950,
+        5550
+      ]
+    },
+    {
+      "cue_id": "sub-06-c02",
+      "segment_id": "sub-06-s02",
+      "start_ms": 6050,
+      "end_ms": 9500,
+      "source_text": "はい。ハルさんは今、会議中ですか。",
+      "allowed_start_ms": [
+        5750,
+        6350
+      ],
+      "allowed_end_ms": [
+        9200,
+        9800
+      ]
+    },
+    {
+      "cue_id": "sub-06-c03",
+      "segment_id": "sub-06-s03",
+      "start_ms": 10300,
+      "end_ms": 14650,
+      "source_text": "いえ、ミナさんが来る前に戻ると言っていました。",
+      "allowed_start_ms": [
+        10000,
+        10600
+      ],
+      "allowed_end_ms": [
+        14350,
+        14950
+      ]
+    },
+    {
+      "cue_id": "sub-06-c04",
+      "segment_id": "sub-06-s04",
+      "start_ms": 15450,
+      "end_ms": 18450,
+      "source_text": "では、席で待ちます。",
+      "allowed_start_ms": [
+        15150,
+        15750
+      ],
+      "allowed_end_ms": [
+        18150,
+        18750
+      ]
+    },
+    {
+      "cue_id": "sub-06-c05",
+      "segment_id": "sub-06-s05",
+      "start_ms": 19250,
+      "end_ms": 22850,
+      "source_text": "ソラさんにも連絡しておいてください。",
+      "allowed_start_ms": [
+        18950,
+        19550
+      ],
+      "allowed_end_ms": [
+        22550,
+        23150
+      ]
+    },
+    {
+      "cue_id": "sub-06-c06",
+      "segment_id": "sub-06-s06",
+      "start_ms": 23650,
+      "end_ms": 26650,
+      "source_text": "ソラさんにはもう伝えました。",
+      "allowed_start_ms": [
+        23350,
+        23950
+      ],
+      "allowed_end_ms": [
+        26350,
+        26950
+      ]
+    },
+    {
+      "cue_id": "sub-06-c07",
+      "segment_id": "sub-06-s07",
+      "start_ms": 27450,
+      "end_ms": 30450,
+      "source_text": "ミナさん、仕事が早いですね。",
+      "allowed_start_ms": [
+        27150,
+        27750
+      ],
+      "allowed_end_ms": [
+        30150,
+        30750
+      ]
+    },
+    {
+      "cue_id": "sub-06-c08",
+      "segment_id": "sub-06-s08",
+      "start_ms": 31250,
+      "end_ms": 35600,
+      "source_text": "ハルさんとソラさんが待っているので、急ぎます。",
+      "allowed_start_ms": [
+        30950,
+        31550
+      ],
+      "allowed_end_ms": [
+        35300,
+        35900
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-06-c01",
+        "start_ms": 900,
+        "end_ms": 5250,
+        "lines": [
+          "ミナさん、この書類をハルさんに渡してください。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-06-c02",
+        "start_ms": 6050,
+        "end_ms": 9500,
+        "lines": [
+          "はい。ハルさんは今、会議中ですか。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-06-c03",
+        "start_ms": 10300,
+        "end_ms": 14650,
+        "lines": [
+          "いえ、ミナさんが来る前に戻ると言っていました。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-06-c04",
+        "start_ms": 15450,
+        "end_ms": 18450,
+        "lines": [
+          "では、席で待ちます。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-06-c05",
+        "start_ms": 19250,
+        "end_ms": 22850,
+        "lines": [
+          "ソラさんにも連絡しておいてください。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-06-c06",
+        "start_ms": 23650,
+        "end_ms": 26650,
+        "lines": [
+          "ソラさんにはもう伝えました。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-06-c07",
+        "start_ms": 27450,
+        "end_ms": 30450,
+        "lines": [
+          "ミナさん、仕事が早いですね。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-06-c08",
+        "start_ms": 31250,
+        "end_ms": 35600,
+        "lines": [
+          "ハルさんとソラさんが待っているので、急ぎます。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-06-c01",
+        "start_ms": 900,
+        "end_ms": 5250,
+        "lines": [
+          "ミナさん、この書類をハルさんに渡してください。",
+          "米娜女士，请把这份文件交给哈鲁。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-06-c02",
+        "start_ms": 6050,
+        "end_ms": 9500,
+        "lines": [
+          "はい。ハルさんは今、会議中ですか。",
+          "好的。哈鲁现在在开会吗？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-06-c03",
+        "start_ms": 10300,
+        "end_ms": 14650,
+        "lines": [
+          "いえ、ミナさんが来る前に戻ると言っていました。",
+          "不，他说米娜来之前会回来。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-06-c04",
+        "start_ms": 15450,
+        "end_ms": 18450,
+        "lines": [
+          "では、席で待ちます。",
+          "那我在座位等他。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-06-c05",
+        "start_ms": 19250,
+        "end_ms": 22850,
+        "lines": [
+          "ソラさんにも連絡しておいてください。",
+          "也请跟索拉联系一下。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-06-c06",
+        "start_ms": 23650,
+        "end_ms": 26650,
+        "lines": [
+          "ソラさんにはもう伝えました。",
+          "已经告诉索拉了。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-06-c07",
+        "start_ms": 27450,
+        "end_ms": 30450,
+        "lines": [
+          "ミナさん、仕事が早いですね。",
+          "米娜，你做事真快。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-06-c08",
+        "start_ms": 31250,
+        "end_ms": 35600,
+        "lines": [
+          "ハルさんとソラさんが待っているので、急ぎます。",
+          "因为哈鲁和索拉在等，我抓紧。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

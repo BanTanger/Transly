@@ -1,0 +1,73 @@
+{
+  "segments": [
+    {
+      "segment_id": "com-08-s01",
+      "source_text": "この店、遠慮しないで食べていいよ。",
+      "translations": [
+        "这家店不用客气，随便吃。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-08-b01",
+          "reading_order": 0,
+          "source_text": "この店、遠慮しないで食べていいよ。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-08-s02",
+      "source_text": "本当に？",
+      "translations": [
+        "真的？"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-08-b02",
+          "reading_order": 1,
+          "source_text": "本当に？",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-08-s03",
+      "source_text": "うん、遠慮は要らない。",
+      "translations": [
+        "嗯，不需要客气。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-08-b03",
+          "reading_order": 2,
+          "source_text": "うん、遠慮は要らない。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-08-s04",
+      "source_text": "じゃあ、お言葉に甘えて。",
+      "translations": [
+        "那我就不客气了。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-08-b04",
+          "reading_order": 3,
+          "source_text": "じゃあ、お言葉に甘えて。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": []
+}

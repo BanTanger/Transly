@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-17-c01",
+      "segment_id": "sub-17-s01",
+      "start_ms": 900,
+      "end_ms": 4950,
+      "source_text": "今日の作業は、まず箱を十個運んでください。",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        4650,
+        5250
+      ]
+    },
+    {
+      "cue_id": "sub-17-c02",
+      "segment_id": "sub-17-s02",
+      "start_ms": 5750,
+      "end_ms": 9350,
+      "source_text": "十個ですね。台車はどこにありますか。",
+      "allowed_start_ms": [
+        5450,
+        6050
+      ],
+      "allowed_end_ms": [
+        9050,
+        9650
+      ]
+    },
+    {
+      "cue_id": "sub-17-c03",
+      "segment_id": "sub-17-s03",
+      "start_ms": 10150,
+      "end_ms": 13150,
+      "source_text": "倉庫の右側に二台あります。",
+      "allowed_start_ms": [
+        9850,
+        10450
+      ],
+      "allowed_end_ms": [
+        12850,
+        13450
+      ]
+    },
+    {
+      "cue_id": "sub-17-c04",
+      "segment_id": "sub-17-s04",
+      "start_ms": 13950,
+      "end_ms": 17850,
+      "source_text": "分かりました。何時までに終わらせますか。",
+      "allowed_start_ms": [
+        13650,
+        14250
+      ],
+      "allowed_end_ms": [
+        17550,
+        18150
+      ]
+    },
+    {
+      "cue_id": "sub-17-c05",
+      "segment_id": "sub-17-s05",
+      "start_ms": 21250,
+      "end_ms": 24250,
+      "source_text": "十一時までにお願いします。",
+      "allowed_start_ms": [
+        20950,
+        21550
+      ],
+      "allowed_end_ms": [
+        23950,
+        24550
+      ]
+    },
+    {
+      "cue_id": "sub-17-c06",
+      "segment_id": "sub-17-s06",
+      "start_ms": 25050,
+      "end_ms": 28050,
+      "source_text": "昼休みは十二時からですか。",
+      "allowed_start_ms": [
+        24750,
+        25350
+      ],
+      "allowed_end_ms": [
+        27750,
+        28350
+      ]
+    },
+    {
+      "cue_id": "sub-17-c07",
+      "segment_id": "sub-17-s07",
+      "start_ms": 28850,
+      "end_ms": 32600,
+      "source_text": "はい。十一時半に一度集まってください。",
+      "allowed_start_ms": [
+        28550,
+        29150
+      ],
+      "allowed_end_ms": [
+        32300,
+        32900
+      ]
+    },
+    {
+      "cue_id": "sub-17-c08",
+      "segment_id": "sub-17-s08",
+      "start_ms": 33400,
+      "end_ms": 36550,
+      "source_text": "了解しました。すぐに始めます。",
+      "allowed_start_ms": [
+        33100,
+        33700
+      ],
+      "allowed_end_ms": [
+        36250,
+        36850
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-17-c01",
+        "start_ms": 900,
+        "end_ms": 4950,
+        "lines": [
+          "今日の作業は、まず箱を十個運んでください。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-17-c02",
+        "start_ms": 5750,
+        "end_ms": 9350,
+        "lines": [
+          "十個ですね。台車はどこにありますか。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-17-c03",
+        "start_ms": 10150,
+        "end_ms": 13150,
+        "lines": [
+          "倉庫の右側に二台あります。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-17-c04",
+        "start_ms": 13950,
+        "end_ms": 17850,
+        "lines": [
+          "分かりました。何時までに終わらせますか。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-17-c05",
+        "start_ms": 21250,
+        "end_ms": 24250,
+        "lines": [
+          "十一時までにお願いします。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-17-c06",
+        "start_ms": 25050,
+        "end_ms": 28050,
+        "lines": [
+          "昼休みは十二時からですか。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-17-c07",
+        "start_ms": 28850,
+        "end_ms": 32600,
+        "lines": [
+          "はい。十一時半に一度集まってください。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-17-c08",
+        "start_ms": 33400,
+        "end_ms": 36550,
+        "lines": [
+          "了解しました。すぐに始めます。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-17-c01",
+        "start_ms": 900,
+        "end_ms": 4950,
+        "lines": [
+          "今日の作業は、まず箱を十個運んでください。",
+          "今天的工作，请先搬十个箱子。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-17-c02",
+        "start_ms": 5750,
+        "end_ms": 9350,
+        "lines": [
+          "十個ですね。台車はどこにありますか。",
+          "十个是吧。推车在哪里？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-17-c03",
+        "start_ms": 10150,
+        "end_ms": 13150,
+        "lines": [
+          "倉庫の右側に二台あります。",
+          "仓库右侧有两台。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-17-c04",
+        "start_ms": 13950,
+        "end_ms": 17850,
+        "lines": [
+          "分かりました。何時までに終わらせますか。",
+          "明白了。要在几点前完成？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-17-c05",
+        "start_ms": 21250,
+        "end_ms": 24250,
+        "lines": [
+          "十一時までにお願いします。",
+          "请在十一点前完成。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-17-c06",
+        "start_ms": 25050,
+        "end_ms": 28050,
+        "lines": [
+          "昼休みは十二時からですか。",
+          "午休是从十二点开始吗？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-17-c07",
+        "start_ms": 28850,
+        "end_ms": 32600,
+        "lines": [
+          "はい。十一時半に一度集まってください。",
+          "是的。十一点半集合一次。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-17-c08",
+        "start_ms": 33400,
+        "end_ms": 36550,
+        "lines": [
+          "了解しました。すぐに始めます。",
+          "了解。我马上开始。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

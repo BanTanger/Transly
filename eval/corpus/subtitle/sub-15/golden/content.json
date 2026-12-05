@@ -1,0 +1,144 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-15-s01",
+      "source_text": "アキは朝の六時半に起きて、台所でケンとモモの分のおにぎりを三つ握り、それから誰にも言わずに一人で駅までの長い坂道を歩いて、まだ眠っている町の屋根の向こうに少しずつ白んでいく空を見ていた。",
+      "translations": [
+        "阿秋早上六点半起床，在厨房给健和桃桃捏了三个饭团，然后谁也没说，一个人走过通往车站的长长坡道，看着还在沉睡的小镇屋顶上方渐渐泛白的天空。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-15-s02",
+      "source_text": "アキ、今日は早いね。",
+      "translations": [
+        "阿秋，今天真早啊。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-15-s03",
+      "source_text": "うん、ケン。モモはまだ寝てる。",
+      "translations": [
+        "嗯，健。桃桃还在睡。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-15-s04",
+      "source_text": "アキ、おにぎりありがとう。",
+      "translations": [
+        "阿秋，谢谢你的饭团。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-15-s05",
+      "source_text": "ケン、三つあるから二つ食べていいよ。",
+      "translations": [
+        "健，有三个，你可以吃两个。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-15-s06",
+      "source_text": "モモの分は？",
+      "translations": [
+        "桃桃的呢？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-15-s07",
+      "source_text": "モモの分は一つ残してある。",
+      "translations": [
+        "桃桃的留了一个。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-15-s08",
+      "source_text": "アキ、やさしいね。",
+      "translations": [
+        "阿秋，你真温柔。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.アキ",
+      "source": "アキ",
+      "preferred_target": "阿秋",
+      "allowed_targets": [
+        "阿秋"
+      ],
+      "notes": "主角名字，统一译作阿秋"
+    },
+    {
+      "term_id": "pn.ケン",
+      "source": "ケン",
+      "preferred_target": "健",
+      "allowed_targets": [
+        "健"
+      ],
+      "notes": "配角名字，统一译作健"
+    },
+    {
+      "term_id": "pn.モモ",
+      "source": "モモ",
+      "preferred_target": "桃桃",
+      "allowed_targets": [
+        "桃桃"
+      ],
+      "notes": "配角名字，统一译作桃桃"
+    }
+  ],
+  "asr": {
+    "transcript": "アキは朝の六時半に起きて、台所でケンとモモの分のおにぎりを三つ握り、それから誰にも言わずに一人で駅までの長い坂道を歩いて、まだ眠っている町の屋根の向こうに少しずつ白んでいく空を見ていた。 アキ、今日は早いね。 うん、ケン。モモはまだ寝てる。 アキ、おにぎりありがとう。 ケン、三つあるから二つ食べていいよ。 モモの分は？ モモの分は一つ残してある。 アキ、やさしいね。",
+    "speech_intervals_ms": [
+      [
+        900,
+        8100
+      ],
+      [
+        8900,
+        11900
+      ],
+      [
+        12700,
+        15850
+      ],
+      [
+        16650,
+        19650
+      ],
+      [
+        23050,
+        26650
+      ],
+      [
+        27450,
+        30450
+      ],
+      [
+        31250,
+        34250
+      ],
+      [
+        35050,
+        38050
+      ]
+    ],
+    "language": "ja",
+    "status": "pending_recording"
+  }
+}

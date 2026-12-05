@@ -1,0 +1,78 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-02-s01",
+      "source_text": "この箱、重さはだいたい三キロぐらいかな。",
+      "translations": [
+        "这个箱子大概有三公斤重吧。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-02-s02",
+      "source_text": "いや、五キロはあるよ。持ち上げてみて。",
+      "translations": [
+        "不，有五公斤。你试着抬一下。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-02-s03",
+      "source_text": "本当だ。思ったより重い。",
+      "translations": [
+        "真的。比想象中重。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-02-s04",
+      "source_text": "中に本が十二冊入っているからね。",
+      "translations": [
+        "因为里面装了十二本书。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-02-s05",
+      "source_text": "十二冊か。一冊ずつ運んだほうが安全だね。",
+      "translations": [
+        "十二本啊。还是一本一本搬比较安全。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-02-s06",
+      "source_text": "そうしよう。台車は二台ある。",
+      "translations": [
+        "就这么办。推车有两台。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-02-s07",
+      "source_text": "じゃあ、一往復で六冊ずつ運ぼう。",
+      "translations": [
+        "那每趟搬六本吧。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-02-s08",
+      "source_text": "三十分で終わるといいね。",
+      "translations": [
+        "希望三十分钟内能搬完。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "asr": null
+}

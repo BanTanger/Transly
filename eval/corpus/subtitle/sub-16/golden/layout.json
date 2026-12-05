@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-16-c01",
+      "segment_id": "sub-16-s01",
+      "start_ms": 900,
+      "end_ms": 4050,
+      "source_text": "シオン、外でざわざわ聞こえる。",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        3750,
+        4350
+      ]
+    },
+    {
+      "cue_id": "sub-16-c02",
+      "segment_id": "sub-16-s02",
+      "start_ms": 4850,
+      "end_ms": 7850,
+      "source_text": "ナギ、風だよ。木が揺れてる。",
+      "allowed_start_ms": [
+        4550,
+        5150
+      ],
+      "allowed_end_ms": [
+        7550,
+        8150
+      ]
+    },
+    {
+      "cue_id": "sub-16-c03",
+      "segment_id": "sub-16-s03",
+      "start_ms": 8650,
+      "end_ms": 11650,
+      "source_text": "シオン、ちょっと寒いね。",
+      "allowed_start_ms": [
+        8350,
+        8950
+      ],
+      "allowed_end_ms": [
+        11350,
+        11950
+      ]
+    },
+    {
+      "cue_id": "sub-16-c04",
+      "segment_id": "sub-16-s04",
+      "start_ms": 12450,
+      "end_ms": 15900,
+      "source_text": "うん。ナギ、上着を着たほうがいい。",
+      "allowed_start_ms": [
+        12150,
+        12750
+      ],
+      "allowed_end_ms": [
+        15600,
+        16200
+      ]
+    },
+    {
+      "cue_id": "sub-16-c05",
+      "segment_id": "sub-16-s05",
+      "start_ms": 19300,
+      "end_ms": 22300,
+      "source_text": "フウもまだ帰ってないの。",
+      "allowed_start_ms": [
+        19000,
+        19600
+      ],
+      "allowed_end_ms": [
+        22000,
+        22600
+      ]
+    },
+    {
+      "cue_id": "sub-16-c06",
+      "segment_id": "sub-16-s06",
+      "start_ms": 23100,
+      "end_ms": 26100,
+      "source_text": "シオン、フウは図書館だって。",
+      "allowed_start_ms": [
+        22800,
+        23400
+      ],
+      "allowed_end_ms": [
+        25800,
+        26400
+      ]
+    },
+    {
+      "cue_id": "sub-16-c07",
+      "segment_id": "sub-16-s07",
+      "start_ms": 26900,
+      "end_ms": 29900,
+      "source_text": "ナギ、迎えに行こうか。",
+      "allowed_start_ms": [
+        26600,
+        27200
+      ],
+      "allowed_end_ms": [
+        29600,
+        30200
+      ]
+    },
+    {
+      "cue_id": "sub-16-c08",
+      "segment_id": "sub-16-s08",
+      "start_ms": 30700,
+      "end_ms": 33700,
+      "source_text": "うん。シオンとナギで行く。",
+      "allowed_start_ms": [
+        30400,
+        31000
+      ],
+      "allowed_end_ms": [
+        33400,
+        34000
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-16-c01",
+        "start_ms": 900,
+        "end_ms": 4050,
+        "lines": [
+          "シオン、外でざわざわ聞こえる。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-16-c02",
+        "start_ms": 4850,
+        "end_ms": 7850,
+        "lines": [
+          "ナギ、風だよ。木が揺れてる。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-16-c03",
+        "start_ms": 8650,
+        "end_ms": 11650,
+        "lines": [
+          "シオン、ちょっと寒いね。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-16-c04",
+        "start_ms": 12450,
+        "end_ms": 15900,
+        "lines": [
+          "うん。ナギ、上着を着たほうがいい。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-16-c05",
+        "start_ms": 19300,
+        "end_ms": 22300,
+        "lines": [
+          "フウもまだ帰ってないの。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-16-c06",
+        "start_ms": 23100,
+        "end_ms": 26100,
+        "lines": [
+          "シオン、フウは図書館だって。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-16-c07",
+        "start_ms": 26900,
+        "end_ms": 29900,
+        "lines": [
+          "ナギ、迎えに行こうか。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-16-c08",
+        "start_ms": 30700,
+        "end_ms": 33700,
+        "lines": [
+          "うん。シオンとナギで行く。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-16-c01",
+        "start_ms": 900,
+        "end_ms": 4050,
+        "lines": [
+          "シオン、外でざわざわ聞こえる。",
+          "紫苑，外面传来吵吵嚷嚷的声音。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-16-c02",
+        "start_ms": 4850,
+        "end_ms": 7850,
+        "lines": [
+          "ナギ、風だよ。木が揺れてる。",
+          "凪，是风。树在摇。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-16-c03",
+        "start_ms": 8650,
+        "end_ms": 11650,
+        "lines": [
+          "シオン、ちょっと寒いね。",
+          "紫苑，有点冷呢。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-16-c04",
+        "start_ms": 12450,
+        "end_ms": 15900,
+        "lines": [
+          "うん。ナギ、上着を着たほうがいい。",
+          "嗯。凪，最好穿上外套。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-16-c05",
+        "start_ms": 19300,
+        "end_ms": 22300,
+        "lines": [
+          "フウもまだ帰ってないの。",
+          "风也还没回来吗。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-16-c06",
+        "start_ms": 23100,
+        "end_ms": 26100,
+        "lines": [
+          "シオン、フウは図書館だって。",
+          "紫苑，风说在图书馆。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-16-c07",
+        "start_ms": 26900,
+        "end_ms": 29900,
+        "lines": [
+          "ナギ、迎えに行こうか。",
+          "凪，我们去接他吧。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-16-c08",
+        "start_ms": 30700,
+        "end_ms": 33700,
+        "lines": [
+          "うん。シオンとナギで行く。",
+          "嗯。紫苑和凪一起去。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

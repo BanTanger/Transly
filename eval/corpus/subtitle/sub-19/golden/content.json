@@ -1,0 +1,144 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-19-s01",
+      "source_text": "Ada, the train leaves at 6:45 from platform nine, and Milo still has both tickets, so please tell Ruth that we will meet her by the newspaper stand at 6:20 instead of waiting inside the main hall.",
+      "translations": [
+        "艾达，火车六点四十五分从九号站台出发，迈洛还拿着两张票，所以请告诉露丝我们六点二十分在报刊亭旁等她，不要在正厅里等。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-19-s02",
+      "source_text": "Got it, Ada. I will text Ruth now.",
+      "translations": [
+        "知道了，艾达。我现在给露丝发短信。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-19-s03",
+      "source_text": "Milo, do you have the tickets?",
+      "translations": [
+        "迈洛，票在你那儿吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-19-s04",
+      "source_text": "Yes, Ada. Both tickets are in my bag.",
+      "translations": [
+        "是的，艾达。两张票都在我包里。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-19-s05",
+      "source_text": "Milo, Ada wants them in her hand before we board.",
+      "translations": [
+        "迈洛，艾达希望上车前把票交到她手上。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-19-s06",
+      "source_text": "Fine, Ruth. I will hand them over at 6:20.",
+      "translations": [
+        "好，露丝。我六点二十分交给她。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-19-s07",
+      "source_text": "Thanks. Ada, Ruth says the platform is cold.",
+      "translations": [
+        "谢谢。艾达，露丝说站台很冷。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-19-s08",
+      "source_text": "Tell Ruth to wait by the stand, not on the platform.",
+      "translations": [
+        "告诉露丝在报刊亭旁等，别在站台上。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.Ada",
+      "source": "Ada",
+      "preferred_target": "艾达",
+      "allowed_targets": [
+        "艾达"
+      ],
+      "notes": "protagonist name"
+    },
+    {
+      "term_id": "pn.Milo",
+      "source": "Milo",
+      "preferred_target": "迈洛",
+      "allowed_targets": [
+        "迈洛"
+      ],
+      "notes": "supporting character name"
+    },
+    {
+      "term_id": "pn.Ruth",
+      "source": "Ruth",
+      "preferred_target": "露丝",
+      "allowed_targets": [
+        "露丝"
+      ],
+      "notes": "supporting character name"
+    }
+  ],
+  "asr": {
+    "transcript": "Ada, the train leaves at 6:45 from platform nine, and Milo still has both tickets, so please tell Ruth that we will meet her by the newspaper stand at 6:20 instead of waiting inside the main hall. Got it, Ada. I will text Ruth now. Milo, do you have the tickets? Yes, Ada. Both tickets are in my bag. Milo, Ada wants them in her hand before we board. Fine, Ruth. I will hand them over at 6:20. Thanks. Ada, Ruth says the platform is cold. Tell Ruth to wait by the stand, not on the platform.",
+    "speech_intervals_ms": [
+      [
+        900,
+        8100
+      ],
+      [
+        8900,
+        14900
+      ],
+      [
+        15700,
+        21100
+      ],
+      [
+        21900,
+        28350
+      ],
+      [
+        31750,
+        38950
+      ],
+      [
+        39750,
+        46950
+      ],
+      [
+        47750,
+        54950
+      ],
+      [
+        55750,
+        62950
+      ]
+    ],
+    "language": "en",
+    "status": "pending_recording"
+  }
+}

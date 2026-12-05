@@ -1,0 +1,175 @@
+{
+  "segments": [
+    {
+      "segment_id": "web-07-s01",
+      "source_text": "The Slow Repair of a Neighbourhood",
+      "translations": [
+        "一个街区的缓慢修复"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-07-s02",
+      "source_text": "When the council finally approved the repair of the old footbridge, the residents who had waited four winters for a decision were not relieved so much as tired, because the work was scheduled to begin only after another round of surveys and a public meeting in the spring.",
+      "translations": [
+        "当议会终于批准修复旧人行桥时，等了四个冬天才等到决定的居民与其说松了一口气，不如说已经疲惫，因为工程安排在又一轮调查和春季公开会议之后才开始。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-07-s03",
+      "source_text": "The committee eventually published a timetable, and the neighbours read it precisely because the dates had changed twice before.",
+      "translations": [
+        "委员会最终公布了一份时间表，邻居们仔细阅读，是因为日期此前已经改过两次。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-07-s04",
+      "source_text": "A bakery on the corner kept its lights on later than usual during the survey weeks.",
+      "translations": [
+        "调查的那几周，街角的面包店比平时更晚关灯。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-07-s05",
+      "source_text": "The footbridge itself is narrow, and the handrail on the eastern side has been missing since the storm, so people cross in single file and hold the children close when the wind comes up from the river.",
+      "translations": [
+        "人行桥本身很窄，东侧的扶手在那场暴风雨后一直缺失，所以人们排成一列通过，起风时把孩子拉得很近。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-07-s06",
+      "source_text": "No one claims the repair will be quick. The residents simply want the next announcement to match the work that follows it.",
+      "translations": [
+        "没有人认为修复会很快完成。居民只是希望下一次公告能与随后的施工相符。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-07-s07",
+      "source_text": "The bridge was closed for two days in March after a loose board was found during a routine walk, and the residents who reported it were thanked at the next meeting.",
+      "translations": [
+        "三月，例行散步时发现一块松动的木板，桥关闭了两天，报告此事的居民在下次会议上受到感谢。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-07-s08",
+      "source_text": "Helen's photographs, taken from the same spot every week, now fill a folder that the committee uses to compare the winter damage with the spring repairs.",
+      "translations": [
+        "海伦每周从同一地点拍摄的照片已装满一个文件夹，委员会用它比较冬季损坏与春季修复。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "web_units": [
+    {
+      "unit_id": "web-07-title",
+      "segment_id": "web-07-s01",
+      "source_text": "The Slow Repair of a Neighbourhood",
+      "label": "body",
+      "dom_path": "body/article/h1",
+      "ordinal": 0
+    },
+    {
+      "unit_id": "web-07-p02",
+      "segment_id": "web-07-s02",
+      "source_text": "When the council finally approved the repair of the old footbridge, the residents who had waited four winters for a decision were not relieved so much as tired, because the work was scheduled to begin only after another round of surveys and a public meeting in the spring.",
+      "label": "body",
+      "dom_path": "body/article/p[1]",
+      "ordinal": 1
+    },
+    {
+      "unit_id": "web-07-p03",
+      "segment_id": "web-07-s03",
+      "source_text": "The committee eventually published a timetable, and the neighbours read it precisely because the dates had changed twice before.",
+      "label": "body",
+      "dom_path": "body/article/p[2]",
+      "ordinal": 2
+    },
+    {
+      "unit_id": "web-07-p04",
+      "segment_id": "web-07-s04",
+      "source_text": "A bakery on the corner kept its lights on later than usual during the survey weeks.",
+      "label": "body",
+      "dom_path": "body/article/p[3]",
+      "ordinal": 3
+    },
+    {
+      "unit_id": "web-07-p05",
+      "segment_id": "web-07-s05",
+      "source_text": "The footbridge itself is narrow, and the handrail on the eastern side has been missing since the storm, so people cross in single file and hold the children close when the wind comes up from the river.",
+      "label": "body",
+      "dom_path": "body/article/p[4]",
+      "ordinal": 4
+    },
+    {
+      "unit_id": "web-07-p06",
+      "segment_id": "web-07-s06",
+      "source_text": "No one claims the repair will be quick. The residents simply want the next announcement to match the work that follows it.",
+      "label": "body",
+      "dom_path": "body/article/p[5]",
+      "ordinal": 5
+    },
+    {
+      "unit_id": "web-07-p07",
+      "segment_id": "web-07-s07",
+      "source_text": "The bridge was closed for two days in March after a loose board was found during a routine walk, and the residents who reported it were thanked at the next meeting.",
+      "label": "body",
+      "dom_path": "body/article/p[6]",
+      "ordinal": 6
+    },
+    {
+      "unit_id": "web-07-p08",
+      "segment_id": "web-07-s08",
+      "source_text": "Helen's photographs, taken from the same spot every week, now fill a folder that the committee uses to compare the winter damage with the spring repairs.",
+      "label": "body",
+      "dom_path": "body/article/p[7]",
+      "ordinal": 7
+    },
+    {
+      "unit_id": "nav-1",
+      "segment_id": null,
+      "source_text": "Home",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[1]",
+      "ordinal": 8
+    },
+    {
+      "unit_id": "nav-2",
+      "segment_id": null,
+      "source_text": "News",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[2]",
+      "ordinal": 9
+    },
+    {
+      "unit_id": "nav-3",
+      "segment_id": null,
+      "source_text": "Contact",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[3]",
+      "ordinal": 10
+    },
+    {
+      "unit_id": "footer",
+      "segment_id": null,
+      "source_text": "Riverside Residents Association",
+      "label": "boilerplate",
+      "dom_path": "body/footer/p",
+      "ordinal": 11
+    }
+  ]
+}

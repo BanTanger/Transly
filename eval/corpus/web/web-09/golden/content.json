@@ -1,0 +1,169 @@
+{
+  "segments": [
+    {
+      "segment_id": "web-09-s01",
+      "source_text": "Field Notes from the East Marsh",
+      "translations": [
+        "东沼泽的野外笔记"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-09-s02",
+      "source_text": "The survey team, led by Nora and joined by Ellis and Sam, spent six days in the east marsh measuring water levels, photographing reed beds and counting birds at dawn and dusk, and by the fourth day the notebooks were already full of small corrections that only the people on site could have made.",
+      "translations": [
+        "由诺拉带领、埃利斯和山姆加入的调查队在东部沼泽待了六天，测量水位、拍摄芦苇丛，并在黎明和黄昏统计鸟类，到第四天笔记本里已写满只有现场人员才能做出的小修正。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-09-s03",
+      "source_text": "Nora kept the original measurements, Ellis redrew the maps, and Sam recorded every change in a separate column so the two sets could be compared later.",
+      "translations": [
+        "诺拉保留原始测量，埃利斯重绘地图，山姆把每处变化记录在单独的栏里，以便之后比较两套数据。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-09-s04",
+      "source_text": "The page you are reading is generated in the browser from the survey database, so the tables below always show the latest count rather than the count printed on the first morning.",
+      "translations": [
+        "您正在阅读的页面由浏览器根据调查数据库生成，因此下面的表格始终显示最新计数，而不是第一天早晨打印的数字。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-09-s05",
+      "source_text": "Ellis noted that the eastern channel widened by about two metres after the winter floods, while Nora argued that the change was closer to one and a half metres once the measurement error was taken into account.",
+      "translations": [
+        "埃利斯指出，冬季洪水后东侧水道宽了约两米，而诺拉认为计入测量误差后更接近一米半。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-09-s06",
+      "source_text": "Sam will publish the final tables next month, and all three have agreed that the raw notes should stay available to anyone who wants to check the work.",
+      "translations": [
+        "山姆将在下个月公布最终表格，三人都同意原始笔记应对任何想核查工作的人开放。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.Nora",
+      "source": "Nora",
+      "preferred_target": "诺拉",
+      "allowed_targets": [
+        "诺拉"
+      ],
+      "notes": "survey lead name"
+    },
+    {
+      "term_id": "pn.Ellis",
+      "source": "Ellis",
+      "preferred_target": "埃利斯",
+      "allowed_targets": [
+        "埃利斯"
+      ],
+      "notes": "surveyor name"
+    },
+    {
+      "term_id": "pn.Sam",
+      "source": "Sam",
+      "preferred_target": "山姆",
+      "allowed_targets": [
+        "山姆"
+      ],
+      "notes": "recorder name"
+    }
+  ],
+  "web_units": [
+    {
+      "unit_id": "web-09-title",
+      "segment_id": "web-09-s01",
+      "source_text": "Field Notes from the East Marsh",
+      "label": "body",
+      "dom_path": "body/article/h1",
+      "ordinal": 0
+    },
+    {
+      "unit_id": "web-09-p02",
+      "segment_id": "web-09-s02",
+      "source_text": "The survey team, led by Nora and joined by Ellis and Sam, spent six days in the east marsh measuring water levels, photographing reed beds and counting birds at dawn and dusk, and by the fourth day the notebooks were already full of small corrections that only the people on site could have made.",
+      "label": "body",
+      "dom_path": "body/article/p[1]",
+      "ordinal": 1
+    },
+    {
+      "unit_id": "web-09-p03",
+      "segment_id": "web-09-s03",
+      "source_text": "Nora kept the original measurements, Ellis redrew the maps, and Sam recorded every change in a separate column so the two sets could be compared later.",
+      "label": "body",
+      "dom_path": "body/article/p[2]",
+      "ordinal": 2
+    },
+    {
+      "unit_id": "web-09-p04",
+      "segment_id": "web-09-s04",
+      "source_text": "The page you are reading is generated in the browser from the survey database, so the tables below always show the latest count rather than the count printed on the first morning.",
+      "label": "body",
+      "dom_path": "body/article/p[3]",
+      "ordinal": 3
+    },
+    {
+      "unit_id": "web-09-p05",
+      "segment_id": "web-09-s05",
+      "source_text": "Ellis noted that the eastern channel widened by about two metres after the winter floods, while Nora argued that the change was closer to one and a half metres once the measurement error was taken into account.",
+      "label": "body",
+      "dom_path": "body/article/p[4]",
+      "ordinal": 4
+    },
+    {
+      "unit_id": "web-09-p06",
+      "segment_id": "web-09-s06",
+      "source_text": "Sam will publish the final tables next month, and all three have agreed that the raw notes should stay available to anyone who wants to check the work.",
+      "label": "body",
+      "dom_path": "body/article/p[5]",
+      "ordinal": 5
+    },
+    {
+      "unit_id": "nav-1",
+      "segment_id": null,
+      "source_text": "Home",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[1]",
+      "ordinal": 6
+    },
+    {
+      "unit_id": "nav-2",
+      "segment_id": null,
+      "source_text": "Data",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[2]",
+      "ordinal": 7
+    },
+    {
+      "unit_id": "nav-3",
+      "segment_id": null,
+      "source_text": "Methods",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[3]",
+      "ordinal": 8
+    },
+    {
+      "unit_id": "footer",
+      "segment_id": null,
+      "source_text": "East Marsh Survey Group",
+      "label": "boilerplate",
+      "dom_path": "body/footer/p",
+      "ordinal": 9
+    }
+  ]
+}

@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-03-c01",
+      "segment_id": "sub-03-s01",
+      "start_ms": 900,
+      "end_ms": 3900,
+      "source_text": "昨日の発表、どうだった。",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        3600,
+        4200
+      ]
+    },
+    {
+      "cue_id": "sub-03-c02",
+      "segment_id": "sub-03-s02",
+      "start_ms": 4700,
+      "end_ms": 8300,
+      "source_text": "うん、思ったより落ち着いて話せたよ。",
+      "allowed_start_ms": [
+        4400,
+        5000
+      ],
+      "allowed_end_ms": [
+        8000,
+        8600
+      ]
+    },
+    {
+      "cue_id": "sub-03-c03",
+      "segment_id": "sub-03-s03",
+      "start_ms": 9100,
+      "end_ms": 12100,
+      "source_text": "質問は多かった。",
+      "allowed_start_ms": [
+        8800,
+        9400
+      ],
+      "allowed_end_ms": [
+        11800,
+        12400
+      ]
+    },
+    {
+      "cue_id": "sub-03-c04",
+      "segment_id": "sub-03-s04",
+      "start_ms": 12900,
+      "end_ms": 17250,
+      "source_text": "三つくらいかな。答えられなかったのは一つだけ。",
+      "allowed_start_ms": [
+        12600,
+        13200
+      ],
+      "allowed_end_ms": [
+        16950,
+        17550
+      ]
+    },
+    {
+      "cue_id": "sub-03-c05",
+      "segment_id": "sub-03-s05",
+      "start_ms": 18050,
+      "end_ms": 21050,
+      "source_text": "それなら上出来だよ。",
+      "allowed_start_ms": [
+        17750,
+        18350
+      ],
+      "allowed_end_ms": [
+        20750,
+        21350
+      ]
+    },
+    {
+      "cue_id": "sub-03-c06",
+      "segment_id": "sub-03-s06",
+      "start_ms": 21850,
+      "end_ms": 25300,
+      "source_text": "次は資料をもっと絞ろうと思ってる。",
+      "allowed_start_ms": [
+        21550,
+        22150
+      ],
+      "allowed_end_ms": [
+        25000,
+        25600
+      ]
+    },
+    {
+      "cue_id": "sub-03-c07",
+      "segment_id": "sub-03-s07",
+      "start_ms": 26100,
+      "end_ms": 29400,
+      "source_text": "賛成。図が多すぎたかもしれない。",
+      "allowed_start_ms": [
+        25800,
+        26400
+      ],
+      "allowed_end_ms": [
+        29100,
+        29700
+      ]
+    },
+    {
+      "cue_id": "sub-03-c08",
+      "segment_id": "sub-03-s08",
+      "start_ms": 30200,
+      "end_ms": 33200,
+      "source_text": "うん、次は図を半分にする。",
+      "allowed_start_ms": [
+        29900,
+        30500
+      ],
+      "allowed_end_ms": [
+        32900,
+        33500
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-03-c01",
+        "start_ms": 900,
+        "end_ms": 3900,
+        "lines": [
+          "昨日の発表、どうだった。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-03-c02",
+        "start_ms": 4700,
+        "end_ms": 8300,
+        "lines": [
+          "うん、思ったより落ち着いて話せたよ。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-03-c03",
+        "start_ms": 9100,
+        "end_ms": 12100,
+        "lines": [
+          "質問は多かった。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-03-c04",
+        "start_ms": 12900,
+        "end_ms": 17250,
+        "lines": [
+          "三つくらいかな。答えられなかったのは一つだけ。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-03-c05",
+        "start_ms": 18050,
+        "end_ms": 21050,
+        "lines": [
+          "それなら上出来だよ。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-03-c06",
+        "start_ms": 21850,
+        "end_ms": 25300,
+        "lines": [
+          "次は資料をもっと絞ろうと思ってる。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-03-c07",
+        "start_ms": 26100,
+        "end_ms": 29400,
+        "lines": [
+          "賛成。図が多すぎたかもしれない。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-03-c08",
+        "start_ms": 30200,
+        "end_ms": 33200,
+        "lines": [
+          "うん、次は図を半分にする。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-03-c01",
+        "start_ms": 900,
+        "end_ms": 3900,
+        "lines": [
+          "昨日の発表、どうだった。",
+          "昨天的发表怎么样？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-03-c02",
+        "start_ms": 4700,
+        "end_ms": 8300,
+        "lines": [
+          "うん、思ったより落ち着いて話せたよ。",
+          "嗯，比想象中镇定地讲完了。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-03-c03",
+        "start_ms": 9100,
+        "end_ms": 12100,
+        "lines": [
+          "質問は多かった。",
+          "提问很多。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-03-c04",
+        "start_ms": 12900,
+        "end_ms": 17250,
+        "lines": [
+          "三つくらいかな。答えられなかったのは一つだけ。",
+          "大概三个吧。只有一个没答上来。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-03-c05",
+        "start_ms": 18050,
+        "end_ms": 21050,
+        "lines": [
+          "それなら上出来だよ。",
+          "那已经做得很好了。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-03-c06",
+        "start_ms": 21850,
+        "end_ms": 25300,
+        "lines": [
+          "次は資料をもっと絞ろうと思ってる。",
+          "下次想把资料再精简一些。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-03-c07",
+        "start_ms": 26100,
+        "end_ms": 29400,
+        "lines": [
+          "賛成。図が多すぎたかもしれない。",
+          "赞成。图可能太多了。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-03-c08",
+        "start_ms": 30200,
+        "end_ms": 33200,
+        "lines": [
+          "うん、次は図を半分にする。",
+          "嗯，下次把图减半。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

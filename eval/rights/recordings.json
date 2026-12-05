@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "recordings": [
+    {
+      "sample_id": "sub-15",
+      "feature": "subtitle",
+      "status": "pending_contribution",
+      "contributor": null,
+      "consent_statement": null,
+      "redistribution": null,
+      "recorded_at": null,
+      "synthesis_permitted": false,
+      "required_before_use": "a signed statement from the speaker allowing redistribution of the real recording inside the evaluation corpus; synthetic or TTS audio does not satisfy this requirement"
+    },
+    {
+      "sample_id": "sub-16",
+      "feature": "subtitle",
+      "status": "pending_contribution",
+      "contributor": null,
+      "consent_statement": null,
+      "redistribution": null,
+      "recorded_at": null,
+      "synthesis_permitted": false,
+      "required_before_use": "a signed statement from the speaker allowing redistribution of the real recording inside the evaluation corpus; synthetic or TTS audio does not satisfy this requirement"
+    },
+    {
+      "sample_id": "sub-17",
+      "feature": "subtitle",
+      "status": "pending_contribution",
+      "contributor": null,
+      "consent_statement": null,
+      "redistribution": null,
+      "recorded_at": null,
+      "synthesis_permitted": false,
+      "required_before_use": "a signed statement from the speaker allowing redistribution of the real recording inside the evaluation corpus; synthetic or TTS audio does not satisfy this requirement"
+    },
+    {
+      "sample_id": "sub-18",
+      "feature": "subtitle",
+      "status": "pending_contribution",
+      "contributor": null,
+      "consent_statement": null,
+      "redistribution": null,
+      "recorded_at": null,
+      "synthesis_permitted": false,
+      "required_before_use": "a signed statement from the speaker allowing redistribution of the real recording inside the evaluation corpus; synthetic or TTS audio does not satisfy this requirement"
+    },
+    {
+      "sample_id": "sub-19",
+      "feature": "subtitle",
+      "status": "pending_contribution",
+      "contributor": null,
+      "consent_statement": null,
+      "redistribution": null,
+      "recorded_at": null,
+      "synthesis_permitted": false,
+      "required_before_use": "a signed statement from the speaker allowing redistribution of the real recording inside the evaluation corpus; synthetic or TTS audio does not satisfy this requirement"
+    },
+    {
+      "sample_id": "sub-20",
+      "feature": "subtitle",
+      "status": "pending_contribution",
+      "contributor": null,
+      "consent_statement": null,
+      "redistribution": null,
+      "recorded_at": null,
+      "synthesis_permitted": false,
+      "required_before_use": "a signed statement from the speaker allowing redistribution of the real recording inside the evaluation corpus; synthetic or TTS audio does not satisfy this requirement"
+    }
+  ]
+}

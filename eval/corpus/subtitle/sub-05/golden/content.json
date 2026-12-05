@@ -1,0 +1,78 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-05-s01",
+      "source_text": "この件、上司に相談したほうがいいですか。",
+      "translations": [
+        "这件事，是不是应该跟上司商量一下？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-05-s02",
+      "source_text": "そうだね。一人で抱え込まないで。",
+      "translations": [
+        "是啊。别一个人扛着。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-05-s03",
+      "source_text": "でも、忙しそうで声をかけにくくて。",
+      "translations": [
+        "可是看他很忙，不太方便开口。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-05-s04",
+      "source_text": "遠慮しないで。きちんと話せば分かってくれる。",
+      "translations": [
+        "别客气。好好说的话他会理解的。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-05-s05",
+      "source_text": "分かりました。今日の午後に話してみます。",
+      "translations": [
+        "明白了。今天下午去谈谈。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-05-s06",
+      "source_text": "それでいいよ。",
+      "translations": [
+        "这样就好。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-05-s07",
+      "source_text": "ありがとうございます。少し楽になりました。",
+      "translations": [
+        "谢谢。我轻松了一点。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-05-s08",
+      "source_text": "いつでも相談してね。",
+      "translations": [
+        "随时来商量。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "asr": null
+}

@@ -1,0 +1,347 @@
+{
+  "pages": [
+    {
+      "page_index": 0,
+      "width_px": 1785,
+      "height_px": 2526,
+      "source_to_pixel_matrix": [
+        3.0,
+        0,
+        0,
+        0,
+        3.0,
+        0
+      ]
+    },
+    {
+      "page_index": 1,
+      "width_px": 1785,
+      "height_px": 2526,
+      "source_to_pixel_matrix": [
+        3.0,
+        0,
+        0,
+        0,
+        3.0,
+        0
+      ]
+    }
+  ],
+  "regions": [
+    {
+      "block_id": "pdf-05-b01",
+      "page_index": 0,
+      "text_polygon_px": [
+        216,
+        270,
+        1569,
+        270,
+        1569,
+        438,
+        216,
+        438
+      ],
+      "placement_polygon_px": [
+        210,
+        264,
+        1575,
+        264,
+        1575,
+        444,
+        210,
+        444
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 20,
+      "reading_order": 0
+    },
+    {
+      "block_id": "pdf-05-b02",
+      "page_index": 0,
+      "text_polygon_px": [
+        216,
+        468,
+        1569,
+        468,
+        1569,
+        636,
+        216,
+        636
+      ],
+      "placement_polygon_px": [
+        210,
+        462,
+        1575,
+        462,
+        1575,
+        642,
+        210,
+        642
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 20,
+      "reading_order": 1
+    },
+    {
+      "block_id": "pdf-05-b03",
+      "page_index": 0,
+      "text_polygon_px": [
+        216,
+        666,
+        1569,
+        666,
+        1569,
+        834,
+        216,
+        834
+      ],
+      "placement_polygon_px": [
+        210,
+        660,
+        1575,
+        660,
+        1575,
+        840,
+        210,
+        840
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 20,
+      "reading_order": 2
+    },
+    {
+      "block_id": "pdf-05-b04",
+      "page_index": 0,
+      "text_polygon_px": [
+        216,
+        864,
+        1569,
+        864,
+        1569,
+        1032,
+        216,
+        1032
+      ],
+      "placement_polygon_px": [
+        210,
+        858,
+        1575,
+        858,
+        1575,
+        1038,
+        210,
+        1038
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 20,
+      "reading_order": 3
+    },
+    {
+      "block_id": "pdf-05-b05",
+      "page_index": 0,
+      "text_polygon_px": [
+        216,
+        1062,
+        1569,
+        1062,
+        1569,
+        1230,
+        216,
+        1230
+      ],
+      "placement_polygon_px": [
+        210,
+        1056,
+        1575,
+        1056,
+        1575,
+        1236,
+        210,
+        1236
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 20,
+      "reading_order": 4
+    },
+    {
+      "block_id": "pdf-05-b06",
+      "page_index": 0,
+      "text_polygon_px": [
+        216,
+        1260,
+        1569,
+        1260,
+        1569,
+        1428,
+        216,
+        1428
+      ],
+      "placement_polygon_px": [
+        210,
+        1254,
+        1575,
+        1254,
+        1575,
+        1434,
+        210,
+        1434
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 20,
+      "reading_order": 5
+    },
+    {
+      "block_id": "pdf-05-b07",
+      "page_index": 1,
+      "text_polygon_px": [
+        216,
+        1458,
+        1569,
+        1458,
+        1569,
+        1626,
+        216,
+        1626
+      ],
+      "placement_polygon_px": [
+        210,
+        1452,
+        1575,
+        1452,
+        1575,
+        1632,
+        210,
+        1632
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 20,
+      "reading_order": 6
+    },
+    {
+      "block_id": "pdf-05-b08",
+      "page_index": 1,
+      "text_polygon_px": [
+        216,
+        1656,
+        1569,
+        1656,
+        1569,
+        1824,
+        216,
+        1824
+      ],
+      "placement_polygon_px": [
+        210,
+        1650,
+        1575,
+        1650,
+        1575,
+        1830,
+        210,
+        1830
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 20,
+      "reading_order": 7
+    },
+    {
+      "block_id": "pdf-05-b09",
+      "page_index": 1,
+      "text_polygon_px": [
+        216,
+        1854,
+        1569,
+        1854,
+        1569,
+        2022,
+        216,
+        2022
+      ],
+      "placement_polygon_px": [
+        210,
+        1848,
+        1575,
+        1848,
+        1575,
+        2028,
+        210,
+        2028
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 20,
+      "reading_order": 8
+    },
+    {
+      "block_id": "pdf-05-b10",
+      "page_index": 1,
+      "text_polygon_px": [
+        216,
+        2052,
+        1569,
+        2052,
+        1569,
+        2220,
+        216,
+        2220
+      ],
+      "placement_polygon_px": [
+        210,
+        2046,
+        1575,
+        2046,
+        1575,
+        2226,
+        210,
+        2226
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 20,
+      "reading_order": 9
+    }
+  ],
+  "subtitle_cues": [],
+  "pdf": {
+    "page_count": 2,
+    "page_sizes_pt": [
+      [
+        595,
+        842
+      ],
+      [
+        595,
+        842
+      ]
+    ],
+    "untranslated_regions": []
+  }
+}

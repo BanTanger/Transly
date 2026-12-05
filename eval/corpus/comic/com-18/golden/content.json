@@ -1,0 +1,73 @@
+{
+  "segments": [
+    {
+      "segment_id": "com-18-s01",
+      "source_text": "The coffee is cold.",
+      "translations": [
+        "咖啡凉了。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-18-b01",
+          "reading_order": 0,
+          "source_text": "The coffee is cold.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-18-s02",
+      "source_text": "Mine too.",
+      "translations": [
+        "我的也是。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-18-b02",
+          "reading_order": 1,
+          "source_text": "Mine too.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-18-s03",
+      "source_text": "Should we order again?",
+      "translations": [
+        "要再点一杯吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-18-b03",
+          "reading_order": 2,
+          "source_text": "Should we order again?",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-18-s04",
+      "source_text": "No, let us finish.",
+      "translations": [
+        "不用，喝完吧。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-18-b04",
+          "reading_order": 3,
+          "source_text": "No, let us finish.",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": []
+}

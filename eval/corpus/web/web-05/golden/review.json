@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "sample_id": "web-05",
+  "feature": "web",
+  "status": "pending",
+  "checks": [
+    {
+      "scope": "body_text",
+      "status": "pending",
+      "reviewer": null,
+      "method": null,
+      "reviewed_at": null,
+      "golden_sha256": "ebfe305a6ccf3c9aa90272539d238a8a61ce00c3a822c05427295da75417f4a1"
+    },
+    {
+      "scope": "dom_labels",
+      "status": "pending",
+      "reviewer": null,
+      "method": null,
+      "reviewed_at": null,
+      "golden_sha256": "ebfe305a6ccf3c9aa90272539d238a8a61ce00c3a822c05427295da75417f4a1"
+    },
+    {
+      "scope": "reference_translations",
+      "status": "pending",
+      "reviewer": null,
+      "method": null,
+      "reviewed_at": null,
+      "golden_sha256": "ebfe305a6ccf3c9aa90272539d238a8a61ce00c3a822c05427295da75417f4a1"
+    }
+  ]
+}

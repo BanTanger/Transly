@@ -1,0 +1,311 @@
+{
+  "segments": [
+    {
+      "segment_id": "web-02-s01",
+      "source_text": "商店街の朝",
+      "translations": [
+        "商店街的早晨"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-02-s02",
+      "source_text": "朝の商店街は、店先に並んだ野菜の匂いと、自転車のベルと、魚屋の威勢のいい声が混ざり合って、まるで町全体がひとつの台所みたいに賑やかだった。",
+      "translations": [
+        "清晨的商店街，店前蔬菜的气味、自行车的铃声和鱼店响亮的吆喝混在一起，整个小镇就像一个热闹的大厨房。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-02-s03",
+      "source_text": "七時を過ぎると、通勤する人と買い物に来た人が同じ道を行き交う。パン屋の前には小さな列ができる。",
+      "translations": [
+        "过了七点，上班的人和来买东西的人在同一条路上往来。面包店前排起小队。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-02-s04",
+      "source_text": "八百屋の主人は、毎朝五時に市場から戻る。店を開ける前に、通りをほうきで掃くのが日課だ。",
+      "translations": [
+        "蔬菜店老板每天早上五点从市场回来。开店前用扫帚清扫街道是他的日常。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-02-s05",
+      "source_text": "喫茶店の窓には、開店を知らせる小さな札が下がる。常連はその札を見てから中に入る。",
+      "translations": [
+        "咖啡店的窗上挂着告知开店的小牌子。老顾客看到牌子才进去。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-02-s06",
+      "source_text": "昼になると人通りは一度落ち着く。夕方にはまた、買い物袋を下げた人でにぎわう。",
+      "translations": [
+        "到了中午人流会暂时平静。傍晚又会因提着购物袋的人而热闹起来。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-02-s07",
+      "source_text": "市場の入口には、その日の天気と潮の満ち引きを書いた小さな黒板がある。買い物に来た人は、まずそれを読んでから店を選ぶ。",
+      "translations": [
+        "市场入口有一块小黑板，写着当天的天气和潮汐。来买东西的人先看它，再选择店铺。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-02-s08",
+      "source_text": "八百屋の主人は、旬の野菜を一日のうちに三回入れ替える。昼を過ぎると値段が少し下がり、夕方には売り切れることが多い。",
+      "translations": [
+        "蔬菜店老板一天会换三次时令蔬菜。过了中午价格会稍降，傍晚常常卖完。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-02-s09",
+      "source_text": "魚屋では、朝に揚がった魚を氷の上に並べ、昼には別の魚が加わる。常連は氷の溶け具合を見て鮮度を判断するという。",
+      "translations": [
+        "鱼店把早晨捕捞的鱼摆在冰上，中午又会加上别的鱼。据说老顾客会看冰的融化程度判断新鲜度。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-02-s10",
+      "source_text": "喫茶店の主人は、開店前に通りを掃き、椅子を拭く。新聞を読みに来る人と、待ち合わせに使う人が同じ席を譲り合っている。",
+      "translations": [
+        "咖啡店老板开店前扫街、擦椅子。来看报的人和用来碰面的人会互相让座。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-02-s11",
+      "source_text": "八百屋の店先には、その日の献立を書いた紙が貼られることがある。買い物に迷う人は、それを見て野菜を選ぶ。",
+      "translations": [
+        "蔬菜店门口有时会贴出写着当天菜谱的纸。拿不定主意的人看着它选菜。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-02-s12",
+      "source_text": "魚屋の主人は、朝の競りで買った魚の数を手帳に書く。昼に数を数え直し、残りを別の店に回すこともある。",
+      "translations": [
+        "鱼店老板把早市拍到的鱼的数量写进手册。中午重新清点，有时会把剩下的分给别的店。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-02-s13",
+      "source_text": "喫茶店の窓辺には、常連が置いていった本が三冊並ぶ。誰が読んでもいいが、持ち帰る人は必ず店主に声をかける。",
+      "translations": [
+        "咖啡店窗边并排放着老顾客留下的三本书。谁都可以读，但带走的人一定要跟店主说一声。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-02-s14",
+      "source_text": "市場の端には、買い物の途中で休めるように長い椅子が置かれている。朝は高齢の人が、昼は子ども連れが使うことが多く、椅子の数は三つしかない。",
+      "translations": [
+        "市场一端放着长椅，方便购物途中休息。早上多是年长者，中午多是带孩子的人，椅子只有三把。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-02-s15",
+      "source_text": "雨の日は店の前にひさしが広がり、商品が濡れないように工夫されている。店主たちは天気を見ながら、開店の時間を少し早めることもある。",
+      "translations": [
+        "雨天时店前会撑开遮篷，设法不让商品淋湿。店主们一边看天气，一边有时会稍微提前开门。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-02-s16",
+      "source_text": "通りを抜けたところに小さな公園があり、買い物袋を置いて一息つく人がいる。公園の時計は少し遅れていて、それもこの町らしいと笑われている。",
+      "translations": [
+        "穿出街道有一处小公园，有人把购物袋放下歇口气。公园的钟稍慢，人们笑说这也像这个小镇。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "web_units": [
+    {
+      "unit_id": "web-02-title",
+      "segment_id": "web-02-s01",
+      "source_text": "商店街の朝",
+      "label": "body",
+      "dom_path": "body/article/h1",
+      "ordinal": 0
+    },
+    {
+      "unit_id": "web-02-p02",
+      "segment_id": "web-02-s02",
+      "source_text": "朝の商店街は、店先に並んだ野菜の匂いと、自転車のベルと、魚屋の威勢のいい声が混ざり合って、まるで町全体がひとつの台所みたいに賑やかだった。",
+      "label": "body",
+      "dom_path": "body/article/p[1]",
+      "ordinal": 1
+    },
+    {
+      "unit_id": "web-02-p03",
+      "segment_id": "web-02-s03",
+      "source_text": "七時を過ぎると、通勤する人と買い物に来た人が同じ道を行き交う。パン屋の前には小さな列ができる。",
+      "label": "body",
+      "dom_path": "body/article/p[2]",
+      "ordinal": 2
+    },
+    {
+      "unit_id": "web-02-p04",
+      "segment_id": "web-02-s04",
+      "source_text": "八百屋の主人は、毎朝五時に市場から戻る。店を開ける前に、通りをほうきで掃くのが日課だ。",
+      "label": "body",
+      "dom_path": "body/article/p[3]",
+      "ordinal": 3
+    },
+    {
+      "unit_id": "web-02-p05",
+      "segment_id": "web-02-s05",
+      "source_text": "喫茶店の窓には、開店を知らせる小さな札が下がる。常連はその札を見てから中に入る。",
+      "label": "body",
+      "dom_path": "body/article/p[4]",
+      "ordinal": 4
+    },
+    {
+      "unit_id": "web-02-p06",
+      "segment_id": "web-02-s06",
+      "source_text": "昼になると人通りは一度落ち着く。夕方にはまた、買い物袋を下げた人でにぎわう。",
+      "label": "body",
+      "dom_path": "body/article/p[5]",
+      "ordinal": 5
+    },
+    {
+      "unit_id": "web-02-p07",
+      "segment_id": "web-02-s07",
+      "source_text": "市場の入口には、その日の天気と潮の満ち引きを書いた小さな黒板がある。買い物に来た人は、まずそれを読んでから店を選ぶ。",
+      "label": "body",
+      "dom_path": "body/article/p[6]",
+      "ordinal": 6
+    },
+    {
+      "unit_id": "web-02-p08",
+      "segment_id": "web-02-s08",
+      "source_text": "八百屋の主人は、旬の野菜を一日のうちに三回入れ替える。昼を過ぎると値段が少し下がり、夕方には売り切れることが多い。",
+      "label": "body",
+      "dom_path": "body/article/p[7]",
+      "ordinal": 7
+    },
+    {
+      "unit_id": "web-02-p09",
+      "segment_id": "web-02-s09",
+      "source_text": "魚屋では、朝に揚がった魚を氷の上に並べ、昼には別の魚が加わる。常連は氷の溶け具合を見て鮮度を判断するという。",
+      "label": "body",
+      "dom_path": "body/article/p[8]",
+      "ordinal": 8
+    },
+    {
+      "unit_id": "web-02-p10",
+      "segment_id": "web-02-s10",
+      "source_text": "喫茶店の主人は、開店前に通りを掃き、椅子を拭く。新聞を読みに来る人と、待ち合わせに使う人が同じ席を譲り合っている。",
+      "label": "body",
+      "dom_path": "body/article/p[9]",
+      "ordinal": 9
+    },
+    {
+      "unit_id": "web-02-p11",
+      "segment_id": "web-02-s11",
+      "source_text": "八百屋の店先には、その日の献立を書いた紙が貼られることがある。買い物に迷う人は、それを見て野菜を選ぶ。",
+      "label": "body",
+      "dom_path": "body/article/p[10]",
+      "ordinal": 10
+    },
+    {
+      "unit_id": "web-02-p12",
+      "segment_id": "web-02-s12",
+      "source_text": "魚屋の主人は、朝の競りで買った魚の数を手帳に書く。昼に数を数え直し、残りを別の店に回すこともある。",
+      "label": "body",
+      "dom_path": "body/article/p[11]",
+      "ordinal": 11
+    },
+    {
+      "unit_id": "web-02-p13",
+      "segment_id": "web-02-s13",
+      "source_text": "喫茶店の窓辺には、常連が置いていった本が三冊並ぶ。誰が読んでもいいが、持ち帰る人は必ず店主に声をかける。",
+      "label": "body",
+      "dom_path": "body/article/p[12]",
+      "ordinal": 12
+    },
+    {
+      "unit_id": "web-02-p14",
+      "segment_id": "web-02-s14",
+      "source_text": "市場の端には、買い物の途中で休めるように長い椅子が置かれている。朝は高齢の人が、昼は子ども連れが使うことが多く、椅子の数は三つしかない。",
+      "label": "body",
+      "dom_path": "body/article/p[13]",
+      "ordinal": 13
+    },
+    {
+      "unit_id": "web-02-p15",
+      "segment_id": "web-02-s15",
+      "source_text": "雨の日は店の前にひさしが広がり、商品が濡れないように工夫されている。店主たちは天気を見ながら、開店の時間を少し早めることもある。",
+      "label": "body",
+      "dom_path": "body/article/p[14]",
+      "ordinal": 14
+    },
+    {
+      "unit_id": "web-02-p16",
+      "segment_id": "web-02-s16",
+      "source_text": "通りを抜けたところに小さな公園があり、買い物袋を置いて一息つく人がいる。公園の時計は少し遅れていて、それもこの町らしいと笑われている。",
+      "label": "body",
+      "dom_path": "body/article/p[15]",
+      "ordinal": 15
+    },
+    {
+      "unit_id": "nav-1",
+      "segment_id": null,
+      "source_text": "ホーム",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[1]",
+      "ordinal": 16
+    },
+    {
+      "unit_id": "nav-2",
+      "segment_id": null,
+      "source_text": "特集",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[2]",
+      "ordinal": 17
+    },
+    {
+      "unit_id": "nav-3",
+      "segment_id": null,
+      "source_text": "地図",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[3]",
+      "ordinal": 18
+    },
+    {
+      "unit_id": "footer",
+      "segment_id": null,
+      "source_text": "商店街振興組合 広報担当",
+      "label": "boilerplate",
+      "dom_path": "body/footer/p",
+      "ordinal": 19
+    }
+  ]
+}

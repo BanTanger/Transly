@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "corpus_revision": "1",
+  "id": "pdf-08",
+  "feature": "pdf",
+  "suite": [
+    "core",
+    "full"
+  ],
+  "source_language": "en",
+  "target_language": "zh-Hans",
+  "difficulty": "hard",
+  "tags": [
+    "born_digital",
+    "high_name_density",
+    "long_sentence",
+    "number_unit",
+    "footnote_formula"
+  ],
+  "source_sentence_count": 10,
+  "proper_noun_occurrence_count": 20,
+  "proper_noun_unique_count": 3,
+  "source": {
+    "kind": "original",
+    "uri": "urn:transly:corpus:pdf-08",
+    "author": "Transly evaluation corpus authors",
+    "acquired_at": "2026-12-05",
+    "license": "CC0-1.0",
+    "attribution": "",
+    "modified": false,
+    "rights_files": [
+      "rights/CC0-1.0.txt",
+      "rights/declaration.txt"
+    ]
+  },
+  "inputs": [
+    {
+      "path": "input/document.pdf",
+      "role": "primary",
+      "media_type": "application/pdf",
+      "provenance": "authored",
+      "sha256": "35061c12a91db1e456ba4fdf716c7970613c20798d53836c5b66d986697924f2"
+    }
+  ],
+  "variants": [
+    "end_to_end",
+    "gold_text",
+    "gold_translation"
+  ],
+  "expected_routes": [
+    "render",
+    "extract",
+    "translate",
+    "typeset",
+    "export"
+  ],
+  "required_metrics": [
+    "rubric",
+    "proper_noun",
+    "chrf",
+    "ocr_cer",
+    "fill_iou",
+    "overflow",
+    "visual",
+    "structure"
+  ],
+  "golden": {
+    "content": "golden/content.json",
+    "layout": "golden/layout.json",
+    "reference_author": "Transly evaluation corpus authors",
+    "reviewer": null,
+    "review": "golden/review.json"
+  },
+  "human_review": {
+    "record": "golden/review.json",
+    "scopes": [
+      "transcript",
+      "regions",
+      "reference_translations"
+    ],
+    "status": "pending"
+  },
+  "recording": null,
+  "gaps": [
+    "NOT VERIFIED: human review not available for pdf-08"
+  ],
+  "files_sha256": {
+    "input/document.pdf": "35061c12a91db1e456ba4fdf716c7970613c20798d53836c5b66d986697924f2",
+    "golden/content.json": "65c974037f23237ff1fcb1bdfa09922e87394172e3c5424a0d1773f07af9959c",
+    "golden/layout.json": "37e531afc2e843585a363442bedd205a6dda311b91ab9b590d699f019db5cf31",
+    "golden/review.json": "071421e838af325becc031173dbba6209a6bb0b94aaa9b9b702938d8037ec72c",
+    "rights/CC0-1.0.txt": "338f9b40b2c93d253f1ffbabdfedd94ec4db55a34ee199663c963179176911de",
+    "rights/declaration.txt": "cf9fdbc560f46011b5e3c32b855dbe07113987be4daf14f0add699869ef1dea9"
+  }
+}

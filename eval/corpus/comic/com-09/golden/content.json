@@ -1,0 +1,101 @@
+{
+  "segments": [
+    {
+      "segment_id": "com-09-s01",
+      "source_text": "アオイ、そこをどいて。",
+      "translations": [
+        "青井，让一下。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-09-b01",
+          "reading_order": 0,
+          "source_text": "アオイ、そこをどいて。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-09-s02",
+      "source_text": "レン、これはアオイの席だ。",
+      "translations": [
+        "莲，这是青井的座位。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-09-b02",
+          "reading_order": 1,
+          "source_text": "レン、これはアオイの席だ。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-09-s03",
+      "source_text": "ミオ、アオイが来たよ。",
+      "translations": [
+        "澪，青井来了。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-09-b03",
+          "reading_order": 2,
+          "source_text": "ミオ、アオイが来たよ。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-09-s04",
+      "source_text": "アオイ、レン、ミオ、もう帰る時間だ。",
+      "translations": [
+        "青井、莲、澪，该回去了。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-09-b04",
+          "reading_order": 3,
+          "source_text": "アオイ、レン、ミオ、もう帰る時間だ。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.アオイ",
+      "source": "アオイ",
+      "preferred_target": "青井",
+      "allowed_targets": [
+        "青井"
+      ],
+      "notes": "主角名字，统一译作青井"
+    },
+    {
+      "term_id": "pn.レン",
+      "source": "レン",
+      "preferred_target": "莲",
+      "allowed_targets": [
+        "莲"
+      ],
+      "notes": "配角名字，统一译作莲"
+    },
+    {
+      "term_id": "pn.ミオ",
+      "source": "ミオ",
+      "preferred_target": "澪",
+      "allowed_targets": [
+        "澪"
+      ],
+      "notes": "配角名字，统一译作澪"
+    }
+  ]
+}

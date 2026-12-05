@@ -1,0 +1,78 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-12-s01",
+      "source_text": "Dr. Alvarez, the samples arrived at 7:40 this morning.",
+      "translations": [
+        "阿尔瓦雷斯博士，样本今早七点四十分送到了。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-12-s02",
+      "source_text": "Thank you, Ms. Chen. How many boxes?",
+      "translations": [
+        "谢谢你，陈女士。有几个箱子？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-12-s03",
+      "source_text": "Three boxes, Doctor. Two are still sealed.",
+      "translations": [
+        "三个箱子，博士。其中两个还没开封。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-12-s04",
+      "source_text": "Please log the sealed boxes before noon.",
+      "translations": [
+        "请在中午前登记好未开封的箱子。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-12-s05",
+      "source_text": "Of course. The third box has a broken label.",
+      "translations": [
+        "当然。第三个箱子的标签破损了。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-12-s06",
+      "source_text": "Then photograph it and note the time.",
+      "translations": [
+        "那就拍照并记录时间。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-12-s07",
+      "source_text": "Yes, Doctor. I will do that in ten minutes.",
+      "translations": [
+        "好的，博士。我十分钟内处理。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-12-s08",
+      "source_text": "Thank you, Ms. Chen. Call me if the seal is loose.",
+      "translations": [
+        "谢谢你，陈女士。如果封条松了就叫我。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "asr": null
+}

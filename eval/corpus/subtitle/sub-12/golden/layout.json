@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-12-c01",
+      "segment_id": "sub-12-s01",
+      "start_ms": 900,
+      "end_ms": 8100,
+      "source_text": "Dr. Alvarez, the samples arrived at 7:40 this morning.",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        7800,
+        8400
+      ]
+    },
+    {
+      "cue_id": "sub-12-c02",
+      "segment_id": "sub-12-s02",
+      "start_ms": 8900,
+      "end_ms": 15200,
+      "source_text": "Thank you, Ms. Chen. How many boxes?",
+      "allowed_start_ms": [
+        8600,
+        9200
+      ],
+      "allowed_end_ms": [
+        14900,
+        15500
+      ]
+    },
+    {
+      "cue_id": "sub-12-c03",
+      "segment_id": "sub-12-s03",
+      "start_ms": 16000,
+      "end_ms": 23200,
+      "source_text": "Three boxes, Doctor. Two are still sealed.",
+      "allowed_start_ms": [
+        15700,
+        16300
+      ],
+      "allowed_end_ms": [
+        22900,
+        23500
+      ]
+    },
+    {
+      "cue_id": "sub-12-c04",
+      "segment_id": "sub-12-s04",
+      "start_ms": 24000,
+      "end_ms": 30900,
+      "source_text": "Please log the sealed boxes before noon.",
+      "allowed_start_ms": [
+        23700,
+        24300
+      ],
+      "allowed_end_ms": [
+        30600,
+        31200
+      ]
+    },
+    {
+      "cue_id": "sub-12-c05",
+      "segment_id": "sub-12-s05",
+      "start_ms": 31700,
+      "end_ms": 38900,
+      "source_text": "Of course. The third box has a broken label.",
+      "allowed_start_ms": [
+        31400,
+        32000
+      ],
+      "allowed_end_ms": [
+        38600,
+        39200
+      ]
+    },
+    {
+      "cue_id": "sub-12-c06",
+      "segment_id": "sub-12-s06",
+      "start_ms": 39700,
+      "end_ms": 46150,
+      "source_text": "Then photograph it and note the time.",
+      "allowed_start_ms": [
+        39400,
+        40000
+      ],
+      "allowed_end_ms": [
+        45850,
+        46450
+      ]
+    },
+    {
+      "cue_id": "sub-12-c07",
+      "segment_id": "sub-12-s07",
+      "start_ms": 46950,
+      "end_ms": 54150,
+      "source_text": "Yes, Doctor. I will do that in ten minutes.",
+      "allowed_start_ms": [
+        46650,
+        47250
+      ],
+      "allowed_end_ms": [
+        53850,
+        54450
+      ]
+    },
+    {
+      "cue_id": "sub-12-c08",
+      "segment_id": "sub-12-s08",
+      "start_ms": 54950,
+      "end_ms": 62150,
+      "source_text": "Thank you, Ms. Chen. Call me if the seal is loose.",
+      "allowed_start_ms": [
+        54650,
+        55250
+      ],
+      "allowed_end_ms": [
+        61850,
+        62450
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-12-c01",
+        "start_ms": 900,
+        "end_ms": 8100,
+        "lines": [
+          "Dr. Alvarez, the samples arrived at 7:40 this morning."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-12-c02",
+        "start_ms": 8900,
+        "end_ms": 15200,
+        "lines": [
+          "Thank you, Ms. Chen. How many boxes?"
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-12-c03",
+        "start_ms": 16000,
+        "end_ms": 23200,
+        "lines": [
+          "Three boxes, Doctor. Two are still sealed."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-12-c04",
+        "start_ms": 24000,
+        "end_ms": 30900,
+        "lines": [
+          "Please log the sealed boxes before noon."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-12-c05",
+        "start_ms": 31700,
+        "end_ms": 38900,
+        "lines": [
+          "Of course. The third box has a broken label."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-12-c06",
+        "start_ms": 39700,
+        "end_ms": 46150,
+        "lines": [
+          "Then photograph it and note the time."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-12-c07",
+        "start_ms": 46950,
+        "end_ms": 54150,
+        "lines": [
+          "Yes, Doctor. I will do that in ten minutes."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-12-c08",
+        "start_ms": 54950,
+        "end_ms": 62150,
+        "lines": [
+          "Thank you, Ms. Chen. Call me if the seal is loose."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-12-c01",
+        "start_ms": 900,
+        "end_ms": 8100,
+        "lines": [
+          "Dr. Alvarez, the samples arrived at 7:40 this morning.",
+          "阿尔瓦雷斯博士，样本今早七点四十分送到了。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-12-c02",
+        "start_ms": 8900,
+        "end_ms": 15200,
+        "lines": [
+          "Thank you, Ms. Chen. How many boxes?",
+          "谢谢你，陈女士。有几个箱子？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-12-c03",
+        "start_ms": 16000,
+        "end_ms": 23200,
+        "lines": [
+          "Three boxes, Doctor. Two are still sealed.",
+          "三个箱子，博士。其中两个还没开封。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-12-c04",
+        "start_ms": 24000,
+        "end_ms": 30900,
+        "lines": [
+          "Please log the sealed boxes before noon.",
+          "请在中午前登记好未开封的箱子。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-12-c05",
+        "start_ms": 31700,
+        "end_ms": 38900,
+        "lines": [
+          "Of course. The third box has a broken label.",
+          "当然。第三个箱子的标签破损了。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-12-c06",
+        "start_ms": 39700,
+        "end_ms": 46150,
+        "lines": [
+          "Then photograph it and note the time.",
+          "那就拍照并记录时间。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-12-c07",
+        "start_ms": 46950,
+        "end_ms": 54150,
+        "lines": [
+          "Yes, Doctor. I will do that in ten minutes.",
+          "好的，博士。我十分钟内处理。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-12-c08",
+        "start_ms": 54950,
+        "end_ms": 62150,
+        "lines": [
+          "Thank you, Ms. Chen. Call me if the seal is loose.",
+          "谢谢你，陈女士。如果封条松了就叫我。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

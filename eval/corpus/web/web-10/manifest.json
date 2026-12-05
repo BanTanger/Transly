@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "corpus_revision": "1",
+  "id": "web-10",
+  "feature": "web",
+  "suite": [
+    "full"
+  ],
+  "source_language": "en",
+  "target_language": "zh-Hans",
+  "difficulty": "hard",
+  "tags": [
+    "mixed_media_table",
+    "high_name_density",
+    "number_unit"
+  ],
+  "source_sentence_count": 8,
+  "proper_noun_occurrence_count": 11,
+  "proper_noun_unique_count": 3,
+  "source": {
+    "kind": "original",
+    "uri": "urn:transly:corpus:web-10",
+    "author": "Transly evaluation corpus authors",
+    "acquired_at": "2026-12-05",
+    "license": "CC0-1.0",
+    "attribution": "",
+    "modified": false,
+    "rights_files": [
+      "rights/CC0-1.0.txt",
+      "rights/declaration.txt"
+    ]
+  },
+  "inputs": [
+    {
+      "path": "input/page.html",
+      "role": "primary",
+      "media_type": "text/html",
+      "provenance": "authored",
+      "sha256": "f573e7c98d945a8b1d2afc3fe3fd7953510378ee356ab3426a2ba28ad7bef10c"
+    },
+    {
+      "path": "input/assets/figure.png",
+      "role": "asset",
+      "media_type": "image/png",
+      "provenance": "schematic",
+      "sha256": "55f968e97e404b449278911e40b195c18239080a5780ebe52c2d5e4781f06239"
+    }
+  ],
+  "variants": [
+    "end_to_end",
+    "gold_text",
+    "gold_translation"
+  ],
+  "expected_routes": [
+    "extract",
+    "translate",
+    "export"
+  ],
+  "required_metrics": [
+    "rubric",
+    "proper_noun",
+    "chrf",
+    "body_precision",
+    "body_recall",
+    "dom_order"
+  ],
+  "golden": {
+    "content": "golden/content.json",
+    "layout": "golden/layout.json",
+    "reference_author": "Transly evaluation corpus authors",
+    "reviewer": null,
+    "review": "golden/review.json"
+  },
+  "human_review": {
+    "record": "golden/review.json",
+    "scopes": [
+      "body_text",
+      "dom_labels",
+      "reference_translations"
+    ],
+    "status": "pending"
+  },
+  "recording": null,
+  "gaps": [
+    "NOT VERIFIED: human review not available for web-10"
+  ],
+  "files_sha256": {
+    "input/page.html": "f573e7c98d945a8b1d2afc3fe3fd7953510378ee356ab3426a2ba28ad7bef10c",
+    "input/assets/figure.png": "55f968e97e404b449278911e40b195c18239080a5780ebe52c2d5e4781f06239",
+    "golden/content.json": "e8d4d82eebeec423463d9abe5f73b7b1ca1744671e0c0d6f6a90994995ebbcde",
+    "golden/layout.json": "49420def0981baec682da1604b0432fa9ef7766d492129224acd6fee3769c7ec",
+    "golden/review.json": "eb961f060e30e7f8ceaece939776a18d9cc0895e5ad52227d2a0758f8a175fba",
+    "rights/CC0-1.0.txt": "338f9b40b2c93d253f1ffbabdfedd94ec4db55a34ee199663c963179176911de",
+    "rights/declaration.txt": "e7bb9a985b8eef92de34f03bed9c5b2a0f2f5770fb6b32d2a1868e4300328cc0"
+  }
+}

@@ -1,0 +1,31 @@
+1
+00:00:00,900 --> 00:00:08,100
+Dr. Alvarez, the samples arrived at 7:40 this morning.
+
+2
+00:00:08,900 --> 00:00:15,200
+Thank you, Ms. Chen. How many boxes?
+
+3
+00:00:16,000 --> 00:00:23,200
+Three boxes, Doctor. Two are still sealed.
+
+4
+00:00:24,000 --> 00:00:30,900
+Please log the sealed boxes before noon.
+
+5
+00:00:31,700 --> 00:00:38,900
+Of course. The third box has a broken label.
+
+6
+00:00:39,700 --> 00:00:46,150
+Then photograph it and note the time.
+
+7
+00:00:46,950 --> 00:00:54,150
+Yes, Doctor. I will do that in ten minutes.
+
+8
+00:00:54,950 --> 00:01:02,150
+Thank you, Ms. Chen. Call me if the seal is loose.

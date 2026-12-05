@@ -1,0 +1,106 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-10-s01",
+      "source_text": "エマ、明日の電車は八時十五分発だよ。",
+      "translations": [
+        "艾玛，明天的电车八点十五分发车。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-10-s02",
+      "source_text": "ノア、それは早すぎる。七時半に家を出るの？",
+      "translations": [
+        "诺亚，那太早了。七点半就要出门吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-10-s03",
+      "source_text": "うん。エマの家から駅まで二十分かかる。",
+      "translations": [
+        "嗯。从艾玛家到车站要二十分钟。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-10-s04",
+      "source_text": "分かった。ノア、切符はもう買った？",
+      "translations": [
+        "知道了。诺亚，票买好了吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-10-s05",
+      "source_text": "二枚買ったよ。ユウの分も。",
+      "translations": [
+        "买了两张。阿优的也买了。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-10-s06",
+      "source_text": "ユウも来るの？",
+      "translations": [
+        "阿优也来吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-10-s07",
+      "source_text": "うん、エマとノアとユウで行こう。",
+      "translations": [
+        "嗯，艾玛、诺亚和阿优一起去。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-10-s08",
+      "source_text": "じゃあ、八時に駅の改札で待ち合わせね。",
+      "translations": [
+        "那八点在车站检票口集合。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.エマ",
+      "source": "エマ",
+      "preferred_target": "艾玛",
+      "allowed_targets": [
+        "艾玛"
+      ],
+      "notes": "主角名字，统一译作艾玛"
+    },
+    {
+      "term_id": "pn.ノア",
+      "source": "ノア",
+      "preferred_target": "诺亚",
+      "allowed_targets": [
+        "诺亚"
+      ],
+      "notes": "配角名字，统一译作诺亚"
+    },
+    {
+      "term_id": "pn.ユウ",
+      "source": "ユウ",
+      "preferred_target": "阿优",
+      "allowed_targets": [
+        "阿优"
+      ],
+      "notes": "配角名字，统一译作阿优"
+    }
+  ],
+  "asr": null
+}

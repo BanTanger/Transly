@@ -1,0 +1,175 @@
+{
+  "segments": [
+    {
+      "segment_id": "pdf-10-s01",
+      "source_text": "The inspection team returned to the pier at low tide, when the damaged piles are visible above the water line and the silt under the deck can be measured without disturbing the fishing boats that moor there overnight.",
+      "translations": [
+        "检查组在退潮时回到码头，那时受损的桩基露出水面，可以在不打扰夜间停泊的渔船的情况下测量甲板下的淤泥。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-10-b01",
+          "reading_order": 0,
+          "source_text": "The inspection team returned to the pier at low tide, when the damaged piles are visible above the water line and the silt under the deck can be measured without disturbing the fishing boats that moor there overnight.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-10-s02",
+      "source_text": "Two piles are split near the northern end.",
+      "translations": [
+        "北端附近有两根桩开裂。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-10-b02",
+          "reading_order": 1,
+          "source_text": "Two piles are split near the northern end.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-10-s03",
+      "source_text": "The deck boards above them move when walked on.",
+      "translations": [
+        "上面的甲板板踩上去会移动。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-10-b03",
+          "reading_order": 2,
+          "source_text": "The deck boards above them move when walked on.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-10-s04",
+      "source_text": "The team marked the area with rope.",
+      "translations": [
+        "团队用绳子标出了区域。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-10-b04",
+          "reading_order": 3,
+          "source_text": "The team marked the area with rope.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-10-s05",
+      "source_text": "No one was allowed onto the marked section.",
+      "translations": [
+        "禁止任何人进入标记区域。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-10-b05",
+          "reading_order": 4,
+          "source_text": "No one was allowed onto the marked section.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-10-s06",
+      "source_text": "The fishing cooperative was informed the same day.",
+      "translations": [
+        "当天通知了渔业合作社。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-10-b06",
+          "reading_order": 5,
+          "source_text": "The fishing cooperative was informed the same day.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-10-s07",
+      "source_text": "A temporary support will be installed next week.",
+      "translations": [
+        "下周将安装临时支撑。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-10-b07",
+          "reading_order": 6,
+          "source_text": "A temporary support will be installed next week.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-10-s08",
+      "source_text": "The final repair plan depends on the winter inspection.",
+      "translations": [
+        "最终修复方案取决于冬季检查。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-10-b08",
+          "reading_order": 7,
+          "source_text": "The final repair plan depends on the winter inspection.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-10-s09",
+      "source_text": "Footnote 2: tide heights follow the harbour gauge.",
+      "translations": [
+        "脚注二：潮位以港口水位计为准。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-10-b09",
+          "reading_order": 8,
+          "source_text": "Footnote 2: tide heights follow the harbour gauge.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-10-s10",
+      "source_text": "Formula: pile capacity = section area x allowable stress.",
+      "translations": [
+        "公式：桩承载力＝截面积×容许应力。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-10-b10",
+          "reading_order": 9,
+          "source_text": "Formula: pile capacity = section area x allowable stress.",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": []
+}

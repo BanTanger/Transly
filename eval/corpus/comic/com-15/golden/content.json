@@ -1,0 +1,73 @@
+{
+  "segments": [
+    {
+      "segment_id": "com-15-s01",
+      "source_text": "この店、静かだね。",
+      "translations": [
+        "这家店真安静。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-15-b01",
+          "reading_order": 0,
+          "source_text": "この店、静かだね。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-15-s02",
+      "source_text": "昼はいつもこうだよ。",
+      "translations": [
+        "白天总是这样。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-15-b02",
+          "reading_order": 1,
+          "source_text": "昼はいつもこうだよ。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-15-s03",
+      "source_text": "窓が大きいから明るい。",
+      "translations": [
+        "窗户大所以很亮。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-15-b03",
+          "reading_order": 2,
+          "source_text": "窓が大きいから明るい。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-15-s04",
+      "source_text": "長居したくなる。",
+      "translations": [
+        "让人想久坐。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-15-b04",
+          "reading_order": 3,
+          "source_text": "長居したくなる。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": []
+}

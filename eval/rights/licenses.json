@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "licenses": [
+    {
+      "id": "CC0-1.0",
+      "uri": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "applies_to": [
+        "original text, subtitle files, HTML pages, PDFs, comic page geometry and reference translations authored for this corpus"
+      ],
+      "redistribution_allowed": true,
+      "modification_allowed": true,
+      "translation_allowed": true
+    }
+  ],
+  "forbidden": [
+    "all rights reserved",
+    "research only",
+    "no derivatives",
+    "non-commercial",
+    "unknown provenance",
+    "personal use only"
+  ],
+  "operator_signoff": "pending_operator_signoff",
+  "operator_gap": "NOT VERIFIED: CC0 dedication operator signoff pending; the fixture generator cannot dedicate copyright on the operator's behalf"
+}

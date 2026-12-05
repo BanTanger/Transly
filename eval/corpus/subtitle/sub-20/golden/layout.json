@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-20-c01",
+      "segment_id": "sub-20-s01",
+      "start_ms": 900,
+      "end_ms": 8100,
+      "source_text": "So the plan is to finish the survey before Friday.",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        7800,
+        8400
+      ]
+    },
+    {
+      "cue_id": "sub-20-c02",
+      "segment_id": "sub-20-s02",
+      "start_ms": 8900,
+      "end_ms": 15650,
+      "source_text": "Before Friday. That is only three days.",
+      "allowed_start_ms": [
+        8600,
+        9200
+      ],
+      "allowed_end_ms": [
+        15350,
+        15950
+      ]
+    },
+    {
+      "cue_id": "sub-20-c03",
+      "segment_id": "sub-20-s03",
+      "start_ms": 16450,
+      "end_ms": 22000,
+      "source_text": "Then we split the route in two.",
+      "allowed_start_ms": [
+        16150,
+        16750
+      ],
+      "allowed_end_ms": [
+        21700,
+        22300
+      ]
+    },
+    {
+      "cue_id": "sub-20-c04",
+      "segment_id": "sub-20-s04",
+      "start_ms": 22800,
+      "end_ms": 27750,
+      "source_text": "I will take the north side.",
+      "allowed_start_ms": [
+        22500,
+        23100
+      ],
+      "allowed_end_ms": [
+        27450,
+        28050
+      ]
+    },
+    {
+      "cue_id": "sub-20-c05",
+      "segment_id": "sub-20-s05",
+      "start_ms": 31150,
+      "end_ms": 34900,
+      "source_text": "And the south side?",
+      "allowed_start_ms": [
+        30850,
+        31450
+      ],
+      "allowed_end_ms": [
+        34600,
+        35200
+      ]
+    },
+    {
+      "cue_id": "sub-20-c06",
+      "segment_id": "sub-20-s06",
+      "start_ms": 35700,
+      "end_ms": 42150,
+      "source_text": "Someone has to start tomorrow at six.",
+      "allowed_start_ms": [
+        35400,
+        36000
+      ],
+      "allowed_end_ms": [
+        41850,
+        42450
+      ]
+    },
+    {
+      "cue_id": "sub-20-c07",
+      "segment_id": "sub-20-s07",
+      "start_ms": 42950,
+      "end_ms": 46550,
+      "source_text": "Then I will do it.",
+      "allowed_start_ms": [
+        42650,
+        43250
+      ],
+      "allowed_end_ms": [
+        46250,
+        46850
+      ]
+    },
+    {
+      "cue_id": "sub-20-c08",
+      "segment_id": "sub-20-s08",
+      "start_ms": 47350,
+      "end_ms": 54550,
+      "source_text": "Good. Let us meet at noon and compare notes.",
+      "allowed_start_ms": [
+        47050,
+        47650
+      ],
+      "allowed_end_ms": [
+        54250,
+        54850
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-20-c01",
+        "start_ms": 900,
+        "end_ms": 8100,
+        "lines": [
+          "So the plan is to finish the survey before Friday."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-20-c02",
+        "start_ms": 8900,
+        "end_ms": 15650,
+        "lines": [
+          "Before Friday. That is only three days."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-20-c03",
+        "start_ms": 16450,
+        "end_ms": 22000,
+        "lines": [
+          "Then we split the route in two."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-20-c04",
+        "start_ms": 22800,
+        "end_ms": 27750,
+        "lines": [
+          "I will take the north side."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-20-c05",
+        "start_ms": 31150,
+        "end_ms": 34900,
+        "lines": [
+          "And the south side?"
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-20-c06",
+        "start_ms": 35700,
+        "end_ms": 42150,
+        "lines": [
+          "Someone has to start tomorrow at six."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-20-c07",
+        "start_ms": 42950,
+        "end_ms": 46550,
+        "lines": [
+          "Then I will do it."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-20-c08",
+        "start_ms": 47350,
+        "end_ms": 54550,
+        "lines": [
+          "Good. Let us meet at noon and compare notes."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-20-c01",
+        "start_ms": 900,
+        "end_ms": 8100,
+        "lines": [
+          "So the plan is to finish the survey before Friday.",
+          "所以计划是在周五前完成调查。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-20-c02",
+        "start_ms": 8900,
+        "end_ms": 15650,
+        "lines": [
+          "Before Friday. That is only three days.",
+          "周五前。那只有三天。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-20-c03",
+        "start_ms": 16450,
+        "end_ms": 22000,
+        "lines": [
+          "Then we split the route in two.",
+          "那我们就把路线分成两条。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-20-c04",
+        "start_ms": 22800,
+        "end_ms": 27750,
+        "lines": [
+          "I will take the north side.",
+          "我负责北边。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-20-c05",
+        "start_ms": 31150,
+        "end_ms": 34900,
+        "lines": [
+          "And the south side?",
+          "南边呢？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-20-c06",
+        "start_ms": 35700,
+        "end_ms": 42150,
+        "lines": [
+          "Someone has to start tomorrow at six.",
+          "得有人明天六点开始。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-20-c07",
+        "start_ms": 42950,
+        "end_ms": 46550,
+        "lines": [
+          "Then I will do it.",
+          "那我来。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-20-c08",
+        "start_ms": 47350,
+        "end_ms": 54550,
+        "lines": [
+          "Good. Let us meet at noon and compare notes.",
+          "好。我们中午碰头对笔记。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

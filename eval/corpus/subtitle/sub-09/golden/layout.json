@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-09-c01",
+      "segment_id": "sub-09-s01",
+      "start_ms": 900,
+      "end_ms": 8100,
+      "source_text": "この町の人は、知らない相手にも気軽に道を教えてくれるし、店先で長話をしていても誰も急かさないし、夕方になると路地のあちこちから夕飯の匂いが流れてきて、よそから来た私は少しだけ恥ずかしくなるくらい親切にされた。",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        7800,
+        8400
+      ]
+    },
+    {
+      "cue_id": "sub-09-c02",
+      "segment_id": "sub-09-s02",
+      "start_ms": 8900,
+      "end_ms": 11900,
+      "source_text": "それはよかったね。",
+      "allowed_start_ms": [
+        8600,
+        9200
+      ],
+      "allowed_end_ms": [
+        11600,
+        12200
+      ]
+    },
+    {
+      "cue_id": "sub-09-c03",
+      "segment_id": "sub-09-s03",
+      "start_ms": 12700,
+      "end_ms": 15700,
+      "source_text": "うん、でも少し戸惑った。",
+      "allowed_start_ms": [
+        12400,
+        13000
+      ],
+      "allowed_end_ms": [
+        15400,
+        16000
+      ]
+    },
+    {
+      "cue_id": "sub-09-c04",
+      "segment_id": "sub-09-s04",
+      "start_ms": 16500,
+      "end_ms": 19500,
+      "source_text": "どうして。",
+      "allowed_start_ms": [
+        16200,
+        16800
+      ],
+      "allowed_end_ms": [
+        19200,
+        19800
+      ]
+    },
+    {
+      "cue_id": "sub-09-c05",
+      "segment_id": "sub-09-s05",
+      "start_ms": 20300,
+      "end_ms": 24350,
+      "source_text": "親切にされすぎると、お返しを考えてしまう。",
+      "allowed_start_ms": [
+        20000,
+        20600
+      ],
+      "allowed_end_ms": [
+        24050,
+        24650
+      ]
+    },
+    {
+      "cue_id": "sub-09-c06",
+      "segment_id": "sub-09-s06",
+      "start_ms": 25150,
+      "end_ms": 28150,
+      "source_text": "気にしなくていいと思うよ。",
+      "allowed_start_ms": [
+        24850,
+        25450
+      ],
+      "allowed_end_ms": [
+        27850,
+        28450
+      ]
+    },
+    {
+      "cue_id": "sub-09-c07",
+      "segment_id": "sub-09-s07",
+      "start_ms": 28950,
+      "end_ms": 31950,
+      "source_text": "そうかな。",
+      "allowed_start_ms": [
+        28650,
+        29250
+      ],
+      "allowed_end_ms": [
+        31650,
+        32250
+      ]
+    },
+    {
+      "cue_id": "sub-09-c08",
+      "segment_id": "sub-09-s08",
+      "start_ms": 32750,
+      "end_ms": 36350,
+      "source_text": "うん、次に会ったら笑顔で返せばいい。",
+      "allowed_start_ms": [
+        32450,
+        33050
+      ],
+      "allowed_end_ms": [
+        36050,
+        36650
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-09-c01",
+        "start_ms": 900,
+        "end_ms": 8100,
+        "lines": [
+          "この町の人は、知らない相手にも気軽に道を教えてくれるし、店先で長話をしていても誰も急かさないし、夕方になると路地のあちこちから夕飯の匂いが流れてきて、よそから来た私は少しだけ恥ずかしくなるくらい親切にされた。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-09-c02",
+        "start_ms": 8900,
+        "end_ms": 11900,
+        "lines": [
+          "それはよかったね。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-09-c03",
+        "start_ms": 12700,
+        "end_ms": 15700,
+        "lines": [
+          "うん、でも少し戸惑った。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-09-c04",
+        "start_ms": 16500,
+        "end_ms": 19500,
+        "lines": [
+          "どうして。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-09-c05",
+        "start_ms": 20300,
+        "end_ms": 24350,
+        "lines": [
+          "親切にされすぎると、お返しを考えてしまう。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-09-c06",
+        "start_ms": 25150,
+        "end_ms": 28150,
+        "lines": [
+          "気にしなくていいと思うよ。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-09-c07",
+        "start_ms": 28950,
+        "end_ms": 31950,
+        "lines": [
+          "そうかな。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-09-c08",
+        "start_ms": 32750,
+        "end_ms": 36350,
+        "lines": [
+          "うん、次に会ったら笑顔で返せばいい。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-09-c01",
+        "start_ms": 900,
+        "end_ms": 8100,
+        "lines": [
+          "この町の人は、知らない相手にも気軽に道を教えてくれるし、店先で長話をしていても誰も急かさないし、夕方になると路地のあちこちから夕飯の匂いが流れてきて、よそから来た私は少しだけ恥ずかしくなるくらい親切にされた。",
+          "这个镇上的人，对陌生人也会爽快地指路，在店门口聊很久也没人催，傍晚巷子各处飘来晚饭的香味，让我这个外来者被热情到有点不好意思。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-09-c02",
+        "start_ms": 8900,
+        "end_ms": 11900,
+        "lines": [
+          "それはよかったね。",
+          "那太好了。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-09-c03",
+        "start_ms": 12700,
+        "end_ms": 15700,
+        "lines": [
+          "うん、でも少し戸惑った。",
+          "嗯，不过有点不知所措。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-09-c04",
+        "start_ms": 16500,
+        "end_ms": 19500,
+        "lines": [
+          "どうして。",
+          "为什么？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-09-c05",
+        "start_ms": 20300,
+        "end_ms": 24350,
+        "lines": [
+          "親切にされすぎると、お返しを考えてしまう。",
+          "被太热情对待，就会想着怎么回报。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-09-c06",
+        "start_ms": 25150,
+        "end_ms": 28150,
+        "lines": [
+          "気にしなくていいと思うよ。",
+          "我觉得不用在意。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-09-c07",
+        "start_ms": 28950,
+        "end_ms": 31950,
+        "lines": [
+          "そうかな。",
+          "是吗。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-09-c08",
+        "start_ms": 32750,
+        "end_ms": 36350,
+        "lines": [
+          "うん、次に会ったら笑顔で返せばいい。",
+          "嗯，下次见面笑着回应就好。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

@@ -1,0 +1,144 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-18-s01",
+      "source_text": "レイさん、カナさんがお呼びです。",
+      "translations": [
+        "玲女士，佳奈在叫您。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-18-s02",
+      "source_text": "ありがとう。ジンさんはどちらに。",
+      "translations": [
+        "谢谢。仁先生在哪里？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-18-s03",
+      "source_text": "ジンさんは会議室にいらっしゃいます。",
+      "translations": [
+        "仁先生在会议室。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-18-s04",
+      "source_text": "カナさんに伝えてください。五分後に伺います。",
+      "translations": [
+        "请转告佳奈。我五分钟后过去。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-18-s05",
+      "source_text": "はい、レイさん。カナさんはお待ちです。",
+      "translations": [
+        "好的，玲女士。佳奈在等您。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-18-s06",
+      "source_text": "ジンさんにも資料を一部お渡ししてください。",
+      "translations": [
+        "也请给仁先生一份资料。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-18-s07",
+      "source_text": "かしこまりました。レイさん、ほかに何か。",
+      "translations": [
+        "明白了。玲女士，还有其他事吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-18-s08",
+      "source_text": "いいえ、大丈夫です。ありがとう。",
+      "translations": [
+        "没有，没问题。谢谢。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.レイ",
+      "source": "レイ",
+      "preferred_target": "玲",
+      "allowed_targets": [
+        "玲"
+      ],
+      "notes": "主角名字，统一译作玲"
+    },
+    {
+      "term_id": "pn.カナ",
+      "source": "カナ",
+      "preferred_target": "佳奈",
+      "allowed_targets": [
+        "佳奈"
+      ],
+      "notes": "配角名字，统一译作佳奈"
+    },
+    {
+      "term_id": "pn.ジン",
+      "source": "ジン",
+      "preferred_target": "仁",
+      "allowed_targets": [
+        "仁"
+      ],
+      "notes": "配角名字，统一译作仁"
+    }
+  ],
+  "asr": {
+    "transcript": "レイさん、カナさんがお呼びです。 ありがとう。ジンさんはどちらに。 ジンさんは会議室にいらっしゃいます。 カナさんに伝えてください。五分後に伺います。 はい、レイさん。カナさんはお待ちです。 ジンさんにも資料を一部お渡ししてください。 かしこまりました。レイさん、ほかに何か。 いいえ、大丈夫です。ありがとう。",
+    "speech_intervals_ms": [
+      [
+        900,
+        4200
+      ],
+      [
+        5000,
+        8300
+      ],
+      [
+        9100,
+        12700
+      ],
+      [
+        13500,
+        17700
+      ],
+      [
+        21100,
+        24850
+      ],
+      [
+        25650,
+        29700
+      ],
+      [
+        30500,
+        34400
+      ],
+      [
+        35200,
+        38500
+      ]
+    ],
+    "language": "ja",
+    "status": "pending_recording"
+  }
+}

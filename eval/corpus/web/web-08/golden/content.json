@@ -1,0 +1,203 @@
+{
+  "segments": [
+    {
+      "segment_id": "web-08-s01",
+      "source_text": "Three Keepers of the North Light",
+      "translations": [
+        "北灯塔的三位守护者"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-08-s02",
+      "source_text": "Ada, Milo and Ruth have kept the north light running for eleven years, and in that time they have replaced the lens twice, repainted the tower three times and recorded more than four thousand nights of weather in a ledger that now fills two shelves.",
+      "translations": [
+        "艾达、迈洛和露丝守护北灯塔已经十一年，其间他们更换过两次透镜，粉刷过三次塔身，并在一本如今占满两层书架的手册里记录了四千多个夜晚的天气。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-08-s03",
+      "source_text": "Ada checks the lamp at six every morning, Milo repairs the stairs, and Ruth answers the letters that arrive from schools and museums.",
+      "translations": [
+        "艾达每天早上六点检查灯，迈洛修理楼梯，露丝回复学校和博物馆寄来的信。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-08-s04",
+      "source_text": "The three keepers disagree about many things, including the colour of the door, but they agree that the light must be visible from the southern channel before the fishing boats leave at five.",
+      "translations": [
+        "三位守护者在很多事情上意见不同，包括门的颜色，但他们都同意，灯光必须在渔船五点出海前从南航道就能看见。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-08-s05",
+      "source_text": "Milo says the tower is colder than the harbour in winter, and Ruth says the letters are warmer than the lamp, and Ada says both of them talk too much when there is work to do.",
+      "translations": [
+        "迈洛说冬天塔里比港口更冷，露丝说信件比灯更温暖，艾达则说该干活的时候两人话太多。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-08-s06",
+      "source_text": "This spring the keepers will train two new volunteers, and the ledger will gain another page with three more names on it.",
+      "translations": [
+        "今年春天，守护者将培训两名新志愿者，手册会多出一页，上面再添三个名字。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-08-s07",
+      "source_text": "Ruth's letters are kept in a wooden cabinet behind the stairs, arranged by year, and every reply is copied into the same ledger that holds the weather records.",
+      "translations": [
+        "露丝的信件按年份收在楼梯后的木柜里，每封回信都抄进记录天气的同一本手册。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-08-s08",
+      "source_text": "Milo painted the stair rail in 2019 and again in 2023, and he jokes that the tower has more coats of paint than the lighthouse has windows.",
+      "translations": [
+        "迈洛在二零一九年和二零二三年两次粉刷楼梯扶手，他开玩笑说塔上的油漆层数比灯塔的窗户还多。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.Ada",
+      "source": "Ada",
+      "preferred_target": "艾达",
+      "allowed_targets": [
+        "艾达"
+      ],
+      "notes": "keeper name"
+    },
+    {
+      "term_id": "pn.Milo",
+      "source": "Milo",
+      "preferred_target": "迈洛",
+      "allowed_targets": [
+        "迈洛"
+      ],
+      "notes": "keeper name"
+    },
+    {
+      "term_id": "pn.Ruth",
+      "source": "Ruth",
+      "preferred_target": "露丝",
+      "allowed_targets": [
+        "露丝"
+      ],
+      "notes": "keeper name"
+    }
+  ],
+  "web_units": [
+    {
+      "unit_id": "web-08-title",
+      "segment_id": "web-08-s01",
+      "source_text": "Three Keepers of the North Light",
+      "label": "body",
+      "dom_path": "body/article/h1",
+      "ordinal": 0
+    },
+    {
+      "unit_id": "web-08-p02",
+      "segment_id": "web-08-s02",
+      "source_text": "Ada, Milo and Ruth have kept the north light running for eleven years, and in that time they have replaced the lens twice, repainted the tower three times and recorded more than four thousand nights of weather in a ledger that now fills two shelves.",
+      "label": "body",
+      "dom_path": "body/article/p[1]",
+      "ordinal": 1
+    },
+    {
+      "unit_id": "web-08-p03",
+      "segment_id": "web-08-s03",
+      "source_text": "Ada checks the lamp at six every morning, Milo repairs the stairs, and Ruth answers the letters that arrive from schools and museums.",
+      "label": "body",
+      "dom_path": "body/article/p[2]",
+      "ordinal": 2
+    },
+    {
+      "unit_id": "web-08-p04",
+      "segment_id": "web-08-s04",
+      "source_text": "The three keepers disagree about many things, including the colour of the door, but they agree that the light must be visible from the southern channel before the fishing boats leave at five.",
+      "label": "body",
+      "dom_path": "body/article/p[3]",
+      "ordinal": 3
+    },
+    {
+      "unit_id": "web-08-p05",
+      "segment_id": "web-08-s05",
+      "source_text": "Milo says the tower is colder than the harbour in winter, and Ruth says the letters are warmer than the lamp, and Ada says both of them talk too much when there is work to do.",
+      "label": "body",
+      "dom_path": "body/article/p[4]",
+      "ordinal": 4
+    },
+    {
+      "unit_id": "web-08-p06",
+      "segment_id": "web-08-s06",
+      "source_text": "This spring the keepers will train two new volunteers, and the ledger will gain another page with three more names on it.",
+      "label": "body",
+      "dom_path": "body/article/p[5]",
+      "ordinal": 5
+    },
+    {
+      "unit_id": "web-08-p07",
+      "segment_id": "web-08-s07",
+      "source_text": "Ruth's letters are kept in a wooden cabinet behind the stairs, arranged by year, and every reply is copied into the same ledger that holds the weather records.",
+      "label": "body",
+      "dom_path": "body/article/p[6]",
+      "ordinal": 6
+    },
+    {
+      "unit_id": "web-08-p08",
+      "segment_id": "web-08-s08",
+      "source_text": "Milo painted the stair rail in 2019 and again in 2023, and he jokes that the tower has more coats of paint than the lighthouse has windows.",
+      "label": "body",
+      "dom_path": "body/article/p[7]",
+      "ordinal": 7
+    },
+    {
+      "unit_id": "nav-1",
+      "segment_id": null,
+      "source_text": "Home",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[1]",
+      "ordinal": 8
+    },
+    {
+      "unit_id": "nav-2",
+      "segment_id": null,
+      "source_text": "Archive",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[2]",
+      "ordinal": 9
+    },
+    {
+      "unit_id": "nav-3",
+      "segment_id": null,
+      "source_text": "Visit",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[3]",
+      "ordinal": 10
+    },
+    {
+      "unit_id": "footer",
+      "segment_id": null,
+      "source_text": "North Light Trust, founded 1974",
+      "label": "boilerplate",
+      "dom_path": "body/footer/p",
+      "ordinal": 11
+    }
+  ]
+}

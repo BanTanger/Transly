@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "sample_id": "pdf-05",
+  "feature": "pdf",
+  "status": "pending",
+  "checks": [
+    {
+      "scope": "transcript",
+      "status": "pending",
+      "reviewer": null,
+      "method": null,
+      "reviewed_at": null,
+      "golden_sha256": "48ca21642c1ba8ee477090e1c1e0de6f12f5c92c5ef44673f41e1be5623ca67e"
+    },
+    {
+      "scope": "regions",
+      "status": "pending",
+      "reviewer": null,
+      "method": null,
+      "reviewed_at": null,
+      "golden_sha256": "48ca21642c1ba8ee477090e1c1e0de6f12f5c92c5ef44673f41e1be5623ca67e"
+    },
+    {
+      "scope": "reference_translations",
+      "status": "pending",
+      "reviewer": null,
+      "method": null,
+      "reviewed_at": null,
+      "golden_sha256": "48ca21642c1ba8ee477090e1c1e0de6f12f5c92c5ef44673f41e1be5623ca67e"
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-07-s01",
+      "source_text": "在庫は全部でいくつある。",
+      "translations": [
+        "库存一共有多少？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-07-s02",
+      "source_text": "四百二十個です。先週より三十個増えました。",
+      "translations": [
+        "四百二十个。比上周多了三十个。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-07-s03",
+      "source_text": "増えた理由は分かる？",
+      "translations": [
+        "知道增加的原因吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-07-s04",
+      "source_text": "返品が十五個あったからです。",
+      "translations": [
+        "因为有十五件退货。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-07-s05",
+      "source_text": "返品は検査した。",
+      "translations": [
+        "退货检查过了吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-07-s06",
+      "source_text": "まだ半分だけです。残りは明日やります。",
+      "translations": [
+        "只查了一半。剩下的明天做。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-07-s07",
+      "source_text": "じゃあ、明日の午前中に頼む。",
+      "translations": [
+        "那明天上午就拜托了。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-07-s08",
+      "source_text": "分かりました。十時までに終わらせます。",
+      "translations": [
+        "明白了。十点前完成。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "asr": null
+}

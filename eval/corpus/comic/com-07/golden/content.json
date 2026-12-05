@@ -1,0 +1,73 @@
+{
+  "segments": [
+    {
+      "segment_id": "com-07-s01",
+      "source_text": "ざあざあ降ってきた。",
+      "translations": [
+        "哗啦哗啦下起来了。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-07-b01",
+          "reading_order": 0,
+          "source_text": "ざあざあ降ってきた。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-07-s02",
+      "source_text": "屋根を叩いてる。",
+      "translations": [
+        "在敲屋顶。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-07-b02",
+          "reading_order": 1,
+          "source_text": "屋根を叩いてる。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-07-s03",
+      "source_text": "こっちへ入って。",
+      "translations": [
+        "到这边来。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-07-b03",
+          "reading_order": 2,
+          "source_text": "こっちへ入って。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-07-s04",
+      "source_text": "ありがとう。",
+      "translations": [
+        "谢谢。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-07-b04",
+          "reading_order": 3,
+          "source_text": "ありがとう。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": []
+}

@@ -1,0 +1,322 @@
+{
+  "segments": [
+    {
+      "segment_id": "web-06-s01",
+      "source_text": "春の収穫量と出荷先",
+      "translations": [
+        "春季收获量与出货地"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s02",
+      "source_text": "春の収穫量をまとめた。ナオとリクが畑を、サキが出荷先を担当した。ナオの記録によると、今年の収穫は天候に恵まれたという。",
+      "translations": [
+        "汇总了春季收获量。奈绪和陆负责田地，咲负责出货地。根据奈绪的记录，今年的收成得益于好天气。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s03",
+      "source_text": "ナオは、収穫の時期を一週間早めたと説明した。リクは、その判断が作業の負担を減らしたと付け加えた。",
+      "translations": [
+        "奈绪说明将收获期提前了一周。陆补充说，这个判断减轻了作业负担。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s04",
+      "source_text": "出荷先は三か所で、サキがそれぞれの数量と到着日を表にまとめた。サキは、輸送の時間帯を変えることで鮮度が保てると話した。",
+      "translations": [
+        "出货地有三处，咲把各自的数量和到达日期整理成表格。咲表示，改变运输时段可以保持新鲜度。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s05",
+      "source_text": "ナオとリクは来週、残りの畑を確認する。サキはその結果を受けて、出荷の順番を調整する予定だ。",
+      "translations": [
+        "奈绪和陆下周将确认剩余田地。咲将根据结果调整出货顺序。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s06",
+      "source_text": "写真は収穫の翌朝に撮影したもので、箱の並び順は出荷の順番と一致している。ナオは「記録と現場を一緒に見てほしい」と話した。",
+      "translations": [
+        "照片拍摄于收获次日早晨，箱子的排列顺序与出货顺序一致。奈绪说：“希望大家把记录和现场一起看。”"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s07",
+      "source_text": "収穫の記録は、畑ごとに色分けした地図に書き込まれた。ナオは作業の順番を、リクは天気を、サキは出荷の時刻を担当した。",
+      "translations": [
+        "收获记录写进了按田地分色的地图。奈绪负责作业顺序，陆负责天气，咲负责出货时刻。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s08",
+      "source_text": "春野農園では、収穫した作物の一部を近くの学校に届けている。ナオはその量も記録に加え、来年は回数を増やしたいと話した。",
+      "translations": [
+        "春野农场会把部分收成送到附近的学校。奈绪也把这部分数量加入记录，并表示明年想增加次数。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s09",
+      "source_text": "写真の箱は、出荷の順番に合わせて左から並べられている。サキは箱の側面に小さな番号を書き、表の番号と一致させた。",
+      "translations": [
+        "照片中的箱子按出货顺序从左排列。咲在箱子侧面写了小号，与表格编号一致。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s10",
+      "source_text": "リクは、来月から作業日誌を一枚にまとめる案を出した。ナオとサキは、慣れるまで時間がかかるかもしれないと笑いながら同意した。",
+      "translations": [
+        "陆提出下个月起把作业日志汇总成一页的方案。奈绪和咲笑着同意，说可能要到习惯为止需要时间。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s11",
+      "source_text": "ナオは、収穫の前に必ず畑の端から端まで歩いて、作物の様子を確かめる。その日に採る量は、歩き終えてから決めるという。",
+      "translations": [
+        "奈绪在收获前一定从田地一端走到另一端，确认作物状态。当天采摘的量走完之后才决定。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s12",
+      "source_text": "リクは、雨のあとの畑に入る前に、土の硬さを手で確かめる。機械を入れるかどうかを決めるためだ。",
+      "translations": [
+        "陆在雨后进入田里之前，用手确认土壤的硬度。这是为了决定是否让机械进入。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s13",
+      "source_text": "サキは、出荷先からの連絡を一冊のノートにまとめている。電話の内容も、その日のうちに書き残す。",
+      "translations": [
+        "咲把来自出货地的联络汇总在一本笔记里。电话内容也会在当天写下。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s14",
+      "source_text": "記録の表には、作業した人の名前と時間を書き込む欄がある。誰がどの畑を担当したか、後から確認できるようにするためだ。",
+      "translations": [
+        "记录表中有填写作业者姓名和时间的栏目。这样之后能确认谁负责了哪块田。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s15",
+      "source_text": "サキは、出荷先の担当者と電話で話した内容を、日付と時刻を添えて残す。次に連絡するとき、前回の話を思い出せるようにするためである。ナオは、収穫のあとに使った道具を洗ってから片付ける。",
+      "translations": [
+        "咲把与出货地负责人电话沟通的内容，附上日期和时间保留。这是为了下次联系时能想起上次谈的内容。奈绪则在收获后先洗净工具再收拾。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.ナオ",
+      "source": "ナオ",
+      "preferred_target": "奈绪",
+      "allowed_targets": [
+        "奈绪"
+      ],
+      "notes": "记录者名字，统一译作奈绪"
+    },
+    {
+      "term_id": "pn.リク",
+      "source": "リク",
+      "preferred_target": "陆",
+      "allowed_targets": [
+        "陆"
+      ],
+      "notes": "记录者名字，统一译作陆"
+    },
+    {
+      "term_id": "pn.サキ",
+      "source": "サキ",
+      "preferred_target": "咲",
+      "allowed_targets": [
+        "咲"
+      ],
+      "notes": "记录者名字，统一译作咲"
+    }
+  ],
+  "web_units": [
+    {
+      "unit_id": "web-06-title",
+      "segment_id": "web-06-s01",
+      "source_text": "春の収穫量と出荷先",
+      "label": "body",
+      "dom_path": "body/article/h1",
+      "ordinal": 0
+    },
+    {
+      "unit_id": "web-06-p02",
+      "segment_id": "web-06-s02",
+      "source_text": "春の収穫量をまとめた。ナオとリクが畑を、サキが出荷先を担当した。ナオの記録によると、今年の収穫は天候に恵まれたという。",
+      "label": "body",
+      "dom_path": "body/article/p[1]",
+      "ordinal": 1
+    },
+    {
+      "unit_id": "web-06-p03",
+      "segment_id": "web-06-s03",
+      "source_text": "ナオは、収穫の時期を一週間早めたと説明した。リクは、その判断が作業の負担を減らしたと付け加えた。",
+      "label": "body",
+      "dom_path": "body/article/p[2]",
+      "ordinal": 2
+    },
+    {
+      "unit_id": "web-06-p04",
+      "segment_id": "web-06-s04",
+      "source_text": "出荷先は三か所で、サキがそれぞれの数量と到着日を表にまとめた。サキは、輸送の時間帯を変えることで鮮度が保てると話した。",
+      "label": "body",
+      "dom_path": "body/article/p[3]",
+      "ordinal": 3
+    },
+    {
+      "unit_id": "web-06-p05",
+      "segment_id": "web-06-s05",
+      "source_text": "ナオとリクは来週、残りの畑を確認する。サキはその結果を受けて、出荷の順番を調整する予定だ。",
+      "label": "body",
+      "dom_path": "body/article/p[4]",
+      "ordinal": 4
+    },
+    {
+      "unit_id": "web-06-p06",
+      "segment_id": "web-06-s06",
+      "source_text": "写真は収穫の翌朝に撮影したもので、箱の並び順は出荷の順番と一致している。ナオは「記録と現場を一緒に見てほしい」と話した。",
+      "label": "body",
+      "dom_path": "body/article/p[5]",
+      "ordinal": 5
+    },
+    {
+      "unit_id": "web-06-p07",
+      "segment_id": "web-06-s07",
+      "source_text": "収穫の記録は、畑ごとに色分けした地図に書き込まれた。ナオは作業の順番を、リクは天気を、サキは出荷の時刻を担当した。",
+      "label": "body",
+      "dom_path": "body/article/p[6]",
+      "ordinal": 6
+    },
+    {
+      "unit_id": "web-06-p08",
+      "segment_id": "web-06-s08",
+      "source_text": "春野農園では、収穫した作物の一部を近くの学校に届けている。ナオはその量も記録に加え、来年は回数を増やしたいと話した。",
+      "label": "body",
+      "dom_path": "body/article/p[7]",
+      "ordinal": 7
+    },
+    {
+      "unit_id": "web-06-p09",
+      "segment_id": "web-06-s09",
+      "source_text": "写真の箱は、出荷の順番に合わせて左から並べられている。サキは箱の側面に小さな番号を書き、表の番号と一致させた。",
+      "label": "body",
+      "dom_path": "body/article/p[8]",
+      "ordinal": 8
+    },
+    {
+      "unit_id": "web-06-p10",
+      "segment_id": "web-06-s10",
+      "source_text": "リクは、来月から作業日誌を一枚にまとめる案を出した。ナオとサキは、慣れるまで時間がかかるかもしれないと笑いながら同意した。",
+      "label": "body",
+      "dom_path": "body/article/p[9]",
+      "ordinal": 9
+    },
+    {
+      "unit_id": "web-06-p11",
+      "segment_id": "web-06-s11",
+      "source_text": "ナオは、収穫の前に必ず畑の端から端まで歩いて、作物の様子を確かめる。その日に採る量は、歩き終えてから決めるという。",
+      "label": "body",
+      "dom_path": "body/article/p[10]",
+      "ordinal": 10
+    },
+    {
+      "unit_id": "web-06-p12",
+      "segment_id": "web-06-s12",
+      "source_text": "リクは、雨のあとの畑に入る前に、土の硬さを手で確かめる。機械を入れるかどうかを決めるためだ。",
+      "label": "body",
+      "dom_path": "body/article/p[11]",
+      "ordinal": 11
+    },
+    {
+      "unit_id": "web-06-p13",
+      "segment_id": "web-06-s13",
+      "source_text": "サキは、出荷先からの連絡を一冊のノートにまとめている。電話の内容も、その日のうちに書き残す。",
+      "label": "body",
+      "dom_path": "body/article/p[12]",
+      "ordinal": 12
+    },
+    {
+      "unit_id": "web-06-p14",
+      "segment_id": "web-06-s14",
+      "source_text": "記録の表には、作業した人の名前と時間を書き込む欄がある。誰がどの畑を担当したか、後から確認できるようにするためだ。",
+      "label": "body",
+      "dom_path": "body/article/p[13]",
+      "ordinal": 13
+    },
+    {
+      "unit_id": "web-06-p15",
+      "segment_id": "web-06-s15",
+      "source_text": "サキは、出荷先の担当者と電話で話した内容を、日付と時刻を添えて残す。次に連絡するとき、前回の話を思い出せるようにするためである。ナオは、収穫のあとに使った道具を洗ってから片付ける。",
+      "label": "body",
+      "dom_path": "body/article/p[14]",
+      "ordinal": 14
+    },
+    {
+      "unit_id": "nav-1",
+      "segment_id": null,
+      "source_text": "ホーム",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[1]",
+      "ordinal": 15
+    },
+    {
+      "unit_id": "nav-2",
+      "segment_id": null,
+      "source_text": "収穫記録",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[2]",
+      "ordinal": 16
+    },
+    {
+      "unit_id": "nav-3",
+      "segment_id": null,
+      "source_text": "出荷表",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[3]",
+      "ordinal": 17
+    },
+    {
+      "unit_id": "footer",
+      "segment_id": null,
+      "source_text": "春野農園 記録係",
+      "label": "boilerplate",
+      "dom_path": "body/footer/p",
+      "ordinal": 18
+    }
+  ]
+}

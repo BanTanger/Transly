@@ -1,0 +1,203 @@
+{
+  "segments": [
+    {
+      "segment_id": "pdf-07-s01",
+      "source_text": "Ishikawa keeps copies of the original drawings for the north warehouse.",
+      "translations": [
+        "石川保管着北仓库原始图纸的副本。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-07-b01",
+          "reading_order": 0,
+          "source_text": "Ishikawa keeps copies of the original drawings for the north warehouse.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-07-s02",
+      "source_text": "Mori carried out the site survey and measured the main hall.",
+      "translations": [
+        "森进行了现场测量，测量了主厅。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-07-b02",
+          "reading_order": 1,
+          "source_text": "Mori carried out the site survey and measured the main hall.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-07-s03",
+      "source_text": "Ishikawa and Mori compared the drawings with the current condition.",
+      "translations": [
+        "石川和森比较了图纸与现状。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-07-b03",
+          "reading_order": 2,
+          "source_text": "Ishikawa and Mori compared the drawings with the current condition.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-07-s04",
+      "source_text": "Mori pointed out that the column positions differ from the drawings.",
+      "translations": [
+        "森指出柱子的位置与图纸不同。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-07-b04",
+          "reading_order": 3,
+          "source_text": "Mori pointed out that the column positions differ from the drawings.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-07-s05",
+      "source_text": "Ishikawa said they would look for records of the later extension.",
+      "translations": [
+        "石川表示要查找后来扩建的记录。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-07-b05",
+          "reading_order": 4,
+          "source_text": "Ishikawa said they would look for records of the later extension.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-07-s06",
+      "source_text": "Mori proposed inspecting the space under the floor.",
+      "translations": [
+        "森提议检查地板下方的空间。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-07-b06",
+          "reading_order": 5,
+          "source_text": "Mori proposed inspecting the space under the floor.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-07-s07",
+      "source_text": "Ishikawa said Ota's consent was needed before the inspection.",
+      "translations": [
+        "石川说检查前需要取得太田的同意。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-07-b07",
+          "reading_order": 6,
+          "source_text": "Ishikawa said Ota's consent was needed before the inspection.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-07-s08",
+      "source_text": "Mori prepared a consent letter for Ota and attached the survey notes.",
+      "translations": [
+        "森为太田准备了同意书，并附上调查笔记。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-07-b08",
+          "reading_order": 7,
+          "source_text": "Mori prepared a consent letter for Ota and attached the survey notes.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-07-s09",
+      "source_text": "Ishikawa sent the letter to Ota and kept a copy in the file.",
+      "translations": [
+        "石川把信寄给太田，并在档案中留了副本。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-07-b09",
+          "reading_order": 8,
+          "source_text": "Ishikawa sent the letter to Ota and kept a copy in the file.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-07-s10",
+      "source_text": "Mori said they would set the inspection date after the reply arrived.",
+      "translations": [
+        "森说等回复到达后再决定检查日期。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-07-b10",
+          "reading_order": 9,
+          "source_text": "Mori said they would set the inspection date after the reply arrived.",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.Ishikawa",
+      "source": "Ishikawa",
+      "preferred_target": "石川",
+      "allowed_targets": [
+        "石川"
+      ],
+      "notes": "architect name"
+    },
+    {
+      "term_id": "pn.Mori",
+      "source": "Mori",
+      "preferred_target": "森",
+      "allowed_targets": [
+        "森"
+      ],
+      "notes": "surveyor name"
+    },
+    {
+      "term_id": "pn.Ota",
+      "source": "Ota",
+      "preferred_target": "太田",
+      "allowed_targets": [
+        "太田"
+      ],
+      "notes": "owner name"
+    }
+  ]
+}

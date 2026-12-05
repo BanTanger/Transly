@@ -1,0 +1,294 @@
+{
+  "segments": [
+    {
+      "segment_id": "web-05-s01",
+      "source_text": "喫茶こもれびの本日のおすすめ",
+      "translations": [
+        "咖啡馆木漏れ日的今日推荐"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-05-s02",
+      "source_text": "本日は、朝に焼いたばかりのりんごのパウンドケーキと、浅煎りの豆を使ったアイスコーヒーを用意しています。",
+      "translations": [
+        "今天我们准备了早上刚烤好的苹果磅蛋糕，以及用浅烘焙豆制作的美式冰咖啡。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-05-s03",
+      "source_text": "りんごは近くの農園から届いたもので、皮ごと煮てから生地に混ぜています。甘さは控えめにしてあるので、コーヒーの苦みとよく合います。",
+      "translations": [
+        "苹果来自附近的农场，连皮煮过之后拌入面糊。甜度控制得较低，和咖啡的苦味很搭。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-05-s04",
+      "source_text": "店内の席は、窓側に四人掛けが二つ、奥に二人掛けが三つあります。混雑時は九十分ほどでお席を空けていただく場合があります。",
+      "translations": [
+        "店内座位有窗边四人桌两张、里面两人桌三张。拥挤时可能会请您在九十分钟左右让出座位。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-05-s05",
+      "source_text": "このページは店内の端末で表示するために作られており、営業時間と在庫は開店時に自動で更新されます。",
+      "translations": [
+        "本页面是为了在店内终端显示而制作的，营业时间和库存会在开店时自动更新。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-05-s06",
+      "source_text": "ご注文はカウンターでお願いします。テイクアウトの容器は店内でもご利用いただけます。",
+      "translations": [
+        "点单请到柜台。外带容器在店内也可以使用。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-05-s07",
+      "source_text": "店内の机は、以前は倉庫として使われていた建物の梁をそのまま残している。天井が高いので、夏は扇風機だけでも涼しい。",
+      "translations": [
+        "店里的桌子保留了这栋建筑过去作为仓库时的梁。天花板高，夏天只开风扇也很凉快。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-05-s08",
+      "source_text": "コーヒーは一杯ずつ淹れ、豆の重さを毎回はかる。抽出の時間は三分を目安にし、客の好みに合わせて少し調整する。",
+      "translations": [
+        "咖啡一杯一杯冲泡，每次称量咖啡豆重量。萃取时间以三分钟为目标，并根据客人喜好稍作调整。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-05-s09",
+      "source_text": "ケーキは朝と昼の二回焼く。売り切れた場合は、次の焼き上がりまでの時間をカウンターの札に書いて知らせる。",
+      "translations": [
+        "蛋糕早晚各烤一次。卖完时，会把到下次出炉的时间写在柜台牌子上告知。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-05-s10",
+      "source_text": "店の奥には小さな本棚があり、常連が持ち寄った本が並んでいる。持ち帰りたい場合は、カウンターで一言伝える決まりになっている。",
+      "translations": [
+        "店里有小书架，摆着老顾客带来的书。想带走的话，规矩是在柜台说一声。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-05-s11",
+      "source_text": "店の入口には、その日の豆の産地と焙煎の日付を書いた小さな板が掛かっている。産地が変わった日は、板の文字を書き換えてから開店する。",
+      "translations": [
+        "店门口挂着小板子，写着当天咖啡豆的产地和烘焙日期。产地变化的日子，会改写板上的字再开店。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-05-s12",
+      "source_text": "席の数は全部で十あるが、混雑時は二人用の机を一つにして四人で使うこともある。その場合は、椅子を奥の棚から出す。",
+      "translations": [
+        "座位一共十个，拥挤时也会把两人桌拼起来供四人使用。那种情况下，椅子从里面的架子上拿。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-05-s13",
+      "source_text": "店主は、開店前に近くのパン屋からパンを届けてもらう。焼き立ての時間に合わせて、毎朝同じ時刻に受け取る。",
+      "translations": [
+        "店主在开店前请附近的面包店送来面包。配合出炉时间，每天早上在同一时刻收货。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-05-s14",
+      "source_text": "店の奥の机は、二人で向かい合って座れる大きさにしている。話が長くなりそうな客には、この席を案内することが多い。",
+      "translations": [
+        "店里的桌子做成两人相对而坐的大小。看起来会谈得比较久的客人，常被安排到这个座位。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-05-s15",
+      "source_text": "閉店の三十分前になると、店主は新しい豆を少量だけ焙煎する。翌朝の分を用意しながら、常連と少し話をする時間でもある。会計のあと、店主が豆の挽き方を尋ねることがある。",
+      "translations": [
+        "关店前三十分钟，店主会少量烘焙新豆。这既是准备第二天的份，也是和老顾客聊几句的时间。结账后，店主有时会询问咖啡豆的研磨方式。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "web_units": [
+    {
+      "unit_id": "web-05-title",
+      "segment_id": "web-05-s01",
+      "source_text": "喫茶こもれびの本日のおすすめ",
+      "label": "body",
+      "dom_path": "body/article/h1",
+      "ordinal": 0
+    },
+    {
+      "unit_id": "web-05-p02",
+      "segment_id": "web-05-s02",
+      "source_text": "本日は、朝に焼いたばかりのりんごのパウンドケーキと、浅煎りの豆を使ったアイスコーヒーを用意しています。",
+      "label": "body",
+      "dom_path": "body/article/p[1]",
+      "ordinal": 1
+    },
+    {
+      "unit_id": "web-05-p03",
+      "segment_id": "web-05-s03",
+      "source_text": "りんごは近くの農園から届いたもので、皮ごと煮てから生地に混ぜています。甘さは控えめにしてあるので、コーヒーの苦みとよく合います。",
+      "label": "body",
+      "dom_path": "body/article/p[2]",
+      "ordinal": 2
+    },
+    {
+      "unit_id": "web-05-p04",
+      "segment_id": "web-05-s04",
+      "source_text": "店内の席は、窓側に四人掛けが二つ、奥に二人掛けが三つあります。混雑時は九十分ほどでお席を空けていただく場合があります。",
+      "label": "body",
+      "dom_path": "body/article/p[3]",
+      "ordinal": 3
+    },
+    {
+      "unit_id": "web-05-p05",
+      "segment_id": "web-05-s05",
+      "source_text": "このページは店内の端末で表示するために作られており、営業時間と在庫は開店時に自動で更新されます。",
+      "label": "body",
+      "dom_path": "body/article/p[4]",
+      "ordinal": 4
+    },
+    {
+      "unit_id": "web-05-p06",
+      "segment_id": "web-05-s06",
+      "source_text": "ご注文はカウンターでお願いします。テイクアウトの容器は店内でもご利用いただけます。",
+      "label": "body",
+      "dom_path": "body/article/p[5]",
+      "ordinal": 5
+    },
+    {
+      "unit_id": "web-05-p07",
+      "segment_id": "web-05-s07",
+      "source_text": "店内の机は、以前は倉庫として使われていた建物の梁をそのまま残している。天井が高いので、夏は扇風機だけでも涼しい。",
+      "label": "body",
+      "dom_path": "body/article/p[6]",
+      "ordinal": 6
+    },
+    {
+      "unit_id": "web-05-p08",
+      "segment_id": "web-05-s08",
+      "source_text": "コーヒーは一杯ずつ淹れ、豆の重さを毎回はかる。抽出の時間は三分を目安にし、客の好みに合わせて少し調整する。",
+      "label": "body",
+      "dom_path": "body/article/p[7]",
+      "ordinal": 7
+    },
+    {
+      "unit_id": "web-05-p09",
+      "segment_id": "web-05-s09",
+      "source_text": "ケーキは朝と昼の二回焼く。売り切れた場合は、次の焼き上がりまでの時間をカウンターの札に書いて知らせる。",
+      "label": "body",
+      "dom_path": "body/article/p[8]",
+      "ordinal": 8
+    },
+    {
+      "unit_id": "web-05-p10",
+      "segment_id": "web-05-s10",
+      "source_text": "店の奥には小さな本棚があり、常連が持ち寄った本が並んでいる。持ち帰りたい場合は、カウンターで一言伝える決まりになっている。",
+      "label": "body",
+      "dom_path": "body/article/p[9]",
+      "ordinal": 9
+    },
+    {
+      "unit_id": "web-05-p11",
+      "segment_id": "web-05-s11",
+      "source_text": "店の入口には、その日の豆の産地と焙煎の日付を書いた小さな板が掛かっている。産地が変わった日は、板の文字を書き換えてから開店する。",
+      "label": "body",
+      "dom_path": "body/article/p[10]",
+      "ordinal": 10
+    },
+    {
+      "unit_id": "web-05-p12",
+      "segment_id": "web-05-s12",
+      "source_text": "席の数は全部で十あるが、混雑時は二人用の机を一つにして四人で使うこともある。その場合は、椅子を奥の棚から出す。",
+      "label": "body",
+      "dom_path": "body/article/p[11]",
+      "ordinal": 11
+    },
+    {
+      "unit_id": "web-05-p13",
+      "segment_id": "web-05-s13",
+      "source_text": "店主は、開店前に近くのパン屋からパンを届けてもらう。焼き立ての時間に合わせて、毎朝同じ時刻に受け取る。",
+      "label": "body",
+      "dom_path": "body/article/p[12]",
+      "ordinal": 12
+    },
+    {
+      "unit_id": "web-05-p14",
+      "segment_id": "web-05-s14",
+      "source_text": "店の奥の机は、二人で向かい合って座れる大きさにしている。話が長くなりそうな客には、この席を案内することが多い。",
+      "label": "body",
+      "dom_path": "body/article/p[13]",
+      "ordinal": 13
+    },
+    {
+      "unit_id": "web-05-p15",
+      "segment_id": "web-05-s15",
+      "source_text": "閉店の三十分前になると、店主は新しい豆を少量だけ焙煎する。翌朝の分を用意しながら、常連と少し話をする時間でもある。会計のあと、店主が豆の挽き方を尋ねることがある。",
+      "label": "body",
+      "dom_path": "body/article/p[14]",
+      "ordinal": 14
+    },
+    {
+      "unit_id": "nav-1",
+      "segment_id": null,
+      "source_text": "メニュー",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[1]",
+      "ordinal": 15
+    },
+    {
+      "unit_id": "nav-2",
+      "segment_id": null,
+      "source_text": "アクセス",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[2]",
+      "ordinal": 16
+    },
+    {
+      "unit_id": "nav-3",
+      "segment_id": null,
+      "source_text": "ブログ",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[3]",
+      "ordinal": 17
+    },
+    {
+      "unit_id": "footer",
+      "segment_id": null,
+      "source_text": "喫茶こもれび 営業時間 8:00-18:00",
+      "label": "boilerplate",
+      "dom_path": "body/footer/p",
+      "ordinal": 18
+    }
+  ]
+}
