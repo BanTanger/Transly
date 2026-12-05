@@ -15,7 +15,7 @@
  */
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -328,8 +328,23 @@ function restoreVisible(names) {
   spawnSync("osascript", ["-e", script], { encoding: "utf8" });
 }
 
+/** Start from an empty data root so history assertions are deterministic. */
+function resetDataRoot() {
+  const root = join(process.env["HOME"] ?? "", "Library", "Application Support", "com.transly.app", "transly");
+  if (!existsSync(root)) return "absent";
+  const backup = join(outDir, "data-root-before-run");
+  try {
+    renameSync(root, backup);
+    return `moved to ${backup}`;
+  } catch (error) {
+    cpSync(root, backup, { recursive: true });
+    return `copied to ${backup}`;
+  }
+}
+
 async function main() {
   record("L0 bundle", true, `${app} build ${buildId}`);
+  record("L0a data root", true, resetDataRoot());
 
   // Preflight: an unlocked session renders non-flat pixels.
   const preflight = screenshot("preflight");

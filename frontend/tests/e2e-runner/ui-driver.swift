@@ -70,6 +70,23 @@ func collect(_ element: AXUIElement, depth: Int = 0, into hits: inout [Found]) {
     for child in children(element) { collect(child, depth: depth + 1, into: &hits) }
 }
 
+/// Make the app frontmost and wait until macOS agrees, so a synthesized click
+/// lands in its window instead of the previous owner's.
+func bringToFront(_ app: NSRunningApplication) {
+    let element = AXUIElementCreateApplication(app.processIdentifier)
+    for _ in 0..<20 {
+        NSRunningApplication(processIdentifier: app.processIdentifier)?.activate(options: [])
+        AXUIElementSetAttributeValue(element, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        var frontmost: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXFrontmostAttribute as CFString, &frontmost) == .success,
+           (frontmost as? Bool) == true {
+            usleep(120_000)
+            return
+        }
+        usleep(100_000)
+    }
+}
+
 func application() -> NSRunningApplication? {
     NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first
 }
@@ -96,6 +113,13 @@ let INTERACTIVE: Set<String> = [
 func interactive(_ app: NSRunningApplication, _ needle: String) -> Found? {
     let all = elements(app).filter { matches($0, needle) }
     return all.first(where: { INTERACTIVE.contains($0.role) }) ?? all.first
+}
+
+/// 0 = exact title, 1 = title contains the needle, 2 = matched elsewhere.
+func rank(_ title: String, _ needle: String) -> Int {
+    if title == needle { return 0 }
+    if title.contains(needle) { return 1 }
+    return 2
 }
 
 func press(_ found: Found) -> Bool {
@@ -164,7 +188,13 @@ case "list-buttons":
 case "press":
     guard arguments.count >= 3 else { exit(64) }
     let needle = arguments[2]
-    let candidates = elements(app).filter { matches($0, needle) && INTERACTIVE.contains($0.role) }
+    // A placeholder ("粘贴要翻译的文本") contains the button label too, so rank
+    // an exact/containing *title* above a value or placeholder hit.
+    let candidates = elements(app)
+        .filter { matches($0, needle) && INTERACTIVE.contains($0.role) }
+        .enumerated()
+        .sorted { rank($0.element.title, needle) < rank($1.element.title, needle) }
+        .map { $0.element }
     guard !candidates.isEmpty else {
         FileHandle.standardError.write(Data("no pressable element contains \(needle)\n".utf8))
         exit(2)
@@ -181,9 +211,14 @@ case "press":
         AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
     }
     let point = CGPoint(x: position.x + size.width / 2, y: position.y + size.height / 2)
-    NSRunningApplication(processIdentifier: app.processIdentifier)?.activate(options: [])
-    usleep(120_000)
+    bringToFront(app)
     guard let source = CGEventSource(stateID: .hidSystemState) else { exit(2) }
+    // A click event carries its own location, but the window server hit-tests
+    // against the current cursor, so move it onto the control first.
+    if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
+        move.post(tap: .cghidEventTap)
+    }
+    usleep(80_000)
     for type in [CGEventType.leftMouseDown, CGEventType.leftMouseUp] {
         if let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left) {
             event.post(tap: .cghidEventTap)
@@ -290,8 +325,7 @@ case "click":
         AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
     }
     let point = CGPoint(x: position.x + size.width / 2, y: position.y + size.height / 2)
-    NSRunningApplication(processIdentifier: app.processIdentifier)?.activate(options: [])
-    usleep(150_000)
+    bringToFront(app)
     guard let source = CGEventSource(stateID: .hidSystemState) else { exit(2) }
     for type in [CGEventType.leftMouseDown, CGEventType.leftMouseUp] {
         if let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left) {

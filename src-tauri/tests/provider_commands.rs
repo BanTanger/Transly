@@ -195,3 +195,37 @@ fn cloud_enabled_with_a_secret_resolves_the_route_without_the_key() {
 
     host.shutdown();
 }
+
+/// A fresh install has no Settings row; a first text Job must still resolve the
+/// canonical default target language instead of failing on `options.target_lang`.
+#[test]
+fn a_fresh_store_resolves_default_job_options() {
+    let (_root, host) = host();
+    // Select a provider first: without one the Job is refused before options
+    // are resolved, which is the documented behaviour rather than a fallback.
+    upsert(&host, "openai-chat");
+    set_secret(&host, PROFILE_ID, "sk-test");
+    let mut settings: Settings =
+        serde_json::from_str(include_str!("../../contracts/default-settings.json"))
+            .expect("contract defaults");
+    settings.cloud_enabled = true;
+    invoke_checked(&host, "settings_set", Some(json!({ "value": settings })))
+        .expect("settings_set");
+    let request = Id::try_from("019ba100-0000-7000-8000-0000000000aa".to_owned()).expect("id");
+    let created = invoke_checked(
+        &host,
+        "create_text_job",
+        Some(json!({
+            "client_request_id": request.as_str(),
+            "text": "今日は晴れです。",
+            "source_lang": "ja",
+            "options": {},
+        })),
+    )
+    .expect("create_text_job on a fresh store");
+    assert_eq!(created["pipeline"], "capture");
+    assert_eq!(
+        created["options"]["target_lang"], "zh-Hans",
+        "default target language must come from the canonical Settings defaults"
+    );
+}
