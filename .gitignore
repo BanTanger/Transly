@@ -14,8 +14,12 @@ __pycache__/
 .venv/
 .audit/
 .pytest_cache/
-eval/eval-runs/
-eval/baselines/
+eval/eval-runs/*
+!eval/eval-runs/README.md
+!eval/eval-runs/.gitignore
+eval/baselines/*
+!eval/baselines/README.md
+!eval/baselines/.gitignore
 src-tauri/gen/
 .memsearch/
 .venv-build/
