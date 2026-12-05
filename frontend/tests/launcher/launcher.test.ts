@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { mountLauncher, type LauncherMountContext } from "../../src/features/launcher/mount";
+import { launcherOverlays } from "../../src/app/launcher-overlays";
 import type { MountContext, Unmount } from "../../src/app/mount-contract";
 import type { Settings } from "../../src/generated/types";
 import type { SettingsClient } from "../../src/ipc/settings-client";
@@ -329,8 +330,10 @@ describe("launcher surface", () => {
     };
     const launcherContext: LauncherMountContext = {
       ...context(root, ipc, settings),
-      glossary: createGlossaryClient(transport),
-      history: createHistoryClient(transport),
+      overlays: launcherOverlays({
+        glossary: createGlossaryClient(transport),
+        history: createHistoryClient(transport),
+      }),
     };
     const unmount = mountLauncher(launcherContext);
 
@@ -354,6 +357,50 @@ describe("launcher surface", () => {
     historyToggle.click();
     expect(historySection.hidden).toBe(false);
     expect(glossarySection.hidden).toBe(true);
+
+    unmount();
+  });
+
+  it("renders no overlay when the host wires no client", () => {
+    const { root, unmount } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+    });
+
+    expect(root.querySelector('[data-testid="launcher-glossary-toggle"]')).toBeNull();
+    expect(root.querySelector('[data-testid="launcher-history-toggle"]')).toBeNull();
+    expect(root.querySelector('[data-testid="launcher-glossary"]')).toBeNull();
+    expect(root.querySelector('[data-testid="launcher-history-panel"]')).toBeNull();
+
+    unmount();
+  });
+
+  it("offers only the overlay whose client the app layer wired", () => {
+    const transport = new FakeTransport()
+      .on("list_jobs", () => ok({ items: [], next_cursor: null }))
+      .on("history_list", () => ok({ items: [] }));
+    const root = document.createElement("div");
+    const ipc = createIpc(transport);
+    const settings: SettingsClient = {
+      get: async () => defaultSettings as Settings,
+      set: async (value) => value,
+      reset: async () => defaultSettings as Settings,
+    };
+    const unmount = mountLauncher({
+      ...context(root, ipc, settings),
+      overlays: launcherOverlays({ history: createHistoryClient(transport) }),
+    });
+
+    expect(root.querySelector('[data-testid="launcher-glossary-toggle"]')).toBeNull();
+    const historyToggle = query<HTMLButtonElement>(
+      root,
+      '[data-testid="launcher-history-toggle"]',
+    );
+    const historySection = query<HTMLElement>(root, '[data-testid="launcher-history-panel"]');
+    expect(historySection.hidden).toBe(true);
+    historyToggle.click();
+    expect(historySection.hidden).toBe(false);
+    historyToggle.click();
+    expect(historySection.hidden).toBe(true);
 
     unmount();
   });
