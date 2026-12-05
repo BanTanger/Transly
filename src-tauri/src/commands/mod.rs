@@ -8,6 +8,7 @@ use transly_core::ApiError;
 
 use crate::jobs::host::Host;
 
+pub(crate) mod backup;
 pub(crate) mod capture;
 pub(crate) mod jobs;
 pub(crate) mod portable;
@@ -52,6 +53,9 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
         || command.starts_with("portable_")
     {
         return portable::invoke(host, command, arguments);
+    }
+    if command.starts_with("backup_") || command == "package_check" {
+        return backup::invoke(host, command, arguments);
     }
     jobs::invoke(host, command, arguments)
 }
