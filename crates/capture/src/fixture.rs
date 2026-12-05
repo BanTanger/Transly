@@ -15,10 +15,18 @@ use transly_core::Accelerator;
 use crate::clipboard::ClipboardPlatform;
 use crate::geometry::{DisplayLayout, Region};
 use crate::permissions::{Capability, PermissionPlatform, PermissionStatus};
-use crate::screenshot::{OverlayId, OverlayWindow, Screenshot};
+use crate::screenshot::{CapturedFrame, OverlayId, OverlayWindow, Screenshot};
 use crate::selection::{ControlInfo, ControlKind};
 use crate::shortcuts::{ShortcutAction, ShortcutPlatform};
 use crate::{CaptureError, Clock, Platform};
+
+/// A valid 1x1 PNG. The fixture stands in for a real frame so the OCR handoff
+/// can be exercised without a display; the recorded region is authoritative.
+const FIXTURE_PNG: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6,
+    0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 252, 207, 192, 80, 15,
+    0, 4, 133, 1, 128, 132, 169, 140, 33, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
 
 /// A real monotonic clock (millisecond resolution).
 pub struct SystemClock {
@@ -96,6 +104,11 @@ pub struct FakePlatform {
     /// test can see that a rebind released the old binding and kept the new one.
     pub live: Mutex<BTreeSet<(ShortcutAction, String)>>,
     pub captured: Mutex<Vec<Region>>,
+    /// Hide list passed with each `capture_png`, so a test can see the app
+    /// overlays that were excluded from the frame.
+    pub captured_hide: Mutex<Vec<Vec<OverlayId>>>,
+    /// When set, `capture_png` fails with this classified error.
+    pub capture_failure: Option<CaptureError>,
 }
 
 impl FakePlatform {
@@ -116,7 +129,14 @@ impl FakePlatform {
             unregistered: Mutex::new(Vec::new()),
             live: Mutex::new(BTreeSet::new()),
             captured: Mutex::new(Vec::new()),
+            captured_hide: Mutex::new(Vec::new()),
+            capture_failure: None,
         }
+    }
+
+    pub fn with_capture_failure(mut self, error: CaptureError) -> Self {
+        self.capture_failure = Some(error);
+        self
     }
 
     pub fn with_displays(self, displays: DisplayLayout) -> Self {
@@ -191,6 +211,27 @@ impl Platform for FakePlatform {
             width: region.rect.width,
             height: region.rect.height,
             region,
+        })
+    }
+
+    fn capture_png(
+        &self,
+        region: Region,
+        hide: &[OverlayId],
+    ) -> Result<CapturedFrame, CaptureError> {
+        if let Some(reason) = &self.capture_failure {
+            return Err(*reason);
+        }
+        self.captured.lock().unwrap().push(region);
+        self.captured_hide
+            .lock()
+            .unwrap()
+            .push(hide.to_vec());
+        Ok(CapturedFrame {
+            width: region.rect.width,
+            height: region.rect.height,
+            region,
+            png: FIXTURE_PNG.to_vec(),
         })
     }
 

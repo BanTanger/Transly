@@ -8,7 +8,7 @@ use transly_core::Accelerator;
 use crate::clipboard::{ClipboardPlatform, ClipboardSnapshot};
 use crate::geometry::DisplayLayout;
 use crate::permissions::{Capability, PermissionPlatform, PermissionStatus};
-use crate::screenshot::{OverlayId, OverlayWindow, Screenshot};
+use crate::screenshot::{CapturedFrame, OverlayId, OverlayWindow, Screenshot};
 use crate::selection::{ControlInfo, ControlKind};
 use crate::shortcuts::{ShortcutAction, ShortcutPlatform};
 use crate::{CaptureError, Platform};
@@ -27,6 +27,14 @@ impl Platform for UnsupportedPlatform {
     }
 
     fn capture(&self, _region: crate::geometry::Region, _hide: &[OverlayId]) -> Result<Screenshot, CaptureError> {
+        Err(CaptureError::Unsupported)
+    }
+
+    fn capture_png(
+        &self,
+        _region: crate::geometry::Region,
+        _hide: &[OverlayId],
+    ) -> Result<CapturedFrame, CaptureError> {
         Err(CaptureError::Unsupported)
     }
 

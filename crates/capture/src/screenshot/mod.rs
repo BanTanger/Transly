@@ -27,13 +27,25 @@ pub struct OverlayWindow {
 pub struct OverlayId(pub u32);
 
 /// A captured frame. `width`/`height` are the physical pixels the platform
-/// returned for the requested [`Region`]; the bytes themselves stay with the
-/// platform so the crate never touches raw pixel data.
+/// returned for the requested [`Region`]; the raw pixel data never leaves the
+/// platform through this metadata-only view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Screenshot {
     pub width: u32,
     pub height: u32,
     pub region: Region,
+}
+
+/// A captured frame encoded as a PNG file, for the OCR stage that needs the
+/// actual pixels. The platform encodes it (ImageIO on macOS) so the crate still
+/// owns no image codec; an OS without one reports
+/// [`crate::CaptureError::Unsupported`] instead of fabricating bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CapturedFrame {
+    pub width: u32,
+    pub height: u32,
+    pub region: Region,
+    pub png: Vec<u8>,
 }
 
 /// The capture plan: a validated region plus the overlays to hide first.
