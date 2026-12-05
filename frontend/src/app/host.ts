@@ -16,6 +16,7 @@ import { createSettingsClient } from "../ipc/settings-client";
 import type { IpcChannel, IpcTransport } from "../ipc/subscription";
 import launcher from "../features/launcher/mount";
 import preferences from "../features/preferences/mount";
+import { launcherOverlays } from "./launcher-overlays";
 import { MountRegistry } from "./mount-registry";
 
 /** Label of the real preferences window (T22). */
@@ -85,9 +86,10 @@ export async function startHost(
   const openPreferences = async (): Promise<void> => {
     await invoke("open_preferences");
   };
-  // The frozen v1 context plus the T23 transport-primitive clients. The
-  // launcher reads `glossary` / `history` / `portable` through its widened
-  // context type; the preferences surface ignores the extra fields.
+  // The frozen v1 context plus the T23 overlay composition. Features never
+  // import each other, so the app layer builds the glossary and history
+  // descriptors and the launcher only renders them; the preferences surface
+  // ignores the extra field.
   const context = {
     root,
     ipc,
@@ -96,9 +98,7 @@ export async function startHost(
     openPreferences,
     windowLabel,
     title: "Transly",
-    glossary,
-    history,
-    portable,
+    overlays: launcherOverlays({ glossary, history, portable }),
   };
   registry.mountAll(context);
   return {

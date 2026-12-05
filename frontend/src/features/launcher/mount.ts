@@ -10,32 +10,25 @@
  */
 
 import type { FeatureMount, MountContext, Unmount } from "../../app/mount-contract";
+import type { OverlaySpec } from "../../app/launcher-overlays";
 import type { JobProjection } from "../../app/store/job-projection";
 import { applyJobEvent, projectJobSnapshot } from "../../app/store/job-projection";
 import { DocumentStore } from "../../app/store/document-store";
 import { newId } from "../../ipc/ids";
 import { IpcCallError, unwrap } from "../../ipc/envelope";
 import type { Subscription } from "../../ipc/subscription";
-import type { GlossaryClient } from "../../ipc/glossary-client";
-import type { HistoryClient } from "../../ipc/history-client";
-import type { PortableClient } from "../../ipc/portable-client";
 import type { JobEvent, JobError, JobState, JobSummary, Lang, Settings } from "../../generated/types";
 import { mountDocumentView } from "../../components/document/doc-view";
-import { mountGlossary } from "../glossary/mount";
-import { mountHistory } from "../history/mount";
 
 import "./launcher.css";
 
 /**
  * The launcher's widened mount context (T23). The frozen v1 `MountContext`
- * carries only the settings and provider clients; the glossary and history
- * overlays read their own transport-primitive clients, so the host passes them
- * as optional fields the same way the preferences surface passes `providers`.
+ * carries no overlay wiring; the host composes the glossary and history
+ * overlays in the app layer and passes their descriptors as `overlays`.
  */
 export interface LauncherMountContext extends MountContext {
-  readonly glossary?: GlossaryClient;
-  readonly portable?: PortableClient;
-  readonly history?: HistoryClient;
+  readonly overlays?: readonly OverlaySpec[];
 }
 
 const SOURCE_LANGS: readonly { value: Lang; label: string }[] = [
@@ -88,8 +81,7 @@ function errorLabel(error: JobError): string {
 }
 
 export function mountLauncher(context: LauncherMountContext): Unmount {
-  const { root, ipc, settings, glossary: glossaryClient, portable, history: historyClient } =
-    context;
+  const { root, ipc, settings } = context;
   const disposers: Unmount[] = [];
   root.textContent = "";
   root.dataset["feature"] = "launcher";
@@ -115,45 +107,22 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   header.append(heading, settingsButton);
 
   // --- glossary and history overlays (T23) ---
-  // The searchable history panel and the glossary sub-view are only offered
-  // when the host wired their transport-primitive clients; an unwired build
-  // must never show an overlay that cannot render.
-  let glossaryOverlay: HTMLButtonElement | null = null;
-  let historyPanel: HTMLButtonElement | null = null;
-  let glossarySection: HTMLElement | null = null;
-  let historySection: HTMLElement | null = null;
-  let glossaryUnmount: Unmount | null = null;
-  let historyUnmount: Unmount | null = null;
-  if (glossaryClient) {
-    glossarySection = document.createElement("section");
-    glossarySection.className = "launcher-overlay";
-    glossarySection.setAttribute("data-testid", "launcher-glossary");
-    glossarySection.hidden = true;
-    glossaryUnmount = mountGlossary({
-      ...context,
-      root: glossarySection,
-      glossary: glossaryClient,
-      portable,
-    });
-    disposers.push(glossaryUnmount);
-    glossaryOverlay = document.createElement("button");
-    glossaryOverlay.type = "button";
-    glossaryOverlay.setAttribute("data-testid", "launcher-glossary-toggle");
-    glossaryOverlay.textContent = "术语";
-    header.append(glossaryOverlay);
-  }
-  if (historyClient) {
-    historySection = document.createElement("section");
-    historySection.className = "launcher-overlay";
-    historySection.setAttribute("data-testid", "launcher-history-panel");
-    historySection.hidden = true;
-    historyUnmount = mountHistory({ ...context, root: historySection, history: historyClient });
-    disposers.push(historyUnmount);
-    historyPanel = document.createElement("button");
-    historyPanel.type = "button";
-    historyPanel.setAttribute("data-testid", "launcher-history-toggle");
-    historyPanel.textContent = "历史";
-    header.append(historyPanel);
+  // The host composes overlays in the app layer and only offers one whose
+  // transport-primitive client is wired; an unwired build must never show an
+  // overlay that cannot render. This feature only renders what it is given.
+  const overlays: { spec: OverlaySpec; section: HTMLElement; toggle: HTMLButtonElement }[] = [];
+  for (const spec of context.overlays ?? []) {
+    const section = document.createElement("section");
+    section.className = "launcher-overlay";
+    section.setAttribute("data-testid", spec.panelTestId);
+    section.hidden = true;
+    disposers.push(spec.mount(section, context));
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.setAttribute("data-testid", spec.toggleTestId);
+    toggle.textContent = spec.label;
+    header.append(toggle);
+    overlays.push({ spec, section, toggle });
   }
 
   // --- input view ---
@@ -222,8 +191,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   documentRoot.hidden = true;
 
   shell.append(header, inputView, jobCard, historyView, homeButton, documentRoot);
-  if (glossarySection) shell.append(glossarySection);
-  if (historySection) shell.append(historySection);
+  for (const overlay of overlays) shell.append(overlay.section);
   root.append(shell);
 
   let currentSettings: Settings | null = null;
@@ -261,21 +229,14 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
 
   /** Show one overlay at a time; a second click on the same overlay closes it. */
-  function toggleOverlay(target: "glossary" | "history"): void {
-    const glossarySection_ = glossarySection;
-    const historySection_ = historySection;
-    if (glossarySection_ === null && historySection_ === null) return;
-    const showGlossary = target === "glossary";
-    const section = showGlossary ? glossarySection_ : historySection_;
-    const other = showGlossary ? historySection_ : glossarySection_;
-    const wasOpen = section !== null && !section.hidden;
-    if (section) section.hidden = wasOpen;
-    if (other) other.hidden = true;
+  function toggleOverlay(id: string): void {
+    for (const overlay of overlays) {
+      overlay.section.hidden = overlay.spec.id === id ? !overlay.section.hidden : true;
+    }
   }
 
   function hideOverlay(): void {
-    if (glossarySection) glossarySection.hidden = true;
-    if (historySection) historySection.hidden = true;
+    for (const overlay of overlays) overlay.section.hidden = true;
   }
 
   function renderTargetLine(): void {
@@ -557,22 +518,21 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const runListener = () => void onRun();
   const cancelListener = () => void onCancel();
   const homeListener = () => onHome();
-  const glossaryToggleListener = () => toggleOverlay("glossary");
-  const historyToggleListener = () => toggleOverlay("history");
   runButton.addEventListener("click", runListener);
   cancelButton.addEventListener("click", cancelListener);
   homeButton.addEventListener("click", homeListener);
   historyList.addEventListener("click", onHistoryClick);
-  glossaryOverlay?.addEventListener("click", glossaryToggleListener);
-  historyPanel?.addEventListener("click", historyToggleListener);
   disposers.push(
     () => runButton.removeEventListener("click", runListener),
     () => cancelButton.removeEventListener("click", cancelListener),
     () => homeButton.removeEventListener("click", homeListener),
     () => historyList.removeEventListener("click", onHistoryClick),
-    () => glossaryOverlay?.removeEventListener("click", glossaryToggleListener),
-    () => historyPanel?.removeEventListener("click", historyToggleListener),
   );
+  for (const overlay of overlays) {
+    const toggleListener = () => toggleOverlay(overlay.spec.id);
+    overlay.toggle.addEventListener("click", toggleListener);
+    disposers.push(() => overlay.toggle.removeEventListener("click", toggleListener));
+  }
 
   setView("input");
 

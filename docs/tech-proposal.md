@@ -62,6 +62,7 @@ Rust 到 engine 的控制面用 stdio JSONL。录制音频与字幕条的区域�
 | `crates/capture/` / `transly-capture` | macOS 与 Windows 的截图、选区、剪贴板、音频、屏幕字幕区域、权限和显示器坐标实现 | core；原生 OS 库 |
 | `crates/runtime/` / `transly-runtime` | engine 与 llama supervisor、模型安装、硬件探测、队列、租约、音频与视频帧传输、HTTP provider 和 secret adapter | core；不直接调用 store 或 capture |
 | `crates/store/` / `transly-store` | SQLite 写线程、迁移、读投影、Asset 原子提交、导入导出与一致性备份 | core；SQLite 和文件系统库 |
+| `tools/driver/` / `transly-driver` | 不随用户包分发的开发场景 runner；从产品 command 面驱动真实 app 组装并输出场景结果 | 五个产品 crate（含 app）；自身不被产品 crate 依赖，`check-dependencies.py` 只为它放行 app 依赖 |
 | `contracts/` | 由 core 权威类型生成的 JSON Schema、前端类型和 Python 校验输入 | 生成工具读取 core；生成文件禁止手改 |
 | `engine/entry.py` | PyInstaller 入口，只启动协议控制循环与生命周期监视 | `engine/transly_engine` |
 | `engine/transly_engine/protocol/` | 解析协议、校验版本、管理取消、音频端点与白名单结果 | 生成契约；不依赖具体管线 |
