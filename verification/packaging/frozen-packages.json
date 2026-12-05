@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "source_commit": "f43c0f6378e05d1f31aeb796b00bf46e2fe87831",
-  "frozen_at": "2026-12-05T17:48:35.451221Z",
+  "source_commit": "964ef3005e4c7319ecc0a6097ba3ddcb6808161a",
+  "frozen_at": "2026-12-05T20:00:57.500851Z",
   "packages": {
     "darwin-aarch64": {
       "status": "frozen",
@@ -11,42 +11,42 @@
           "platform": "darwin",
           "arch": "aarch64",
           "version": "0.1.0",
-          "build_id": "f43c0f6378e0-release-20261205T174710Z",
+          "build_id": "964ef3005e4c-release-20261205T200000Z",
           "profile": "release",
-          "source_commit": "f43c0f6378e05d1f31aeb796b00bf46e2fe87831",
+          "source_commit": "964ef3005e4c7319ecc0a6097ba3ddcb6808161a",
           "install_path": "/Applications/Transly.app",
           "data_root": "~/Library/Application Support/com.transly.app",
-          "manifest_digest": "sha256:a5a8f4e43399ee7dbb9f5d606a02e5c1948a08d864cad82f55443a114bbc628b",
+          "manifest_digest": "sha256:d98411f899aa844a0d19952ab5178445d94fec2f43621d3ecef8b82ffb6d1f21",
           "artifact": "artifacts/Transly-B.zip",
-          "artifact_sha256": "f142cc2e70bbdf6c739bcd34b5e598798d1bb866640da30f27a86e052b3d5d9d",
+          "artifact_sha256": "4670c53d2056f1dccf1bb2370c758210bfa866fcb14a71a44c007b3a8a4136b5",
           "signing": {
             "ad_hoc": true,
             "hardened_runtime": false,
             "designated_requirement": "designated => identifier \"com.transly.app\"",
             "engine_designated_requirement": "designated => identifier \"com.transly.app.engine\""
           },
-          "evidence": ".audit/t29/aarch64-apple-darwin-B"
+          "evidence": ".audit/refreeze/aarch64-apple-darwin-B"
         },
         "A": {
           "variant": "A",
           "platform": "darwin",
           "arch": "aarch64",
           "version": "0.1.0",
-          "build_id": "f43c0f6378e0-release-20261205T174553Z",
+          "build_id": "964ef3005e4c-release-20261205T195513Z",
           "profile": "release",
-          "source_commit": "f43c0f6378e05d1f31aeb796b00bf46e2fe87831",
+          "source_commit": "964ef3005e4c7319ecc0a6097ba3ddcb6808161a",
           "install_path": "/Applications/Transly.app",
           "data_root": "~/Library/Application Support/com.transly.app",
-          "manifest_digest": "sha256:c3512a5456836f7e10d412893490aa6727d7c92235900ab67d5236898df3f04a",
+          "manifest_digest": "sha256:c7da5048e35aad08603127445c21fe200dc8e3f49feabff68069720f5a9b3c08",
           "artifact": "artifacts/Transly-A.zip",
-          "artifact_sha256": "9d606cce6bccabced4ed74baf8e432c968b7dff10e721be616a2cd73b62f90b1",
+          "artifact_sha256": "7a38ec2ab65413cd685c59ef1f92ac52d6710a9270f78de516fd33a249ab8bda",
           "signing": {
             "ad_hoc": true,
             "hardened_runtime": false,
             "designated_requirement": "designated => identifier \"com.transly.app\"",
             "engine_designated_requirement": "designated => identifier \"com.transly.app.engine\""
           },
-          "evidence": ".audit/t29/aarch64-apple-darwin-A"
+          "evidence": ".audit/refreeze/aarch64-apple-darwin-A"
         }
       }
     },
