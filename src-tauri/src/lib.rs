@@ -3,6 +3,7 @@
 mod asset_scheme;
 mod bootstrap;
 mod commands;
+pub mod desktop_windows;
 pub mod file_grants;
 pub mod jobs;
 pub mod model_operations;
@@ -33,11 +34,17 @@ pub fn run() {
             ui_dispatch::ui_commands,
             ui_dispatch::ui_status,
             ui_dispatch::desktop_subscribe,
-            ui_dispatch::desktop_ack
+            ui_dispatch::desktop_ack,
+            desktop_windows::open_preferences
         ])
         .setup(|app| {
             bootstrap::install(&app.handle());
             install_job_host(&app.handle());
+            // Smoke hook: open the preferences window on launch so the host
+            // suite can capture it without a launcher entry (T21).
+            if std::env::var_os("TRANSLY_SMOKE_OPEN_PREFERENCES").is_some() {
+                let _ = desktop_windows::open(&app.handle());
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

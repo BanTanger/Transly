@@ -3,10 +3,23 @@ import { describe, expect, it, vi } from "vitest";
 import { MountRegistry } from "../../src/app/mount-registry";
 import { failure } from "../../src/ipc/envelope";
 import type { DocumentIpc } from "../../src/ipc/subscription";
+import type { SettingsClient } from "../../src/ipc/settings-client";
 
 const ipc: DocumentIpc = {
   call: async () => failure("INVALID_ARGUMENT", "errors.test"),
   subscribe: () => {
+    throw new Error("unused");
+  },
+};
+
+const settings: SettingsClient = {
+  get: async () => {
+    throw new Error("unused");
+  },
+  set: async () => {
+    throw new Error("unused");
+  },
+  reset: async () => {
     throw new Error("unused");
   },
 };
@@ -34,7 +47,7 @@ describe("mount registry v1", () => {
         };
       },
     });
-    registry.mountAll({ root: document.createElement("div"), ipc, title: "demo" });
+    registry.mountAll({ root: document.createElement("div"), ipc, settings, windowLabel: "launcher", title: "demo" });
     registry.unmountAll();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
     expect(registry.ids()).toEqual(["demo"]);

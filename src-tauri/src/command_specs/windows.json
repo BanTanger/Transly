@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "surface": "preferences",
+  "commands": [
+    {"name": "open_preferences", "implementation": "transly_app::desktop_windows::open_preferences"}
+  ]
+}

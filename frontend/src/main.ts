@@ -3,7 +3,7 @@ import "./styles/shell.css";
 
 import { applySeedTheme } from "./seed/theme";
 import { mountHostShell } from "./components/host/shell";
-import { startHost } from "./app/host";
+import { PREFERENCES_LABEL, startHost } from "./app/host";
 
 const root = document.getElementById("app");
 if (root === null) {
@@ -12,6 +12,10 @@ if (root === null) {
 
 applySeedTheme();
 void startHost(root).then((handle) => {
-  mountHostShell(root, "Transly", handle.status);
+  // The preferences window is owned by its feature mount; the launcher keeps
+  // the quiet host shell until T21 adds entries.
+  if (handle.windowLabel !== PREFERENCES_LABEL) {
+    mountHostShell(root, "Transly", handle.status);
+  }
   window.addEventListener("beforeunload", () => handle.unmount(), { once: true });
 });
