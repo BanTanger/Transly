@@ -1,3 +1,12 @@
+/* The host mounts the backup view into this container below the preferences
+   surface (P14 keeps it out of the five settings categories). It is a
+   non-shrinking section, so the preferences surface above never collapses. */
+.backup-surface {
+  flex: none;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+
 .backup {
   display: flex;
   flex-direction: column;

@@ -24,6 +24,13 @@ body {
   overflow: hidden;
 }
 
+/* The preferences window stacks the five-category surface and the backup view
+   vertically. The surface keeps its full 720x520 height (`.preferences` is
+   `flex: none`) and the backup view is reached by scrolling below it. */
+#app.preferences-window {
+  overflow-y: auto;
+}
+
 .window-bar {
   flex: none;
   display: flex;

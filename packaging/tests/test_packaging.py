@@ -519,6 +519,57 @@ class AuditResourceTests(unittest.TestCase):
             self.assertTrue(any("signature does not verify" in failure for failure in report.failures))
 
 
+class AuditConfigTests(unittest.TestCase):
+    @staticmethod
+    def write_config(root: Path, capability: dict) -> None:
+        config_dir = root / "src-tauri" / "capabilities"
+        config_dir.mkdir(parents=True)
+        (root / "src-tauri" / "tauri.conf.json").write_text(
+            json.dumps(
+                {
+                    "bundle": {
+                        "createUpdaterArtifacts": False,
+                        "resources": {"../build/desktop-resources/": "desktop-resources"},
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        (config_dir / "cap.json").write_text(json.dumps(capability), encoding="utf-8")
+
+    @staticmethod
+    def check(root: Path) -> audit.Report:
+        report = audit.Report()
+        audit.check_config(root, report)
+        return report
+
+    def test_the_delivered_floating_ball_window_is_accepted(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_config(
+                root,
+                {
+                    "identifier": "floating-ball",
+                    "windows": ["floating-ball"],
+                    "permissions": ["core:window:allow-start-dragging"],
+                },
+            )
+            self.assertEqual(self.check(root).failures, [])
+
+    def test_an_unknown_window_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_config(
+                root,
+                {"identifier": "evil", "windows": ["evil-window"], "permissions": ["core:default"]},
+            )
+            failures = self.check(root).failures
+            self.assertTrue(
+                any("targets unexpected window evil-window" in failure for failure in failures),
+                failures,
+            )
+
+
 class ContractDeadlineTests(unittest.TestCase):
     def test_the_audit_pins_the_design_deadlines(self) -> None:
         # ``docs/design/20-desktop-integration.md`` §1 gives the control thread
