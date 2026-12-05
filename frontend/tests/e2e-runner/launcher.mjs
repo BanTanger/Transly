@@ -355,17 +355,6 @@ async function main() {
 
   const hidden = hideOthers();
   let recorder = null;
-  if (options.record) {
-    const target = options.record === true || options.record === null
-      ? join(outDir, "launcher-run.mov")
-      : resolve(options.record);
-    recorder = spawn("ffmpeg", [
-      "-hide_banner", "-loglevel", "error", "-y",
-      "-f", "avfoundation", "-pixel_format", "uyvy422", "-i", `${options.screenDevice}:none`,
-      "-t", "300", target,
-    ], { stdio: ["ignore", "ignore", "inherit"] });
-    await new Promise((done) => setTimeout(done, 1200));
-  }
 
   try {
     // Phase 1: run a translation.
@@ -382,6 +371,20 @@ async function main() {
     const startShot = screenshot("launcher-start");
     const startLuma = windowLuma(startShot);
     record("L4 painted", startLuma !== null && startLuma > 5, `luma=${startLuma}`);
+
+    // Recording starts after the app is up: an avfoundation capture taken first
+    // keeps LaunchServices from starting the process we mean to drive.
+    if (options.record) {
+      const target = options.record === true || options.record === null
+        ? join(outDir, "launcher-run.mov")
+        : resolve(options.record);
+      recorder = spawn("ffmpeg", [
+        "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "avfoundation", "-pixel_format", "uyvy422", "-i", `${options.screenDevice}:none`,
+        "-t", "300", target,
+      ], { stdio: ["ignore", "ignore", "inherit"] });
+      await new Promise((done) => setTimeout(done, 1500));
+    }
 
     const typed = pasteInto("粘贴要翻译的文本", SAMPLE_JA);
     record("L5 text typed", typed.ok, typed.ok ? SAMPLE_JA : typed.stderr);
