@@ -17,12 +17,12 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const USAGE = `Usage: node tests/e2e-runner/host.mjs --app <Transly.app> [options]
 
-  --suite <name>      suite to run (only "host")
-  --app <path>        Transly.app bundle to launch
+  --suite <name>      suite to run ("host" or "glossary-history")
+  --app <path>        Transly.app bundle to launch (required for "host")
   --out <dir>         evidence directory (default <app>/../../evidence)
   --record <mov>      record the run to this .mov with ffmpeg avfoundation
   --keep-open         do not quit the app at the end
@@ -42,25 +42,20 @@ for (let index = 2; index < process.argv.length; index += 1) {
     case "--keep-open": options.keepOpen = true; break;
     case "--timeout": options.timeout = Number(next()); break;
     case "-h": case "--help": console.log(USAGE); process.exit(0); break;
+    // pnpm forwards its own `--` separator to the script; ignore it.
+    case "--": break;
     default: console.error(`unknown option ${arg}\n${USAGE}`); process.exit(2);
   }
 }
 
-if (options.suite !== "host") {
-  console.error(`unknown suite ${JSON.stringify(options.suite)}; only "host" is implemented`);
+const SUITES = new Set(["host", "glossary-history"]);
+if (!SUITES.has(options.suite)) {
+  console.error(`unknown suite ${JSON.stringify(options.suite)}; expected "host" or "glossary-history"`);
   process.exit(2);
 }
-if (!options.app) {
-  console.error(`--app is required\n${USAGE}`);
+if (options.suite === "host" && !options.app) {
+  console.error(`--app is required for the host suite\n${USAGE}`);
   process.exit(2);
-}
-
-const app = resolve(options.app);
-const executable = findExecutable(app);
-const manifestPath = join(app, "Contents", "Resources", "build-manifest.json");
-if (!existsSync(app) || executable === null) {
-  console.error(`FAIL: ${app} is not a Transly.app bundle`);
-  process.exit(1);
 }
 
 function findExecutable(bundle) {
@@ -76,22 +71,84 @@ function findExecutable(bundle) {
   }
   return null;
 }
-const manifest = existsSync(manifestPath)
-  ? JSON.parse(readFileSync(manifestPath, "utf8"))
-  : { build_id: "unknown" };
-const buildId = manifest.build_id ?? "unknown";
-const requestedOut = resolve(options.out ?? join(app, "..", "..", "evidence", buildId));
-mkdirSync(requestedOut, { recursive: true });
-const outDir = realpathSync(requestedOut);
 
 const results = [];
 function record(name, ok, detail) {
   results.push({ name, ok, detail });
-  console.log(`${ok ? "PASS" : "FAIL"} ${name}${detail ? ` — ${detail}` : ""}`);
+  const label = ok === true ? "PASS" : ok === false ? "FAIL" : "UNVERIFIED";
+  console.log(`${label} ${name}${detail ? ` — ${detail}` : ""}`);
 }
 
 function run(command, args, opts = {}) {
   return execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts });
+}
+
+// App-dependent state. `glossary-history` treats a missing or unreachable app
+// as a NOT VERIFIED gate, never a hard exit, so `app` may stay null.
+const app = options.app ? resolve(options.app) : null;
+const executable = app === null ? null : findExecutable(app);
+const manifestPath = app === null ? null : join(app, "Contents", "Resources", "build-manifest.json");
+const appReachable = app !== null && existsSync(app) && executable !== null;
+if (options.suite === "host" && !appReachable) {
+  console.error(`FAIL: ${app} is not a Transly.app bundle`);
+  process.exit(1);
+}
+const manifest =
+  app !== null && manifestPath !== null && existsSync(manifestPath)
+    ? JSON.parse(readFileSync(manifestPath, "utf8"))
+    : { build_id: "unknown" };
+const buildId = manifest.build_id ?? "unknown";
+const defaultOut =
+  app === null
+    ? join(tmpdir(), "transly-evidence", buildId)
+    : join(app, "..", "..", "evidence", buildId);
+const requestedOut = resolve(options.out ?? defaultOut);
+mkdirSync(requestedOut, { recursive: true });
+const outDir = realpathSync(requestedOut);
+
+/** Write the JSON report and exit with the suite's pass/fail status. */
+function finish(suite, extra = {}) {
+  const failed = results.filter((result) => result.ok === false);
+  const unverified = results.filter((result) => result.ok === null);
+  const report = {
+    build_id: buildId,
+    suite,
+    started_at: new Date().toISOString(),
+    results,
+    ...extra,
+  };
+  const reportPath = join(outDir, `${suite}-report.json`);
+  writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
+  const verdict = failed.length > 0 ? "FAIL" : unverified.length > 0 ? "UNVERIFIED" : "PASS";
+  console.log(`\n${verdict} ${suite} suite — ${reportPath}`);
+  process.exit(failed.length === 0 ? 0 : 1);
+}
+
+/** Compile the accessibility driver once, or return null when unavailable. */
+function compileDriver() {
+  const source = join(dirname(new URL(import.meta.url).pathname), "ui-driver.swift");
+  const binary = join(tmpdir(), "transly-ui-driver");
+  if (!existsSync(source)) return null;
+  try {
+    execFileSync("swiftc", ["-O", source, "-o", binary], { stdio: "inherit" });
+    return binary;
+  } catch {
+    return null;
+  }
+}
+
+/** Feature mount ids from the generated Rust registry. */
+function readMounts(repoRoot) {
+  const path = join(repoRoot, "src-tauri", "src", "ui_registry_generated.rs");
+  if (!existsSync(path)) return [];
+  const source = readFileSync(path, "utf8");
+  const marker = "pub(crate) static MOUNTS: &[&str] = &[";
+  const start = source.indexOf(marker);
+  if (start < 0) return [];
+  const body = source.slice(start + marker.length);
+  const end = body.indexOf("];");
+  if (end < 0) return [];
+  return [...body.slice(0, end).matchAll(/"([a-z0-9_]+)"/g)].map((match) => match[1]);
 }
 
 function codeSignVerified() {
@@ -247,23 +304,89 @@ async function main() {
   const residual = pids("transly-engine").filter((line) => !line.includes("e2e-runner"));
   record("H7 no engine residue", residual.length === 0, residual.join("; ") || "none");
 
-  const failed = results.filter((result) => !result.ok);
-  const report = {
-    build_id: buildId,
-    suite: "host",
-    app,
-    started_at: new Date().toISOString(),
-    results,
-    stderr_tail: stderr.split("\n").slice(-20).join("\n"),
-  };
-  const reportPath = join(outDir, "host-report.json");
   writeFileSync(logPath, stderr);
-  writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
-  console.log(`\n${failed.length === 0 ? "PASS" : "FAIL"} host suite — ${reportPath}`);
-  process.exit(failed.length === 0 ? 0 : 1);
+  finish("host", { app, stderr_tail: stderr.split("\n").slice(-20).join("\n") });
 }
 
-main().catch((error) => {
-  console.error(`FAIL host suite: ${error?.stack ?? error}`);
+/**
+ * T23 glossary-history suite. The non-window checks run against the frozen
+ * registry and mount table and need no installed app; the real-window overlay
+ * check runs only when an app is reachable and is otherwise recorded as NOT
+ * VERIFIED.
+ */
+async function runGlossaryHistory() {
+  const repoRoot = resolve(process.cwd(), "..");
+
+  const registryOk = (() => {
+    try {
+      run("python3", [join(repoRoot, "scripts", "generate-ui-registry.py"), "--check"]);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  record("G0 registry in sync", registryOk, "generate-ui-registry --check");
+  const mounts = readMounts(repoRoot);
+  record("G1 glossary mount listed", mounts.includes("glossary"), mounts.join(","));
+  record("G2 history mount listed", mounts.includes("history"), mounts.join(","));
+
+  if (!appReachable) {
+    record("G3 real-window overlays", null, "NOT VERIFIED: no installed app");
+    finish("glossary-history", { app: options.app ?? "no installed app" });
+    return;
+  }
+
+  record("G3 bundle", true, app);
+  try { run("pkill", ["-f", "Contents/MacOS/transly-app"]); } catch { /* none running */ }
+  await new Promise((done) => setTimeout(done, 800));
+  const logPath = join(tmpdir(), `transly-glossary-history-${process.pid}.log`);
+  writeFileSync(logPath, "");
+  run("open", ["-n", "--stderr", logPath, "--stdout", `${logPath}.out`, app]);
+  const readLog = () => (existsSync(logPath) ? readFileSync(logPath, "utf8") : "");
+  let stderr = "";
+  const ready = await waitFor(() => {
+    stderr = readLog();
+    return /job_host_ready|job_host_skip/.test(stderr);
+  }, options.timeout);
+  record(
+    "G4 job host",
+    /job_host_ready/.test(stderr),
+    ready ? (stderr.match(/job_host_\w+/g) ?? []).join(",") : "no job_host line",
+  );
+  await new Promise((done) => setTimeout(done, 1200));
+
+  const driver = compileDriver();
+  if (driver === null) {
+    record("G5 overlay buttons", false, "driver unavailable");
+  } else {
+    try {
+      const buttons = run(driver, ["list-buttons"]);
+      record(
+        "G5 overlay buttons",
+        /术语/.test(buttons) && /历史/.test(buttons),
+        `术语=${/术语/.test(buttons)} 历史=${/历史/.test(buttons)}`,
+      );
+    } catch (error) {
+      record("G5 overlay buttons", false, String(error));
+    }
+  }
+
+  if (!options.keepOpen) {
+    try { run("osascript", ["-e", 'quit app "Transly"']); } catch { /* fall through to kill */ }
+    const gone = await waitFor(() => pids(executable).length === 0, 8000);
+    if (!gone) {
+      try { run("pkill", ["-f", "Contents/MacOS/transly-app"]); } catch { /* gone */ }
+    }
+  }
+
+  const residual = pids("transly-engine").filter((line) => !line.includes("e2e-runner"));
+  record("G6 no engine residue", residual.length === 0, residual.join("; ") || "none");
+
+  finish("glossary-history", { app, stderr_tail: stderr.split("\n").slice(-20).join("\n") });
+}
+
+const runner = options.suite === "host" ? main : runGlossaryHistory;
+runner().catch((error) => {
+  console.error(`FAIL ${options.suite} suite: ${error?.stack ?? error}`);
   process.exit(1);
 });
