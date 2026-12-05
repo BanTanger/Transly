@@ -731,15 +731,17 @@ def _isolate_protocol_streams() -> tuple[BinaryIO, BinaryIO]:
 
 
 def _configure_test_fixtures(argv: list[str] | None) -> None:
-    """Enable the OCR fixture seam only through the explicit engine argument.
+    """Enable the OCR/ASR fixture seams only through the explicit engine argument.
 
-    ``TRANSLY_OCR_FIXTURE`` is never read by the engine; the seam is reachable
-    only when the process is launched with ``--test-fixtures <dir>`` (which only
-    the developer driver passes). The inherited environment variable is scrubbed
-    here so no later layer can read it either.
+    ``TRANSLY_OCR_FIXTURE`` and ``TRANSLY_ASR_FIXTURE`` are never read by the
+    engine; the seams are reachable only when the process is launched with
+    ``--test-fixtures <dir>`` (which only the developer driver passes). The
+    inherited environment variables are scrubbed here so no later layer can read
+    them either.
     """
 
     os.environ.pop("TRANSLY_OCR_FIXTURE", None)
+    os.environ.pop("TRANSLY_ASR_FIXTURE", None)
     if argv is None:
         argv = sys.argv[1:]
     directory: str | None = None
@@ -751,9 +753,11 @@ def _configure_test_fixtures(argv: list[str] | None) -> None:
                 directory = argv[index + 1]
                 index += 1
         index += 1
+    from transly_engine.asr.fixtures import configure_test_fixtures as configure_asr
     from transly_engine.ocr.fixtures import configure_test_fixtures
 
     configure_test_fixtures(directory)
+    configure_asr(directory)
 
 
 def main(
