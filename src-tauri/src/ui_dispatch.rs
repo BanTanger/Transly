@@ -4,27 +4,31 @@
 //! host sees it. A name outside the table is `INVALID_ARGUMENT`; a host that is
 //! not mounted is a retryable `INTERNAL_ERROR`, never a silent success.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use serde_json::Value;
+use serde_json::{json, Value};
+use tauri::ipc::Channel;
 use tauri::State;
 
-use transly_core::{ApiError, ErrorCode};
+use transly_core::{ApiError, ErrorCode, Id};
 
 use crate::jobs::error::api_error;
 use crate::jobs::host::JobHost;
+use crate::ui_subscription::{Sink, SubscriptionHub};
 
-/// Owns the one `JobHost`. `None` means this build mounted the window without a
-/// usable engine/store; commands answer `error.host_unavailable` instead of
-/// pretending the feature exists.
+/// Owns the one `JobHost` and the live event subscriptions. `None` means this
+/// build mounted the window without a usable engine/store; commands answer
+/// `error.host_unavailable` instead of pretending the feature exists.
 pub struct UiHost {
     host: Mutex<Option<JobHost>>,
+    subscriptions: SubscriptionHub,
 }
 
 impl UiHost {
     pub fn new(host: Option<JobHost>) -> Self {
         Self {
             host: Mutex::new(host),
+            subscriptions: SubscriptionHub::new(),
         }
     }
 
@@ -37,7 +41,49 @@ impl UiHost {
         }
     }
 
+    /// Resolve one `transly://asset/` request to committed bytes.
+    ///
+    /// `original` is the Asset row's stored relative path; other variants are
+    /// sibling files under `assets/<id>/`. The row lookup is the only way in, so
+    /// an id the store never committed cannot be read even if the URL is forged.
+    pub(crate) fn asset_file(&self, asset_id: &Id, variant: &str) -> Option<(Vec<u8>, &'static str)> {
+        let (assets, relative) = {
+            let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+            let host = guard.as_ref()?;
+            let inner = host.host();
+            let asset = inner.db.get_asset(asset_id).ok()?;
+            let relative = if variant == "original" {
+                asset.relative_path
+            } else {
+                let mut found = None;
+                for extension in ["png", "jpg", "jpeg", "webp", "pdf"] {
+                    let name = format!("{variant}.{extension}");
+                    let Ok(relative) =
+                        transly_store::Assets::asset_relative_path(asset_id, &name)
+                    else {
+                        continue;
+                    };
+                    if inner
+                        .assets
+                        .absolute(&relative)
+                        .map(|path| path.is_file())
+                        .unwrap_or(false)
+                    {
+                        found = Some(relative);
+                        break;
+                    }
+                }
+                found?
+            };
+            (inner.assets.clone(), relative)
+        };
+        let absolute = assets.absolute(&relative).ok()?;
+        let bytes = std::fs::read(absolute).ok()?;
+        Some((bytes, content_type(&relative)))
+    }
+
     pub fn shutdown(&self) {
+        self.subscriptions.close_all();
         let taken = {
             let mut guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
             guard.take()
@@ -86,4 +132,86 @@ pub fn ui_commands() -> Vec<&'static str> {
 #[tauri::command]
 pub fn ui_status(state: State<'_, UiHost>) -> &'static str {
     state.status()
+}
+
+/// Establish a job event subscription and return the snapshot it starts from.
+///
+/// The snapshot is read from the canonical store under the same lock that opens
+/// the receiver, so no event between the two is lost. `after_event_seq` is
+/// accepted for protocol compatibility but never rewinds the snapshot: the
+/// snapshot is authoritative and the WebView drops events it already covers.
+#[tauri::command]
+pub fn desktop_subscribe(
+    state: State<'_, UiHost>,
+    channel: Channel<Value>,
+    job_id: String,
+    after_event_seq: Option<u64>,
+) -> Result<Value, ApiError> {
+    let job_id = Id::try_from(job_id).map_err(|_| {
+        api_error(ErrorCode::InvalidArgument, "command.invalid_arguments", false)
+    })?;
+    let _ = after_event_seq;
+
+    let (receiver, snapshot) = {
+        let guard = state
+            .host
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let Some(host) = guard.as_ref() else {
+            return Err(api_error(
+                ErrorCode::InternalError,
+                "error.host_unavailable",
+                true,
+            ));
+        };
+        let receiver = host.subscribe();
+        let snapshot = host.invoke("get_job", json!({ "job_id": job_id.as_str() }))?;
+        (receiver, snapshot)
+    };
+    let snapshot_seq = snapshot
+        .get("event_seq")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| {
+            api_error(ErrorCode::InternalError, "command.serialize", false)
+        })?;
+
+    let sink: Sink = Arc::new(move |value| {
+        let _ = channel.send(value);
+    });
+    let subscription_id = state
+        .subscriptions
+        .open(job_id, snapshot_seq, receiver, sink);
+    Ok(json!({
+        "schema_version": 1,
+        "ok": true,
+        "data": {
+            "subscription_id": subscription_id,
+            "snapshot": snapshot,
+            "event_seq": snapshot_seq,
+        },
+    }))
+}
+
+/// Ack the highest applied `event_seq`. A stale or closed subscription is a
+/// no-op; the WebView may ack after it already resubscribed.
+#[tauri::command]
+pub fn desktop_ack(
+    state: State<'_, UiHost>,
+    subscription_id: String,
+    event_seq: u64,
+) -> Result<Value, ApiError> {
+    state.subscriptions.ack(&subscription_id, event_seq);
+    Ok(json!({ "schema_version": 1, "ok": true, "data": null }))
+}
+
+/// Content type from the asset file extension. Only the formats §5 names are
+/// served; anything else is an opaque download.
+fn content_type(relative_path: &str) -> &'static str {
+    match relative_path.rsplit('.').next().unwrap_or_default() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
 }

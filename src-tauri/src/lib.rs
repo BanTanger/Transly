@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod asset_scheme;
 mod bootstrap;
 mod commands;
 pub mod file_grants;
@@ -10,6 +11,7 @@ mod pipeline_handlers;
 mod pipeline_registry;
 pub mod ui_dispatch;
 mod ui_registry;
+pub mod ui_subscription;
 
 pub use bootstrap::{
     BootstrapError, BootstrapStatus, BuildManifest, DesktopRuntime, PackageLayout,
@@ -23,10 +25,15 @@ use crate::ui_dispatch::UiHost;
 /// both exit hooks stop it with a bounded deadline.
 pub fn run() {
     let app = tauri::Builder::default()
+        .register_uri_scheme_protocol("transly", |app, request| {
+            asset_scheme::handle(app, request)
+        })
         .invoke_handler(tauri::generate_handler![
             ui_dispatch::ui_invoke,
             ui_dispatch::ui_commands,
-            ui_dispatch::ui_status
+            ui_dispatch::ui_status,
+            ui_dispatch::desktop_subscribe,
+            ui_dispatch::desktop_ack
         ])
         .setup(|app| {
             bootstrap::install(&app.handle());
