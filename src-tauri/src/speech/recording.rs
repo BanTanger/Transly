@@ -189,8 +189,10 @@ pub fn record(
                 }
             },
             Ok(None) => {
-                set_end(&end, RecordingEnd::DeviceLost);
-                break;
+                // An idle poll with no frame yet: keep polling so a user stop
+                // is still observed. A true device loss arrives as
+                // `Err(AudioCaptureError::DeviceLost)` below.
+                continue;
             }
             Err(AudioCaptureError::DeviceLost) => {
                 set_end(&end, RecordingEnd::DeviceLost);
@@ -360,5 +362,74 @@ mod tests {
         );
         assert_eq!(result.end, RecordingEnd::Stopped);
         assert_eq!(result.frame_count, 0);
+    }
+
+    /// A synthetic stream that reports no frame (an idle poll) until the
+    /// recording is stopped. The small sleep models the platform's 200 ms
+    /// `recv_timeout` without spinning the recording loop.
+    struct IdleStream;
+
+    impl AudioStream for IdleStream {
+        fn next_frame(&mut self) -> Result<Option<PcmFrame>, AudioCaptureError> {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            Ok(None)
+        }
+
+        fn stop(&mut self) {}
+    }
+
+    #[test]
+    fn an_idle_capture_is_not_a_device_loss() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let limits = RecordingLimits::default();
+        let sink = Box::new(CountingSink {
+            bytes: 0,
+            frames: 0,
+            write_delay: std::time::Duration::ZERO,
+        });
+        let record_stop = Arc::clone(&stop);
+        let handle = std::thread::spawn(move || {
+            record(
+                Box::new(IdleStream),
+                sink,
+                &limits,
+                Arc::new(|| u64::MAX),
+                record_stop,
+            )
+        });
+        // Let the recording observe the idle poll, then stop it: an idle
+        // capture must report a clean stop, never a device loss.
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        stop.store(true, Ordering::SeqCst);
+        let result = handle.join().expect("record thread");
+        assert_eq!(result.end, RecordingEnd::Stopped);
+        assert_eq!(result.frame_count, 0);
+    }
+
+    #[test]
+    fn a_disconnected_capture_is_a_device_loss() {
+        struct LostStream;
+        impl AudioStream for LostStream {
+            fn next_frame(&mut self) -> Result<Option<PcmFrame>, AudioCaptureError> {
+                Err(AudioCaptureError::DeviceLost)
+            }
+
+            fn stop(&mut self) {}
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let limits = RecordingLimits::default();
+        let sink = Box::new(CountingSink {
+            bytes: 0,
+            frames: 0,
+            write_delay: std::time::Duration::ZERO,
+        });
+        let result = record(
+            Box::new(LostStream),
+            sink,
+            &limits,
+            Arc::new(|| u64::MAX),
+            Arc::clone(&stop),
+        );
+        assert_eq!(result.end, RecordingEnd::DeviceLost);
     }
 }

@@ -436,17 +436,11 @@ impl AudioStream for AudioQueueStream {
         while self.leftover.len() < PCM_FRAME_BYTES {
             match self.receiver.recv_timeout(std::time::Duration::from_millis(200)) {
                 Ok(bytes) => self.leftover.extend_from_slice(&bytes),
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Timeout) => return Ok(None),
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    if self.leftover.is_empty() {
-                        return Ok(None);
-                    }
-                    break;
+                    return Err(AudioCaptureError::DeviceLost);
                 }
             }
-        }
-        if self.leftover.len() < PCM_FRAME_BYTES {
-            return Ok(None);
         }
         let frame: Vec<u8> = self.leftover.drain(..PCM_FRAME_BYTES).collect();
         Ok(Some(PcmFrame::from_bytes(frame)))
@@ -821,9 +815,8 @@ impl AudioStream for ScreencaptureStream {
                 Ok(Some(PcmFrame::from_bytes(bytes)))
             }
             Ok(_) => Err(AudioCaptureError::Internal),
-            Err(mpsc::RecvTimeoutError::Timeout) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                Ok(None)
-            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(AudioCaptureError::DeviceLost),
         }
     }
 

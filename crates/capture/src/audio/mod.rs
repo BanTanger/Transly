@@ -107,9 +107,11 @@ pub enum AudioCaptureError {
 
 /// A live capture session delivering normalized PCM frames.
 ///
-/// The recording loop pulls frames with [`AudioStream::next_frame`]; `None` is
-/// a clean end of stream (device stopped on its own), and an `Err` classifies
-/// the failure. [`AudioStream::stop`] releases the device.
+/// The recording loop pulls frames with [`AudioStream::next_frame`]. `Ok(None)`
+/// means no frame is available right now (an idle poll, not a device loss), so
+/// the caller keeps polling and re-checks its stop flag. A device that truly
+/// disappears returns [`AudioCaptureError::DeviceLost`]. [`AudioStream::stop`]
+/// releases the device.
 pub trait AudioStream: Send {
     fn next_frame(&mut self) -> Result<Option<PcmFrame>, AudioCaptureError>;
     fn stop(&mut self);

@@ -15,7 +15,6 @@ use std::sync::{mpsc, Arc};
 
 use crate::audio::{
     AudioCaptureError, AudioDevice, AudioSource, AudioStream, PcmFrame, PCM_FRAME_BYTES,
-    PCM_SAMPLE_RATE,
 };
 
 // ---------------------------------------------------------------------------
@@ -35,6 +34,10 @@ const DEVICE_STATE_ACTIVE: u32 = 1;
 const AUDCLNT_SHAREMODE_SHARED: i32 = 0;
 const AUDCLNT_STREAMFLAGS_LOOPBACK: u32 = 0x0002_0000;
 const AUDCLNT_BUFFERFLAGS_SILENT: u32 = 0x2;
+// COM apartment modes and results for the capture thread (ole32).
+const COINIT_MULTITHREADED: u32 = 0x0;
+const S_FALSE: HRESULT = 1;
+const RPC_E_CHANGED_MODE: HRESULT = 0x8001_0106u32 as i32;
 
 // CLSID_MMDeviceEnumerator
 const CLSID_MMDEV: [u8; 16] = [
@@ -60,6 +63,8 @@ extern "system" {
         ppv: *mut *mut c_void,
     ) -> HRESULT;
     fn CoTaskMemFree(pv: *mut c_void);
+    fn CoInitializeEx(pv_reserved: *mut c_void, co_init: u32) -> HRESULT;
+    fn CoUninitialize();
 }
 
 // COM interfaces are exposed as raw vtables; every call is a classified attempt,
@@ -172,6 +177,12 @@ struct WasapiStream {
 
 unsafe impl Send for WasapiStream {}
 
+/// A raw COM interface pointer made `Send` so the capture thread can take
+/// ownership of the capture client across the spawn boundary. The pointer is
+/// only dereferenced from that single capture thread, so the send is sound.
+struct SendPtr(*mut c_void);
+unsafe impl Send for SendPtr {}
+
 impl WasapiStream {
     fn start(source: AudioSource, _device_id: Option<&str>) -> Result<Self, AudioCaptureError> {
         let mut enumerator: *mut c_void = std::ptr::null_mut();
@@ -249,7 +260,7 @@ impl WasapiStream {
 
         let (sender, receiver) = mpsc::sync_channel::<Vec<u8>>(512);
         let stopped = Arc::new(AtomicBool::new(false));
-        let capture_client_for_thread = capture_client;
+        let capture_client_for_thread = SendPtr(capture_client);
         let stopped_for_thread = Arc::clone(&stopped);
         std::thread::Builder::new()
             .name("transly-wasapi-capture".to_owned())
@@ -267,40 +278,54 @@ impl WasapiStream {
 }
 
 fn run_capture_loop(
-    capture_client: *mut c_void,
+    capture_client: SendPtr,
     sender: mpsc::SyncSender<Vec<u8>>,
     stopped: Arc<AtomicBool>,
 ) {
-    let vtable = unsafe { &*(*(capture_client as *const *const IAudioCaptureClientVtbl)) };
-    while !stopped.load(Ordering::SeqCst) {
-        let mut packet_size: u32 = 0;
-        let status = unsafe { (vtable.get_next_packet_size)(capture_client, &mut packet_size) };
-        if status != S_OK {
-            break;
+    // WASAPI COM calls require the calling thread to own a COM apartment.
+    // `S_OK` means we initialized MTA here and own it; `S_FALSE` means MTA was
+    // already active, and `RPC_E_CHANGED_MODE` means another mode is active
+    // but the vtable calls below remain usable. Only the apartment we
+    // initialized is balanced with `CoUninitialize`.
+    let init = unsafe { CoInitializeEx(std::ptr::null_mut(), COINIT_MULTITHREADED) };
+    let usable = init == S_OK || init == S_FALSE || init == RPC_E_CHANGED_MODE;
+    if usable {
+        let capture_client = capture_client.0;
+        let vtable = unsafe { &*(*(capture_client as *const *const IAudioCaptureClientVtbl)) };
+        while !stopped.load(Ordering::SeqCst) {
+            let mut packet_size: u32 = 0;
+            let status = unsafe { (vtable.get_next_packet_size)(capture_client, &mut packet_size) };
+            if status != S_OK {
+                break;
+            }
+            if packet_size == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                continue;
+            }
+            let mut data: *mut u8 = std::ptr::null_mut();
+            let mut frames: u32 = 0;
+            let mut flags: u32 = 0;
+            let status = unsafe {
+                (vtable.get_buffer)(
+                    capture_client,
+                    &mut data,
+                    &mut frames,
+                    &mut flags,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            };
+            if status == S_OK && !data.is_null() && flags & AUDCLNT_BUFFERFLAGS_SILENT == 0 {
+                // Two bytes per frame (16-bit mono).
+                let bytes =
+                    unsafe { std::slice::from_raw_parts(data, (frames as usize) * 2) }.to_vec();
+                let _ = sender.try_send(bytes);
+            }
+            unsafe { (vtable.release_buffer)(capture_client, frames) };
         }
-        if packet_size == 0 {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            continue;
-        }
-        let mut data: *mut u8 = std::ptr::null_mut();
-        let mut frames: u32 = 0;
-        let mut flags: u32 = 0;
-        let status = unsafe {
-            (vtable.get_buffer)(
-                capture_client,
-                &mut data,
-                &mut frames,
-                &mut flags,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
-        if status == S_OK && !data.is_null() && flags & AUDCLNT_BUFFERFLAGS_SILENT == 0 {
-            // Two bytes per frame (16-bit mono).
-            let bytes = unsafe { std::slice::from_raw_parts(data, (frames as usize) * 2) }.to_vec();
-            let _ = sender.try_send(bytes);
-        }
-        unsafe { (vtable.release_buffer)(capture_client, frames) };
+    }
+    if init == S_OK {
+        unsafe { CoUninitialize() };
     }
 }
 
@@ -312,17 +337,11 @@ impl AudioStream for WasapiStream {
         while self.leftover.len() < PCM_FRAME_BYTES {
             match self.receiver.recv_timeout(std::time::Duration::from_millis(200)) {
                 Ok(bytes) => self.leftover.extend_from_slice(&bytes),
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Timeout) => return Ok(None),
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    if self.leftover.is_empty() {
-                        return Ok(None);
-                    }
-                    break;
+                    return Err(AudioCaptureError::DeviceLost);
                 }
             }
-        }
-        if self.leftover.len() < PCM_FRAME_BYTES {
-            return Ok(None);
         }
         let frame: Vec<u8> = self.leftover.drain(..PCM_FRAME_BYTES).collect();
         Ok(Some(PcmFrame::from_bytes(frame)))
