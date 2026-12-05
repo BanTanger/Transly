@@ -203,9 +203,15 @@ function windowBounds() {
     "        print(w.get('kCGWindowBounds')); break",
   ].join("\n");
   const result = spawnSync("python3", ["-c", script], { encoding: "utf8" });
-  const numbers = (result.stdout ?? "").match(/-?\d+(\.\d+)?/g);
-  if (numbers === null || numbers.length < 4) return null;
-  const [x, y, width, height] = numbers.slice(0, 4).map(Number);
+  const read = (key) => {
+    const match = new RegExp(`${key}\\s*=\\s*([-0-9.]+)`).exec(result.stdout ?? "");
+    return match === null ? null : Number(match[1]);
+  };
+  const height = read("Height");
+  const width = read("Width");
+  const x = read("X");
+  const y = read("Y");
+  if ([x, y, width, height].some((value) => value === null)) return null;
   return { x, y, width, height };
 }
 
@@ -240,15 +246,20 @@ let logPath = null;
 let launchCount = 0;
 
 async function launch() {
+  // A leftover instance would make `open` merely activate it, and the suite
+  // would drive whatever screen that process last showed.
+  quit();
+  await waitFor(() => pids(`${app}/Contents/MacOS`).length === 0, 10000, 200);
   launchCount += 1;
   logPath = join(outDir, `launcher-log-${launchCount}.txt`);
   writeFileSync(logPath, "");
   tryRun("open", ["--stderr", logPath, "--stdout", `${logPath}.out`, app]);
   const ready = await waitFor(() => {
-    if (!existsSync(logPath)) return false;
+    const running = pids(`${app}/Contents/MacOS`).length > 0;
+    if (!running || !existsSync(logPath)) return false;
     const text = readFileSync(logPath, "utf8");
     return /job_host_ready|job_host_skip/.test(text);
-  }, 30000);
+  }, 40000);
   await new Promise((done) => setTimeout(done, 1500));
   return ready;
 }
@@ -305,7 +316,7 @@ async function main() {
       : resolve(options.record);
     recorder = spawn("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-y",
-      "-f", "avfoundation", "-i", `${options.screenDevice}:none`,
+      "-f", "avfoundation", "-pixel_format", "uyvy422", "-i", `${options.screenDevice}:none`,
       "-t", "300", target,
     ], { stdio: ["ignore", "ignore", "inherit"] });
     await new Promise((done) => setTimeout(done, 1200));
