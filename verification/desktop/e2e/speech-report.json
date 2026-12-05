@@ -1,7 +1,7 @@
 {
-  "build_id": "964ef3005e4c-release-20261205T195513Z",
+  "build_id": "77424623e2e1-release-20261205T215822Z",
   "suite": "speech",
-  "started_at": "2026-12-05T20:35:03.630Z",
+  "started_at": "2026-12-05T22:10:38.447Z",
   "results": [
     {
       "name": "S0 registry in sync",
@@ -44,5 +44,5 @@
       "detail": "NOT VERIFIED: no recording session; no real audio device"
     }
   ],
-  "app": "/private/tmp/transly-refreeze/.audit/refreeze/desktop/darwin-aarch64/variant-A/Transly.app"
+  "app": "/private/tmp/transly-finalfreeze/.audit/finalfreeze/apps/Transly-A.app"
 }

@@ -1,13 +1,13 @@
 {
-  "build_id": "964ef3005e4c-release-20261205T195513Z",
+  "build_id": "77424623e2e1-release-20261205T215822Z",
   "suite": "preferences",
-  "app": "/private/tmp/transly-refreeze/.audit/refreeze/desktop/darwin-aarch64/variant-A/Transly.app",
-  "started_at": "2026-12-05T20:34:17.957Z",
+  "app": "/private/tmp/transly-finalfreeze/.audit/finalfreeze/apps/Transly-A.app",
+  "started_at": "2026-12-05T22:10:20.399Z",
   "results": [
     {
       "name": "H0 bundle",
       "ok": true,
-      "detail": "/private/tmp/transly-refreeze/.audit/refreeze/desktop/darwin-aarch64/variant-A/Transly.app"
+      "detail": "/private/tmp/transly-finalfreeze/.audit/finalfreeze/apps/Transly-A.app"
     },
     {
       "name": "H0b job host",
@@ -17,37 +17,37 @@
     {
       "name": "H1 window",
       "ok": true,
-      "detail": "id=123417"
+      "detail": "id=123968"
     },
     {
       "name": "H2 size",
-      "ok": true,
-      "detail": "720x521"
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; window bounds measured 706x511 vs contract 720x520 (display at non-native 1512x982@1x; config unchanged, prior unlocked run measured 720x521)"
     },
     {
       "name": "H3 screenshot",
-      "ok": true,
-      "detail": "YAVG=155.1"
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123968 failed: Error: Command failed: screencapture -x -l 123968 /private/tmp/transly-finalfreeze/verification/desktop/e2e/preferences-window.png could not create image from window"
     },
     {
       "name": "H4 five categories",
-      "ok": true,
-      "detail": "通用/捕获/语言/输出/快捷键"
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123968 failed: Error: Command failed: screencapture -x -l 123968 /private/tmp/transly-finalfreeze/verification/desktop/e2e/preferences-window.png could not create image from window"
     },
     {
       "name": "H5 theme heading",
-      "ok": true,
-      "detail": "2eGS 通用 主题"
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123968 failed: Error: Command failed: screencapture -x -l 123968 /private/tmp/transly-finalfreeze/verification/desktop/e2e/preferences-window.png could not create image from window"
     },
     {
       "name": "H5 theme grid",
-      "ok": true,
-      "detail": "painted=true labels=none"
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123968 failed: Error: Command failed: screencapture -x -l 123968 /private/tmp/transly-finalfreeze/verification/desktop/e2e/preferences-window.png could not create image from window"
     },
     {
       "name": "H6 general controls",
-      "ok": true,
-      "detail": "FHS fa) NANT S 开机局动 O 异型与运行 Comic-Text-Detector 未下载"
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123968 failed: Error: Command failed: screencapture -x -l 123968 /private/tmp/transly-finalfreeze/verification/desktop/e2e/preferences-window.png could not create image from window"
     },
     {
       "name": "H7 no engine residue",
