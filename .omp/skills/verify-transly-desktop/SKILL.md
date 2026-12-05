@@ -1,6 +1,6 @@
 ---
 name: verify-transly-desktop
-description: Verify a built Transly.app on macOS: launch window, engine handshake, package integrity, quit/restart hygiene, and the frozen command table with a real text Job.
+description: Verify a built Transly.app on macOS: launch window, engine handshake, package integrity, quit/restart hygiene, the frozen command table with a real text Job, the event subscription, the asset scheme, and the 720x520 preferences window.
 ---
 
 # verify-transly-desktop
@@ -78,9 +78,10 @@ open "$APP"; sleep 4; osascript -e 'tell application "Transly" to quit'; sleep 4
 
 Repeat five times for the consecutive start/stop case; keep the process list log.
 
-## 5. Real text Job through the frozen command table
+## 5. Frozen command table, text Job, event surface and asset scheme
 
-T31 F04 mounts the table and the Job host. Prove it in two layers.
+T31 F05 mounts the command table, the Job host, the event subscription and the
+`transly://asset/` scheme. Prove each layer.
 
 5a. Table and dispatcher:
 
@@ -100,12 +101,43 @@ cargo test -p transly-app --test ui_ipc -- --nocapture
 The test creates a Job, waits for `succeeded`, pages `list_segments`, reads
 `list_jobs`, cancels a second Job and asserts an unknown command is refused.
 The provider is a test stand-in (`local=false`); label it as such, never as
-local inference. The product action surface (T21) and the event subscription
-(`desktop_subscribe`/`desktop_ack`) are still absent, so a WebView-driven Job
-chain stays `NOT VERIFIED: no product action surface in this build` until they
-land.
+local inference.
 
-## 6. Matrix
+5c. Event subscription and `EVENT_GAP` (unit + integration, no window needed):
+
+```bash
+cargo test -p transly-app --test ui_events -- --nocapture
+```
+
+Pass: snapshot cursor, events after the snapshot forwarded, 65 unacked emits
+`{"type":"EVENT_GAP","reason":"unacked"}` and closes, acking each keeps it open,
+and the ack deadline emits `reason:"ack_timeout"`.
+
+5d. Asset scheme and real-window host suite (launches the installed app):
+
+```bash
+pnpm --dir frontend test:e2e -- --app "$APP" --out "$EVID"
+```
+
+Pass: H0-H7 — bundle, ad-hoc codesign, process, `job_host_ready`, 720x520
+window, luma, OCR `Transly Ready`, no engine residue. A black frame is a FAIL.
+The Tauri `Channel` command itself is code-inspected only; the hub rules are
+step 5c.
+
+## 6. Preferences window (T22)
+
+```bash
+pnpm --dir frontend test:e2e:preferences -- --app "$APP" --out "$EVID" --record "$EVID/preferences-run.mov"
+```
+
+Pass: a 720x520 `Preferences` window, five categories (通用/捕获/语言/输出/快捷键),
+the theme grid is painted, and the general controls (界面语言/开机启动) render.
+Six-theme rendering and instant apply are proven by
+`frontend/tests/preferences/mount.test.ts`; tesseract under-reads 12 px CJK, so
+the window gate is structural. A failed write must leave the visible value
+unchanged and show `设置不可用` without a raw exception.
+
+## 7. Matrix
 
 |case|check|
 |---|---|
@@ -119,6 +151,16 @@ land.
 |C8|package integrity: no weights, no updater, codesign verify|
 |C9|five consecutive start/stop|
 |C10|`python3 -m pytest packaging/tests`|
-|C11|text Job through the product action surface (step 5b until T21)|
+|C11|text Job through the frozen command table (step 5b)|
+|C12|event subscription + `EVENT_GAP` (step 5c)|
+|C13|real-window host suite (step 5d)|
+|C14|preferences window, five categories, theme grid (step 6)|
 
 Bind every artifact to `$BUILD_ID`. A rebuild invalidates older evidence.
+
+## Still absent in this build
+
+- Product action surface (T21) and provider sub-view (T24): a WebView-driven
+  Job chain stays `NOT VERIFIED: no product action surface in this build`.
+- Tray, hotkeys, floating ball and model-install six-state (T22 remainder).
+- Windows installer matrix (macOS host only here).
