@@ -140,6 +140,38 @@ function press(label) {
   return driverRun(["press", label]);
 }
 
+/** Centre of the first interactive element matching `needle`, in screen points. */
+function elementCentre(needle) {
+  const rect = driverRun(["rect", needle]).stdout;
+  for (const line of rect.split("\n")) {
+    const match = /^(AX\w+) pos=(-?\d+),(-?\d+) size=(\d+)x(\d+)/.exec(line);
+    if (match === null) continue;
+    const [, , x, y, width, height] = match;
+    return { x: Number(x) + Number(width) / 2, y: Number(y) + Number(height) / 2 };
+  }
+  return null;
+}
+
+/**
+ * Type into a web field the way a person does: click it, select all, paste.
+ * CGEvent typing is filtered by the WebView; the paste path is what actually
+ * reaches a WKWebView text control, and it also carries Japanese without an IME.
+ */
+function pasteInto(needle, text) {
+  const centre = elementCentre(needle);
+  if (centre === null) return { ok: false, stderr: `no element matches ${needle}` };
+  driverRun(["clickat", String(centre.x), String(centre.y)]);
+  const script = [
+    `set the clipboard to ${JSON.stringify(text)}`,
+    'tell application "System Events" to keystroke "a" using command down',
+    "delay 0.2",
+    'tell application "System Events" to keystroke "v" using command down',
+  ];
+  const args = [];
+  for (const line of script) args.push("-e", line);
+  return tryRun("osascript", args);
+}
+
 function dumpAx(name) {
   const dump = driverRun(["dump"]);
   writeFileSync(join(outDir, `${name}.ax.txt`), dump.stdout);
@@ -284,7 +316,7 @@ async function main() {
     const startLuma = windowLuma(startShot);
     record("L4 painted", startLuma !== null && startLuma > 5, `luma=${startLuma}`);
 
-    const typed = driverRun(["type", SAMPLE_JA]);
+    const typed = pasteInto("粘贴要翻译的文本", SAMPLE_JA);
     record("L5 text typed", typed.ok, typed.ok ? SAMPLE_JA : typed.stderr);
     await new Promise((done) => setTimeout(done, 400));
     writeFileSync(join(outDir, "launcher-typed.ax.txt"), dumpAx("launcher-typed"));
@@ -313,7 +345,7 @@ async function main() {
     // Phase 2: cancel a running job and prove it never reports success.
     press("返回首页");
     await new Promise((done) => setTimeout(done, 500));
-    driverRun(["type", SAMPLE_JA_2]);
+    pasteInto("粘贴要翻译的文本", SAMPLE_JA_2);
     await new Promise((done) => setTimeout(done, 300));
     press("翻译");
     const cancelled = await waitFor(async () => {
