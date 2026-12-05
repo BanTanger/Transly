@@ -169,8 +169,8 @@ case "press":
         FileHandle.standardError.write(Data("no pressable element contains \(needle)\n".utf8))
         exit(2)
     }
-    for candidate in candidates where press(candidate) { exit(0) }
-    // Web buttons reject AXPress; fall back to a click at the element's centre.
+    // A WebKit button reports AXPress success without running its handler, so a
+    // real click at the element's centre is the operation that matches a person.
     guard let first = candidates.first else { exit(2) }
     var position = CGPoint.zero
     var size = CGSize.zero
