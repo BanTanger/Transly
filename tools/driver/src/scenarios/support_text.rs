@@ -273,6 +273,7 @@ impl Host {
             cloud_enabled: true,
             dispatcher: None,
             local_runtime: None,
+            supervisor: None,
         };
         let inner = JobHost::open(config).map_err(|error| format!("open job host: {error:?}"))?;
         let events = inner.subscribe();
