@@ -12,7 +12,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-__all__ = ["fill_iou", "overflow_metrics", "polygon_area", "polygon_iou", "region_metrics"]
+__all__ = [
+    "fill_iou",
+    "overflow_metrics",
+    "polygon_area",
+    "polygon_iou",
+    "region_metrics",
+    "structure_metrics",
+    "visual_metrics",
+]
 
 
 def polygon_area(points: list[tuple[float, float]]) -> float:
@@ -229,3 +237,67 @@ def region_metrics(
     iou = fill_iou(predicted_regions, golden_regions)
     overflow = overflow_metrics(predicted_regions, golden_regions, work_dir=work_dir)
     return {"fill_iou": iou, "overflow": overflow}
+
+
+def structure_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Structure compliance (Q07): 1.0 unless a human record flags a structure
+    defect (page count/size/order, table cell ownership, comic reading order).
+
+    Structure is a human check, so an empty ``records`` list is ``missing_human``
+    and never a model-substituted pass — exactly like the rubric.
+    """
+
+    defects = sum(
+        1
+        for record in records
+        for defect in record.get("defects", [])
+        if defect.get("kind") == "structure"
+    )
+    if not records:
+        return {
+            "metric": "structure",
+            "value": None,
+            "structure_compliance": None,
+            "missing_human": True,
+            "missing_reason": "structure review pending",
+            "record_count": 0,
+        }
+    compliance = 1.0 if defects == 0 else 0.0
+    return {
+        "metric": "structure",
+        "value": compliance,
+        "structure_compliance": compliance,
+        "defects": defects,
+        "record_count": len(records),
+    }
+
+
+def visual_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Visual defects (Q07): count of human-flagged visual defects (erased line
+    art, residual source text, mismatched bubbles, missing/unreadable glyphs).
+
+    Visual defects are a human check, so an empty ``records`` list is
+    ``missing_human`` and never a model-substituted pass.
+    """
+
+    defects = sum(
+        1
+        for record in records
+        for defect in record.get("defects", [])
+        if defect.get("kind") == "visual"
+    )
+    if not records:
+        return {
+            "metric": "visual",
+            "value": None,
+            "visual_defects": None,
+            "missing_human": True,
+            "missing_reason": "visual review pending",
+            "record_count": 0,
+        }
+    return {
+        "metric": "visual",
+        "value": defects,
+        "visual_defects": defects,
+        "record_count": len(records),
+    }

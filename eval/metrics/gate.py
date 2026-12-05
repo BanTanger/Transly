@@ -90,6 +90,10 @@ def compute_sample_metrics(
         results["overflow"] = reg["overflow"]
         if "ocr_cer" in required:
             results["ocr_cer"] = _ocr_cer(actual, golden_content, manifest)
+        if "structure" in required:
+            results["structure"] = region.structure_metrics([])
+        if "visual" in required:
+            results["visual"] = region.visual_metrics([])
 
     results["comet"] = comet.comet_metric("", [], policy=policy)
     return results
@@ -172,7 +176,8 @@ def _ocr_cer(
 
 # Coarse manifest ``required_metrics`` name -> computed metric keys it obligates.
 # ``visual`` and ``structure`` are human/structural checks with no single
-# automatic scalar; they are enforced through the human rubric path, not here.
+# automatic scalar; they are enforced through the human rubric path (the
+# structure/visual metrics carry ``missing_human`` until a human record binds).
 _REQUIRED_TO_KEYS = {
     "rubric": ["rubric"],
     "proper_noun": ["proper_noun"],
@@ -180,6 +185,8 @@ _REQUIRED_TO_KEYS = {
     "ocr_cer": ["ocr_cer"],
     "fill_iou": ["fill_iou"],
     "overflow": ["overflow"],
+    "structure": ["structure"],
+    "visual": ["visual"],
     "cps": ["subtitle_compliance"],
     "line_length": ["subtitle_compliance"],
     "timing": ["subtitle_alignment"],
@@ -322,6 +329,16 @@ def evaluate_gate(
                             "reason": f"required metric {req!r} not applicable",
                         }
                     )
+
+        # chrF: no absolute pass threshold; reported per sample and drift-checked
+        # against the baseline (review_required above a 2-point drop, Q#17).
+        chrf_result = metrics.get("chrf")
+        if chrf_result and not chrf_result.get("not_applicable"):
+            chrf_value = chrf_result.get("value")
+            if isinstance(chrf_value, (int, float)):
+                group_values.setdefault(
+                    (feature, language, quality, "chrf", None), []
+                ).append(float(chrf_value))
 
         # Q01 rubric: per-sample faithfulness, critical zero-tolerance, axes.
         rubric_result = metrics.get("rubric")
@@ -541,6 +558,40 @@ def evaluate_gate(
                 (feature, language, quality, "overflow", None), []
             ).append(float(pixel_rate) if isinstance(pixel_rate, (int, float)) else 0.0)
 
+        # Q07 structure (floor 1.0) and visual defects (ceiling 0): human checks
+        # for comic/pdf. Missing human review defers to review_required, exactly
+        # like the rubric; a model score never fills them in.
+        structure = metrics.get("structure")
+        if structure:
+            if structure.get("missing_human"):
+                missing_human.append(sample_id)
+            else:
+                compliance = structure.get("structure_compliance")
+                if isinstance(compliance, (int, float)) and compliance < 1.0:
+                    hard_failures.append(
+                        {
+                            "metric": "structure_compliance",
+                            "sample": sample_id,
+                            "value": compliance,
+                            "threshold": 1.0,
+                        }
+                    )
+        visual = metrics.get("visual")
+        if visual:
+            if visual.get("missing_human"):
+                missing_human.append(sample_id)
+            else:
+                defects = visual.get("visual_defects") or 0
+                if defects > 0:
+                    hard_failures.append(
+                        {
+                            "metric": "visual_defects",
+                            "sample": sample_id,
+                            "value": defects,
+                            "threshold": 0,
+                        }
+                    )
+
     # Group-level aggregates.
     for (feature, language, quality, metric_name, stratum), values in sorted(group_values.items()):
         value = sum(values) / len(values)
@@ -585,13 +636,15 @@ def evaluate_gate(
             )
         groups.append(group)
 
+    drift_reviews: list[dict[str, Any]] = []
     if baseline is not None:
-        groups, drift_failures = _apply_drift(groups, baseline, policy)
+        groups, drift_failures, drift_reviews = _apply_drift(groups, baseline, policy)
         hard_failures.extend(drift_failures)
+        hard_failures.extend(_apply_sample_drift(samples, baseline, policy))
 
     if hard_failures:
         gate = "fail"
-    elif missing_human:
+    elif drift_reviews or missing_human:
         gate = "review_required"
     else:
         gate = "pass"
@@ -601,6 +654,7 @@ def evaluate_gate(
         "groups": groups,
         "missing_human": missing_human,
         "hard_failures": hard_failures,
+        "drift_reviews": drift_reviews,
         "comet_calibrated": is_comet_calibrated(policy),
     }
 
@@ -645,11 +699,12 @@ def _apply_drift(
     groups: list[dict[str, Any]],
     baseline: dict[str, Any],
     policy: dict[str, Any],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Compute per-group drift against the baseline and mark drift failures.
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Compute per-group drift against the baseline.
 
-    Returns the groups with ``baseline_value``/``delta``/``drift_pass`` populated
-    and the list of drift hard-failures.
+    Returns ``(groups, failures, reviews)``. ``failures`` are hard drift
+    regressions (gate ``fail``); ``reviews`` are chrF-only drops that defer to
+    ``review_required`` because chrF has no absolute pass threshold (#17).
     """
 
     baseline_groups = {
@@ -657,6 +712,7 @@ def _apply_drift(
         for g in baseline.get("groups", [])
     }
     failures: list[dict[str, Any]] = []
+    reviews: list[dict[str, Any]] = []
     for group in groups:
         key = (
             group["feature"],
@@ -677,14 +733,131 @@ def _apply_drift(
         )
         if worse:
             group["drift_pass"] = False
-            failures.append(
-                {
-                    "feature": group["feature"],
-                    "language": group["language"],
-                    "quality": group["quality"],
-                    "metric": group["metric"],
-                    "delta": delta,
-                    "threshold": threshold,
-                }
+            drift = {
+                "feature": group["feature"],
+                "language": group["language"],
+                "quality": group["quality"],
+                "metric": group["metric"],
+                "delta": delta,
+                "threshold": threshold,
+            }
+            if group["metric"] == "chrf":
+                reviews.append(drift)
+            else:
+                failures.append(drift)
+    return groups, failures, reviews
+
+
+def _apply_sample_drift(
+    samples: list[dict[str, Any]],
+    baseline: dict[str, Any],
+    policy: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Per-sample drift against the baseline for the Q01/Q03/Q04/Q06 clauses.
+
+    The group drift above compares aggregate means; these clauses compare each
+    sample against its baseline counterpart: Q01 ``single_sample_drop`` (rubric
+    axes), Q03 ``p95_increase_ms`` (subtitle boundary timing), Q04/Q06
+    ``single_sample_increase_pp`` (ASR CER/WER and OCR CER). All are hard
+    regressions (gate ``fail``).
+    """
+
+    baseline_samples = {
+        (s["feature"], s["sample_id"], s["quality"]): s
+        for s in baseline.get("samples", [])
+    }
+    failures: list[dict[str, Any]] = []
+    for sample in samples:
+        if sample.get("status") == "incomplete":
+            continue
+        base = baseline_samples.get(
+            (sample["feature"], sample["sample_id"], sample["quality"])
+        )
+        if base is None:
+            continue
+        base_metrics = base.get("metrics", {})
+        metrics = sample.get("metrics", {})
+        sample_id = f"{sample['feature']}/{sample['sample_id']}/{sample['quality']}"
+
+        # Q01: single-sample rubric axis drop.
+        cur_rubric = metrics.get("rubric")
+        base_rubric = base_metrics.get("rubric")
+        if (
+            cur_rubric
+            and base_rubric
+            and not cur_rubric.get("missing_human")
+            and not base_rubric.get("missing_human")
+        ):
+            threshold = _absolute(
+                policy_gate(policy, "Q01")["drift"], "single_sample_drop"
             )
-    return groups, failures
+            for axis in _RUBRIC_AXES:
+                cur = cur_rubric.get(axis)
+                prev = base_rubric.get(axis)
+                if (
+                    isinstance(cur, (int, float))
+                    and isinstance(prev, (int, float))
+                    and prev - cur > threshold
+                ):
+                    failures.append(
+                        {
+                            "metric": "rubric",
+                            "sample": sample_id,
+                            "axis": axis,
+                            "value": cur,
+                            "baseline": prev,
+                            "threshold": threshold,
+                        }
+                    )
+
+        # Q03: sentence-boundary p95 timing increase.
+        cur_align = metrics.get("subtitle_alignment")
+        base_align = base_metrics.get("subtitle_alignment")
+        if cur_align and base_align:
+            cur_p95 = cur_align.get("boundary_p95_ms") or 0
+            base_p95 = base_align.get("boundary_p95_ms") or 0
+            threshold = _absolute(
+                policy_gate(policy, "Q03")["drift"], "p95_increase_ms"
+            )
+            if cur_p95 - base_p95 > threshold:
+                failures.append(
+                    {
+                        "metric": "subtitle_boundary_p95",
+                        "sample": sample_id,
+                        "value": cur_p95,
+                        "baseline": base_p95,
+                        "threshold": threshold,
+                    }
+                )
+
+        # Q04: single-sample ASR CER/WER increase.
+        for metric_name, gate_id in (("asr_cer_wer", "Q04"), ("ocr_cer", "Q06")):
+            cur = metrics.get(metric_name)
+            prev = base_metrics.get(metric_name)
+            if (
+                cur
+                and prev
+                and not cur.get("not_applicable")
+                and not prev.get("not_applicable")
+            ):
+                cur_value = cur.get("value")
+                prev_value = prev.get("value")
+                threshold = _absolute(
+                    policy_gate(policy, gate_id)["drift"], "single_sample_increase_pp"
+                )
+                if (
+                    isinstance(cur_value, (int, float))
+                    and isinstance(prev_value, (int, float))
+                    and cur_value - prev_value > threshold
+                ):
+                    failures.append(
+                        {
+                            "metric": metric_name,
+                            "sample": sample_id,
+                            "value": cur_value,
+                            "baseline": prev_value,
+                            "threshold": threshold,
+                        }
+                    )
+
+    return failures

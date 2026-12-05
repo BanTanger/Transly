@@ -319,3 +319,207 @@ def test_asr_silence_hallucination_zero_tolerance():
     sample = _sample("subtitle", "sub-15", metrics, required=["asr_cer"], tags=["asr_required", "clean_audio"])
     result = evaluate_gate([sample], POLICY, None)
     assert result["gate"] == "fail"
+
+
+# --------------------------------------------------------------------------
+# chrF drift (finding 1): review_required above a 2-point drop
+# --------------------------------------------------------------------------
+
+def _chrf_baseline(value):
+    return {
+        "groups": [
+            {
+                "feature": "subtitle", "language": "ja", "quality": "standard",
+                "metric": "chrf", "stratum": None, "value": value,
+            }
+        ]
+    }
+
+
+def test_chrf_drift_above_trigger_is_review_required():
+    sample = _sample(
+        "subtitle", "sub-01",
+        {"chrf": {"metric": "chrf", "value": 80.0}},
+        required=["chrf"],
+    )
+    result = evaluate_gate([sample], POLICY, _chrf_baseline(95.0))
+    assert result["gate"] == "review_required"
+    assert result["drift_reviews"]
+    group = next(g for g in result["groups"] if g["metric"] == "chrf")
+    assert group["baseline_value"] == 95.0
+    assert abs(group["delta"] - (-15.0)) < 1e-9
+    assert group["drift_pass"] is False
+
+
+def test_chrf_drift_within_trigger_passes():
+    sample = _sample(
+        "subtitle", "sub-01",
+        {"chrf": {"metric": "chrf", "value": 93.0}},
+        required=["chrf"],
+    )
+    result = evaluate_gate([sample], POLICY, _chrf_baseline(95.0))
+    assert result["gate"] == "pass"
+    assert result["drift_reviews"] == []
+
+
+# --------------------------------------------------------------------------
+# Q07 structure/visual (finding 3)
+# --------------------------------------------------------------------------
+
+def _region_metrics(structure=None, visual=None):
+    metrics = {
+        "fill_iou": {"metric": "fill_iou", "value": 1.0, "per_sample_pass": True},
+        "overflow": {
+            "metric": "overflow", "pixel_rate": 0.0, "block_rate": 0.0, "value": 0.0,
+            "per_sample_pass": True, "protected_intrusion": 0, "missing_glyph": 0,
+            "truncated_glyph": 0, "below_min_font": 0,
+        },
+    }
+    if structure is not None:
+        metrics["structure"] = structure
+    if visual is not None:
+        metrics["visual"] = visual
+    return metrics
+
+
+def test_q07_structure_compliance_violation_fails():
+    metrics = _region_metrics(
+        structure={"metric": "structure", "structure_compliance": 0.0},
+        visual={"metric": "visual", "visual_defects": 0},
+    )
+    sample = _sample("pdf", "pdf-01", metrics, required=["fill_iou", "overflow", "structure", "visual"])
+    result = evaluate_gate([sample], POLICY, None)
+    assert result["gate"] == "fail"
+    assert any(f.get("metric") == "structure_compliance" for f in result["hard_failures"])
+
+
+def test_q07_visual_defects_violation_fails():
+    metrics = _region_metrics(
+        structure={"metric": "structure", "structure_compliance": 1.0},
+        visual={"metric": "visual", "visual_defects": 1},
+    )
+    sample = _sample("comic", "com-01", metrics, required=["fill_iou", "overflow", "structure", "visual"])
+    result = evaluate_gate([sample], POLICY, None)
+    assert result["gate"] == "fail"
+    assert any(f.get("metric") == "visual_defects" for f in result["hard_failures"])
+
+
+def test_q07_structure_and_visual_compliant_passes():
+    metrics = _region_metrics(
+        structure={"metric": "structure", "structure_compliance": 1.0},
+        visual={"metric": "visual", "visual_defects": 0},
+    )
+    sample = _sample("pdf", "pdf-01", metrics, required=["fill_iou", "overflow", "structure", "visual"])
+    result = evaluate_gate([sample], POLICY, None)
+    assert result["gate"] == "pass"
+
+
+def test_q07_structure_visual_missing_human_is_review_required():
+    metrics = _region_metrics(
+        structure={"metric": "structure", "structure_compliance": None, "missing_human": True},
+        visual={"metric": "visual", "visual_defects": None, "missing_human": True},
+    )
+    sample = _sample("pdf", "pdf-01", metrics, required=["fill_iou", "overflow", "structure", "visual"])
+    result = evaluate_gate([sample], POLICY, None)
+    assert result["gate"] == "review_required"
+
+
+# --------------------------------------------------------------------------
+# Per-sample drift clauses (finding 3): Q01/Q03/Q04/Q06
+# --------------------------------------------------------------------------
+
+def _samples_baseline(sample_dict):
+    return {"samples": [sample_dict]}
+
+
+def test_q01_single_sample_rubric_drop_fails():
+    metrics = {
+        "rubric": {
+            "metric": "rubric", "value": 4.0,
+            "adequacy": 4.0, "fluency": 4.0, "terminology": 4.0, "critical": 0,
+        }
+    }
+    sample = _sample("subtitle", "sub-01", metrics, required=["rubric"])
+    baseline = _samples_baseline(
+        {
+            "feature": "subtitle", "sample_id": "sub-01", "quality": "standard",
+            "metrics": {
+                "rubric": {
+                    "metric": "rubric", "value": 5.5,
+                    "adequacy": 5.5, "fluency": 4.0, "terminology": 4.0, "critical": 0,
+                }
+            },
+        }
+    )
+    result = evaluate_gate([sample], POLICY, baseline)
+    assert result["gate"] == "fail"
+    assert any(
+        f.get("metric") == "rubric" and f.get("axis") == "adequacy"
+        for f in result["hard_failures"]
+    )
+
+
+def test_q03_p95_increase_drift_fails():
+    metrics = {
+        "subtitle_alignment": {
+            "metric": "subtitle_alignment", "structure_compliant": True,
+            "boundary_p95_ms": 120, "boundary_max_ms": 200, "per_sample_pass": True,
+        }
+    }
+    sample = _sample("subtitle", "sub-01", metrics, required=["timing"])
+    baseline = _samples_baseline(
+        {
+            "feature": "subtitle", "sample_id": "sub-01", "quality": "standard",
+            "metrics": {
+                "subtitle_alignment": {
+                    "metric": "subtitle_alignment", "structure_compliant": True,
+                    "boundary_p95_ms": 50, "boundary_max_ms": 200,
+                }
+            },
+        }
+    )
+    result = evaluate_gate([sample], POLICY, baseline)
+    assert result["gate"] == "fail"
+    assert any(f.get("metric") == "subtitle_boundary_p95" for f in result["hard_failures"])
+
+
+def test_q04_single_sample_asr_increase_drift_fails():
+    metrics = {
+        "asr_cer_wer": {
+            "metric": "asr_cer_wer", "value": 0.10, "language": "ja",
+            "stratum": "clean", "silence_hallucinations": 0,
+        }
+    }
+    sample = _sample("subtitle", "sub-15", metrics, required=["asr_cer"], tags=["asr_required"])
+    baseline = _samples_baseline(
+        {
+            "feature": "subtitle", "sample_id": "sub-15", "quality": "standard",
+            "metrics": {
+                "asr_cer_wer": {
+                    "metric": "asr_cer_wer", "value": 0.05, "language": "ja",
+                    "stratum": "clean", "silence_hallucinations": 0,
+                }
+            },
+        }
+    )
+    result = evaluate_gate([sample], POLICY, baseline)
+    assert result["gate"] == "fail"
+    assert any(f.get("metric") == "asr_cer_wer" for f in result["hard_failures"])
+
+
+def test_q06_single_sample_ocr_increase_drift_fails():
+    metrics = {
+        "ocr_cer": {"metric": "ocr_cer", "value": 0.05, "page_class": "scanned"},
+    }
+    sample = _sample("pdf", "pdf-01", metrics, required=["ocr_cer"])
+    baseline = _samples_baseline(
+        {
+            "feature": "pdf", "sample_id": "pdf-01", "quality": "standard",
+            "metrics": {
+                "ocr_cer": {"metric": "ocr_cer", "value": 0.02, "page_class": "scanned"},
+            },
+        }
+    )
+    result = evaluate_gate([sample], POLICY, baseline)
+    assert result["gate"] == "fail"
+    assert any(f.get("metric") == "ocr_cer" for f in result["hard_failures"])

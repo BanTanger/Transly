@@ -268,3 +268,54 @@ def test_subtitle_export_artifacts_carry_sha256(monkeypatch, tmp_path):
     actual = adapter.project(execution, tmp_path)
     assert actual["artifacts"]
     assert all(a["sha256"] and len(a["sha256"]) == 64 for a in actual["artifacts"])
+
+
+# --------------------------------------------------------------------------
+# eval-host unavailable status (fix round finding 4)
+# --------------------------------------------------------------------------
+
+def _local_candidate():
+    return {
+        "provider_profile_snapshot": {"provider": "local", "local": True},
+        "sampling": {"temperature": 0.0, "max_tokens": 64},
+        "engine_versions": {"llm": "unavailable"},
+        "model_files": [],
+        "chat_template_sha256": "unavailable",
+        "glossary_sha256": "0" * 64,
+        "source_revision": "1",
+    }
+
+
+class _Completed:
+    def __init__(self, stdout, returncode=0, stderr=""):
+        self.stdout = stdout
+        self.returncode = returncode
+        self.stderr = stderr
+
+
+def test_local_translation_unavailable_status_is_e_execution(monkeypatch):
+    # The eval-host may exit 0 with {"text": null, "status": "unavailable"} when
+    # TRANSLY_MODEL_ASSETS points at a manifest but no runtime is wired. That
+    # must never count as a completed sample; it is E_EXECUTION.
+    monkeypatch.setattr(
+        "adapters.base.subprocess.run",
+        lambda *a, **k: _Completed(
+            json.dumps(
+                {"text": None, "status": "unavailable", "provider": "local",
+                 "local": True, "reason": "local translation runtime not wired"}
+            )
+        ),
+    )
+    segments = [{"segment_id": "s1", "source_text": "こんにちは"}]
+    with pytest.raises(EExecutionError) as info:
+        translate_segments(
+            segments,
+            source_lang="ja",
+            target_lang="zh-Hans",
+            quality="standard",
+            candidate=_local_candidate(),
+            glossary_terms=[],
+            prompt_template_version="1",
+            glossary_fingerprint="0" * 64,
+        )
+    assert "not wired" in str(info.value) or "unavailable" in str(info.value)

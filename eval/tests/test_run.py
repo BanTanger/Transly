@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 import signal
 import subprocess
 import sys
@@ -342,3 +343,114 @@ def test_baseline_non_pass_returns_5(runs_root, tmp_path):
         runs_root, "base-nonpass", [_complete_sample()], gate="fail"
     )
     assert run_mod.baseline(run_dir, "b1") == run_mod.EXIT_BASELINE_MISMATCH
+
+
+# --------------------------------------------------------------------------
+# Fix round: policy tamper, eval-host unavailable, gold variants, baseline口径, docs
+# --------------------------------------------------------------------------
+
+def test_policy_tamper_returns_input_2(tmp_path, runs_root, capsys):
+    tampered = tmp_path / "policy-tampered.json"
+    data = json.loads(POLICY.read_text(encoding="utf-8"))
+    data["gates"]["Q03"]["absolute"]["compliance_overall"] = 0.5
+    tampered.write_text(json.dumps(data), encoding="utf-8")
+    request = _request({"policy": {"path": str(tampered)}})
+    path = _write_request(tmp_path, request)
+    with pytest.raises(SystemExit) as info:
+        run_mod.run(path)
+    assert info.value.code == run_mod.EXIT_INPUT
+    out = capsys.readouterr().out
+    assert "policy invalid" in out
+    assert "Traceback" not in out
+
+
+def test_missing_policy_file_returns_input_2(tmp_path, runs_root, capsys):
+    request = _request({"policy": {"path": str(tmp_path / "no-such-policy.json")}})
+    path = _write_request(tmp_path, request)
+    with pytest.raises(SystemExit) as info:
+        run_mod.run(path)
+    assert info.value.code == run_mod.EXIT_INPUT
+    assert "policy invalid" in capsys.readouterr().out
+
+
+def test_gold_translation_injects_reference_not_source(tmp_path):
+    manifest = json.loads(
+        (EVAL / "corpus" / "subtitle" / "sub-01" / "manifest.json").read_text(encoding="utf-8")
+    )
+    golden = json.loads(
+        (EVAL / "corpus" / "subtitle" / "sub-01" / "golden" / "content.json").read_text(encoding="utf-8")
+    )
+    work_dir = tmp_path / "work"
+    gold_text = run_mod._inject_gold(manifest, "gold_text", work_dir)
+    gold_translation = run_mod._inject_gold(manifest, "gold_translation", work_dir)
+    assert gold_text[0]["gold_source"] == "source_text"
+    assert gold_translation[0]["gold_source"] == "translation"
+    assert gold_text[0]["source_text"] == golden["segments"][0]["source_text"]
+    assert gold_translation[0]["source_text"] == golden["segments"][0]["translations"][0]
+    assert gold_text[0]["source_text"] != gold_translation[0]["source_text"]
+
+
+def _write_baseline(tmp_path, baseline_id, *, metric_versions, backend="metal"):
+    baseline_dir = tmp_path / "baselines" / baseline_id
+    baseline_dir.mkdir(parents=True)
+    policy = run_mod.load_policy(POLICY)
+    report = {
+        "policy_sha256": policy["_sha256"],
+        "corpus_sha256": run_mod.FIXTURES.corpus_fingerprint(run_mod.CORPUS_ROOT),
+        "metric_versions": metric_versions,
+        "platform": {"os": "macos", "arch": "arm64", "backend": backend},
+    }
+    (baseline_dir / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    return policy
+
+
+def _release_request(**overrides):
+    return _request(
+        {
+            "purpose": "release",
+            "features": ["subtitle", "comic", "web", "pdf"],
+            "qualities": ["fast", "standard", "refined"],
+            "samples": [],
+            **overrides,
+        }
+    )
+
+
+def test_baseline_incompatible_metric_versions_returns_5(runs_root, tmp_path):
+    policy = _write_baseline(
+        tmp_path, "metric-mismatch",
+        metric_versions={"comet": "v-old"},
+    )
+    request = _release_request(
+        baseline_id="metric-mismatch",
+        metric_versions={"comet": "v-new"},
+    )
+    assert run_mod._load_baseline_for(request, policy) == run_mod.EXIT_BASELINE_MISMATCH
+
+
+def test_baseline_incompatible_backend_returns_5(runs_root, tmp_path):
+    policy = _write_baseline(
+        tmp_path, "backend-mismatch",
+        metric_versions={},
+        backend="cuda",
+    )
+    request = _release_request(baseline_id="backend-mismatch")
+    assert run_mod._load_baseline_for(request, policy) == run_mod.EXIT_BASELINE_MISMATCH
+
+
+def test_baseline_compatible_metric_versions_and_backend_accepted(runs_root, tmp_path):
+    policy = _write_baseline(
+        tmp_path, "metric-ok",
+        metric_versions={},
+        backend="metal",
+    )
+    request = _release_request(baseline_id="metric-ok")
+    result = run_mod._load_baseline_for(request, policy)
+    assert isinstance(result, dict)
+
+
+def test_design_doc_network_enum_matches_implementation():
+    doc = (REPO / "docs" / "design" / "17-eval.md").read_text(encoding="utf-8")
+    match = re.search(r'runtime:\s*\{network:\s*"([^"]+)"', doc)
+    assert match is not None
+    assert match.group(1) in run_mod.NETWORK_MODES

@@ -428,4 +428,13 @@ def _translate_local(
         payload = json.loads(completed.stdout)
     except json.JSONDecodeError as error:
         raise EExecutionError("eval-host returned non-JSON") from error
-    return payload.get("text", "")
+    if not isinstance(payload, dict):
+        raise EExecutionError("eval-host returned a non-object response")
+    status = payload.get("status")
+    if status != "available":
+        reason = payload.get("reason") or "local translation unavailable"
+        raise EExecutionError(str(reason))
+    text = payload.get("text")
+    if not isinstance(text, str) or not text:
+        raise EExecutionError("eval-host returned no translation text")
+    return text

@@ -58,6 +58,10 @@ QUALITIES = ("fast", "standard", "refined")
 SUITES = ("core", "full")
 NETWORK_MODES = ("none", "allow")
 
+# The inference backend this eval host reports. A release baseline must not mix
+# backends (#17 §流程: report per backend, never blend them into one baseline).
+PLATFORM_BACKEND = "metal"
+
 BANNED_REVIEWER = re.compile(
     r"(?i)\b(tts|synthetic|model|judge|llm|gpt|claude|qwen|gemma|deepseek|machine|auto)\b"
 )
@@ -178,7 +182,10 @@ def _policy_path(request: dict) -> Path:
 
 def load_policy_for(request: dict) -> dict:
     path = _policy_path(request)
-    policy = load_policy(path)
+    try:
+        policy = load_policy(path)
+    except PolicyError as error:
+        raise SystemExit(_fail(EXIT_INPUT, f"policy invalid: {error}")) from error
     expected = request["policy"].get("sha256")
     if expected and policy["_sha256"] != expected:
         raise SystemExit(
@@ -290,6 +297,10 @@ def _load_baseline_for(request: dict, policy: dict) -> dict | None | int:
         return _fail(EXIT_BASELINE_MISMATCH, "baseline policy is incompatible")
     if baseline_report.get("corpus_sha256") != FIXTURES.corpus_fingerprint(CORPUS_ROOT):
         return _fail(EXIT_BASELINE_MISMATCH, "baseline corpus is incompatible")
+    if baseline_report.get("metric_versions") != _metric_versions(request):
+        return _fail(EXIT_BASELINE_MISMATCH, "baseline metric口径 is incompatible")
+    if baseline_report.get("platform", {}).get("backend") != PLATFORM_BACKEND:
+        return _fail(EXIT_BASELINE_MISMATCH, "baseline backend is incompatible")
     return baseline_report
 
 
@@ -526,17 +537,32 @@ def _load_golden(manifest: dict, work_dir: Path) -> dict:
 
 
 def _inject_gold(manifest: dict, variant: str, work_dir: Path) -> list[dict]:
-    """Inject golden text for diagnostic variants. Read by the eval phase only."""
+    """Inject golden input for diagnostic variants. Read by the eval phase only.
+
+    ``gold_text`` injects the golden source text (isolating OCR/ASR/extraction
+    errors); ``gold_translation`` injects the golden reference translation
+    (isolating typesetting errors). Each injected segment records its
+    ``gold_source`` so the two variants are never byte-identical.
+    """
 
     golden = _load_golden(manifest, work_dir)
     segments = []
     for segment in golden["content"].get("segments", []):
         if variant == "gold_translation":
-            source_text = segment.get("source_text", "")
+            references = segment.get("translations") or []
+            source_text = (
+                references[0] if references else segment.get("source_text", "")
+            )
+            gold_source = "translation"
         else:
             source_text = segment.get("source_text", "")
+            gold_source = "source_text"
         segments.append(
-            {"segment_id": segment.get("segment_id"), "source_text": source_text}
+            {
+                "segment_id": segment.get("segment_id"),
+                "source_text": source_text,
+                "gold_source": gold_source,
+            }
         )
     return segments
 
@@ -544,6 +570,16 @@ def _inject_gold(manifest: dict, variant: str, work_dir: Path) -> list[dict]:
 # --------------------------------------------------------------------------
 # Report writing
 # --------------------------------------------------------------------------
+
+def _metric_versions(request: dict) -> dict:
+    """The metric口径 for this run: package/COMET weights/normalization/tokenizer
+    signature. Recorded in the report and compared against the release baseline,
+    so a baseline never mixes a changed metric口径 with the current run.
+    """
+
+    value = request.get("metric_versions")
+    return value if isinstance(value, dict) else {}
+
 
 def _write_report(
     run_dir: Path,
@@ -578,7 +614,8 @@ def _write_report(
         "policy_sha256": policy["_sha256"],
         "candidate_sha256": _sha256_bytes(_canonical(request["candidate"])),
         "baseline_id": request.get("baseline_id"),
-        "platform": {"os": "macos", "arch": "arm64", "backend": "metal"},
+        "platform": {"os": "macos", "arch": "arm64", "backend": PLATFORM_BACKEND},
+        "metric_versions": _metric_versions(request),
         "counts": counts,
         "groups": groups,
         "samples": samples,
@@ -796,9 +833,14 @@ def _bind_human(report: dict, records: list[dict], run_id: str, run_dir: Path) -
         if not valid:
             continue
         sample["actual_sha256"] = authoritative
+        from metrics import region
         from metrics import rubric
 
         sample["metrics"]["rubric"] = rubric.rubric_metrics(valid)
+        if "structure" in sample["metrics"]:
+            sample["metrics"]["structure"] = region.structure_metrics(valid)
+        if "visual" in sample["metrics"]:
+            sample["metrics"]["visual"] = region.visual_metrics(valid)
     return report
 
 
