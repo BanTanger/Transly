@@ -127,10 +127,10 @@ fn build_schema() -> Result<Value, String> {
         .and_then(|value| value.get_mut("effort_levels"))
         .and_then(Value::as_object_mut).ok_or("effort levels")?
         .insert("uniqueItems".into(), json!(true));
-    for (name, field, translated, segmented) in [
-        ("UnitRequest", "payload", "TranslateUnit", "SegmentUnit"),
-        ("UnitSpec", "payload", "TranslateUnit", "SegmentUnit"),
-        ("UnitResult", "result", "TranslateOutput", "SegmentOutput"),
+    for (name, field, translated, segmented, ocr) in [
+        ("UnitRequest", "payload", "TranslateUnit", "SegmentUnit", "OcrUnit"),
+        ("UnitSpec", "payload", "TranslateUnit", "SegmentUnit", "OcrUnit"),
+        ("UnitResult", "result", "TranslateOutput", "SegmentOutput", "OcrOutput"),
     ] {
         map.get_mut(name).and_then(Value::as_object_mut).ok_or("unit definition")?
             .insert("allOf".into(), json!([
@@ -143,7 +143,11 @@ fn build_schema() -> Result<Value, String> {
                     "then":{"properties":{field:{"$ref":format!("#/$defs/{segmented}")}}}
                 },
                 {
-                    "if":{"properties":{"stage":{"not":{"enum":["translate","segment"]}}},"required":["stage"]},
+                    "if":{"properties":{"stage":{"enum":["detect_text","ocr"]}},"required":["stage"]},
+                    "then":{"properties":{field:{"$ref":format!("#/$defs/{ocr}")}}}
+                },
+                {
+                    "if":{"properties":{"stage":{"not":{"enum":["translate","segment","detect_text","ocr"]}}},"required":["stage"]},
                     "then":{"properties":{field:{"$ref":"#/$defs/EmptyPayload"}}}
                 }
             ]));

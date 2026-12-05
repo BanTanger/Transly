@@ -14,7 +14,8 @@
 use std::sync::Mutex;
 
 use transly_core::{
-    transport_job_error, ErrorCode, Id, Stage, TranslateOutput, UnitOutput, UnitPayload,
+    transport_job_error, ErrorCode, Id, OcrOutput, Stage, TranslateOutput, UnitOutput,
+    UnitPayload,
 };
 use transly_runtime::engine::EngineError;
 use transly_runtime::llm::{Backend, FailureClass, LlmError};
@@ -23,8 +24,8 @@ use crate::jobs::{
     InputSubtype as JobInputSubtype, StageCall, StageDispatch, StageFailure,
 };
 use crate::pipeline_registry::{
-    InputSubtype, PipelineDispatchError, PipelineRegistry, RouteKey, SegmentDispatch, StageHandler,
-    TranslateDispatch,
+    InputSubtype, OcrDispatch, PipelineDispatchError, PipelineRegistry, RouteKey, SegmentDispatch,
+    StageHandler, TranslateDispatch,
 };
 
 /// Facade over one validated registry. Construction is infallible so the
@@ -151,7 +152,13 @@ impl StageDispatch for PipelineDispatcher {
             (StageHandler::Translate(handler), Stage::Translate) => {
                 dispatch_translate(handler, call, key).map(UnitOutput::Translate)
             }
-            (handler, stage) => Err(failure(PipelineDispatchError::HandlerStageMismatch {
+            (StageHandler::DetectText(handler), Stage::DetectText) => {
+                dispatch_ocr(handler, call, key).map(UnitOutput::Ocr)
+            }
+            (StageHandler::Ocr(handler), Stage::Ocr) => {
+                dispatch_ocr(handler, call, key).map(UnitOutput::Ocr)
+            }
+            (handler, _) => Err(failure(PipelineDispatchError::HandlerStageMismatch {
                 key,
                 handler_stage: handler.stage(),
             })),
@@ -223,9 +230,40 @@ fn dispatch_translate(
     .map_err(failure)
 }
 
+/// The OCR stages run the Python adapter; 300 s matches the segment budget so a
+/// slow first inference does not time out a page mid-run.
+const OCR_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn dispatch_ocr(
+    handler: crate::pipeline_registry::OcrHandler,
+    call: StageCall<'_>,
+    key: RouteKey,
+) -> Result<OcrOutput, StageFailure> {
+    let unit = call.unit;
+    let image_path = match &unit.payload {
+        UnitPayload::Ocr(payload) => payload.image_path.clone(),
+        _ => return Err(invalid_argument("stage.payload")),
+    };
+    handler(OcrDispatch {
+        key,
+        supervisor: call.supervisor,
+        job_id: call.job_id.clone(),
+        generation: call.generation,
+        unit_key: unit.unit_key.clone(),
+        input_fingerprint: unit.input_fingerprint.clone(),
+        execution_fingerprint: unit.execution_fingerprint.clone(),
+        input_refs: call.input_refs.to_vec(),
+        options: call.options.clone(),
+        image_path,
+        deadline: OCR_DEADLINE,
+    })
+    .map_err(failure)
+}
+
 fn registry_subtype(subtype: &JobInputSubtype) -> InputSubtype {
     match subtype {
         JobInputSubtype::Text => InputSubtype::Text,
+        JobInputSubtype::Page => InputSubtype::Page,
     }
 }
 

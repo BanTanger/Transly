@@ -730,6 +730,32 @@ def _isolate_protocol_streams() -> tuple[BinaryIO, BinaryIO]:
     )
 
 
+def _configure_test_fixtures(argv: list[str] | None) -> None:
+    """Enable the OCR fixture seam only through the explicit engine argument.
+
+    ``TRANSLY_OCR_FIXTURE`` is never read by the engine; the seam is reachable
+    only when the process is launched with ``--test-fixtures <dir>`` (which only
+    the developer driver passes). The inherited environment variable is scrubbed
+    here so no later layer can read it either.
+    """
+
+    os.environ.pop("TRANSLY_OCR_FIXTURE", None)
+    if argv is None:
+        argv = sys.argv[1:]
+    directory: str | None = None
+    index = 0
+    while index < len(argv):
+        argument = argv[index]
+        if argument == "--test-fixtures":
+            if index + 1 < len(argv):
+                directory = argv[index + 1]
+                index += 1
+        index += 1
+    from transly_engine.ocr.fixtures import configure_test_fixtures
+
+    configure_test_fixtures(directory)
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -739,7 +765,7 @@ def main(
     dispatcher: PipelineDispatcher | None = None,
 ) -> int:
     """Run the engine control loop and return a process exit code."""
-    del argv
+    _configure_test_fixtures(argv)
     if stdin is None and stdout is None:
         try:
             stdin, stdout = _isolate_protocol_streams()

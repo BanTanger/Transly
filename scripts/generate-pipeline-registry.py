@@ -36,10 +36,10 @@ RUST_OUTPUT = Path("src-tauri/src/pipeline_registry_generated.rs")
 PYTHON_HANDLERS = Path("engine/transly_engine/pipelines/registrations")
 PYTHON_OUTPUT = Path("engine/transly_engine/pipelines/registry_generated.py")
 
-# Closed input-subtype whitelist. Text is the delivered capture input and cue is
-# the subtitle document; a future capability adds its value here together with
-# its own registration.
-INPUT_SUBTYPES = frozenset({"text", "cue"})
+# Closed input-subtype whitelist. Text is the delivered capture input, cue is
+# the subtitle document and page is an image/comic/PDF page; a future capability
+# adds its value here together with its own registration.
+INPUT_SUBTYPES = frozenset({"text", "cue", "page"})
 
 _RUST_ROUTE = re.compile(
     r"RouteDescriptor\s*\{\s*"

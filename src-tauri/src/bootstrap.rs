@@ -286,12 +286,31 @@ impl PackageLayout {
     /// Build the launch description. The executable is absolute; no argument,
     /// environment or PATH entry can select a Python interpreter.
     pub fn engine_launch(&self) -> EngineLaunch {
+        self.engine_launch_with_ocr_paths(None, None)
+    }
+
+    /// Build the launch description with the per-process OCR resource env. The
+    /// models root and workspace are granted once at bootstrap: the image path
+    /// itself still varies per Job and travels through the closed unit payload,
+    /// so a long-lived engine never relies on mutable process-wide env.
+    pub fn engine_launch_with_ocr_paths(
+        &self,
+        model_root: Option<&Path>,
+        workspace: Option<&Path>,
+    ) -> EngineLaunch {
         let engine = self.engine_executable();
         let directory = self.engine_directory();
-        EngineLaunch::new(engine.clone())
+        let mut launch = EngineLaunch::new(engine.clone())
             .cwd(directory)
             .resource(engine)
-            .resource(self.resources.join(MANIFEST_FILE))
+            .resource(self.resources.join(MANIFEST_FILE));
+        if let Some(root) = model_root {
+            launch = launch.env("TRANSLY_MODEL_ASSETS", root);
+        }
+        if let Some(workspace) = workspace {
+            launch = launch.env("TRANSLY_WORKSPACE", workspace);
+        }
+        launch
     }
 }
 
@@ -318,10 +337,24 @@ impl DesktopRuntime {
                 return Self::failed(format!("resource_dir: {error}"));
             }
         };
-        Self::bootstrap_from(resources.as_path())
+        let local_data = app.path().app_local_data_dir().ok();
+        let model_root = local_data.clone().map(|root| root.join("models"));
+        Self::bootstrap_with_paths(
+            resources.as_path(),
+            model_root.as_deref(),
+            local_data.as_deref(),
+        )
     }
 
     pub fn bootstrap_from(resources: &Path) -> Self {
+        Self::bootstrap_with_paths(resources, None, None)
+    }
+
+    fn bootstrap_with_paths(
+        resources: &Path,
+        model_root: Option<&Path>,
+        workspace: Option<&Path>,
+    ) -> Self {
         match PackageLayout::resolve(resources) {
             Err(BootstrapError::NotPackaged) => Self {
                 supervisor: Mutex::new(None),
@@ -329,7 +362,7 @@ impl DesktopRuntime {
             },
             Err(error) => Self::failed(error.to_string()),
             Ok(layout) => match EngineSupervisor::start(
-                layout.engine_launch(),
+                layout.engine_launch_with_ocr_paths(model_root, workspace),
                 EngineSettings::default(),
             ) {
                 Ok(supervisor) => {

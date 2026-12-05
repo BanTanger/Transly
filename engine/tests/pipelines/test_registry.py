@@ -41,10 +41,12 @@ def route(**overrides) -> Route:
     return Route(**fields)
 
 
-def test_builtin_registry_advertises_only_delivered_routes():
+def test_builtin_registry_advertises_delivered_routes():
     registry = load_builtin_registry()
     assert {item.key for item in registry.routes()} == {
         ("capture", "segment", "text", "none"),
+        ("capture", "detect_text", "page", "none"),
+        ("capture", "ocr", "page", "none"),
         ("subtitle", "segment", "cue", "none"),
     }
     match = registry.resolve(

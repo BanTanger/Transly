@@ -3,6 +3,9 @@
 //! generated registry rejects duplicates, unknown stages and missing
 //! implementations.
 
+#[path = "pipeline_handlers/ocr.rs"]
+pub(crate) mod ocr;
+
 #[path = "pipeline_handlers/subtitle.rs"]
 pub(crate) mod subtitle;
 
