@@ -17,6 +17,7 @@
 pub mod assets;
 pub mod database;
 pub mod model_license;
+pub mod portable;
 pub mod queries;
 pub mod units;
 
@@ -31,6 +32,13 @@ pub use assets::{
 };
 pub use units::{AssetContent, CommitOutcome, UnitAsset, UnitCommit};
 pub use model_license::{LicenseDeclaration, ModelLicenseAcceptance};
+pub use portable::{
+    delete_glossary_term, export_glossary, export_history, export_settings, history_snapshot_digest,
+    import_glossary, import_history, import_settings, list_glossary_terms, list_history,
+    parse_glossary, parse_history, parse_settings, upsert_glossary_term, GlossaryConflict,
+    GlossaryImportReport, HistoryImportReport, HistorySummary, SettingsImportReport,
+    HISTORY_FIRST_SCREEN, MAX_FILE_BYTES, MAX_FIELD_BYTES, MAX_RECORDS,
+};
 
 /// Convenience aliases used by the app and pipeline layers.
 pub type Db = Database;

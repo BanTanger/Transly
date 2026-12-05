@@ -40,6 +40,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "models_import_inspect", surface: "preferences" },
     CommandSpec { name: "models_import_commit", surface: "preferences" },
     CommandSpec { name: "models_import_offline_inspect", surface: "preferences" },
+    CommandSpec { name: "glossary_list", surface: "preferences" },
+    CommandSpec { name: "glossary_upsert", surface: "preferences" },
+    CommandSpec { name: "glossary_delete", surface: "preferences" },
+    CommandSpec { name: "history_list", surface: "preferences" },
+    CommandSpec { name: "portable_export", surface: "preferences" },
+    CommandSpec { name: "portable_import", surface: "preferences" },
     CommandSpec { name: "provider_get", surface: "preferences" },
     CommandSpec { name: "provider_set_secret", surface: "preferences" },
     CommandSpec { name: "provider_clear_secret", surface: "preferences" },
@@ -54,6 +60,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
 
 pub(crate) static MOUNTS: &[&str] = &[
     "document",
+    "glossary",
+    "history",
     "launcher",
     "preferences",
 ];

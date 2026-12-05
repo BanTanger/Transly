@@ -36,6 +36,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             ui_dispatch::ui_invoke,
             ui_dispatch::ui_commands,
+            ui_dispatch::ui_mounts,
             ui_dispatch::ui_status,
             ui_dispatch::desktop_subscribe,
             ui_dispatch::desktop_ack,

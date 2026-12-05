@@ -66,6 +66,23 @@ function parseResultSignatures(block: string): DocumentedCommand[] {
   });
 }
 
+/**
+ * Commands that ride the raw transport (`IpcTransport.invoke`) rather than the
+ * typed `DocumentIpc.call` table. `desktop_*` and `bar_session_*` are the
+ * window transport; the T23 `glossary_*`, `history_list` and `portable_*`
+ * commands are preferences-scope transport primitives (see `20-desktop-integration.md`
+ * §2), so none of them belong to the frozen §2.9 business table.
+ */
+function isTransportPrimitive(name: string): boolean {
+  return (
+    name.startsWith("desktop_") ||
+    name.startsWith("bar_session_") ||
+    name.startsWith("glossary_") ||
+    name === "history_list" ||
+    name.startsWith("portable_")
+  );
+}
+
 /** Command names in the `WebView -> Rust` block of the desktop integration doc. */
 function parseWebViewCommands(block: string): string[] {
   const start = block.indexOf("WebView -> Rust");
@@ -131,8 +148,8 @@ describe("generated command table", () => {
 
     expect(webView.length).toBeGreaterThan(0);
     for (const name of webView) {
-      if (name.startsWith("desktop_") || name.startsWith("bar_session_")) {
-        // Transport primitives are implemented by the transport, not `call`.
+      if (isTransportPrimitive(name)) {
+        // Transport primitives are implemented by the raw transport, not `call`.
         expect(isCommandName(name), name).toBe(false);
         continue;
       }

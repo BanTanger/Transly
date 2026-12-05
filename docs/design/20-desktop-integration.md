@@ -135,6 +135,12 @@ WebView -> Rust，禁止任意spawn、任意路径和socket访问：
 	retain_recording(asset_id)               # 显式保存录音，只转 Asset 保留类别
 	bar_session_start(source, region)         # 挂载 SRT；source 为 document 或一次性 SRT grant
 	bar_session_stop()                       # 释放识别会话与订阅
+	glossary_list(source_lang?, target_lang?) # 术语表投影；transport primitive，不走 §2.9 业务表
+	glossary_upsert(id?, source_lang, target_lang, source, target, match_mode, ...) # 新增或更新术语，省略 enabled 视为启用
+	glossary_delete(id)                      # 删除术语，使该语对模型稿 stale
+	history_list(query?)                     # 可搜索历史首屏，最多六条且无分页/批量
+	portable_export(kind)                    # 导出 Settings/Glossary/History JSON，不含凭据/来源路径
+	portable_import(kind, content)           # 全量校验后幂等合并，单项非法整份回滚
 ```
 
 `kind` 是 `region_image | selection | screen_region | system_audio | microphone`。捕获 ID 是当前进程内标识，不持久化为新实体。大图、PDF、字幕文件与最终音频不用 base64 塞 JSON。Rust 发放仅本 Job 可用的 Asset / 暂存文件引用，engine 只可访问授权根内的 canonical 路径，拒绝符号链接越界和 `..`。cookie 的处理是例外边界，严格引用 [视频链接](18-video-link.md) 的内存读取契约，不经通用 Asset 暂存。
