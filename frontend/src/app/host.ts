@@ -1,18 +1,37 @@
 /**
  * The installed-app host: Tauri invoke/Channel transport, the frozen IPC
- * adapter and the mount registry. `main.ts` only calls `startHost`.
+ * adapter, the shared settings client and the mount registry. `main.ts` only
+ * calls `startHost`.
  */
 
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { createIpc } from "../ipc/adapter";
+import { createSettingsClient } from "../ipc/settings-client";
 import type { IpcChannel, IpcTransport } from "../ipc/subscription";
+import preferences from "../features/preferences/mount";
 import { MountRegistry } from "./mount-registry";
 import type { MountContext } from "./mount-contract";
 
+/** Label of the real preferences window (T22). */
+export const PREFERENCES_LABEL = "preferences";
+
+/** Transport primitives that are their own Tauri commands. */
+const DIRECT_COMMANDS: ReadonlySet<string> = new Set([
+  "desktop_subscribe",
+  "desktop_ack",
+  "open_preferences",
+  "ui_status",
+  "ui_commands",
+]);
+
 export function tauriTransport(): IpcTransport {
   return {
-    invoke: (command, args) => invoke(command, args),
+    // Business commands (including `settings_*`) go through the checked
+    // `ui_invoke` entry; transport primitives keep their own command.
+    invoke: (command, args) =>
+      DIRECT_COMMANDS.has(command) ? invoke(command, args) : invoke("ui_invoke", { command, args }),
     channel(): IpcChannel {
       return new Channel<unknown>();
     },
@@ -22,11 +41,26 @@ export function tauriTransport(): IpcTransport {
 export interface HostHandle {
   readonly registry: MountRegistry;
   readonly status: "ready" | "unavailable" | "unknown";
+  readonly windowLabel: string;
   unmount(): void;
 }
 
-export async function startHost(root: HTMLElement, registry = new MountRegistry()): Promise<HostHandle> {
-  const ipc = createIpc(tauriTransport());
+/** Tauri window label, or `launcher` outside a webview (tests, SSR). */
+function currentWindowLabel(): string {
+  try {
+    return getCurrentWindow().label;
+  } catch {
+    return "launcher";
+  }
+}
+
+export async function startHost(
+  root: HTMLElement,
+  registry = new MountRegistry(),
+): Promise<HostHandle> {
+  const transport = tauriTransport();
+  const ipc = createIpc(transport);
+  const settings = createSettingsClient(transport);
   let status: HostHandle["status"] = "unknown";
   try {
     const reported = await invoke<string>("ui_status");
@@ -34,11 +68,16 @@ export async function startHost(root: HTMLElement, registry = new MountRegistry(
   } catch {
     status = "unavailable";
   }
-  const context: MountContext = { root, ipc, title: "Transly" };
+  const windowLabel = currentWindowLabel();
+  if (windowLabel === PREFERENCES_LABEL) {
+    registry.register(preferences);
+  }
+  const context: MountContext = { root, ipc, settings, windowLabel, title: "Transly" };
   registry.mountAll(context);
   return {
     registry,
     status,
+    windowLabel,
     unmount: () => registry.unmountAll(),
   };
 }

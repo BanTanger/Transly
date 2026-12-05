@@ -43,7 +43,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "settings_get", surface: "preferences" },
     CommandSpec { name: "settings_set", surface: "preferences" },
     CommandSpec { name: "settings_reset", surface: "preferences" },
+    CommandSpec { name: "open_preferences", surface: "preferences" },
 ];
 
 pub(crate) static MOUNTS: &[&str] = &[
+    "preferences",
 ];
