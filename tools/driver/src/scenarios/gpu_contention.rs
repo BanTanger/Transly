@@ -257,17 +257,6 @@ enum AssetState {
     Tampered { path: PathBuf, expected_size: u64, actual_size: u64 },
 }
 
-impl AssetState {
-    fn as_str(&self) -> &'static str {
-        match self {
-            AssetState::Verified { .. } => "verified",
-            AssetState::Absent => "absent",
-            AssetState::Empty { .. } => "empty",
-            AssetState::Tampered { .. } => "tampered",
-        }
-    }
-}
-
 /// Resolve each capability's entrypoint against `--model-assets`. Presence alone
 /// is not enough: the file must match the catalog member's exact size and
 /// sha256. Empty or tampered files are rejected so a zero-byte placeholder can
