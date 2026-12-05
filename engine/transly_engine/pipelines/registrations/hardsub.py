@@ -28,6 +28,7 @@ from transly_engine.hardsub import (
     assemble_cues,
     dedupe_frames,
     merge_cues as merge_cues_fn,
+    suggest_regions,
     validate_region,
 )
 from transly_engine.hardsub import fixtures as hardsub_fixtures
@@ -41,7 +42,14 @@ from transly_engine.video.cookies.errors import VideoLinkError
 # `video_link` pipeline and share one in-process media state.
 from transly_engine.pipelines.registrations import video as _video
 
-__all__ = ["ROUTES", "detect_region", "merge_cues", "ocr_hardsub", "sample_frames"]
+__all__ = [
+    "ROUTES",
+    "detect_region",
+    "merge_cues",
+    "ocr_hardsub",
+    "sample_frames",
+    "suggest_candidates",
+]
 
 _REGION_FILE = "region-{job_id}.json"
 
@@ -128,19 +136,37 @@ def _region_invalid(detail: str) -> None:
     )
 
 
+def _frame_size(context: Any) -> tuple[int | None, int | None]:
+    """The probed video frame dimensions, or ``None`` before the probe.
+
+    The 64x24 pixel-minimum check only runs when the frame size is known
+    (``validate_region``). The product path probes first, so the check is
+    enforced there; the unit tests that skip the probe still get the structural
+    checks only.
+    """
+
+    try:
+        info = _video._job(context).info
+    except CapabilityUnavailable:
+        return None, None
+    return info.width, info.height
+
+
 def detect_region(context: Any) -> Mapping[str, Any]:
     """Validate the user-confirmed region, or fail with the closed code.
 
     The region travels through the ``region-<job>.json`` workspace manifest
     written by the runtime after the user confirms a box. An invalid or missing
-    region stops the branch instead of fabricating an empty cue.
+    region stops the branch instead of fabricating an empty cue. When the frame
+    size was probed, a region smaller than 64x24 pixels is also rejected.
     """
 
     workspace = _workspace()
     region = _read_region(workspace, context.job_id)
     if region is None:
         raise CapabilityUnavailable("hardsub region is not granted by the runtime")
-    reasons = validate_region(region)
+    frame_width, frame_height = _frame_size(context)
+    reasons = validate_region(region, frame_width=frame_width, frame_height=frame_height)
     if reasons:
         _region_invalid("; ".join(reasons))
     _job(context).region = region
@@ -238,6 +264,11 @@ def ocr_hardsub(context: Any) -> Mapping[str, Any]:
         )
 
     cues, warnings = assemble_cues(recognized)
+    if not cues:
+        # The region has no stable subtitle text (all frames empty, or only
+        # half-subtitles dropped by the two-frame rule): the closed-domain
+        # failure, never an empty success.
+        _region_invalid("the region produced no stable subtitle text")
     _write_artifact(
         context,
         "ocr_hardsub",
@@ -297,6 +328,27 @@ def merge_cues(context: Any) -> Mapping[str, Any]:
         },
     )
     return {}
+
+
+def suggest_candidates(context: Any) -> list[dict[str, object]]:
+    """Build candidate regions on explicit request, without enabling one.
+
+    This is the optional auto-suggest (docs/design/22-hardsub-ocr.md §2), not a
+    pipeline stage: the automatic flow never calls it, and it never writes the
+    confirmed-region manifest. It clusters the delivered sampled/OCR data and
+    returns candidates for the user to confirm; without that data (the real
+    detector is unavailable) it is a classified ``CapabilityUnavailable``.
+    """
+
+    store = hardsub_fixtures.test_fixtures_dir()
+    if store is None:
+        raise CapabilityUnavailable(
+            "region suggestion requires the delivered sampled/OCR data"
+        )
+    media_path = _video._media_path(context)
+    stem = Path(media_path).stem
+    frames = hardsub_fixtures.HardsubFixtureStore(store).frames(stem)
+    return [candidate.to_dict() for candidate in suggest_regions(frames)]
 
 
 ROUTES = (

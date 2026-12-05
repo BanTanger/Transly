@@ -66,12 +66,16 @@ class HardsubFixtureStore:
                 raise ValueError(f"hardsub fixture {path.name} frame needs int pts_ms and dhash")
             text = entry.get("text")
             confidence = entry.get("confidence", 1.0)
+            box = entry.get("box")
             frames.append(
                 SampledFrame(
                     pts_ms=pts_ms,
                     dhash=dhash,
                     text=text if isinstance(text, str) else None,
                     confidence=float(confidence),
+                    box=tuple(float(value) for value in box)
+                    if isinstance(box, list) and len(box) == 4
+                    else None,
                 )
             )
         frames.sort(key=lambda frame: frame.pts_ms)

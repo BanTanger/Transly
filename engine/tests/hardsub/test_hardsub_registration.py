@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from transly_engine.hardsub import fixtures
+from transly_engine.pipelines.registrations.hardsub import suggest_candidates
 from transly_engine.pipelines.registry import (
     PipelineRegistry,
     RegistryError,
@@ -176,3 +177,77 @@ def test_merge_cues_reads_both_artifacts(monkeypatch, tmp_path):
     artifact = json.loads((tmp_path / f"merge_cues-{job}.json").read_text(encoding="utf-8"))
     assert artifact["relation"] == "same"
     assert artifact["cues"][0]["source"] == "both"
+
+
+def test_sub_minimum_region_is_rejected_with_frame_size(monkeypatch, tmp_path):
+    # A 0.0001x0.0001 region passes the structural checks alone; once the probe
+    # carries the 1280x720 frame size it collapses to 0x0 pixels and is rejected
+    # by the 64x24 minimum.
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    from transly_engine.video import fixtures as video_fixtures
+
+    video_fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    job = "tiny-region"
+    _write_region(tmp_path, job, {"x0": 0.0, "y0": 0.0, "x1": 0.0001, "y1": 0.0001})
+
+    dispatcher = build_dispatcher()
+    dispatcher.dispatch(local_video_context("probe_media", job_id=job))
+    with pytest.raises(CapabilityFailure) as exc:
+        dispatcher.dispatch(local_video_context("detect_region", job_id=job))
+    assert exc.value.domain_code == "VL_HARDSUB_REGION_INVALID"
+
+
+def test_all_empty_frames_is_region_invalid(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    job = "empty-job"
+    _write_region(tmp_path, job, {"x0": 0.1, "y0": 0.8, "x1": 0.9, "y1": 0.95})
+
+    dispatcher = build_dispatcher()
+    assert dispatcher.dispatch(local_video_context("detect_region", job_id=job)) == {}
+    assert (
+        dispatcher.dispatch(
+            local_video_context("sample_frames", job_id=job, media_path="hardsub_empty.mp4")
+        )
+        == {}
+    )
+    with pytest.raises(CapabilityFailure) as exc:
+        dispatcher.dispatch(
+            local_video_context("ocr_hardsub", job_id=job, media_path="hardsub_empty.mp4")
+        )
+    assert exc.value.domain_code == "VL_HARDSUB_REGION_INVALID"
+
+
+def test_suggest_candidates_require_explicit_confirmation(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    job = "suggest-job"
+
+    # Requested: candidates come back from the delivered sampling/OCR data, and
+    # nothing is auto-enabled (no region manifest is written by the request).
+    candidates = suggest_candidates(local_video_context("suggest_region", job_id=job))
+    assert candidates
+    assert candidates[0]["coverage"] > 0.0
+    assert not (tmp_path / f"region-{job}.json").is_file()
+
+    # Deny: without a confirmed manifest the picture branch refuses.
+    dispatcher = build_dispatcher()
+    with pytest.raises(CapabilityUnavailable):
+        dispatcher.dispatch(local_video_context("detect_region", job_id=job))
+
+    # Confirm: writing one candidate enables it, and detect_region accepts it.
+    chosen = candidates[0]
+    _write_region(
+        tmp_path,
+        job,
+        {"x0": chosen["x0"], "y0": chosen["y0"], "x1": chosen["x1"], "y1": chosen["y1"]},
+    )
+    assert dispatcher.dispatch(local_video_context("detect_region", job_id=job)) == {}
+
+
+def test_suggest_candidates_without_delivered_data_is_unavailable(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(None)
+    with pytest.raises(CapabilityUnavailable):
+        suggest_candidates(local_video_context("suggest_region", job_id="no-data"))

@@ -60,6 +60,36 @@ fn create_args(url: &str) -> serde_json::Value {
     })
 }
 
+/// A local-file video Job: a granted media path, no link URL. The worker probes
+/// the container through the fixture seam, so no real file has to exist.
+fn local_create_args(media_path: &str) -> serde_json::Value {
+    json!({
+        "client_request_id": request_id().as_str(),
+        "document_id": null,
+        "source_lang": null,
+        "pipeline": "video_link",
+        "input_ref": {
+            "type": "video",
+            "url": "",
+            "browser": "none",
+            "profile_ref": "fixture",
+            "media_path": media_path,
+        },
+        "options": { "target_lang": "zh-Hans" },
+    })
+}
+
+/// Write the user-confirmed region manifest the subtitle-bar/T21 path owns. It
+/// is keyed by the Job id, the same identity the engine's `detect_region` reads.
+fn write_region_manifest(workspace: &std::path::Path, job_id: &str) {
+    let path = workspace.join(format!("region-{job_id}.json"));
+    std::fs::write(
+        &path,
+        br#"{"x0":0.1,"y0":0.8,"x1":0.9,"y1":0.95}"#,
+    )
+    .expect("write region manifest");
+}
+
 /// A host wired to the real engine + fixture server, or `None` without Python.
 /// The returned `TempDir` keeps the data root alive for the host's lifetime.
 fn open_fixture_host(workspace: &tempfile::TempDir) -> Option<(JobHost, tempfile::TempDir)> {
@@ -78,6 +108,31 @@ fn open_fixture_host(workspace: &tempfile::TempDir) -> Option<(JobHost, tempfile
         .resource(&fixtures);
     let root = tempfile::tempdir().expect("data root");
     let config = JobHostConfig::new(root.path().to_path_buf(), launch);
+    let host = JobHost::open(config).expect("job host");
+    Some((host, root))
+}
+
+/// A host wired to the hardsub fixtures: the same `--test-fixtures` argument
+/// arms both the video probe and the hardsub frame seam, so the local
+/// `hardsub_local.mp4` container probes with no text/bitmap tracks and samples
+/// its frames from the fixture sidecar.
+fn open_hardsub_host(workspace: &tempfile::TempDir) -> Option<(JobHost, tempfile::TempDir)> {
+    let python = resolve_python()?;
+    let engine = repo_root().join("engine");
+    let entry = engine.join("entry.py");
+    let fixtures = repo_root().join("tests").join("fixtures").join("hardsub");
+    let launch = EngineLaunch::new(&python)
+        .arg(&entry)
+        .cwd(engine.clone())
+        .env("PYTHONPATH", engine.clone())
+        .env("TRANSLY_WORKSPACE", workspace.path())
+        .resource(&entry)
+        .arg("--test-fixtures")
+        .arg(&fixtures)
+        .resource(&fixtures);
+    let root = tempfile::tempdir().expect("data root");
+    let config = JobHostConfig::new(root.path().to_path_buf(), launch)
+        .with_workspace(workspace.path());
     let host = JobHost::open(config).expect("job host");
     Some((host, root))
 }
@@ -308,6 +363,69 @@ fn an_auto_multi_language_job_waits_then_cancels() {
         workspace_media_files(workspace.path()),
         0,
         "temp media leaked after cancel"
+    );
+    let _ = host.shutdown();
+}
+
+#[test]
+fn a_local_video_with_a_confirmed_region_runs_the_hardsub_branch() {
+    let Some(_python) = resolve_python() else {
+        eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
+        return;
+    };
+    let workspace = tempfile::tempdir().expect("workspace");
+    let (host, _root) = open_hardsub_host(&workspace).expect("hardsub host");
+
+    let created = host
+        .invoke("create_job", local_create_args("hardsub_local.mp4"))
+        .expect("local video job");
+    let job_id = created["id"].as_str().expect("job id").to_owned();
+    let document_id = created["document_id"].as_str().expect("document id").to_owned();
+
+    // The user confirms a region before the worker reaches the picture branch;
+    // the manifest arms detect_region/sample_frames/ocr_hardsub/merge_cues.
+    write_region_manifest(workspace.path(), &job_id);
+
+    let summary = wait_terminal(&host, &job_id);
+    assert_eq!(summary["state"], "succeeded", "hardsub job: {summary}");
+
+    let page = host
+        .invoke(
+            "list_segments",
+            json!({ "document_id": document_id, "limit": 10 }),
+        )
+        .expect("list_segments");
+    let count = page["items"].as_array().expect("segments").len();
+    assert!(count > 0, "the hardsub branch ingested no segments");
+    assert_eq!(
+        workspace_media_files(workspace.path()),
+        0,
+        "temp media leaked after the hardsub branch"
+    );
+    let _ = host.shutdown();
+}
+
+#[test]
+fn a_local_video_without_a_region_falls_through_to_audio() {
+    let Some(_python) = resolve_python() else {
+        eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
+        return;
+    };
+    let workspace = tempfile::tempdir().expect("workspace");
+    let (host, _root) = open_hardsub_host(&workspace).expect("hardsub host");
+
+    let created = host
+        .invoke("create_job", local_create_args("hardsub_local.mp4"))
+        .expect("local video job");
+    let job_id = created["id"].as_str().expect("job id").to_owned();
+
+    // No region manifest: the picture branch is skipped and the worker falls
+    // through to audio extraction, which fails (the fixture has no audio file).
+    let summary = wait_terminal(&host, &job_id);
+    assert_eq!(summary["state"], "failed", "no-region job: {summary}");
+    assert_eq!(
+        summary["error"]["stage"], "extract_audio",
+        "the worker fell through to the audio branch, not the hardsub branch: {summary}"
     );
     let _ = host.shutdown();
 }

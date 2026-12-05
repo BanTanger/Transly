@@ -4,5 +4,7 @@
   "language": "en",
   "has_audio": true,
   "text_tracks": [],
-  "bitmap_tracks": []
+  "bitmap_tracks": [],
+  "width": 1280,
+  "height": 720
 }

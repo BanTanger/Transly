@@ -154,12 +154,17 @@ def real_prober() -> Callable[[str], Mapping]:
         bitmap_tracks = []
         has_audio = False
         language = None
+        width = None
+        height = None
         for stream in streams:
             codec_type = stream.get("codec_type")
             codec = str(stream.get("codec_name") or "")
             index = stream.get("index")
             tags = stream.get("tags", {}) or {}
             track_lang = tags.get("language")
+            if codec_type == "video" and width is None:
+                width = stream.get("width")
+                height = stream.get("height")
             if codec_type == "audio":
                 has_audio = True
                 if language is None:
@@ -184,6 +189,8 @@ def real_prober() -> Callable[[str], Mapping]:
             "has_audio": has_audio,
             "text_tracks": text_tracks,
             "bitmap_tracks": bitmap_tracks,
+            "width": width,
+            "height": height,
         }
 
     return probe

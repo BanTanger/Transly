@@ -202,6 +202,23 @@ fn run_video_sources(
     if video_cues_artifact(host, &job.id, "ocr_bitmap_subtitle") {
         return Ok(());
     }
+    // The picture branch (T35): a local file whose user-confirmed region
+    // manifest exists runs detect_region -> sample_frames -> ocr_hardsub ->
+    // merge_cues and ingests the merged cues. A link never carries a region
+    // manifest, so it has no picture branch; a local file without a region
+    // falls through to audio ASR. An invalid or all-empty region surfaces
+    // VL_HARDSUB_REGION_INVALID from the stage instead of a fabricated cue.
+    if is_local_video(input_refs) && video_region_manifest(host, &job.id) {
+        for stage in [
+            Stage::DetectRegion,
+            Stage::SampleFrames,
+            Stage::OcrHardsub,
+            Stage::MergeCues,
+        ] {
+            run_video_stage(host, job, supervisor, input_refs, observer, stage)?;
+        }
+        return ingest_hardsub_cues(host, job);
+    }
     let audio_stage = if is_local_video(input_refs) {
         Stage::ExtractAudio
     } else {
@@ -376,6 +393,117 @@ fn ingest_asr_cues(
             }
         })
         .collect();
+    commit_segments(host, job, &document_id, segments)
+}
+
+/// Ingest the merged hardsub cues from the ``merge_cues`` artifact as ordered
+/// sentence segments. The locator is derived from each cue's PTS range, never
+/// from the model, so a retry is stable and the source stays traceable.
+fn ingest_hardsub_cues(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+    let document_id = job
+        .document_id
+        .clone()
+        .ok_or_else(|| JobFailure::invalid("job.document"))?;
+    let document = host
+        .db
+        .get_document_entity(&document_id)
+        .map_err(JobFailure::from)?;
+    let source_lang = document.source_lang.clone();
+    let cues = read_merge_cues(host, &job.id)?;
+    let at = now();
+    let segments: Vec<Segment> = cues
+        .iter()
+        .enumerate()
+        .map(|(index, (text, start_ms, end_ms))| {
+            let locator = format!("hardsub:v1:{start_ms}-{end_ms}");
+            let blocked = screen(text);
+            Segment {
+                id: deterministic_id(
+                    "transly.segment.v1",
+                    &[document_id.as_str(), &locator],
+                ),
+                document_id: document_id.clone(),
+                ordinal: u32::try_from(index).unwrap_or(u32::MAX),
+                kind: SegmentKind::Sentence,
+                source_text: text.clone(),
+                source_lang: source_lang.clone(),
+                source_revision: 1,
+                origin_key: origin_key("hardsub.v1", &locator),
+                translatable: !blocked.blocked,
+                flags: SegmentFlags {
+                    keyword_blocked: blocked.blocked,
+                    matched_rule_ids: blocked.rule_ids,
+                    keyword_rules_version: keyword_rules_version(),
+                    needs_review: false,
+                },
+                created_at: at.clone(),
+                updated_at: at.clone(),
+            }
+        })
+        .collect();
+    commit_segments(host, job, &document_id, segments)
+}
+
+/// Read the engine's ``merge_cues`` artifact into ``(text, start_ms, end_ms)``.
+/// A missing or malformed artifact is a classified failure, never an empty
+/// success: the engine writes it only after the picture branch produced cues.
+fn read_merge_cues(host: &Host, job_id: &Id) -> Result<Vec<(String, u64, u64)>, JobFailure> {
+    let workspace = host
+        .workspace
+        .as_ref()
+        .ok_or_else(|| JobFailure::new(ErrorCode::InternalError, "error.workspace_unavailable", false))?;
+    let path = workspace.join(format!("merge_cues-{job_id}.json"));
+    let bytes = std::fs::read(&path).map_err(|_| {
+        JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+            .at_stage(Stage::MergeCues)
+    })?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
+        JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+            .at_stage(Stage::MergeCues)
+    })?;
+    let cues = value
+        .get("cues")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| {
+            JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+                .at_stage(Stage::MergeCues)
+        })?;
+    let mut parsed = Vec::with_capacity(cues.len());
+    for cue in cues {
+        let text = cue
+            .get("text")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+                    .at_stage(Stage::MergeCues)
+            })?;
+        let start_ms = cue
+            .get("start_ms")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| {
+                JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+                    .at_stage(Stage::MergeCues)
+            })?;
+        let end_ms = cue
+            .get("end_ms")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| {
+                JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+                    .at_stage(Stage::MergeCues)
+            })?;
+        parsed.push((text.to_owned(), start_ms, end_ms));
+    }
+    Ok(parsed)
+}
+
+/// Persist ordered sentence segments and update the document flags, keyword
+/// warnings and progress. Shared by the ASR and hardsub ingests.
+fn commit_segments(
+    host: &Arc<Host>,
+    job: &mut Job,
+    document_id: &Id,
+    segments: Vec<Segment>,
+) -> Result<(), JobFailure> {
     let count = u64::try_from(segments.len()).unwrap_or(0);
     let blocked_ids: Vec<Id> = segments
         .iter()
@@ -388,8 +516,8 @@ fn ingest_asr_cues(
         keyword_rules_version: keyword_rules_version(),
     };
     let flags_json = serde_json::to_string(&flags).unwrap_or_else(|_| "{}".to_owned());
-    let document_for_tx = document.id.clone();
-    let at_for_tx = at.clone();
+    let document_for_tx = document_id.clone();
+    let at_for_tx = now();
     host.db
         .write(move |mut tx| {
             for segment in &segments {
@@ -472,6 +600,15 @@ fn run_video_stage(
 fn video_cues_artifact(host: &Host, job_id: &Id, stage: &str) -> bool {
     match &host.workspace {
         Some(directory) => directory.join(format!("{stage}-{job_id}.json")).is_file(),
+        None => false,
+    }
+}
+
+/// The user-confirmed region manifest (written by the subtitle-bar/T21 path).
+/// Only a local file ever carries one; its presence arms the picture branch.
+fn video_region_manifest(host: &Host, job_id: &Id) -> bool {
+    match &host.workspace {
+        Some(directory) => directory.join(format!("region-{job_id}.json")).is_file(),
         None => false,
     }
 }

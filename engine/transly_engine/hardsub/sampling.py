@@ -35,6 +35,9 @@ class SampledFrame:
     # Optional already-recognized text (fixture seam) or raw bytes (real path).
     text: str | None = None
     confidence: float = 1.0
+    # Optional normalized detection box (x0, y0, x1, y1) from the OCR detection
+    # part; the auto-suggest clusters these, the cue assembly never reads them.
+    box: tuple[float, float, float, float] | None = None
 
 
 def sample_schedule(duration_ms: int, fps: int = DEFAULT_FPS) -> list[int]:

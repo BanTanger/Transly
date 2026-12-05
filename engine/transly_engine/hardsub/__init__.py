@@ -32,6 +32,7 @@ from .region import (
     validate_region,
 )
 from .sampling import SampledFrame, dedupe_frames, sample_schedule
+from .suggest import SuggestedRegion, suggest_regions
 
 __all__ = [
     "CoverageDiagnostic",
@@ -42,6 +43,7 @@ __all__ = [
     "MergeResult",
     "Region",
     "SampledFrame",
+    "SuggestedRegion",
     "assemble_cues",
     "dedupe_frames",
     "detect_language",
@@ -54,5 +56,6 @@ __all__ = [
     "polish_cue",
     "region_to_pixels",
     "sample_schedule",
+    "suggest_regions",
     "validate_region",
 ]
