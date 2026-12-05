@@ -7,3 +7,5 @@ pub mod hardware;
 pub mod llm;
 pub mod model_install;
 pub mod scheduler;
+pub mod secrets;
+pub mod providers;
