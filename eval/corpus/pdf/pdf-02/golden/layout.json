@@ -41,8 +41,8 @@
       "allowed_ink_mask": null,
       "erase_mask": null,
       "protected_mask": null,
-      "direction": "horizontal",
-      "min_font_px": 20,
+      "direction": "vertical",
+      "min_font_px": 30,
       "reading_order": 0
     },
     {
@@ -71,8 +71,8 @@
       "allowed_ink_mask": null,
       "erase_mask": null,
       "protected_mask": null,
-      "direction": "horizontal",
-      "min_font_px": 20,
+      "direction": "vertical",
+      "min_font_px": 30,
       "reading_order": 1
     },
     {
@@ -101,8 +101,8 @@
       "allowed_ink_mask": null,
       "erase_mask": null,
       "protected_mask": null,
-      "direction": "horizontal",
-      "min_font_px": 20,
+      "direction": "vertical",
+      "min_font_px": 30,
       "reading_order": 2
     },
     {
@@ -131,8 +131,8 @@
       "allowed_ink_mask": null,
       "erase_mask": null,
       "protected_mask": null,
-      "direction": "horizontal",
-      "min_font_px": 20,
+      "direction": "vertical",
+      "min_font_px": 30,
       "reading_order": 3
     },
     {
@@ -161,8 +161,8 @@
       "allowed_ink_mask": null,
       "erase_mask": null,
       "protected_mask": null,
-      "direction": "horizontal",
-      "min_font_px": 20,
+      "direction": "vertical",
+      "min_font_px": 30,
       "reading_order": 4
     },
     {
@@ -191,8 +191,8 @@
       "allowed_ink_mask": null,
       "erase_mask": null,
       "protected_mask": null,
-      "direction": "horizontal",
-      "min_font_px": 20,
+      "direction": "vertical",
+      "min_font_px": 30,
       "reading_order": 5
     },
     {
@@ -221,8 +221,8 @@
       "allowed_ink_mask": null,
       "erase_mask": null,
       "protected_mask": null,
-      "direction": "horizontal",
-      "min_font_px": 20,
+      "direction": "vertical",
+      "min_font_px": 30,
       "reading_order": 6
     },
     {
@@ -251,8 +251,8 @@
       "allowed_ink_mask": null,
       "erase_mask": null,
       "protected_mask": null,
-      "direction": "horizontal",
-      "min_font_px": 20,
+      "direction": "vertical",
+      "min_font_px": 30,
       "reading_order": 7
     },
     {
@@ -281,8 +281,8 @@
       "allowed_ink_mask": null,
       "erase_mask": null,
       "protected_mask": null,
-      "direction": "horizontal",
-      "min_font_px": 20,
+      "direction": "vertical",
+      "min_font_px": 30,
       "reading_order": 8
     },
     {
@@ -311,8 +311,8 @@
       "allowed_ink_mask": null,
       "erase_mask": null,
       "protected_mask": null,
-      "direction": "horizontal",
-      "min_font_px": 20,
+      "direction": "vertical",
+      "min_font_px": 30,
       "reading_order": 9
     }
   ],

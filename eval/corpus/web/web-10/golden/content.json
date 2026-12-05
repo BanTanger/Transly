@@ -71,6 +71,141 @@
       ],
       "acceptable_notes": [],
       "facts": []
+    },
+    {
+      "segment_id": "web-10-s09",
+      "source_text": "Item",
+      "translations": [
+        "品项"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-10-s10",
+      "source_text": "Crates",
+      "translations": [
+        "箱数"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-10-s11",
+      "source_text": "Unsold",
+      "translations": [
+        "未售"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-10-s12",
+      "source_text": "Oranges",
+      "translations": [
+        "橙子"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-10-s13",
+      "source_text": "38",
+      "translations": [
+        "三十八"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-10-s14",
+      "source_text": "4",
+      "translations": [
+        "四"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-10-s15",
+      "source_text": "Apples",
+      "translations": [
+        "苹果"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-10-s16",
+      "source_text": "24",
+      "translations": [
+        "二十四"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-10-s17",
+      "source_text": "3",
+      "translations": [
+        "三"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-10-s18",
+      "source_text": "Tomatoes",
+      "translations": [
+        "番茄"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-10-s19",
+      "source_text": "19",
+      "translations": [
+        "十九"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-10-s20",
+      "source_text": "2",
+      "translations": [
+        "二"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-10-s21",
+      "source_text": "Opening count",
+      "translations": [
+        "开摊清点"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-10-s22",
+      "source_text": "Closing totals",
+      "translations": [
+        "收摊合计"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-10-s23",
+      "source_text": "Tomas, Ines and Priya at the stall, second weekend",
+      "translations": [
+        "第二周周末，托马斯、伊内斯和普里娅在摊位前"
+      ],
+      "acceptable_notes": [],
+      "facts": []
     }
   ],
   "glossary_terms": [
@@ -168,12 +303,132 @@
       "ordinal": 7
     },
     {
+      "unit_id": "web-10-t0-0",
+      "segment_id": "web-10-s09",
+      "source_text": "Item",
+      "label": "body",
+      "dom_path": "body/article/table/tr[1]/td[1]",
+      "ordinal": 8
+    },
+    {
+      "unit_id": "web-10-t0-1",
+      "segment_id": "web-10-s10",
+      "source_text": "Crates",
+      "label": "body",
+      "dom_path": "body/article/table/tr[1]/td[2]",
+      "ordinal": 9
+    },
+    {
+      "unit_id": "web-10-t0-2",
+      "segment_id": "web-10-s11",
+      "source_text": "Unsold",
+      "label": "body",
+      "dom_path": "body/article/table/tr[1]/td[3]",
+      "ordinal": 10
+    },
+    {
+      "unit_id": "web-10-t1-0",
+      "segment_id": "web-10-s12",
+      "source_text": "Oranges",
+      "label": "body",
+      "dom_path": "body/article/table/tr[2]/td[1]",
+      "ordinal": 11
+    },
+    {
+      "unit_id": "web-10-t1-1",
+      "segment_id": "web-10-s13",
+      "source_text": "38",
+      "label": "body",
+      "dom_path": "body/article/table/tr[2]/td[2]",
+      "ordinal": 12
+    },
+    {
+      "unit_id": "web-10-t1-2",
+      "segment_id": "web-10-s14",
+      "source_text": "4",
+      "label": "body",
+      "dom_path": "body/article/table/tr[2]/td[3]",
+      "ordinal": 13
+    },
+    {
+      "unit_id": "web-10-t2-0",
+      "segment_id": "web-10-s15",
+      "source_text": "Apples",
+      "label": "body",
+      "dom_path": "body/article/table/tr[3]/td[1]",
+      "ordinal": 14
+    },
+    {
+      "unit_id": "web-10-t2-1",
+      "segment_id": "web-10-s16",
+      "source_text": "24",
+      "label": "body",
+      "dom_path": "body/article/table/tr[3]/td[2]",
+      "ordinal": 15
+    },
+    {
+      "unit_id": "web-10-t2-2",
+      "segment_id": "web-10-s17",
+      "source_text": "3",
+      "label": "body",
+      "dom_path": "body/article/table/tr[3]/td[3]",
+      "ordinal": 16
+    },
+    {
+      "unit_id": "web-10-t3-0",
+      "segment_id": "web-10-s18",
+      "source_text": "Tomatoes",
+      "label": "body",
+      "dom_path": "body/article/table/tr[4]/td[1]",
+      "ordinal": 17
+    },
+    {
+      "unit_id": "web-10-t3-1",
+      "segment_id": "web-10-s19",
+      "source_text": "19",
+      "label": "body",
+      "dom_path": "body/article/table/tr[4]/td[2]",
+      "ordinal": 18
+    },
+    {
+      "unit_id": "web-10-t3-2",
+      "segment_id": "web-10-s20",
+      "source_text": "2",
+      "label": "body",
+      "dom_path": "body/article/table/tr[4]/td[3]",
+      "ordinal": 19
+    },
+    {
+      "unit_id": "web-10-l1",
+      "segment_id": "web-10-s21",
+      "source_text": "Opening count",
+      "label": "body",
+      "dom_path": "body/article/ul/li[1]",
+      "ordinal": 20
+    },
+    {
+      "unit_id": "web-10-l2",
+      "segment_id": "web-10-s22",
+      "source_text": "Closing totals",
+      "label": "body",
+      "dom_path": "body/article/ul/li[2]",
+      "ordinal": 21
+    },
+    {
+      "unit_id": "web-10-fig",
+      "segment_id": "web-10-s23",
+      "source_text": "Tomas, Ines and Priya at the stall, second weekend",
+      "label": "body",
+      "dom_path": "body/article/figure/figcaption",
+      "ordinal": 22
+    },
+    {
       "unit_id": "nav-1",
       "segment_id": null,
       "source_text": "Home",
       "label": "boilerplate",
       "dom_path": "body/nav/a[1]",
-      "ordinal": 8
+      "ordinal": 23
     },
     {
       "unit_id": "nav-2",
@@ -181,7 +436,7 @@
       "source_text": "Ledger",
       "label": "boilerplate",
       "dom_path": "body/nav/a[2]",
-      "ordinal": 9
+      "ordinal": 24
     },
     {
       "unit_id": "nav-3",
@@ -189,7 +444,7 @@
       "source_text": "Photos",
       "label": "boilerplate",
       "dom_path": "body/nav/a[3]",
-      "ordinal": 10
+      "ordinal": 25
     },
     {
       "unit_id": "footer",
@@ -197,7 +452,7 @@
       "source_text": "Riverside Market Cooperative",
       "label": "boilerplate",
       "dom_path": "body/footer/p",
-      "ordinal": 11
+      "ordinal": 26
     }
   ]
 }

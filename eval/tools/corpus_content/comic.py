@@ -25,12 +25,25 @@ def _grid(count):
     return panels[:count]
 
 
-def _comic(num, lang, difficulty, tags, blocks, *, tone="line_art", names=()):
+def _comic(num, lang, difficulty, tags, blocks, *, tone="solid", names=()):
     sid = f"com-{num:02d}"
     panels = _grid(len(blocks))
+    rtl = "rtl_order" in tags
+    cols = 2
     built = []
     for i, (source, target, bubble) in enumerate(blocks):
-        px0, py0, px1, py1 = panels[i]
+        if rtl:
+            # Right-to-left reading: the right column is read first, top to
+            # bottom, then the left column. Narrative order i therefore maps to
+            # the right column for the first half and the left for the rest.
+            rows = (len(blocks) + 1) // 2
+            if i < rows:
+                panel_index = i * cols + 1
+            else:
+                panel_index = (i - rows) * cols
+        else:
+            panel_index = i
+        px0, py0, px1, py1 = panels[panel_index]
         bw = int((px1 - px0) * 0.72)
         bh = int((py1 - py0) * 0.42)
         bx0 = px0 + (px1 - px0 - bw) // 2
@@ -41,6 +54,12 @@ def _comic(num, lang, difficulty, tags, blocks, *, tone="line_art", names=()):
                    bx0 + bw - pad, by0 + bh - pad, bx0 + pad, by0 + bh - pad]
         placement = [bx0 - 6, by0 - 6, bx0 + bw + 6, by0 - 6,
                      bx0 + bw + 6, by0 + bh + 6, bx0 - 6, by0 + bh + 6]
+        if "vertical" in tags:
+            direction = "vertical"
+        elif "horizontal" in tags:
+            direction = "horizontal"
+        else:  # mixed_orientation: a real mix, not four vertical regions
+            direction = "vertical" if i % 2 == 0 else "horizontal"
         built.append({
             "id": f"{sid}-b{i + 1:02d}",
             "order": i,
@@ -48,8 +67,7 @@ def _comic(num, lang, difficulty, tags, blocks, *, tone="line_art", names=()):
             "placement": placement,
             "bubble_rect": bubble_rect,
             "bubble": bubble,
-            "direction": "vertical" if "vertical" in tags or "mixed_orientation" in tags
-            else "horizontal",
+            "direction": direction,
             "min_font_px": 18,
             "source": source,
             "targets": [target] if isinstance(target, str) else list(target),

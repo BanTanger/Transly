@@ -12,7 +12,8 @@
   "tags": [
     "scanned",
     "long_sentence",
-    "footnote_formula"
+    "footnote_formula",
+    "number_unit"
   ],
   "source_sentence_count": 10,
   "proper_noun_occurrence_count": 0,
@@ -84,9 +85,9 @@
   ],
   "files_sha256": {
     "input/document.pdf": "f24a157188d9b15503fc4b707a1a42462857f504df559b353a6918b5b3641a0f",
-    "golden/content.json": "f899a026a2490a86580ab821ee9329991e33653e974294e4f7e58baa73d35141",
-    "golden/layout.json": "348d1e10e64c2e2e57070799096c604e90903e5015dae4ccc238c2818500048e",
-    "golden/review.json": "0eb224cb262654d9a8ce3d101e43b6b1502e5910f7780c3d4b0d5431d9863a43",
+    "golden/content.json": "ab8f87c472a727fea7f195ec1f6fdbc2a9af4ba5145f6cdb610a2b54a71c1d74",
+    "golden/layout.json": "632cdc9349b05ce64a31fd464a0e604953f88d4f454417ab20762d7f3c2979ac",
+    "golden/review.json": "8d66b4f2ce4423110b5a44df16899992dadb1a27890e53f2a389c4e8ba9d3628",
     "rights/CC0-1.0.txt": "338f9b40b2c93d253f1ffbabdfedd94ec4db55a34ee199663c963179176911de",
     "rights/declaration.txt": "5e55d2529ae39ea3d480f47b67ec6b57e8071dc9e4b0aa4178a12eae28709111"
   }

@@ -19,9 +19,9 @@
     },
     {
       "segment_id": "pdf-10-s02",
-      "source_text": "Two piles are split near the northern end.",
+      "source_text": "Two of the twelve piles are split near the northern end, and the damaged section runs for about three metres.",
       "translations": [
-        "北端附近有两根桩开裂。"
+        "十二根桩中有两根在北端附近开裂，损坏段长约三米。"
       ],
       "acceptable_notes": [],
       "facts": [],
@@ -29,7 +29,7 @@
         {
           "block_id": "pdf-10-b02",
           "reading_order": 1,
-          "source_text": "Two piles are split near the northern end.",
+          "source_text": "Two of the twelve piles are split near the northern end, and the damaged section runs for about three metres.",
           "glossary_occurrences": []
         }
       ]

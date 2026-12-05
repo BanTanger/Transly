@@ -35,7 +35,7 @@
       "role": "primary",
       "media_type": "application/pdf",
       "provenance": "authored",
-      "sha256": "26e81053c6605a436b2d824ddd16bd0ac552593bf13468fb148dbef0fbb8808b"
+      "sha256": "89fa65e40f86c4752207646373db4518c32de9843e2b9bbaf0e37a2a9aa48cbd"
     }
   ],
   "variants": [
@@ -79,14 +79,13 @@
   "recording": null,
   "gaps": [
     "NOT VERIFIED: human review not available for pdf-05",
-    "NOT VERIFIED: legible scanned paper not available for pdf-05 (deterministic raster page, text layer absent)",
-    "NOT VERIFIED: two-column typesetting not verified for pdf-05"
+    "NOT VERIFIED: legible scanned paper not available for pdf-05 (deterministic raster page, text layer absent)"
   ],
   "files_sha256": {
-    "input/document.pdf": "26e81053c6605a436b2d824ddd16bd0ac552593bf13468fb148dbef0fbb8808b",
+    "input/document.pdf": "89fa65e40f86c4752207646373db4518c32de9843e2b9bbaf0e37a2a9aa48cbd",
     "golden/content.json": "e08f9d6ba9759c460382b9931d8c30412ed441957fb406ca43d9872159eeebcb",
-    "golden/layout.json": "023ae5456e71c9137513b50ec074d3c92b9622b5c5486434eb02aaacc63b413d",
-    "golden/review.json": "051623ac9b13d87d85b0dd82f13634eea02c661490a69f0285275979b7748659",
+    "golden/layout.json": "537ee627beafcb164f8d5eb14c0dc826cd2e487da9dcd13f23dd4e6fb1940f5f",
+    "golden/review.json": "179e0c17626a6536aa33ef565f9b7e4e37e53dfc6fb54ae746f724ed7ec1265d",
     "rights/CC0-1.0.txt": "338f9b40b2c93d253f1ffbabdfedd94ec4db55a34ee199663c963179176911de",
     "rights/declaration.txt": "678118aa949e119d537c0043c77f2ffec6cb268f930391869f09672b0aa8e9dc"
   }

@@ -134,6 +134,123 @@
       ],
       "acceptable_notes": [],
       "facts": []
+    },
+    {
+      "segment_id": "web-06-s16",
+      "source_text": "作物",
+      "translations": [
+        "作物"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s17",
+      "source_text": "数量",
+      "translations": [
+        "数量"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s18",
+      "source_text": "出荷先",
+      "translations": [
+        "出货地"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s19",
+      "source_text": "春小麦",
+      "translations": [
+        "春小麦"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s20",
+      "source_text": "八トン",
+      "translations": [
+        "八吨"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s21",
+      "source_text": "北市場",
+      "translations": [
+        "北市场"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s22",
+      "source_text": "いちご",
+      "translations": [
+        "草莓"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s23",
+      "source_text": "二トン",
+      "translations": [
+        "两吨"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s24",
+      "source_text": "中央市場",
+      "translations": [
+        "中央市场"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s25",
+      "source_text": "朝どり野菜",
+      "translations": [
+        "清晨采摘的蔬菜"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s26",
+      "source_text": "箱詰め果物",
+      "translations": [
+        "装箱水果"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s27",
+      "source_text": "出荷前の検品",
+      "translations": [
+        "出货前的检验"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-06-s28",
+      "source_text": "収穫後の畑の写真",
+      "translations": [
+        "收获后的田地照片"
+      ],
+      "acceptable_notes": [],
+      "facts": []
     }
   ],
   "glossary_terms": [
@@ -287,12 +404,116 @@
       "ordinal": 14
     },
     {
+      "unit_id": "web-06-t0-0",
+      "segment_id": "web-06-s16",
+      "source_text": "作物",
+      "label": "body",
+      "dom_path": "body/article/table/tr[1]/td[1]",
+      "ordinal": 15
+    },
+    {
+      "unit_id": "web-06-t0-1",
+      "segment_id": "web-06-s17",
+      "source_text": "数量",
+      "label": "body",
+      "dom_path": "body/article/table/tr[1]/td[2]",
+      "ordinal": 16
+    },
+    {
+      "unit_id": "web-06-t0-2",
+      "segment_id": "web-06-s18",
+      "source_text": "出荷先",
+      "label": "body",
+      "dom_path": "body/article/table/tr[1]/td[3]",
+      "ordinal": 17
+    },
+    {
+      "unit_id": "web-06-t1-0",
+      "segment_id": "web-06-s19",
+      "source_text": "春小麦",
+      "label": "body",
+      "dom_path": "body/article/table/tr[2]/td[1]",
+      "ordinal": 18
+    },
+    {
+      "unit_id": "web-06-t1-1",
+      "segment_id": "web-06-s20",
+      "source_text": "八トン",
+      "label": "body",
+      "dom_path": "body/article/table/tr[2]/td[2]",
+      "ordinal": 19
+    },
+    {
+      "unit_id": "web-06-t1-2",
+      "segment_id": "web-06-s21",
+      "source_text": "北市場",
+      "label": "body",
+      "dom_path": "body/article/table/tr[2]/td[3]",
+      "ordinal": 20
+    },
+    {
+      "unit_id": "web-06-t2-0",
+      "segment_id": "web-06-s22",
+      "source_text": "いちご",
+      "label": "body",
+      "dom_path": "body/article/table/tr[3]/td[1]",
+      "ordinal": 21
+    },
+    {
+      "unit_id": "web-06-t2-1",
+      "segment_id": "web-06-s23",
+      "source_text": "二トン",
+      "label": "body",
+      "dom_path": "body/article/table/tr[3]/td[2]",
+      "ordinal": 22
+    },
+    {
+      "unit_id": "web-06-t2-2",
+      "segment_id": "web-06-s24",
+      "source_text": "中央市場",
+      "label": "body",
+      "dom_path": "body/article/table/tr[3]/td[3]",
+      "ordinal": 23
+    },
+    {
+      "unit_id": "web-06-l1",
+      "segment_id": "web-06-s25",
+      "source_text": "朝どり野菜",
+      "label": "body",
+      "dom_path": "body/article/ul/li[1]",
+      "ordinal": 24
+    },
+    {
+      "unit_id": "web-06-l2",
+      "segment_id": "web-06-s26",
+      "source_text": "箱詰め果物",
+      "label": "body",
+      "dom_path": "body/article/ul/li[2]",
+      "ordinal": 25
+    },
+    {
+      "unit_id": "web-06-l3",
+      "segment_id": "web-06-s27",
+      "source_text": "出荷前の検品",
+      "label": "body",
+      "dom_path": "body/article/ul/li[3]",
+      "ordinal": 26
+    },
+    {
+      "unit_id": "web-06-fig",
+      "segment_id": "web-06-s28",
+      "source_text": "収穫後の畑の写真",
+      "label": "body",
+      "dom_path": "body/article/figure/figcaption",
+      "ordinal": 27
+    },
+    {
       "unit_id": "nav-1",
       "segment_id": null,
       "source_text": "ホーム",
       "label": "boilerplate",
       "dom_path": "body/nav/a[1]",
-      "ordinal": 15
+      "ordinal": 28
     },
     {
       "unit_id": "nav-2",
@@ -300,7 +521,7 @@
       "source_text": "収穫記録",
       "label": "boilerplate",
       "dom_path": "body/nav/a[2]",
-      "ordinal": 16
+      "ordinal": 29
     },
     {
       "unit_id": "nav-3",
@@ -308,7 +529,7 @@
       "source_text": "出荷表",
       "label": "boilerplate",
       "dom_path": "body/nav/a[3]",
-      "ordinal": 17
+      "ordinal": 30
     },
     {
       "unit_id": "footer",
@@ -316,7 +537,7 @@
       "source_text": "春野農園 記録係",
       "label": "boilerplate",
       "dom_path": "body/footer/p",
-      "ordinal": 18
+      "ordinal": 31
     }
   ]
 }

@@ -2,9 +2,9 @@
   "segments": [
     {
       "segment_id": "pdf-09-s01",
-      "source_text": "Kara counted 36 pallets in the north warehouse.",
+      "source_text": "Kara, Jonas and Marta spent the whole morning in the two harbour warehouses counting every pallet and checking the totals against the delivery sheets, because the quarterly stocktake had to be finished before the ferry left at noon and any difference between the physical count and the ledger would have delayed the loading schedule by at least one day.",
       "translations": [
-        "卡拉在北仓库清点了三十六托盘。"
+        "卡拉、乔纳斯和玛尔塔花了整个上午在两个港口仓库清点每一个托盘，并把总数与送货单核对，因为季度盘点必须在中午渡轮离港前完成，实物清点与账本之间的任何差异都会使装船计划至少延误一天。"
       ],
       "acceptable_notes": [],
       "facts": [],
@@ -12,7 +12,7 @@
         {
           "block_id": "pdf-09-b01",
           "reading_order": 0,
-          "source_text": "Kara counted 36 pallets in the north warehouse.",
+          "source_text": "Kara, Jonas and Marta spent the whole morning in the two harbour warehouses counting every pallet and checking the totals against the delivery sheets, because the quarterly stocktake had to be finished before the ferry left at noon and any difference between the physical count and the ledger would have delayed the loading schedule by at least one day.",
           "glossary_occurrences": []
         }
       ]

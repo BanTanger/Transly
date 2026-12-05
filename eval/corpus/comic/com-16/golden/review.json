@@ -10,7 +10,7 @@
       "reviewer": null,
       "method": null,
       "reviewed_at": null,
-      "golden_sha256": "0e66402781dbe8f1decbffbde7d41d775d4265e02a2803a77387e847c660f4fd"
+      "golden_sha256": "261d260d5c5591ca82b13aa2209c96dfc51beb9897e139d51021bd62733591e3"
     },
     {
       "scope": "regions",
@@ -18,7 +18,7 @@
       "reviewer": null,
       "method": null,
       "reviewed_at": null,
-      "golden_sha256": "0e66402781dbe8f1decbffbde7d41d775d4265e02a2803a77387e847c660f4fd"
+      "golden_sha256": "261d260d5c5591ca82b13aa2209c96dfc51beb9897e139d51021bd62733591e3"
     },
     {
       "scope": "reference_translations",
@@ -26,7 +26,7 @@
       "reviewer": null,
       "method": null,
       "reviewed_at": null,
-      "golden_sha256": "0e66402781dbe8f1decbffbde7d41d775d4265e02a2803a77387e847c660f4fd"
+      "golden_sha256": "261d260d5c5591ca82b13aa2209c96dfc51beb9897e139d51021bd62733591e3"
     }
   ]
 }

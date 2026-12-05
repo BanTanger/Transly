@@ -141,5 +141,6 @@
     }
   ],
   "subtitle_cues": [],
-  "pdf": null
+  "pdf": null,
+  "tone": "solid"
 }

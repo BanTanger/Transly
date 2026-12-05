@@ -37,7 +37,7 @@
       "role": "primary",
       "media_type": "image/png",
       "provenance": "schematic",
-      "sha256": "60e84c2ac1df75aac42ee50bf471bba792b43a5d9a4567bb627f24f834cbf422"
+      "sha256": "2d28c8a2276e1971566c14fc27b81597c3f3f56f310339e9e0f4f275f7a81295"
     }
   ],
   "variants": [
@@ -83,7 +83,7 @@
     "NOT VERIFIED: human review not available for com-02"
   ],
   "files_sha256": {
-    "input/page.png": "60e84c2ac1df75aac42ee50bf471bba792b43a5d9a4567bb627f24f834cbf422",
+    "input/page.png": "2d28c8a2276e1971566c14fc27b81597c3f3f56f310339e9e0f4f275f7a81295",
     "golden/masks/allowed_ink/com-02-b01.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
     "golden/masks/erase/com-02-b01.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
     "golden/masks/allowed_ink/com-02-b02.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
@@ -92,10 +92,10 @@
     "golden/masks/erase/com-02-b03.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
     "golden/masks/allowed_ink/com-02-b04.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
     "golden/masks/erase/com-02-b04.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
-    "golden/masks/protected.png": "35b3ec0d9dbe9f0faf7b2c0f27a71af80ec28772f24f15a92ec3c6f32590e033",
+    "golden/masks/protected.png": "3c41b5813fec86a990acfa523a23a19783ba8d7fb6d28cdb0f89b5160cf7a54e",
     "golden/content.json": "878d60af059cc9510e484b7019e5f7413f575d43d3cb9909830fe2fd51dbe123",
-    "golden/layout.json": "5949cc8c7252ed3684907bb634daa88fafa4b59a005ec5cffbe9b2f3c9d55a94",
-    "golden/review.json": "e1aa7cb605ddbcb22cdba5710bbdb7c07076dee2a8ce1d4a810d31317042c2bf",
+    "golden/layout.json": "b410a7159be399acf7a0fcd17ae8abf437d7f8a3b4badcdfdcd73c3db75c99a0",
+    "golden/review.json": "60a483dab8b7d06bef1590faacaee0d288c3c5dc2508f1832c02f707d85b180c",
     "rights/CC0-1.0.txt": "338f9b40b2c93d253f1ffbabdfedd94ec4db55a34ee199663c963179176911de",
     "rights/declaration.txt": "efe9458ff46bd69218a2c80fe7a88b3cb4d81a7c9907d72c3465e103ca941d24"
   }

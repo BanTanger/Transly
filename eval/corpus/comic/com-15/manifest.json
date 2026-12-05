@@ -35,7 +35,7 @@
       "role": "primary",
       "media_type": "image/png",
       "provenance": "schematic",
-      "sha256": "60e84c2ac1df75aac42ee50bf471bba792b43a5d9a4567bb627f24f834cbf422"
+      "sha256": "efdb21a96c20e3229425b7c006e3c0ef5eb7f63ea1f25151cd2ee52f5a46973b"
     }
   ],
   "variants": [
@@ -81,7 +81,7 @@
     "NOT VERIFIED: human review not available for com-15"
   ],
   "files_sha256": {
-    "input/page.png": "60e84c2ac1df75aac42ee50bf471bba792b43a5d9a4567bb627f24f834cbf422",
+    "input/page.png": "efdb21a96c20e3229425b7c006e3c0ef5eb7f63ea1f25151cd2ee52f5a46973b",
     "golden/masks/allowed_ink/com-15-b01.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
     "golden/masks/erase/com-15-b01.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
     "golden/masks/allowed_ink/com-15-b02.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
@@ -92,8 +92,8 @@
     "golden/masks/erase/com-15-b04.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
     "golden/masks/protected.png": "35b3ec0d9dbe9f0faf7b2c0f27a71af80ec28772f24f15a92ec3c6f32590e033",
     "golden/content.json": "906a825e0e98e1d20d4b0ce7e3ed3c0985b8fd5dabb80751f3c489676d9b68b0",
-    "golden/layout.json": "0e44f351b898b390fc24b216ac2970908c3c627fc2e8a4ea52d25efd56ca3468",
-    "golden/review.json": "612b85bca44ae69e13ccb97eaabc6424ae77a1a7c3ba45ffb53f3164f681570a",
+    "golden/layout.json": "fc53b863546f3d248ca002e5d744441a2e081dac55b64fca5fd4fbe320398f51",
+    "golden/review.json": "dd2cdb3834b4a7afebc0158ea02f03d7b6045986dc00362fe9e4cf3d588b0274",
     "rights/CC0-1.0.txt": "338f9b40b2c93d253f1ffbabdfedd94ec4db55a34ee199663c963179176911de",
     "rights/declaration.txt": "d06ef18695b41d18e50df310681194f53410e249bef2c6d7b9ad988814ca10f9"
   }

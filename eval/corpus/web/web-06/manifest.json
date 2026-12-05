@@ -13,7 +13,7 @@
     "mixed_media_table",
     "high_name_density"
   ],
-  "source_sentence_count": 15,
+  "source_sentence_count": 28,
   "proper_noun_occurrence_count": 25,
   "proper_noun_unique_count": 3,
   "source": {
@@ -35,7 +35,7 @@
       "role": "primary",
       "media_type": "text/html",
       "provenance": "authored",
-      "sha256": "b791b834b8103d30e801eff20c6a949f5f2874cc9ec37f8ba3191caf9f7a50c4"
+      "sha256": "452505991285345df5337da406e024ec26573b8d51c8bd450dccc3f524ef0b7d"
     },
     {
       "path": "input/assets/figure.png",
@@ -84,11 +84,11 @@
     "NOT VERIFIED: human review not available for web-06"
   ],
   "files_sha256": {
-    "input/page.html": "b791b834b8103d30e801eff20c6a949f5f2874cc9ec37f8ba3191caf9f7a50c4",
+    "input/page.html": "452505991285345df5337da406e024ec26573b8d51c8bd450dccc3f524ef0b7d",
     "input/assets/figure.png": "55f968e97e404b449278911e40b195c18239080a5780ebe52c2d5e4781f06239",
-    "golden/content.json": "813543b1f1cda2f7c15d87f7991e3c371a9b8635286cf6fcfa645321d8d226d7",
+    "golden/content.json": "368837b3377fd220bcef5caa3e0d486eab3e94d5c50a8617a382ffa30c7f906f",
     "golden/layout.json": "291e52eb5e2e4545a9d9c60de77223fa6192bf08d887ecd0ccf272ca41ebf489",
-    "golden/review.json": "06143bc8d83d8fa8624f31d415f927bd0fb0fd1112e745f7573368a3a77c5f93",
+    "golden/review.json": "c13aa0d502e9eb8b436a7b9feb03e1238d14c1318c2303e76dee9e94b13b710e",
     "rights/CC0-1.0.txt": "338f9b40b2c93d253f1ffbabdfedd94ec4db55a34ee199663c963179176911de",
     "rights/declaration.txt": "ade76f3874f611e5e40742dc238b4ff4663e169ba66c8e8070b60ea5a2022e6b"
   }

@@ -72,7 +72,7 @@
       "allowed_ink_mask": "golden/masks/allowed_ink/com-13-b02.png",
       "erase_mask": "golden/masks/erase/com-13-b02.png",
       "protected_mask": "golden/masks/protected.png",
-      "direction": "vertical",
+      "direction": "horizontal",
       "min_font_px": 18,
       "reading_order": 1,
       "bubble_kind": "screentone"
@@ -134,12 +134,13 @@
       "allowed_ink_mask": "golden/masks/allowed_ink/com-13-b04.png",
       "erase_mask": "golden/masks/erase/com-13-b04.png",
       "protected_mask": "golden/masks/protected.png",
-      "direction": "vertical",
+      "direction": "horizontal",
       "min_font_px": 18,
       "reading_order": 3,
       "bubble_kind": "screentone"
     }
   ],
   "subtitle_cues": [],
-  "pdf": null
+  "pdf": null,
+  "tone": "screentone"
 }

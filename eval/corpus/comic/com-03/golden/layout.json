@@ -19,23 +19,23 @@
       "block_id": "com-03-b01",
       "page_index": 0,
       "text_polygon_px": [
-        103,
+        528,
         221,
-        371,
+        796,
         221,
-        371,
+        796,
         454,
-        103,
+        528,
         454
       ],
       "placement_polygon_px": [
-        89,
+        514,
         207,
-        385,
+        810,
         207,
-        385,
+        810,
         468,
-        89,
+        514,
         468
       ],
       "allowed_ink_mask": "golden/masks/allowed_ink/com-03-b01.png",
@@ -48,68 +48,6 @@
     },
     {
       "block_id": "com-03-b02",
-      "page_index": 0,
-      "text_polygon_px": [
-        528,
-        231,
-        796,
-        231,
-        796,
-        464,
-        528,
-        464
-      ],
-      "placement_polygon_px": [
-        514,
-        217,
-        810,
-        217,
-        810,
-        478,
-        514,
-        478
-      ],
-      "allowed_ink_mask": "golden/masks/allowed_ink/com-03-b02.png",
-      "erase_mask": "golden/masks/erase/com-03-b02.png",
-      "protected_mask": "golden/masks/protected.png",
-      "direction": "vertical",
-      "min_font_px": 18,
-      "reading_order": 1,
-      "bubble_kind": "solid"
-    },
-    {
-      "block_id": "com-03-b03",
-      "page_index": 0,
-      "text_polygon_px": [
-        103,
-        846,
-        371,
-        846,
-        371,
-        1079,
-        103,
-        1079
-      ],
-      "placement_polygon_px": [
-        89,
-        832,
-        385,
-        832,
-        385,
-        1093,
-        89,
-        1093
-      ],
-      "allowed_ink_mask": "golden/masks/allowed_ink/com-03-b03.png",
-      "erase_mask": "golden/masks/erase/com-03-b03.png",
-      "protected_mask": "golden/masks/protected.png",
-      "direction": "vertical",
-      "min_font_px": 18,
-      "reading_order": 2,
-      "bubble_kind": "solid"
-    },
-    {
-      "block_id": "com-03-b04",
       "page_index": 0,
       "text_polygon_px": [
         528,
@@ -131,6 +69,68 @@
         514,
         1103
       ],
+      "allowed_ink_mask": "golden/masks/allowed_ink/com-03-b02.png",
+      "erase_mask": "golden/masks/erase/com-03-b02.png",
+      "protected_mask": "golden/masks/protected.png",
+      "direction": "vertical",
+      "min_font_px": 18,
+      "reading_order": 1,
+      "bubble_kind": "solid"
+    },
+    {
+      "block_id": "com-03-b03",
+      "page_index": 0,
+      "text_polygon_px": [
+        103,
+        221,
+        371,
+        221,
+        371,
+        454,
+        103,
+        454
+      ],
+      "placement_polygon_px": [
+        89,
+        207,
+        385,
+        207,
+        385,
+        468,
+        89,
+        468
+      ],
+      "allowed_ink_mask": "golden/masks/allowed_ink/com-03-b03.png",
+      "erase_mask": "golden/masks/erase/com-03-b03.png",
+      "protected_mask": "golden/masks/protected.png",
+      "direction": "vertical",
+      "min_font_px": 18,
+      "reading_order": 2,
+      "bubble_kind": "solid"
+    },
+    {
+      "block_id": "com-03-b04",
+      "page_index": 0,
+      "text_polygon_px": [
+        103,
+        856,
+        371,
+        856,
+        371,
+        1089,
+        103,
+        1089
+      ],
+      "placement_polygon_px": [
+        89,
+        842,
+        385,
+        842,
+        385,
+        1103,
+        89,
+        1103
+      ],
       "allowed_ink_mask": "golden/masks/allowed_ink/com-03-b04.png",
       "erase_mask": "golden/masks/erase/com-03-b04.png",
       "protected_mask": "golden/masks/protected.png",
@@ -141,5 +141,6 @@
     }
   ],
   "subtitle_cues": [],
-  "pdf": null
+  "pdf": null,
+  "tone": "solid"
 }

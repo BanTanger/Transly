@@ -34,9 +34,11 @@ def _rects(layout, count):
 
 
 def _pdf(num, lang, difficulty, tags, kind, blocks, *, layout="single", pages=1,
-         names=(), page_size=(595, 842)):
+         names=(), page_size=(595, 842), direction="horizontal"):
     sid = f"pdf-{num:02d}"
     rects = _rects(layout, len(blocks))
+    font_pt = 10
+    min_font_px = round(font_pt * 216 / 72)
     built = []
     for i, (source, target) in enumerate(blocks):
         page = 0 if kind != "mixed_text_scan" or i < 6 else 1
@@ -51,17 +53,16 @@ def _pdf(num, lang, difficulty, tags, kind, blocks, *, layout="single", pages=1,
             "rect_pt": [x, y, w, h],
             "px": px,
             "placement": placement,
-            "direction": "horizontal",
+            "direction": direction,
+            "min_font_px": min_font_px,
             "source": source,
             "targets": [target],
-            "font_pt": 10,
+            "font_pt": font_pt,
         })
     gaps = [f"NOT VERIFIED: human review not available for {sid}"]
     if kind in ("scanned", "mixed_text_scan"):
         gaps.append(f"NOT VERIFIED: legible scanned paper not available for {sid} "
                     "(deterministic raster page, text layer absent)")
-    if "two_column" in tags:
-        gaps.append(f"NOT VERIFIED: two-column typesetting not verified for {sid}")
     return {
         "feature": "pdf",
         "id": sid,
@@ -96,7 +97,7 @@ LONG_EN = ("The committee reviewed the survey data for the north harbour warehou
            "before any decision on demolition is recorded in the public register.")
 
 SAMPLES = [
-    _pdf(1, "ja", "easy", ["born_digital", "long_sentence"], "born_digital", [
+    _pdf(1, "ja", "easy", ["born_digital", "vertical"], "born_digital", [
         (LONG_JA, "本调查旨在记录位于港口北侧的旧仓库群的结构与使用变迁，"
                   "并制作判断是否保存的基础资料。"),
         ("調査の対象は、石造りの倉庫三棟と、木造の事務所一棟である。",
@@ -117,8 +118,8 @@ SAMPLES = [
          "结果将整理成报告书，作为保存判断的材料。"),
         ("報告書の公開は、所有者との協議の後に行う。",
          "报告书的公开将在与所有者协商后进行。"),
-    ]),
-    _pdf(2, "ja", "easy", ["born_digital", "number_unit"], "born_digital", [
+    ], direction="vertical"),
+    _pdf(2, "ja", "easy", ["born_digital", "vertical"], "born_digital", [
         ("令和八年の利用者数は、前年より十二パーセント増加した。",
          "令和八年的使用人数比前一年增加了百分之十二。"),
         ("一日平均の利用者は六百四十人で、週末は九百人を超える。",
@@ -139,7 +140,7 @@ SAMPLES = [
          "下一年度计划延长开馆时间。"),
         ("詳細は三月の広報でお知らせする。",
          "详情将在三月的公报中通知。"),
-    ]),
+    ], direction="vertical"),
     _pdf(3, "ja", "medium", ["scanned", "high_name_density"], "scanned", [
         ("サトウは、港の倉庫の鍵を管理している。",
          "佐藤管理着港口仓库的钥匙。"),
@@ -211,7 +212,7 @@ SAMPLES = [
          "正文中的数值基于现场调查记录。"),
         ("引用した資料は、参考文献に一覧で示す。",
          "引用的资料在参考文献中列出。"),
-    ], pages=2),
+    ], layout="two_column", pages=2),
     _pdf(6, "ja", "medium", ["mixed_text_scan", "table"], "mixed_text_scan", [
         ("品名", "品名"),
         ("数量", "数量"),
@@ -279,9 +280,16 @@ SAMPLES = [
         ("Omar", "奥马尔", [], "engineer name"),
         ("Dana", "达娜", [], "committee name"),
     ]),
-    _pdf(9, "en", "hard", ["scanned", "high_name_density", "number_unit", "table"],
+    _pdf(9, "en", "hard",
+         ["scanned", "high_name_density", "number_unit", "table", "long_sentence"],
          "scanned", [
-        ("Kara counted 36 pallets in the north warehouse.", "卡拉在北仓库清点了三十六托盘。"),
+        ("Kara, Jonas and Marta spent the whole morning in the two harbour warehouses "
+         "counting every pallet and checking the totals against the delivery sheets, "
+         "because the quarterly stocktake had to be finished before the ferry left at noon "
+         "and any difference between the physical count and the ledger would have delayed "
+         "the loading schedule by at least one day.",
+         "卡拉、乔纳斯和玛尔塔花了整个上午在两个港口仓库清点每一个托盘，并把总数与送货单核对，"
+         "因为季度盘点必须在中午渡轮离港前完成，实物清点与账本之间的任何差异都会使装船计划至少延误一天。"),
         ("Jonas counted 24 pallets in the east warehouse.", "乔纳斯在东仓库清点了二十四托盘。"),
         ("Kara and Jonas compared the two counts.", "卡拉和乔纳斯比较了两次清点。"),
         ("Jonas and Marta found that 5 pallets were recorded twice.", "乔纳斯和玛尔塔发现有五托盘被重复记录。"),
@@ -299,13 +307,16 @@ SAMPLES = [
         ("Jonas", "乔纳斯", [], "counter name"),
         ("Marta", "玛尔塔", [], "clerk name"),
     ]),
-    _pdf(10, "en", "hard", ["scanned", "long_sentence", "footnote_formula"], "scanned", [
+    _pdf(10, "en", "hard",
+         ["scanned", "long_sentence", "footnote_formula", "number_unit"], "scanned", [
         ("The inspection team returned to the pier at low tide, when the damaged piles are "
          "visible above the water line and the silt under the deck can be measured without "
          "disturbing the fishing boats that moor there overnight.",
          "检查组在退潮时回到码头，那时受损的桩基露出水面，可以在不打扰夜间停泊的渔船的情况下"
          "测量甲板下的淤泥。"),
-        ("Two piles are split near the northern end.", "北端附近有两根桩开裂。"),
+        ("Two of the twelve piles are split near the northern end, and the damaged section "
+         "runs for about three metres.",
+         "十二根桩中有两根在北端附近开裂，损坏段长约三米。"),
         ("The deck boards above them move when walked on.", "上面的甲板板踩上去会移动。"),
         ("The team marked the area with rope.", "团队用绳子标出了区域。"),
         ("No one was allowed onto the marked section.", "禁止任何人进入标记区域。"),

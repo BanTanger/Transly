@@ -12,7 +12,7 @@
   "difficulty": "easy",
   "tags": [
     "born_digital",
-    "long_sentence"
+    "vertical"
   ],
   "source_sentence_count": 10,
   "proper_noun_occurrence_count": 0,
@@ -36,7 +36,7 @@
       "role": "primary",
       "media_type": "application/pdf",
       "provenance": "authored",
-      "sha256": "bb268c23c6175c921c589c36abf3e2bca0129369a80f37c03c4d7c40c3e5f9fc"
+      "sha256": "7fea6e9c224dcbe50cad0e25ed03777da71b256bfece37ecd04772c6dbd0967f"
     }
   ],
   "variants": [
@@ -82,10 +82,10 @@
     "NOT VERIFIED: human review not available for pdf-01"
   ],
   "files_sha256": {
-    "input/document.pdf": "bb268c23c6175c921c589c36abf3e2bca0129369a80f37c03c4d7c40c3e5f9fc",
+    "input/document.pdf": "7fea6e9c224dcbe50cad0e25ed03777da71b256bfece37ecd04772c6dbd0967f",
     "golden/content.json": "89b9f3c602f7ab361f7a12b6d12a42a39d3c967c4fc05e1144112cd9d7e52552",
-    "golden/layout.json": "8c901a7e6caf3b1b6ea234b9028fd2bbdabb6c00c19d6449d0ed12668126cd61",
-    "golden/review.json": "0fd879648a63cc2d43a56b087958de12d08119c399cee533c14098a32c1aaf1d",
+    "golden/layout.json": "6d0dd514e6dfe5ef8ddfd34d1c18d15c88b239747d592097181b88a3d0ec4443",
+    "golden/review.json": "013ac0a4a7f185c5caae86c6f54114b1126f9d05322c0ba63d7e6913b1e87502",
     "rights/CC0-1.0.txt": "338f9b40b2c93d253f1ffbabdfedd94ec4db55a34ee199663c963179176911de",
     "rights/declaration.txt": "3605b7ee5052ec9d32806dbf601051209b81dd1973f024cd0ba6bf75f8083382"
   }

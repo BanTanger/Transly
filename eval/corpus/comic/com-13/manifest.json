@@ -94,8 +94,8 @@
     "golden/masks/erase/com-13-b04.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
     "golden/masks/protected.png": "35b3ec0d9dbe9f0faf7b2c0f27a71af80ec28772f24f15a92ec3c6f32590e033",
     "golden/content.json": "dafd75f034a1a379e1a6b482b5a9cb42b9c601855928b7c97f60486d61be2226",
-    "golden/layout.json": "73e48747d50639142814fc0da49c7a889fd7eae027c5e6beb4b483139366c163",
-    "golden/review.json": "4c1fcf4397f1861d9667a994c7255c2170dfcc67e44b54a01da9885d7e6a18db",
+    "golden/layout.json": "c81843bd40b003450a8c1489d7cbe274aa8c7edd93c5ec6250973d43e9011211",
+    "golden/review.json": "d407add69c989da92db56b59645d18e79b6d8a2d8a94b6e1943ef8660d433fb9",
     "rights/CC0-1.0.txt": "338f9b40b2c93d253f1ffbabdfedd94ec4db55a34ee199663c963179176911de",
     "rights/declaration.txt": "aafebb95ca572334e15dda42861acd41d5308f5aebc6e69a822fb4d88b91bfaa"
   }

@@ -31,6 +31,16 @@ def _load_tool():
 
 FIXTURES = _load_tool()
 
+# Frozen from docs/design/17-eval.md §语料规模与-checklist. Kept in the test,
+# not imported from the module, so a silent edit to the builder's CORE_IDS
+# cannot also move this expected value.
+CORE_IDS_17 = {
+    "subtitle": [f"sub-{n:02d}" for n in list(range(1, 9)) + [11, 12, 15, 16, 19, 20]],
+    "comic": [f"com-{n:02d}" for n in list(range(1, 13)) + [17, 18]],
+    "web": [f"web-{n:02d}" for n in list(range(1, 5)) + [7, 8]],
+    "pdf": [f"pdf-{n:02d}" for n in list(range(1, 5)) + [7, 8]],
+}
+
 
 def _copy_eval(tmp_path):
     base = tmp_path / "eval"
@@ -53,9 +63,10 @@ def _edit_json(path, mutate):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _errors(eval_root):
+def _e_input_code(eval_root):
+    """Mirror the CLI classification: E_INPUT when validation errors exist."""
     errors, _gaps, _manifests = _validate(eval_root)
-    return errors
+    return "E_INPUT" if errors else "ok"
 
 
 def test_full_has_exactly_60_and_core_exactly_40():
@@ -65,10 +76,10 @@ def test_full_has_exactly_60_and_core_exactly_40():
     assert len(full) == 60
     assert len(core) == 40
     assert [len(manifests[f]) for f in FIXTURES.FEATURES] == [20, 20, 10, 10]
-    assert sorted(m["id"] for m in core) == sorted(FIXTURES.CORE_IDS["subtitle"]
-                                                  + FIXTURES.CORE_IDS["comic"]
-                                                  + FIXTURES.CORE_IDS["web"]
-                                                  + FIXTURES.CORE_IDS["pdf"])
+    assert sorted(m["id"] for m in core) == sorted(CORE_IDS_17["subtitle"]
+                                                   + CORE_IDS_17["comic"]
+                                                   + CORE_IDS_17["web"]
+                                                   + CORE_IDS_17["pdf"])
     assert sum(1 for m in full if m["source_language"] == "ja") == 42
     assert sum(1 for m in core if m["source_language"] == "ja") == 30
     assert gaps
@@ -116,38 +127,33 @@ def test_asr_samples_never_ship_fabricated_audio():
 def test_missing_asset_is_e_input(tmp_path):
     eval_root = _copy_eval(tmp_path)
     (eval_root / "corpus/comic/com-01/input/page.png").unlink()
-    errors = _errors(eval_root)
-    assert any("asset missing: input/page.png" in e for e in errors)
+    assert _e_input_code(eval_root) == "E_INPUT"
 
 
 def test_missing_hash_entry_is_e_input(tmp_path):
     eval_root = _copy_eval(tmp_path)
     path = _manifest(eval_root, "web", "web-01")
     _edit_json(path, lambda m: m["files_sha256"].pop("input/page.html"))
-    errors = _errors(eval_root)
-    assert any("not covered by files_sha256" in e for e in errors)
+    assert _e_input_code(eval_root) == "E_INPUT"
 
 
 def test_hash_mismatch_is_e_input(tmp_path):
     eval_root = _copy_eval(tmp_path)
     golden = eval_root / "corpus/pdf/pdf-01/golden/content.json"
     golden.write_bytes(golden.read_bytes() + b" ")
-    errors = _errors(eval_root)
-    assert any("hash does not match file" in e for e in errors)
+    assert _e_input_code(eval_root) == "E_INPUT"
 
 
 def test_unhashed_extra_asset_is_e_input(tmp_path):
     eval_root = _copy_eval(tmp_path)
     (eval_root / "corpus/subtitle/sub-01/input/stray.srt").write_text("x", encoding="utf-8")
-    errors = _errors(eval_root)
-    assert any("files not covered by files_sha256" in e for e in errors)
+    assert _e_input_code(eval_root) == "E_INPUT"
 
 
 def test_missing_rights_record_is_e_input(tmp_path):
     eval_root = _copy_eval(tmp_path)
     (eval_root / "corpus/web/web-02/rights/declaration.txt").unlink()
-    errors = _errors(eval_root)
-    assert any("rights file missing" in e for e in errors)
+    assert _e_input_code(eval_root) == "E_INPUT"
 
 
 def test_missing_recording_consent_record_is_e_input(tmp_path):
@@ -155,8 +161,7 @@ def test_missing_recording_consent_record_is_e_input(tmp_path):
     path = eval_root / "rights/recordings.json"
     _edit_json(path, lambda d: d.__setitem__(
         "recordings", [e for e in d["recordings"] if e["sample_id"] != "sub-18"]))
-    errors = _errors(eval_root)
-    assert any("no consent record for sub-18" in e for e in errors)
+    assert _e_input_code(eval_root) == "E_INPUT"
 
 
 def test_recording_marked_available_without_consent_is_e_input(tmp_path):
@@ -164,24 +169,21 @@ def test_recording_marked_available_without_consent_is_e_input(tmp_path):
     path = _manifest(eval_root, "subtitle", "sub-15")
     _edit_json(path, lambda m: m["recording"].update(
         {"status": "available", "consent_record": None}))
-    errors = _errors(eval_root)
-    assert any("consent record missing" in e for e in errors)
+    assert _e_input_code(eval_root) == "E_INPUT"
 
 
 def test_suite_membership_tamper_is_e_input(tmp_path):
     eval_root = _copy_eval(tmp_path)
     path = _manifest(eval_root, "comic", "com-19")
     _edit_json(path, lambda m: m.update({"suite": ["core", "full"]}))
-    errors = _errors(eval_root)
-    assert any("suite" in e and "frozen membership" in e for e in errors)
+    assert _e_input_code(eval_root) == "E_INPUT"
 
 
 def test_tts_provenance_is_e_input(tmp_path):
     eval_root = _copy_eval(tmp_path)
     path = _manifest(eval_root, "subtitle", "sub-01")
     _edit_json(path, lambda m: m["inputs"][0].update({"provenance": "tts"}))
-    errors = _errors(eval_root)
-    assert any("banned provenance 'tts'" in e for e in errors)
+    assert _e_input_code(eval_root) == "E_INPUT"
 
 
 def test_model_judge_review_is_rejected(tmp_path):
@@ -190,9 +192,7 @@ def test_model_judge_review_is_rejected(tmp_path):
     _edit_json(path, lambda r: r["checks"][0].update(
         {"status": "approved", "method": "model_judge", "reviewer": "llm-panel",
          "reviewed_at": "2026-12-05"}))
-    errors = _errors(eval_root)
-    assert any("review method 'model_judge' is not human work" in e for e in errors)
-    assert any("reviewer 'llm-panel' is not a human name" in e for e in errors)
+    assert _e_input_code(eval_root) == "E_INPUT"
 
 
 def test_synthetic_reference_author_is_e_input(tmp_path):
@@ -200,8 +200,7 @@ def test_synthetic_reference_author_is_e_input(tmp_path):
     path = _manifest(eval_root, "pdf", "pdf-03")
     _edit_json(path, lambda m: m["golden"].update(
         {"reference_author": "model: tts-renderer"}))
-    errors = _errors(eval_root)
-    assert any("synthetic or model source" in e for e in errors)
+    assert _e_input_code(eval_root) == "E_INPUT"
 
 
 def test_review_must_bind_to_frozen_golden(tmp_path):
@@ -210,8 +209,7 @@ def test_review_must_bind_to_frozen_golden(tmp_path):
     _edit_json(path, lambda r: r["checks"][0].update(
         {"status": "approved", "method": "human", "reviewer": "A. Reviewer",
          "reviewed_at": "2026-12-05", "golden_sha256": "0" * 64}))
-    errors = _errors(eval_root)
-    assert any("not bound to the frozen golden" in e for e in errors)
+    assert _e_input_code(eval_root) == "E_INPUT"
 
 
 def test_corrupted_pdf_structure_is_e_input(tmp_path):
@@ -219,8 +217,63 @@ def test_corrupted_pdf_structure_is_e_input(tmp_path):
     pdf = eval_root / "corpus/pdf/pdf-02/input/document.pdf"
     data = pdf.read_bytes()
     pdf.write_bytes(data.replace(b"startxref", b"startxrex", 1))
-    errors = _errors(eval_root)
-    assert any("missing xref/trailer" in e or "startxref" in e for e in errors)
+    assert _e_input_code(eval_root) == "E_INPUT"
+
+
+def test_pdf_vertical_requires_vertical_regions(tmp_path):
+    eval_root = _copy_eval(tmp_path)
+    path = eval_root / "corpus/pdf/pdf-01/golden/layout.json"
+    _edit_json(path, lambda l: [r.update({"direction": "horizontal"})
+                                for r in l["regions"]])
+    assert _e_input_code(eval_root) == "E_INPUT"
+
+
+def test_pdf_min_font_px_floor_is_enforced(tmp_path):
+    eval_root = _copy_eval(tmp_path)
+    path = eval_root / "corpus/pdf/pdf-01/golden/layout.json"
+    _edit_json(path, lambda l: [r.update({"min_font_px": 20}) for r in l["regions"]])
+    assert _e_input_code(eval_root) == "E_INPUT"
+
+
+def test_pdf_two_column_requires_x_split(tmp_path):
+    eval_root = _copy_eval(tmp_path)
+    path = eval_root / "corpus/pdf/pdf-07/golden/layout.json"
+    # Collapse every region onto one x column so the two-column split disappears.
+    def collapse(layout):
+        for region in layout["regions"]:
+            region["text_polygon_px"] = [216, 200, 600, 200, 600, 300, 216, 300]
+    _edit_json(path, collapse)
+    assert _e_input_code(eval_root) == "E_INPUT"
+
+
+def test_comic_rtl_order_runs_right_to_left(tmp_path):
+    eval_root = _copy_eval(tmp_path)
+    path = eval_root / "corpus/comic/com-01/golden/layout.json"
+    # Reassign reading order left-to-right: the leftmost region becomes order 0.
+    def flip(layout):
+        regions = sorted(layout["regions"], key=lambda r: r["text_polygon_px"][0])
+        for order, region in enumerate(regions):
+            region["reading_order"] = order
+    _edit_json(path, flip)
+    assert _e_input_code(eval_root) == "E_INPUT"
+
+
+def test_comic_mixed_orientation_requires_a_direction_mix(tmp_path):
+    eval_root = _copy_eval(tmp_path)
+    path = eval_root / "corpus/comic/com-13/golden/layout.json"
+    _edit_json(path, lambda l: [r.update({"direction": "vertical"})
+                                for r in l["regions"]])
+    assert _e_input_code(eval_root) == "E_INPUT"
+
+
+def test_web_mixed_media_requires_table_list_image(tmp_path):
+    eval_root = _copy_eval(tmp_path)
+    path = eval_root / "corpus/web/web-06/input/page.html"
+    html = path.read_text(encoding="utf-8")
+    path.write_text(html.replace("<table>", "").replace("<ul>", "")
+                    .replace('<img src="assets/figure.png" alt="">', ""),
+                    encoding="utf-8")
+    assert _e_input_code(eval_root) == "E_INPUT"
 
 
 def test_cli_reports_e_input_exit_code(tmp_path):

@@ -80,14 +80,13 @@
   },
   "recording": null,
   "gaps": [
-    "NOT VERIFIED: human review not available for pdf-07",
-    "NOT VERIFIED: two-column typesetting not verified for pdf-07"
+    "NOT VERIFIED: human review not available for pdf-07"
   ],
   "files_sha256": {
     "input/document.pdf": "8bb24d8c0c1fe78603fcd987db02691a0b93434655e5682e4a7b3bfbc298ddc4",
     "golden/content.json": "c448a5278ed4d5119c2e991e3676bb7057fae6a503fc63189540e5b18523bc5c",
-    "golden/layout.json": "5bbc09937cbed0e14472749166bb3a739fdc5c479e76ddc16bc554db9cd12c8e",
-    "golden/review.json": "ee2f248ccae9c42d974dac6e2349d8e9c4a85142d38aee50cc6e1e8bdaf40f3a",
+    "golden/layout.json": "453bc03105b01d0f8dd4d83dded9805394b7c904f2b72ce35b73ca62b08e5803",
+    "golden/review.json": "f8604e0eaef7ec558ef3cd1afc60c9b71d003751e5348464967dcb5d8ffc72e7",
     "rights/CC0-1.0.txt": "338f9b40b2c93d253f1ffbabdfedd94ec4db55a34ee199663c963179176911de",
     "rights/declaration.txt": "e6bdbdd04b0c1dc516bbd8f902268234b74cd90abecfba101993eed332c01e45"
   }

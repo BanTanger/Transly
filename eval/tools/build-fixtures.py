@@ -334,6 +334,24 @@ def _pdf_escape(text: str) -> str:
     return text.replace("\\", r"\\").replace("(", r"\(").replace(")", r"\)")
 
 
+def _vertical_text_ops(x, y, size, text, lang) -> list:
+    """Stack glyphs top-to-bottom for a vertical CJK text run.
+
+    Each glyph becomes its own text object placed below the previous one, so the
+    stream reads downward in the rendered page. This is a deterministic vertical
+    layout for the fixture; it does not claim real CID vertical metrics.
+    """
+    ops = []
+    for i, ch in enumerate(text):
+        cy = y - i * size
+        if lang == "ja":
+            encoded = ("\ufeff" + ch).encode("utf-16-be").hex().upper()
+            ops.append(f"BT /F1 {size} Tf 1 0 0 1 {x} {cy} Tm <{encoded}> Tj ET")
+        else:
+            ops.append(f"BT /F2 {size} Tf 1 0 0 1 {x} {cy} Tm ({_pdf_escape(ch)}) Tj ET")
+    return ops
+
+
 def pdf_document(pages, title: str) -> bytes:
     """pages: list of dicts {size:(w,h), text:[(x,y,size,text,lang)], image: bytes|None}."""
     objects = []
@@ -369,8 +387,11 @@ def pdf_document(pages, title: str) -> bytes:
             contents.append(b"q 1 0 0 1 0 0 cm " + str(page["size"][0]).encode() + b" 0 0 "
                             + str(page["size"][1]).encode() + b" 0 0 cm /Im0 Do Q")
         ops = []
+        vertical = bool(page.get("vertical"))
         for x, y, size, text, lang in page.get("text", []):
-            if lang == "ja":
+            if vertical:
+                ops.extend(_vertical_text_ops(x, y, size, text, lang))
+            elif lang == "ja":
                 encoded = ("\ufeff" + text).encode("utf-16-be").hex().upper()
                 ops.append(f"BT /F1 {size} Tf 1 0 0 1 {x} {y} Tm <{encoded}> Tj ET")
             else:
@@ -761,6 +782,7 @@ def comic_layout(sample) -> dict:
         "regions": regions,
         "subtitle_cues": [],
         "pdf": None,
+        "tone": sample.get("page_tone", "solid"),
     }
 
 
@@ -800,7 +822,7 @@ def comic_page_png(sample) -> bytes:
     h = sample["page"]["height"]
     panels = sample["panels"]
     blocks = sample["blocks"]
-    tone = sample.get("page_tone", "line_art")
+    tone = sample.get("page_tone", "solid")
     overrides = {}
     for block in blocks:
         x0, y0, x1, y1 = block["bubble_rect"]
@@ -815,6 +837,8 @@ def comic_page_png(sample) -> bytes:
                     overrides[(xx, yy)] = (222, 222, 226)
                 elif block["bubble"] == "gradient":
                     overrides[(xx, yy)] = (232, 232, 240)
+                elif block["bubble"] == "line_art":
+                    overrides[(xx, yy)] = (240, 240, 244) if (xx + yy) % 8 < 2 else (255, 255, 255)
                 else:
                     overrides[(xx, yy)] = (255, 255, 255)
 
@@ -832,6 +856,8 @@ def comic_page_png(sample) -> bytes:
             if tone == "gradient":
                 g = 200 + (y - py0) * 40 // max(1, py1 - py0)
                 return (g, g, min(255, g + 8))
+            if tone == "line_art":
+                return (238, 238, 243) if (x + y) % 8 < 2 else (255, 255, 255)
             return (255, 255, 255)
         return (250, 250, 250)
 
@@ -914,18 +940,40 @@ def web_html(sample, rendered: bool) -> str:
             parts.append(f'<a href="#{unit["unit_id"]}" data-unit="{unit["unit_id"]}">{unit["text"]}</a>')
     parts.append("</nav>")
     parts.append('<article id="article">')
-    for unit in body_units:
+    i = 0
+    while i < len(body_units):
+        unit = body_units[i]
         tag = unit.get("tag", "p")
+        if tag == "td":
+            cells = [u for u in body_units[i:] if u.get("tag") == "td"]
+            parts.append("<table>")
+            row = None
+            for cell in cells:
+                cell_row = cell.get("row", 0)
+                if cell_row != row:
+                    if row is not None:
+                        parts.append("</tr>")
+                    parts.append("<tr>")
+                    row = cell_row
+                parts.append(f'<td data-unit="{cell["unit_id"]}">{cell["text"]}</td>')
+            parts.append("</tr></table>")
+            i += len(cells)
+            continue
         if tag == "li":
-            parts.append(f'<ul><li data-unit="{unit["unit_id"]}">{unit["text"]}</li></ul>')
-        elif tag == "td":
-            parts.append('<table><tr><td data-unit="' + unit["unit_id"] + '">'
-                         + unit["text"] + "</td></tr></table>")
-        elif tag == "figcaption":
+            items = [u for u in body_units[i:] if u.get("tag") == "li"]
+            parts.append("<ul>")
+            for item in items:
+                parts.append(f'<li data-unit="{item["unit_id"]}">{item["text"]}</li>')
+            parts.append("</ul>")
+            i += len(items)
+            continue
+        if tag == "figcaption":
             parts.append('<figure><img src="assets/figure.png" alt="">'
                          f'<figcaption data-unit="{unit["unit_id"]}">{unit["text"]}</figcaption></figure>')
-        else:
-            parts.append(f'<{tag} data-unit="{unit["unit_id"]}">{unit["text"]}</{tag}>')
+            i += 1
+            continue
+        parts.append(f'<{tag} data-unit="{unit["unit_id"]}">{unit["text"]}</{tag}>')
+        i += 1
     parts.append("</article>")
     parts.append('<footer data-unit="footer">')
     for unit in boiler:
@@ -1004,6 +1052,7 @@ def pdf_layout(sample) -> dict:
 def pdf_sample_pdf(sample) -> bytes:
     pages = []
     size = tuple(sample["page_size_pt"])
+    vertical = "vertical" in sample["tags"]
     if sample["kind"] == "scanned":
         pages.append({"size": size, "image": fake_scan_image(600, 800),
                       "image_w": 600, "image_h": 800})
@@ -1017,7 +1066,7 @@ def pdf_sample_pdf(sample) -> bytes:
                 x, y, _w, _h = block["rect_pt"]
                 text.append((x, size[1] - y, block.get("font_pt", 10),
                              block["source"], sample["lang"]))
-            pages.append({"size": size, "text": text})
+            pages.append({"size": size, "text": text, "vertical": vertical})
         if sample["kind"] == "mixed_text_scan":
             pages.append({"size": size, "image": fake_scan_image(600, 800),
                           "image_w": 600, "image_h": 800})
@@ -1080,7 +1129,8 @@ HUMAN_REVIEW_FIELDS = {"record", "scopes", "status"}
 SEGMENT_FIELDS = {"segment_id", "source_text", "translations",
                   "acceptable_notes", "facts", "text_blocks"}
 CONTENT_FIELDS = {"segments", "glossary_terms", "web_units", "asr"}
-LAYOUT_FIELDS = {"pages", "regions", "subtitle_cues", "subtitle_layouts", "pdf", "web"}
+LAYOUT_FIELDS = {"pages", "regions", "subtitle_cues", "subtitle_layouts", "pdf", "web",
+                 "tone"}
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 BANNED_REFERENCE = re.compile(r"(?i)\b(tts|synthetic|model|judge|llm|gpt|claude|qwen|"
                               r"gemma)\b")
@@ -1366,6 +1416,8 @@ def validate_sample(root: Path, feature: str, manifest: dict) -> tuple:
         errors.extend(validate_tag_evidence(manifest, content))
     if layout is not None:
         errors.extend(validate_layout(sample_dir, manifest, layout, content))
+        if content is not None:
+            errors.extend(validate_type_evidence(sample_dir, manifest, content, layout))
         if feature == "pdf" and (sample_dir / "input/document.pdf").is_file():
             errors.extend(validate_pdf_bytes(sample_dir / "input/document.pdf", layout))
         elif feature == "comic" and (sample_dir / "input/page.png").is_file():
@@ -1653,6 +1705,8 @@ def validate_layout(sample_dir, manifest, layout, content) -> list:
             pdf = layout.get("pdf") or {}
             if pdf.get("page_count") != len(layout.get("pages") or []):
                 errors.append(f"{label}: pdf page_count mismatch")
+            if regions and any(r.get("min_font_px", 0) < 27 for r in regions):
+                errors.append(f"{label}: pdf min_font_px below 27 (9pt at 216 dpi)")
     return errors
 
 
@@ -1888,7 +1942,7 @@ def check_quotas(manifests) -> list:
             if sum(1 for m in items if "mixed_media_table" in m["tags"]) != 2:
                 errors.append("web: mixed_media_table count != 2")
         if feature == "pdf":
-            for tag, minimum in (("two_column", 2), ("table", 2),
+            for tag, minimum in (("vertical", 2), ("two_column", 2), ("table", 2),
                                  ("footnote_formula", 2)):
                 if sum(1 for m in items if tag in m["tags"]) < minimum:
                     errors.append(f"pdf: {tag} count below {minimum}")
@@ -1931,6 +1985,86 @@ def validate_tag_evidence(manifest, content) -> list:
             count = sum(s.count(term["source"]) for s in sources)
             if count < 2:
                 errors.append(f"{label}: proper noun {term['source']} appears {count} times")
+    return errors
+
+
+def _region_x_centers(regions) -> list:
+    """Center x of every region polygon, used to detect column splits."""
+    out = []
+    for region in regions:
+        poly = region.get("text_polygon_px")
+        if isinstance(poly, list) and len(poly) == 8:
+            out.append(round((poly[0] + poly[2]) / 2))
+    return out
+
+
+def validate_type_evidence(sample_dir, manifest, content, layout) -> list:
+    """Bind every layout/type tag to the artifact that renders it.
+
+    Quota checks only counted tags; this makes the tag honest by requiring the
+    matching geometry, direction, tone or DOM to exist in the frozen artifacts.
+    Human review and recordings stay declared gaps and are not checked here.
+    """
+    label = f"{manifest['feature']}/{manifest['id']}"
+    feature = manifest["feature"]
+    tags = set(manifest.get("tags", []))
+    errors = []
+    regions = (layout or {}).get("regions") or []
+    directions = [r.get("direction") for r in regions]
+
+    if feature == "pdf":
+        if "vertical" in tags and not any(d == "vertical" for d in directions):
+            errors.append(f"{label}: vertical tag but no region has vertical direction")
+        if "vertical" not in tags and any(d == "vertical" for d in directions):
+            errors.append(f"{label}: vertical region direction without vertical tag")
+        if "two_column" in tags and len(set(_region_x_centers(regions))) < 2:
+            errors.append(f"{label}: two_column tag but regions share one x column")
+        if "table" in tags:
+            ys = set()
+            for region in regions:
+                poly = region.get("text_polygon_px")
+                if isinstance(poly, list) and len(poly) == 8:
+                    ys.add(round((poly[1] + poly[5]) / 2))
+            if len(set(_region_x_centers(regions))) < 2 or len(ys) < 2:
+                errors.append(f"{label}: table tag but regions do not form a grid")
+        if "footnote_formula" in tags:
+            sources = [s.get("source_text", "") for s in content.get("segments", [])]
+            joined = "\n".join(sources)
+            if not re.search(r"(?i)footnote|脚注", joined) and \
+                    not re.search(r"(?i)formula|公式|=", joined):
+                errors.append(f"{label}: footnote_formula tag without footnote or formula text")
+    elif feature == "comic":
+        if "vertical" in tags and not all(d == "vertical" for d in directions):
+            errors.append(f"{label}: vertical tag but regions are not all vertical")
+        if "horizontal" in tags and not all(d == "horizontal" for d in directions):
+            errors.append(f"{label}: horizontal tag but regions are not all horizontal")
+        if "mixed_orientation" in tags and not (
+                "vertical" in directions and "horizontal" in directions):
+            errors.append(f"{label}: mixed_orientation tag without a direction mix")
+        if "rtl_order" in tags:
+            ordered = sorted(regions, key=lambda r: r.get("reading_order", 0))
+            xs = []
+            for region in ordered:
+                poly = region.get("text_polygon_px")
+                xs.append(poly[0] if isinstance(poly, list) and len(poly) == 8 else 0)
+            if any(xs[i] < xs[i + 1] for i in range(len(xs) - 1)):
+                errors.append(f"{label}: rtl_order tag but reading order runs left-to-right")
+        tones = {"solid_bubble": "solid", "screentone": "screentone",
+                 "gradient": "gradient", "line_art": "line_art"}
+        for tag, tone in tones.items():
+            if tag in tags and (layout or {}).get("tone") != tone:
+                errors.append(f"{label}: {tag} tag but layout tone is "
+                              f"{(layout or {}).get('tone')!r}")
+    elif feature == "web":
+        if "mixed_media_table" in tags:
+            html = (sample_dir / "input/page.html").read_text(encoding="utf-8",
+                                                              errors="replace")
+            if not re.search(r"<table", html):
+                errors.append(f"{label}: mixed_media_table tag but HTML has no table")
+            if not re.search(r"<ul[ >]|<li[ >]", html):
+                errors.append(f"{label}: mixed_media_table tag but HTML has no list")
+            if not re.search(r"<img[ >]", html):
+                errors.append(f"{label}: mixed_media_table tag but HTML has no image")
     return errors
 
 

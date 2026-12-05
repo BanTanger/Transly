@@ -6,8 +6,8 @@ the rendered DOM. Body text is authored here, not scraped.
 """
 
 
-def _u(uid, text, target, *, label="body", tag="p", dom=None):
-    return {
+def _u(uid, text, target, *, label="body", tag="p", dom=None, row=None):
+    unit = {
         "unit_id": uid,
         "text": text,
         "target": target,
@@ -15,6 +15,31 @@ def _u(uid, text, target, *, label="body", tag="p", dom=None):
         "tag": tag,
         "dom_path": dom or uid,
     }
+    if row is not None:
+        unit["row"] = row
+    return unit
+
+
+def _media(sid, table, items, figure):
+    """Build table/list/figure body units for a mixed-media page.
+
+    ``table`` is a list of rows, each row a list of (source, target) cells.
+    ``items`` is a list of (source, target) list items. ``figure`` is a
+    (source, target) caption pair, or None to omit the image.
+    """
+    units = []
+    for r, row_cells in enumerate(table):
+        for c, (source, target) in enumerate(row_cells):
+            units.append(_u(f"{sid}-t{r}-{c}", source, target, tag="td", row=r,
+                            dom=f"body/article/table/tr[{r + 1}]/td[{c + 1}]"))
+    for i, (source, target) in enumerate(items):
+        units.append(_u(f"{sid}-l{i + 1}", source, target, tag="li",
+                        dom=f"body/article/ul/li[{i + 1}]"))
+    if figure is not None:
+        source, target = figure
+        units.append(_u(f"{sid}-fig", source, target, tag="figcaption",
+                        dom="body/article/figure/figcaption"))
+    return units
 
 
 def _boiler(nav, footer):
@@ -27,7 +52,7 @@ def _boiler(nav, footer):
 
 
 def _web(num, lang, difficulty, tags, title, paragraphs, *, nav=(), footer="", rendered=False,
-         figure=False, names=()):
+         figure=False, media=None, names=()):
     sid = f"web-{num:02d}"
     units = [_u(f"{sid}-title", title, paragraphs[0][1], tag="h1",
                 dom="body/article/h1")]
@@ -35,6 +60,8 @@ def _web(num, lang, difficulty, tags, title, paragraphs, *, nav=(), footer="", r
         tag = "p"
         units.append(_u(f"{sid}-p{i:02d}", source, target, tag=tag,
                         dom=f"body/article/p[{i - 1}]"))
+    if media:
+        units.extend(_media(sid, media["table"], media["items"], media["figure"]))
     units.extend(_boiler(nav, footer))
     return {
         "feature": "web",
@@ -392,6 +419,19 @@ SAMPLES = [
          nav=["ホーム", "収穫記録", "出荷表"],
          footer="春野農園 記録係",
          figure=True,
+         media={
+             "table": [
+                 [("作物", "作物"), ("数量", "数量"), ("出荷先", "出货地")],
+                 [("春小麦", "春小麦"), ("八トン", "八吨"), ("北市場", "北市场")],
+                 [("いちご", "草莓"), ("二トン", "两吨"), ("中央市場", "中央市场")],
+             ],
+             "items": [
+                 ("朝どり野菜", "清晨采摘的蔬菜"),
+                 ("箱詰め果物", "装箱水果"),
+                 ("出荷前の検品", "出货前的检验"),
+             ],
+             "figure": ("収穫後の畑の写真", "收获后的田地照片"),
+         },
          names=[
              ("ナオ", "奈绪", [], "记录者名字，统一译作奈绪"),
              ("リク", "陆", [], "记录者名字，统一译作陆"),
@@ -539,6 +579,20 @@ SAMPLES = [
          nav=["Home", "Ledger", "Photos"],
          footer="Riverside Market Cooperative",
          figure=True,
+         media={
+             "table": [
+                 [("Item", "品项"), ("Crates", "箱数"), ("Unsold", "未售")],
+                 [("Oranges", "橙子"), ("38", "三十八"), ("4", "四")],
+                 [("Apples", "苹果"), ("24", "二十四"), ("3", "三")],
+                 [("Tomatoes", "番茄"), ("19", "十九"), ("2", "二")],
+             ],
+             "items": [
+                 ("Opening count", "开摊清点"),
+                 ("Closing totals", "收摊合计"),
+             ],
+             "figure": ("Tomas, Ines and Priya at the stall, second weekend",
+                        "第二周周末，托马斯、伊内斯和普里娅在摊位前"),
+         },
          names=[
              ("Tomas", "托马斯", [], "stall holder name"),
              ("Ines", "伊内斯", [], "stall holder name"),

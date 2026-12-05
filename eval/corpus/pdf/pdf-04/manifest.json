@@ -85,8 +85,8 @@
   "files_sha256": {
     "input/document.pdf": "5d2a2123fc5eec15a669c577c848f6f78df12128787a63d9b58a4419a2a68f48",
     "golden/content.json": "c949712de1eb5b78024e9b0316fca5557ddae13738f9d99dd62f65f4bcc1f71c",
-    "golden/layout.json": "b46e3bdf7408e1443a2bf442f4118e4beb2f1fa87e740f4330e2e759c0ee96d9",
-    "golden/review.json": "79a0048aa4bcaf471b6338d9b63c9a0d8c6579d284a5288a8a722e20c3b61628",
+    "golden/layout.json": "e5c983179f73e55d9aba0d5127d63ad0fc6616e9cabb09807bc0f59763d11eaa",
+    "golden/review.json": "9ceecaa9b111b5d494a2713292f2411b9ba1627d041e7309b37065e7c0a2b2bd",
     "rights/CC0-1.0.txt": "338f9b40b2c93d253f1ffbabdfedd94ec4db55a34ee199663c963179176911de",
     "rights/declaration.txt": "ee1b41f42aab9e53bbf7fd464df354c21cc5f8ab45c45abe9725089fc41ff739"
   }
