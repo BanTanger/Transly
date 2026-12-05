@@ -14,8 +14,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use transly_capture::{
-    auto_selection_allowed, plan_capture, read_selection, Capability, CaptureError, Display,
-    PermissionStatus, PermissionTracker, Platform, Rect, Region, ShortcutAction, ShortcutRegistry,
+    assist, auto_selection_allowed, plan_capture, read_selection, Capability, CaptureError,
+    CapturedFrame, Display, PermissionStatus, PermissionTracker, Platform, Rect, Region,
+    ShortcutAction, ShortcutRegistry, SystemClock,
 };
 use transly_core::{Accelerator, ApiError, ErrorCode};
 
@@ -221,22 +222,38 @@ fn bind_shortcut(
 
 /// Capture a physical-pixel region on one display, excluding app overlays.
 fn screenshot(state: &CaptureState, args: ScreenshotArgs) -> Result<Value, ApiError> {
-    ensure_permission(state, Capability::ScreenCapture)?;
-    let region = Region {
-        display_id: transly_capture::DisplayId(args.display_id),
-        rect: args.rect,
-    };
-    let layout = state.platform.displays();
-    let plan = plan_capture(&layout, region, &state.platform.overlays()).map_err(capture_error)?;
-    let shot = state
-        .platform
-        .capture(plan.region, &plan.hide)
-        .map_err(capture_error)?;
+    let shot = capture_region_png(state, args.display_id, args.rect, &[])?;
     Ok(json!({
         "display_id": shot.region.display_id,
         "width": shot.width,
         "height": shot.height,
     }))
+}
+
+/// Capture one region as real PNG bytes for the OCR stage.
+///
+/// `extra` adds app-owned overlays the caller knows about (for example the
+/// quick-result window) to the platform's own overlay list, so their pixels are
+/// excluded from the frame. The platform hides them before capturing.
+pub(crate) fn capture_region_png(
+    state: &CaptureState,
+    display_id: u32,
+    rect: Rect,
+    extra: &[transly_capture::OverlayWindow],
+) -> Result<CapturedFrame, ApiError> {
+    ensure_permission(state, Capability::ScreenCapture)?;
+    let region = Region {
+        display_id: transly_capture::DisplayId(display_id),
+        rect,
+    };
+    let layout = state.platform.displays();
+    let mut overlays = state.platform.overlays();
+    overlays.extend_from_slice(extra);
+    let plan = plan_capture(&layout, region, &overlays).map_err(capture_error)?;
+    state
+        .platform
+        .capture_png(plan.region, &plan.hide)
+        .map_err(capture_error)
 }
 
 /// Read the focused control's selection, refusing passwords and secure windows.
@@ -249,6 +266,17 @@ fn read_selection_command(
     auto: bool,
     auto_selection_enabled: bool,
 ) -> Result<Value, ApiError> {
+    let text = selection_text(state, auto, auto_selection_enabled)?;
+    Ok(json!({ "text": text }))
+}
+
+/// The delivered selection read, shared with the quick-result flow so both
+/// surfaces apply the same password refusal and automatic-mode gate.
+pub(crate) fn selection_text(
+    state: &CaptureState,
+    auto: bool,
+    auto_selection_enabled: bool,
+) -> Result<String, ApiError> {
     if auto && !auto_selection_enabled {
         return Err(capture_error(CaptureError::SelectionUnavailable));
     }
@@ -256,8 +284,28 @@ fn read_selection_command(
     if auto && !auto_selection_allowed(&info) {
         return Err(capture_error(CaptureError::SelectionUnavailable));
     }
-    let text = read_selection(&info).map_err(capture_error)?;
-    Ok(json!({ "text": text }))
+    read_selection(&info).map_err(capture_error)
+}
+
+/// Explicit clipboard assist. `consent` is the user's decision from the overlay;
+/// without it nothing is snapshotted and no copy key is injected.
+pub(crate) fn clipboard_text(
+    state: &CaptureState,
+    consent: bool,
+) -> Result<String, ApiError> {
+    if !consent {
+        return Err(api_error(
+            ErrorCode::InvalidArgument,
+            "quick_result.consent_required",
+            false,
+        ));
+    }
+    assist(
+        &*state.platform,
+        &SystemClock::new(),
+        std::time::Duration::from_millis(500),
+    )
+    .map_err(capture_error)
 }
 
 /// A capability may proceed only when granted (or not required).

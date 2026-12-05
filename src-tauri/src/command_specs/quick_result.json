@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "surface": "host",
+  "commands": [
+    {"name": "desktop_quick_result_start", "implementation": "transly_app::quick_result::invoke"},
+    {"name": "desktop_quick_result_status", "implementation": "transly_app::quick_result::invoke"},
+    {"name": "desktop_quick_result_cancel", "implementation": "transly_app::quick_result::invoke"},
+    {"name": "desktop_quick_result_close", "implementation": "transly_app::quick_result::invoke"}
+  ]
+}
