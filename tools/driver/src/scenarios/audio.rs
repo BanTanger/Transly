@@ -20,8 +20,9 @@ use transly_app::jobs::{
 };
 use transly_app::PipelineDispatcher;
 use transly_core::{
-    AsrCue, AsrOutput, AsrUnit, Digest, Id, InputAssetRef, InputAssetTag, InputRef, JobOptions,
-    Label, Lang, OutputFormat, Pipeline, Quality, Stage, UnitOutput, UnitPayload, UnitSpec,
+    AsrCue, AsrOutput, AsrUnit, Digest, ErrorCode, Id, InputAssetRef, InputAssetTag, InputRef,
+    JobOptions, Label, Lang, OutputFormat, Pipeline, Quality, Stage, UnitOutput, UnitPayload,
+    UnitSpec,
 };
 use transly_runtime::engine::{EngineLaunch, EngineSettings, EngineSupervisor};
 
@@ -33,10 +34,11 @@ usage: transly-driver scenario audio --cases silence,zh,ja,en,resume
            [--workspace <dir>]
 
 Real ASR stages over the frozen Stage routing. --fixtures names the directory
-holding the WAV media and the synthetic <stem>.asr.json transcripts (the
-engine reads them only when launched with --test-fixtures). --model-assets names
-the granted models root; without it the missing-model pause path is exercised.
---python defaults to TRANSLY_TEST_PYTHON or python3.";
+holding the WAV media and the synthetic <stem>.asr.json transcripts (defaults to
+engine/tests/asr/fixtures; the engine reads them only when launched with
+--test-fixtures). --model-assets names the granted models root; without it the
+missing-model pause path is exercised. --python defaults to TRANSLY_TEST_PYTHON
+or python3.";
 
 /// A case name, its source language and the expected adapter.
 const CASES: &[(&str, &str, &str)] = &[
@@ -122,14 +124,20 @@ fn parse(arguments: &[String]) -> Result<Config, String> {
         return Err("--cases requires at least one case name".to_owned());
     }
     Ok(Config {
-        fixtures: PathBuf::from(
-            fixtures.ok_or_else(|| "--fixtures <dir> is required".to_owned())?,
-        ),
+        fixtures: fixtures.map(PathBuf::from).unwrap_or_else(default_fixtures),
         python: python.unwrap_or_else(default_python),
         model_assets: model_assets.map(PathBuf::from),
         workspace: workspace.map(PathBuf::from),
         cases,
     })
+}
+
+fn default_fixtures() -> PathBuf {
+    repo_root()
+        .join("engine")
+        .join("tests")
+        .join("asr")
+        .join("fixtures")
 }
 
 fn default_python() -> String {
@@ -302,7 +310,65 @@ fn execute(config: &Config) -> Result<(), String> {
     let shutdown = supervisor.shutdown(Duration::from_secs(5));
     result?;
     shutdown.map_err(|error| format!("shut the engine down: {error}"))?;
+
+    check_missing_model_pause(config, &workspace, &dispatcher)?;
+
     println!("audio: {} cases routed through vad/transcribe", config.cases.len());
+    Ok(())
+}
+
+/// A fresh engine without the fixture seam and without model assets must
+/// classify the missing weight as a `ModelUnavailable` pause, never return a
+/// fabricated success. This proves `--model-assets` is not inert: the fixture
+/// seam is disabled, so the real adapter verifies the granted root and pauses.
+fn check_missing_model_pause(
+    config: &Config,
+    workspace: &Path,
+    dispatcher: &PipelineDispatcher,
+) -> Result<(), String> {
+    let missing_supervisor = EngineSupervisor::start(
+        engine_launch(
+            config,
+            workspace,
+            false,
+            Some(Path::new("/nonexistent-models")),
+        )?,
+        EngineSettings::default(),
+    )
+    .map_err(|error| format!("start missing-model engine: {error}"))?;
+
+    let media = std::fs::canonicalize(config.fixtures.join("zh.wav"))
+        .map_err(|error| format!("resolve fixture media zh: {error}"))?;
+    let asset_id = id();
+    let job_id = id();
+    let missing = dispatch_asr(
+        dispatcher,
+        &missing_supervisor,
+        &job_id,
+        &asset_id,
+        &media,
+        "zh",
+        0,
+        Stage::Transcribe,
+    );
+    match missing {
+        Err(StageFailure {
+            code: ErrorCode::ModelUnavailable,
+            ..
+        }) => {}
+        Err(failure) => {
+            return Err(format!(
+                "missing ASR model must be a classified pause, got {} ({})",
+                failure.message_key,
+                failure.code.as_str()
+            ))
+        }
+        Ok(_) => return Err("missing ASR model produced a successful result".to_owned()),
+    }
+
+    missing_supervisor
+        .shutdown(Duration::from_secs(3))
+        .map_err(|error| format!("shutdown missing-model engine: {error}"))?;
     Ok(())
 }
 
