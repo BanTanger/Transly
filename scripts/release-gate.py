@@ -43,8 +43,9 @@ Checks (a missing, mismatched or incomplete item is always a refusal):
                      authorizes Windows packages).
 13. 桌面证据         the T28 ``verification/desktop/<device>/evidence.json`` binds
                      to the current frozen ``source_commit``, every frozen variant
-                     reports ``ok: true``, and no scenario is ``not-verified``;
-                     a stale evidence set fails.
+                     reports ``ok: true`` and its frozen ``build_id``, and every
+                     scenario is ``pass`` (``not-verified``/``fail`` refuse); a
+                     stale evidence set fails.
 
 The result document (``--json``) is a single object:
 
@@ -210,8 +211,8 @@ def corpus_sample_ids(repo_root: Path) -> dict[str, set[str]]:
     """Expected corpus sample IDs per feature (full membership, T26 quota).
 
     A release run must cover the whole corpus: every manifest id at every
-    quality tier. When the corpus bridge is unavailable the caller treats the
-    membership as unknown and falls back to the report's own feature coverage.
+    quality tier. An empty mapping here means the corpus could not be read;
+    ``check_coverage`` refuses instead of trusting the report's own membership.
     """
     if FIXTURES is not None:
         manifests, _errors = FIXTURES.collect_manifests(repo_root / "eval" / "corpus")
@@ -526,9 +527,22 @@ def check_coverage(repo_root: Path, report: dict) -> list[dict]:
     The request's feature/quality lists are not enough: a report with a single
     sample must not authorize a release. Coverage is checked against the real
     report samples, not the request, so a run that only finished one sample (or
-    silently dropped the rest) is refused.
+    silently dropped the rest) is refused. If the corpus bridge itself cannot be
+    loaded, membership is unknowable and the gate refuses instead of trusting
+    the report's own sample list.
     """
     refusals: list[dict] = []
+    if FIXTURES is None:
+        refusals.append(
+            {
+                "category": "missing_item",
+                "item": "corpus_bridge",
+                "reason": "corpus bridge (eval/tools/build-fixtures.py) unavailable; "
+                "cannot verify corpus membership, so a report's own sample list "
+                "cannot authorize release",
+            }
+        )
+        return refusals
     samples = report.get("samples") or []
     if not samples:
         refusals.append(
@@ -551,10 +565,6 @@ def check_coverage(repo_root: Path, report: dict) -> list[dict]:
 
     for feature in FEATURES:
         ids = expected_ids.get(feature)
-        if not ids:
-            # Corpus bridge unavailable: fall back to the report's own
-            # membership for this feature, which still refuses a missing feature.
-            ids = {s.get("sample_id") for s in samples if s.get("feature") == feature}
         if not ids:
             refusals.append(
                 {
@@ -978,7 +988,8 @@ def check_desktop_evidence(evidence_dir: Path, manifest: dict) -> list[dict]:
     The release evidence is ``verification/desktop/<device>/evidence.json`` (the
     T21-T23 ``e2e/`` suites are UI smoke, not release evidence). Each set must be
     bound to the frozen manifest's ``source_commit``, every frozen variant must
-    report ``ok: true``, and a ``not-verified`` scenario cell is a refusal: a
+    report ``ok: true`` and carry the frozen ``build_id``, and every scenario must
+    be ``pass``: ``not-verified``, ``fail`` or any other status is a refusal. A
     release never substitutes a driver/terminal run for a real device.
     """
     refusals: list[dict] = []
@@ -1063,25 +1074,53 @@ def check_desktop_evidence(evidence_dir: Path, manifest: dict) -> list[dict]:
                     }
                 )
             build_id = record.get("build_id")
-            if build_id and expected.get("build_id") and build_id != expected["build_id"]:
+            expected_build_id = expected.get("build_id")
+            if not build_id:
+                refusals.append(
+                    {
+                        "category": "desktop_evidence",
+                        "item": key,
+                        "reason": "evidence variant has no build_id; it cannot be "
+                        "bound to a concrete frozen build",
+                    }
+                )
+            elif not expected_build_id:
+                refusals.append(
+                    {
+                        "category": "desktop_evidence",
+                        "item": key,
+                        "reason": "frozen variant has no build_id; evidence cannot "
+                        "be bound to it",
+                    }
+                )
+            elif build_id != expected_build_id:
                 refusals.append(
                     {
                         "category": "desktop_evidence",
                         "item": key,
                         "reason": f"evidence build_id {build_id!r} != frozen "
-                        f"{expected['build_id']!r}",
+                        f"{expected_build_id!r}",
                     }
                 )
 
         scenarios = evidence.get("scenarios") or {}
         for name, cell in scenarios.items():
-            if isinstance(cell, dict) and cell.get("status") == "not-verified":
+            if name.startswith("_"):
+                # ``_meta`` is the matrix's own metadata row, not a scenario.
+                continue
+            status = cell.get("status") if isinstance(cell, dict) else None
+            if status != "pass":
+                reason = (
+                    cell.get("reason")
+                    if isinstance(cell, dict) and cell.get("reason")
+                    else "no pass evidence"
+                )
                 refusals.append(
                     {
                         "category": "desktop_evidence",
                         "item": f"scenario {name}",
-                        "reason": f"{name} is not-verified ({cell.get('reason', 'no real device')}); "
-                        f"release needs real device evidence",
+                        "reason": f"{name} is {status!r} ({reason}); release needs "
+                        f"real device evidence, not a driver/terminal run",
                     }
                 )
     return refusals
@@ -1300,7 +1339,6 @@ def _parser() -> argparse.ArgumentParser:
         required=True,
         help="verification/packaging (the frozen manifest's home)",
     )
-    parser.add_argument("--repo-root", type=Path, default=REPO_ROOT)
     parser.add_argument("--json", action="store_true", help="emit the decision as JSON")
     return parser
 
@@ -1313,7 +1351,6 @@ def main(argv: list[str] | None = None) -> int:
         eval_runs=args.eval_run,
         desktop_evidence=args.desktop_evidence,
         packaging_evidence=args.packaging_evidence,
-        repo_root=args.repo_root,
     )
     if args.json:
         print(json.dumps(decision, ensure_ascii=False, indent=2))

@@ -21,8 +21,9 @@ python3 scripts/release-gate.py \
 `--eval-run` 可重复：每个冻结的 platform/arch/backend 都要有自己的评测报告；
 缺一个后端即拒绝。桌面证据读取 T28 的
 `verification/desktop/<device>/evidence.json`（`e2e/` 下的 T21–T23 套件不是发布
-证据），要求证据绑定当前 `source_commit`、每个冻结变体 `ok: true`、且无
-`not-verified` 场景；旧证据（如绑定 `f43c0f6`）会以 stale 拒绝。
+证据），要求证据绑定当前 `source_commit`、每个冻结变体 `ok: true` 且带冻结
+`build_id`、每个场景都是 `pass`（`not-verified` / `fail` 均拒绝）；旧证据（如
+绑定 `f43c0f6`）会以 stale 拒绝。
 
 ## 发布请求 fixture
 

@@ -380,6 +380,23 @@ def test_check_coverage_refuses_incomplete_sample(tmp_path, monkeypatch):
                for r in refusals)
 
 
+def test_check_coverage_refuses_corpus_bridge_unavailable(tmp_path, monkeypatch):
+    # If eval/corpus.py cannot import, membership is unknowable. The gate must
+    # refuse rather than fall back to the report's own sample list.
+    _pin_fingerprints(monkeypatch)
+    monkeypatch.setattr(gate_mod, "FIXTURES", None)
+    samples = [
+        {"feature": feature, "sample_id": sample_id, "quality": quality,
+         "status": "complete"}
+        for feature, ids in TEST_CORPUS_IDS.items()
+        for sample_id in ids
+        for quality in QUALITIES
+    ]
+    refusals = gate_mod.check_coverage(tmp_path, {"samples": samples})
+    assert any(r["category"] == "missing_item" and r["item"] == "corpus_bridge"
+               for r in refusals)
+
+
 # --------------------------------------------------------------------------
 # Human binding
 # --------------------------------------------------------------------------
@@ -605,18 +622,24 @@ def _write_release_run(repo_root, run_id, *, gate="pass", status="complete",
 
 
 def _write_t28_evidence(repo_root, manifest, *, commit=None, scenarios=None,
-                        device="darwin-aarch64"):
+                        device="darwin-aarch64", build_id=None,
+                        drop_build_id=False):
     commit = commit if commit is not None else manifest.get("source_commit", "test-commit")
     device_dir = repo_root / "verification" / "desktop" / device
     device_dir.mkdir(parents=True, exist_ok=True)
     packages = {}
     for platform, entry in manifest["packages"].items():
         if entry.get("status") == "frozen":
-            variants = {
-                variant: {"ok": True, "build_id": record.get("build_id"),
-                          "source_commit": commit}
-                for variant, record in entry["variants"].items()
-            }
+            variants = {}
+            for variant, record in entry["variants"].items():
+                item = {"ok": True, "source_commit": commit}
+                if drop_build_id:
+                    item["expected_build_id"] = record.get("build_id")
+                else:
+                    item["build_id"] = (
+                        build_id if build_id is not None else record.get("build_id")
+                    )
+                variants[variant] = item
             packages[platform] = {"status": "frozen", "variants": variants}
         else:
             packages[platform] = {
@@ -624,7 +647,10 @@ def _write_t28_evidence(repo_root, manifest, *, commit=None, scenarios=None,
                 "reasons": entry.get("reasons", []),
             }
     if scenarios is None:
-        scenarios = {"D01": {"status": "pass", "detail": "verified on device"}}
+        scenarios = {
+            "D01": {"status": "pass", "detail": "verified on device"},
+            "_meta": {"host": "test-host", "note": "matrix metadata, not a scenario"},
+        }
     evidence = {
         "ticket": "T28",
         "frozen_packages": {"source_commit": commit, "schema_version": 1},
@@ -726,9 +752,57 @@ def test_check_desktop_evidence_refuses_not_verified_scenario(tmp_path):
                for r in refusals)
 
 
+def test_check_desktop_evidence_refuses_failed_scenario(tmp_path):
+    # Only "pass" authorizes release; a positively failed scenario is refused
+    # just like not-verified.
+    manifest, frozen, _, _ = _write_frozen_manifest(tmp_path, windows="frozen")
+    _write_t28_evidence(tmp_path, manifest, scenarios={
+        "D01": {"status": "fail", "reason": "app crashed on launch"},
+    })
+    refusals = gate_mod.check_desktop_evidence(
+        tmp_path / "verification" / "desktop", manifest
+    )
+    assert any(r["category"] == "desktop_evidence" and r["item"] == "scenario D01"
+               and "'fail'" in r["reason"] for r in refusals)
+
+
+def test_check_desktop_evidence_refuses_missing_build_id(tmp_path):
+    manifest, frozen, _, _ = _write_frozen_manifest(tmp_path, windows="frozen")
+    _write_t28_evidence(tmp_path, manifest, drop_build_id=True)
+    refusals = gate_mod.check_desktop_evidence(
+        tmp_path / "verification" / "desktop", manifest
+    )
+    assert any(r["category"] == "desktop_evidence" and "no build_id" in r["reason"]
+               for r in refusals)
+
+
+def test_check_desktop_evidence_refuses_mismatched_build_id(tmp_path):
+    manifest, frozen, _, _ = _write_frozen_manifest(tmp_path, windows="frozen")
+    _write_t28_evidence(tmp_path, manifest, build_id="some-older-build")
+    refusals = gate_mod.check_desktop_evidence(
+        tmp_path / "verification" / "desktop", manifest
+    )
+    assert any(r["category"] == "desktop_evidence" and "!= frozen" in r["reason"]
+               for r in refusals)
+
+
 def test_check_desktop_evidence_refuses_missing(tmp_path):
     manifest, frozen, _, _ = _write_frozen_manifest(tmp_path, windows="frozen")
     refusals = gate_mod.check_desktop_evidence(
         tmp_path / "verification" / "desktop", manifest
     )
     assert any(r["category"] == "desktop_evidence" for r in refusals)
+
+
+def test_cli_refuses_repo_root_override(tmp_path):
+    # The release CLI must gate the real checkout; a --repo-root override would
+    # let a caller point checks at a different tree, so it is not accepted.
+    argv = [
+        "--frozen-packages", str(tmp_path / "frozen-packages.json"),
+        "--desktop-evidence", str(tmp_path / "desktop"),
+        "--packaging-evidence", str(tmp_path / "packaging"),
+        "--repo-root", str(tmp_path),
+    ]
+    with pytest.raises(SystemExit) as excinfo:
+        gate_mod.main(argv)
+    assert excinfo.value.code == 2
