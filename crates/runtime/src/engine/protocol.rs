@@ -142,12 +142,22 @@ pub fn response_unit(frame: IncomingFrame) -> Result<UnitResult, EngineError> {
 pub fn error_to_engine(error: &EngineErrorFrame) -> EngineError {
     match error.error.code {
         TransportCode::ProtocolMismatch => EngineError::ProtocolMismatch,
-        TransportCode::EngineNotReady => EngineError::NotReady,
+        TransportCode::EngineNotReady => match error.error.domain_code {
+            // A classified video-link rejection carries its closed VL_* code;
+            // a bare ENGINE_NOT_READY stays the plain not-ready variant.
+            Some(domain_code) => EngineError::Transport {
+                code: TransportCode::EngineNotReady,
+                retryable: error.error.retryable,
+                domain_code: Some(domain_code),
+            },
+            None => EngineError::NotReady,
+        },
         TransportCode::CaptureCancelled => EngineError::Cancelled,
         TransportCode::IpcFrameTooLarge => EngineError::FrameTooLarge,
         code => EngineError::Transport {
             code,
             retryable: error.error.retryable,
+            domain_code: error.error.domain_code,
         },
     }
 }

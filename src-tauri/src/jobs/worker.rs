@@ -7,14 +7,18 @@
 //! successful unit.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use transly_core::{
-    ContextMode, ErrorCode, Id, InputAssetRef, InputAssetTag, InputRef, Job, JobError, JobErrorDetails, JobOptions, JobState, Segment,
-    SegmentFlags, SegmentKind, SegmentUnit, Stage, TerminalOutcome, Time, TranslateInputSegment,
-    TranslateOutput, TranslateUnit, Translation, TranslationContext, TranslationOrigin,
-    TranslationProvenance, TranslationQa, TranslationUsage, UnitOutput, UnitPayload, UnitSpec,
+    AsrCue, AsrOutput, AsrUnit, ContextMode, EmptyPayload, ErrorCode, ErrorDomain, Id,
+    InputAssetRef, InputAssetTag, InputRef, Job, JobError, JobErrorDetails, JobOptions, JobState,
+    Lang, Pipeline, Segment, SegmentFlags, SegmentKind, SegmentUnit, Stage, TerminalOutcome, Time,
+    TranslateInputSegment, TranslateOutput, TranslateUnit, Translation, TranslationContext,
+    TranslationOrigin, TranslationProvenance, TranslationQa, TranslationUsage, UnitOutput,
+    UnitPayload, UnitSpec, VideoLinkError,
 };
 use transly_runtime::llm::{ProviderGate, TranslationRequest, TranslationSegment};
+use transly_runtime::engine::EngineSupervisor;
 use transly_core::Validate;
 use transly_store::{execution_parameters, Database, StoreError};
 
@@ -55,12 +59,22 @@ pub(crate) fn run(host: &Arc<Host>) {
             Stage::ScreenKeywords => Ok(()),
             Stage::Translate => Ok(()),
             Stage::Export => run_export(host, &mut job),
+            Stage::ProbeMedia
+            | Stage::SelectSubtitle
+            | Stage::DownloadSubtitle
+            | Stage::ParseSubtitle
+            | Stage::ExtractBitmapSubtitle
+            | Stage::OcrBitmapSubtitle
+            | Stage::DownloadAudio
+            | Stage::ExtractAudio => run_video(host, &mut job),
             _ => Err(JobFailure::invalid("job.stage").at_stage(job.stage)),
         };
         match outcome {
             Ok(()) => {
                 if job.cancel_requested {
                     finish(host, &mut job, JobState::Cancelled, None);
+                } else if job.pipeline == Pipeline::VideoLink {
+                    finish(host, &mut job, JobState::Succeeded, None);
                 } else if entry_stage == Stage::Export {
                     finish(host, &mut job, JobState::Succeeded, None);
                 } else if let Err(error) = translate_if_needed(host, &mut job) {
@@ -74,9 +88,358 @@ pub(crate) fn run(host: &Arc<Host>) {
                 }
             }
             Err(error) => {
-                finish(host, &mut job, JobState::Failed, Some(error))
+                if error.code == ErrorCode::Cancelled || job.cancel_requested {
+                    finish(host, &mut job, JobState::Cancelled, None);
+                } else {
+                    finish(host, &mut job, JobState::Failed, Some(error));
+                }
             }
         }
+    }
+}
+
+/// The source-language wait bound the worker re-dispatches `select_subtitle`
+/// for. The engine expires its own wait into ``VL_TIMEOUT`` first; this bound
+/// plus a margin is a backstop so a never-resolving wait still ends the Job.
+const LANGUAGE_WAIT_BOUND: Duration = Duration::from_secs(600 + 30);
+const LANGUAGE_WAIT_POLL: Duration = Duration::from_secs(1);
+
+/// Drive one video-link Job through its delivered media stages (T19).
+///
+/// The fixed source order (design §字幕与语言) is `text -> graphic -> audio ->
+/// local ASR`, hit-and-stop: the worker skips the graphic/audio/ASR branches
+/// once an earlier branch writes cues, and ingests the ASR cues as segments when
+/// every subtitle branch falls through. A ``VL_*`` rejection on any stage stops
+/// the Job with its domain code in ``Job.error``; the ``cleanup`` stage runs on
+/// every terminal path. The translation/export tail is a later ticket.
+fn run_video(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+    let supervisor = host
+        .supervisor
+        .as_ref()
+        .ok_or_else(|| {
+            JobFailure::new(ErrorCode::ModelUnavailable, "error.engine_unavailable", false)
+                .at_stage(job.stage)
+        })?;
+    let input_ref = host
+        .video_ref(&job.id)
+        .ok_or_else(|| {
+            JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
+                .at_stage(job.stage)
+        })?;
+    let input_refs = vec![input_ref];
+    let mut observer = HostObserver {
+        host: Arc::clone(host),
+        job_id: job.id.clone(),
+        generation: job.generation,
+        profile_id: job.provider_profile_id.clone(),
+        context_ids: Vec::new(),
+        redacted_ids: Vec::new(),
+    };
+
+    let outcome = run_video_sources(host, job, supervisor, &input_refs, &mut observer);
+    // Cleanup runs on every terminal path (success, failure, cancel): temp media
+    // and stage artifacts are deleted and the transient video ref is dropped, so
+    // a signed URL never outlives the run. A cleanup failure overrides success.
+    let cleanup = run_cleanup(host, job, supervisor, &input_refs, &mut observer);
+    match (outcome, cleanup) {
+        (Err(error), _) => Err(error),
+        (Ok(()), Err(error)) => Err(error),
+        (Ok(()), Ok(())) => Ok(()),
+    }
+}
+
+fn run_video_sources(
+    host: &Arc<Host>,
+    job: &mut Job,
+    supervisor: &EngineSupervisor,
+    input_refs: &[InputRef],
+    observer: &mut HostObserver,
+) -> Result<(), JobFailure> {
+    run_video_stage(host, job, supervisor, input_refs, observer, Stage::ProbeMedia)?;
+    run_select_subtitle_with_wait(host, job, supervisor, input_refs, observer)?;
+    for stage in [Stage::DownloadSubtitle, Stage::ParseSubtitle] {
+        run_video_stage(host, job, supervisor, input_refs, observer, stage)?;
+    }
+    if video_cues_artifact(host, &job.id, "parse_subtitle") {
+        return Ok(());
+    }
+    for stage in [Stage::ExtractBitmapSubtitle, Stage::OcrBitmapSubtitle] {
+        run_video_stage(host, job, supervisor, input_refs, observer, stage)?;
+    }
+    if video_cues_artifact(host, &job.id, "ocr_bitmap_subtitle") {
+        return Ok(());
+    }
+    let audio_stage = if is_local_video(input_refs) {
+        Stage::ExtractAudio
+    } else {
+        Stage::DownloadAudio
+    };
+    run_video_stage(host, job, supervisor, input_refs, observer, audio_stage)?;
+
+    // The four-source fallback's last branch: local ASR over the downloaded or
+    // extracted audio. VAD persists chunk boundaries; transcribe returns cues.
+    run_video_asr_stage(host, job, supervisor, input_refs, observer, Stage::Vad)?;
+    let asr = run_video_asr_stage(host, job, supervisor, input_refs, observer, Stage::Transcribe)?;
+    if asr.cues.is_empty() {
+        return Err(JobFailure::new(ErrorCode::SourceUnavailable, "error.no_audio_track", false)
+            .domain_code(VideoLinkError::NoAudioTrack)
+            .at_stage(Stage::Transcribe));
+    }
+    ingest_asr_cues(host, job, asr.cues)
+}
+
+/// Re-dispatch `select_subtitle` while the engine reports a retryable
+/// source-language wait, so the 10-minute ``VL_TIMEOUT`` is reachable instead of
+/// the Job failing on the first refusal.
+fn run_select_subtitle_with_wait(
+    host: &Arc<Host>,
+    job: &mut Job,
+    supervisor: &EngineSupervisor,
+    input_refs: &[InputRef],
+    observer: &mut HostObserver,
+) -> Result<(), JobFailure> {
+    let deadline = std::time::Instant::now() + LANGUAGE_WAIT_BOUND;
+    loop {
+        if host.token(&job.id).is_cancelled() {
+            return Err(JobFailure::new(ErrorCode::Cancelled, "stage.cancelled", false)
+                .at_stage(Stage::SelectSubtitle));
+        }
+        match run_video_stage(host, job, supervisor, input_refs, observer, Stage::SelectSubtitle) {
+            Ok(()) => return Ok(()),
+            Err(failure)
+                if language_wait_retryable(&failure) && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(LANGUAGE_WAIT_POLL);
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+}
+
+/// A retryable, domain-less `select_subtitle` failure is the source-language
+/// wait (the engine asks for a choice before falling through); every ``VL_*``
+/// rejection and non-retryable failure ends the wait.
+fn language_wait_retryable(failure: &JobFailure) -> bool {
+    failure.retryable && failure.domain_code.is_none()
+}
+
+fn is_local_video(input_refs: &[InputRef]) -> bool {
+    input_refs
+        .first()
+        .and_then(|reference| match reference {
+            InputRef::Video(video) => video.media_path.as_deref(),
+            _ => None,
+        })
+        .filter(|path| !path.is_empty())
+        .is_some()
+}
+
+/// Forward one video ASR unit (vad/transcribe) through the frozen dispatcher.
+fn run_video_asr_stage(
+    host: &Arc<Host>,
+    job: &mut Job,
+    supervisor: &EngineSupervisor,
+    input_refs: &[InputRef],
+    observer: &mut HostObserver,
+    stage: Stage,
+) -> Result<AsrOutput, JobFailure> {
+    let unit = UnitSpec {
+        stage,
+        unit_key: sha256_str(&format!("video.v1:{}:{}", job.id, stage.as_str())),
+        input_fingerprint: job.input_fingerprint.clone(),
+        execution_fingerprint: job.execution_fingerprint.clone(),
+        payload: UnitPayload::Asr(AsrUnit {
+            media_path: video_asr_media_path(input_refs),
+            source_lang: job
+                .options
+                .source_lang
+                .clone()
+                .unwrap_or_else(und_lang),
+            resume_from_ms: 0,
+        }),
+    };
+    let call = StageCall {
+        pipeline: Pipeline::VideoLink,
+        input_subtype: InputSubtype::Audio,
+        stage,
+        job_id: &job.id,
+        generation: job.generation,
+        unit: &unit,
+        options: &job.options,
+        input_refs,
+        supervisor,
+        translation: None,
+        observer,
+    };
+    match host.dispatcher.dispatch(call) {
+        Ok(UnitOutput::Asr(output)) => Ok(output),
+        Ok(_) => Err(JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+            .at_stage(stage)),
+        Err(failure) => Err(job_failure_from_stage(failure).at_stage(stage)),
+    }
+}
+
+/// The media path hint for the ASR unit. The engine resolves the actual
+/// downloaded/extracted audio from the Job's workspace state, so this only
+/// carries a non-empty routing identity; a local-file input names its path.
+fn video_asr_media_path(input_refs: &[InputRef]) -> String {
+    match input_refs.first() {
+        Some(InputRef::Video(video)) => video
+            .media_path
+            .clone()
+            .filter(|path| !path.is_empty())
+            .unwrap_or_else(|| video.url.clone()),
+        _ => String::from("media"),
+    }
+}
+
+fn und_lang() -> Lang {
+    Lang::try_from("und".to_owned()).expect("und is a valid language tag")
+}
+
+/// Ingest transcribed ASR cues as ordered sentence segments (keyword-screened),
+/// the same shape `run_segment` persists for the text pipelines.
+fn ingest_asr_cues(
+    host: &Arc<Host>,
+    job: &mut Job,
+    cues: Vec<AsrCue>,
+) -> Result<(), JobFailure> {
+    let document_id = job
+        .document_id
+        .clone()
+        .ok_or_else(|| JobFailure::invalid("job.document"))?;
+    let document = host
+        .db
+        .get_document_entity(&document_id)
+        .map_err(JobFailure::from)?;
+    let source_lang = document.source_lang.clone();
+    let at = now();
+    let segments: Vec<Segment> = cues
+        .iter()
+        .enumerate()
+        .map(|(index, cue)| {
+            let blocked = screen(&cue.text);
+            Segment {
+                id: deterministic_id(
+                    "transly.segment.v1",
+                    &[document_id.as_str(), &cue.locator],
+                ),
+                document_id: document_id.clone(),
+                ordinal: u32::try_from(index).unwrap_or(u32::MAX),
+                kind: SegmentKind::Sentence,
+                source_text: cue.text.clone(),
+                source_lang: source_lang.clone(),
+                source_revision: 1,
+                origin_key: origin_key("asr.v1", &cue.locator),
+                translatable: !blocked.blocked,
+                flags: SegmentFlags {
+                    keyword_blocked: blocked.blocked,
+                    matched_rule_ids: blocked.rule_ids,
+                    keyword_rules_version: keyword_rules_version(),
+                    needs_review: false,
+                },
+                created_at: at.clone(),
+                updated_at: at.clone(),
+            }
+        })
+        .collect();
+    let count = u64::try_from(segments.len()).unwrap_or(0);
+    let blocked_ids: Vec<Id> = segments
+        .iter()
+        .filter(|segment| segment.flags.keyword_blocked)
+        .map(|segment| segment.id.clone())
+        .collect();
+    let flags = transly_core::DocumentFlags {
+        keyword_blocked: !blocked_ids.is_empty(),
+        blocked_count: u32::try_from(blocked_ids.len()).unwrap_or(u32::MAX),
+        keyword_rules_version: keyword_rules_version(),
+    };
+    let flags_json = serde_json::to_string(&flags).unwrap_or_else(|_| "{}".to_owned());
+    let document_for_tx = document.id.clone();
+    let at_for_tx = at.clone();
+    host.db
+        .write(move |mut tx| {
+            for segment in &segments {
+                tx.insert_segment(segment)?;
+            }
+            tx.set_document_flags(&document_for_tx, &flags_json, &at_for_tx)?;
+            Ok(())
+        })
+        .map_err(JobFailure::from)?;
+    if !blocked_ids.is_empty()
+        && !job
+            .warnings
+            .iter()
+            .any(|warning| warning.code == transly_core::WarningCode::KeywordBlocked)
+    {
+        job.warnings.push(transly_core::Warning {
+            code: transly_core::WarningCode::KeywordBlocked,
+            stage: Stage::ScreenKeywords,
+            segment_ids: blocked_ids.iter().take(100).cloned().collect(),
+            asset_ids: Vec::new(),
+            message_key: label("warning.keyword_blocked"),
+        });
+    }
+    job.progress.completed = count;
+    job.progress.total = Some(count);
+    job.updated_at = now();
+    job.event_seq = job.event_seq.saturating_add(1);
+    persist(host, job)
+}
+
+/// Dispatch the cleanup stage and drop the transient video ref on every
+/// terminal path. The engine deletes temp media and stage artifacts and pops the
+/// in-memory Job; the host forgets the signed media identity here.
+fn run_cleanup(
+    host: &Arc<Host>,
+    job: &mut Job,
+    supervisor: &EngineSupervisor,
+    input_refs: &[InputRef],
+    observer: &mut HostObserver,
+) -> Result<(), JobFailure> {
+    let result = run_video_stage(host, job, supervisor, input_refs, observer, Stage::Cleanup);
+    host.forget_video_ref(&job.id);
+    result
+}
+
+fn run_video_stage(
+    host: &Arc<Host>,
+    job: &mut Job,
+    supervisor: &EngineSupervisor,
+    input_refs: &[InputRef],
+    observer: &mut HostObserver,
+    stage: Stage,
+) -> Result<(), JobFailure> {
+    let unit = UnitSpec {
+        stage,
+        unit_key: sha256_str(&format!("video.v1:{}:{}", job.id, stage.as_str())),
+        input_fingerprint: job.input_fingerprint.clone(),
+        execution_fingerprint: job.execution_fingerprint.clone(),
+        payload: UnitPayload::Empty(EmptyPayload {}),
+    };
+    let call = StageCall {
+        pipeline: Pipeline::VideoLink,
+        input_subtype: InputSubtype::Video,
+        stage,
+        job_id: &job.id,
+        generation: job.generation,
+        unit: &unit,
+        options: &job.options,
+        input_refs,
+        supervisor,
+        translation: None,
+        observer,
+    };
+    match host.dispatcher.dispatch(call) {
+        Ok(_) => Ok(()),
+        Err(failure) => Err(job_failure_from_stage(failure).at_stage(stage)),
+    }
+}
+
+fn video_cues_artifact(host: &Host, job_id: &Id, stage: &str) -> bool {
+    match &host.workspace {
+        Some(directory) => directory.join(format!("{stage}-{job_id}.json")).is_file(),
+        None => false,
     }
 }
 
@@ -159,8 +522,7 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
             .at_stage(Stage::Segment))
         }
         Err(failure) => {
-            return Err(JobFailure::new(failure.code, failure.message_key, failure.retryable)
-                .at_stage(Stage::Segment))
+            return Err(job_failure_from_stage(failure).at_stage(Stage::Segment))
         }
     };
 
@@ -452,8 +814,7 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
             .at_stage(Stage::Translate))
         }
         Err(failure) => {
-            return Err(JobFailure::new(failure.code, failure.message_key, failure.retryable)
-                .at_stage(Stage::Translate))
+            return Err(job_failure_from_stage(failure).at_stage(Stage::Translate))
         }
     };
     if let Some(runtime) = local_runtime.as_mut() {
@@ -801,11 +1162,25 @@ fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>
     host.forget_token(&job.id);
 }
 
+/// Convert a dispatcher `StageFailure` into the job-layer failure, keeping any
+/// video-link domain code so `Job.error.domain_code` is populated.
+fn job_failure_from_stage(failure: crate::jobs::dispatch::StageFailure) -> JobFailure {
+    let mut job = JobFailure::new(failure.code, failure.message_key, failure.retryable);
+    if let Some(code) = failure.domain_code {
+        job = job.domain_code(code);
+    }
+    job
+}
+
 fn job_error(failure: &JobFailure) -> JobError {
+    let (domain, domain_code) = match failure.domain_code {
+        Some(code) => (Some(ErrorDomain::VideoLink), Some(code)),
+        None => (None, None),
+    };
     JobError {
         code: failure.code,
-        domain: None,
-        domain_code: None,
+        domain,
+        domain_code,
         stage: failure.stage.unwrap_or(Stage::Segment),
         retryable: failure.retryable,
         message_key: label(failure.message_key),
@@ -907,3 +1282,51 @@ impl StageObserver for HostObserver {
 
 #[allow(dead_code)]
 fn unused_marker(_: Time, _: JobOptions, _: Database) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jobs::dispatch::StageFailure;
+    use transly_core::VideoLinkError;
+
+    #[test]
+    fn a_video_stage_failure_keeps_its_domain_code_in_job_error() {
+        let failure = StageFailure::new(
+            ErrorCode::LocalInferenceFailed,
+            "error.local_inference_failed",
+        )
+        .domain_code(VideoLinkError::RegionRestricted);
+        let job = job_failure_from_stage(failure).at_stage(Stage::ProbeMedia);
+        let error = job_error(&job);
+        assert_eq!(error.domain, Some(ErrorDomain::VideoLink));
+        assert_eq!(error.domain_code, Some(VideoLinkError::RegionRestricted));
+        assert_eq!(error.stage, Stage::ProbeMedia);
+        assert_eq!(error.code, ErrorCode::LocalInferenceFailed);
+    }
+
+    #[test]
+    fn a_stage_failure_without_a_domain_code_stays_unqualified() {
+        let failure = StageFailure::new(ErrorCode::InternalError, "stage.engine_failed");
+        let job = job_failure_from_stage(failure);
+        let error = job_error(&job);
+        assert_eq!(error.domain, None);
+        assert_eq!(error.domain_code, None);
+    }
+
+    #[test]
+    fn only_a_retryable_domainless_failure_is_a_language_wait() {
+        // The first select_subtitle refusal: engine asks for a source language.
+        let wait = JobFailure::new(ErrorCode::ModelUnavailable, "stage.engine_transport", true);
+        assert!(language_wait_retryable(&wait));
+
+        // A VL_TIMEOUT still carries its domain code: the wait expired.
+        let timeout = JobFailure::new(ErrorCode::InternalError, "stage.engine_transport", true)
+            .domain_code(VideoLinkError::Timeout);
+        assert!(!language_wait_retryable(&timeout));
+
+        // A deterministic refusal never waits.
+        let login = JobFailure::new(ErrorCode::SourceUnavailable, "stage.engine_transport", false)
+            .domain_code(VideoLinkError::LoginRequired);
+        assert!(!language_wait_retryable(&login));
+    }
+}

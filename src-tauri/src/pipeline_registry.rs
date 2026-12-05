@@ -43,14 +43,16 @@ pub(crate) use crate::pipeline_handlers as handlers;
 /// Closed input-subtype whitelist. `Text` is the `capture` pipeline's text input
 /// (selected text or clipboard); `Page` is an image/comic/PDF page that runs the
 /// OCR stages; `Audio` is a granted media file that runs VAD and ASR; `Web` is
-/// a pasted web link that runs the `web_link` stages. Image, page, cue, audio
-/// and web inputs arrive with their own tickets.
+/// a pasted web link that runs the `web_link` stages and `Video` is the
+/// video-link input ref that runs the probe/select/download stages. Image,
+/// page, cue, audio, web and video inputs arrive with their own tickets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InputSubtype {
     Text,
     Page,
     Audio,
     Web,
+    Video,
 }
 
 impl InputSubtype {
@@ -60,6 +62,7 @@ impl InputSubtype {
             Self::Page => "page",
             Self::Audio => "audio",
             Self::Web => "web",
+            Self::Video => "video",
         }
     }
 }
@@ -197,6 +200,25 @@ pub struct WebDispatch<'a> {
     pub deadline: Duration,
 }
 
+/// One video unit call (`probe_media`, `select_subtitle`, `download_subtitle`,
+/// `download_audio`, `parse_subtitle`, `extract_bitmap_subtitle`,
+/// `ocr_bitmap_subtitle`, `extract_audio` or `cleanup`). The frozen unit contract
+/// carries no video payload, so the link identity (URL and browser) travels
+/// through the ``video`` input ref; the dispatch carries only the frozen envelope
+/// and the engine resolves the media state from its own workspace.
+pub struct VideoDispatch<'a> {
+    pub key: RouteKey,
+    pub supervisor: &'a EngineSupervisor,
+    pub job_id: Id,
+    pub generation: u32,
+    pub unit_key: Digest,
+    pub input_fingerprint: Digest,
+    pub execution_fingerprint: Digest,
+    pub input_refs: Vec<InputRef>,
+    pub options: JobOptions,
+    pub deadline: Duration,
+}
+
 pub type SegmentHandler =
     for<'a> fn(SegmentDispatch<'a>) -> Result<SegmentOutput, PipelineDispatchError>;
 pub type TranslateHandler =
@@ -209,6 +231,8 @@ pub type ImageHandler =
     for<'a> fn(ImageDispatch<'a>) -> Result<EmptyPayload, PipelineDispatchError>;
 pub type WebHandler =
     for<'a> fn(WebDispatch<'a>) -> Result<EmptyPayload, PipelineDispatchError>;
+pub type VideoHandler =
+    for<'a> fn(VideoDispatch<'a>) -> Result<EmptyPayload, PipelineDispatchError>;
 
 #[derive(Clone, Copy)]
 pub enum StageHandler {
@@ -224,6 +248,15 @@ pub enum StageHandler {
     ResolveLink(WebHandler),
     ExtractWeb(WebHandler),
     FetchImages(WebHandler),
+    ProbeMedia(VideoHandler),
+    SelectSubtitle(VideoHandler),
+    DownloadSubtitle(VideoHandler),
+    DownloadAudio(VideoHandler),
+    ParseSubtitle(VideoHandler),
+    ExtractBitmapSubtitle(VideoHandler),
+    OcrBitmapSubtitle(VideoHandler),
+    ExtractAudio(VideoHandler),
+    Cleanup(VideoHandler),
 }
 
 impl StageHandler {
@@ -241,6 +274,15 @@ impl StageHandler {
             Self::ResolveLink(_) => Stage::ResolveLink,
             Self::ExtractWeb(_) => Stage::ExtractWeb,
             Self::FetchImages(_) => Stage::FetchImages,
+            Self::ProbeMedia(_) => Stage::ProbeMedia,
+            Self::SelectSubtitle(_) => Stage::SelectSubtitle,
+            Self::DownloadSubtitle(_) => Stage::DownloadSubtitle,
+            Self::DownloadAudio(_) => Stage::DownloadAudio,
+            Self::ParseSubtitle(_) => Stage::ParseSubtitle,
+            Self::ExtractBitmapSubtitle(_) => Stage::ExtractBitmapSubtitle,
+            Self::OcrBitmapSubtitle(_) => Stage::OcrBitmapSubtitle,
+            Self::ExtractAudio(_) => Stage::ExtractAudio,
+            Self::Cleanup(_) => Stage::Cleanup,
         }
     }
 }
@@ -582,6 +624,65 @@ mod tests {
         assert!(
             matches!(error, Err(PipelineDispatchError::HandlerStageMismatch { .. })),
             "vad/transcribe mismatch must be rejected"
+        );
+    }
+
+    fn video_stub(_call: VideoDispatch<'_>) -> Result<EmptyPayload, PipelineDispatchError> {
+        Ok(EmptyPayload {})
+    }
+
+    #[test]
+    fn builtin_registry_advertises_video_routes() {
+        let registry = PipelineRegistry::builtin().expect("builtin registry");
+        for stage in [
+            Stage::ProbeMedia,
+            Stage::SelectSubtitle,
+            Stage::DownloadSubtitle,
+            Stage::DownloadAudio,
+            Stage::ParseSubtitle,
+            Stage::ExtractBitmapSubtitle,
+            Stage::OcrBitmapSubtitle,
+            Stage::ExtractAudio,
+            Stage::Cleanup,
+        ] {
+            let resolved = registry
+                .resolve(RouteKey::new(
+                    Pipeline::VideoLink,
+                    stage,
+                    InputSubtype::Video,
+                    OutputFormat::None,
+                ))
+                .unwrap_or_else(|| panic!("{stage:?} video route missing"));
+            assert!(matches!(
+                resolved,
+                StageHandler::ProbeMedia(_)
+                    | StageHandler::SelectSubtitle(_)
+                    | StageHandler::DownloadSubtitle(_)
+                    | StageHandler::DownloadAudio(_)
+                    | StageHandler::ParseSubtitle(_)
+                    | StageHandler::ExtractBitmapSubtitle(_)
+                    | StageHandler::OcrBitmapSubtitle(_)
+                    | StageHandler::ExtractAudio(_)
+                    | StageHandler::Cleanup(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn video_stage_outside_video_link_is_rejected() {
+        let route = RouteDescriptor {
+            key: RouteKey::new(
+                Pipeline::Capture,
+                Stage::ProbeMedia,
+                InputSubtype::Video,
+                OutputFormat::None,
+            ),
+            handler: StageHandler::ProbeMedia(video_stub),
+        };
+        let error = PipelineRegistry::from_groups(&[&[route]]);
+        assert!(
+            matches!(error, Err(PipelineDispatchError::StageNotInPipeline(_))),
+            "probe_media is not in the capture pipeline"
         );
     }
 }

@@ -20,3 +20,6 @@ pub(crate) mod text;
 
 #[path = "pipeline_handlers/web.rs"]
 pub(crate) mod web;
+
+#[path = "pipeline_handlers/video.rs"]
+pub(crate) mod video;

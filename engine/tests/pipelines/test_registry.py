@@ -58,6 +58,17 @@ def test_builtin_registry_advertises_delivered_routes():
         ("web_link", "resolve_link", "web", "none"),
         ("web_link", "extract_web", "web", "none"),
         ("web_link", "fetch_images", "web", "none"),
+        ("video_link", "probe_media", "video", "none"),
+        ("video_link", "select_subtitle", "video", "none"),
+        ("video_link", "download_subtitle", "video", "none"),
+        ("video_link", "parse_subtitle", "video", "none"),
+        ("video_link", "extract_bitmap_subtitle", "video", "none"),
+        ("video_link", "ocr_bitmap_subtitle", "video", "none"),
+        ("video_link", "download_audio", "video", "none"),
+        ("video_link", "extract_audio", "video", "none"),
+        ("video_link", "vad", "audio", "none"),
+        ("video_link", "transcribe", "audio", "none"),
+        ("video_link", "cleanup", "video", "none"),
     }
     match = registry.resolve(
         pipeline="capture",

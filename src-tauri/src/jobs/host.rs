@@ -12,7 +12,7 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
 use transly_core::{
-    ApiError, Asset, ErrorCode, Id, JobEvent, ProviderProfile, Stage,
+    ApiError, Asset, ErrorCode, Id, InputRef, JobEvent, ProviderProfile, Stage,
 };
 use transly_runtime::engine::{
     EngineLaunch, EnginePhase, EngineSettings, EngineSupervisor, PROTOCOL_VERSION,
@@ -193,6 +193,10 @@ pub(crate) struct Host {
     /// The in-memory quick-result session. It never reaches SQLite; the Job it
     /// points at is canonical and survives the window.
     pub(crate) quick_result: Mutex<crate::quick_result::Session>,
+    /// Transient video input refs (URL + browser + media path) for the current
+    /// run. Never persisted: a video Job holds only `Document.source_ref` and an
+    /// input fingerprint, so a restart requires re-input (T18/T21).
+    pub(crate) video_refs: Mutex<HashMap<String, InputRef>>,
     /// The resident model service (T22 model manager). `None` means the service
     /// is not connected this session; `models_*` commands then report a
     /// classified unavailable instead of a fake ready list.
@@ -269,6 +273,32 @@ impl Host {
 
     pub(crate) fn forget_token(&self, job_id: &Id) {
         self.tokens
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(job_id.as_str());
+    }
+
+    /// Store the transient video input ref for one Job run.
+    pub(crate) fn store_video_ref(&self, job_id: &Id, input_ref: InputRef) {
+        self.video_refs
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(job_id.as_str().to_owned(), input_ref);
+    }
+
+    /// The transient video input ref, or `None` after a restart (re-input).
+    pub(crate) fn video_ref(&self, job_id: &Id) -> Option<InputRef> {
+        self.video_refs
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(job_id.as_str())
+            .cloned()
+    }
+
+    /// Drop the transient video input ref (signed URL / media path) once the Job
+    /// reaches its terminal path; the signed media identity never outlives a run.
+    pub(crate) fn forget_video_ref(&self, job_id: &Id) {
+        self.video_refs
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .remove(job_id.as_str());
@@ -399,6 +429,7 @@ impl JobHost {
             capture: crate::commands::capture::CaptureState::new(config.capture),
             workspace: config.workspace,
             quick_result: Mutex::new(crate::quick_result::Session::default()),
+            video_refs: Mutex::new(HashMap::new()),
             models,
         });
 

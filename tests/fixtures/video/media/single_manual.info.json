@@ -1,0 +1,24 @@
+{
+  "kind": "video",
+  "title": "Single manual subtitle",
+  "duration_ms": 60000,
+  "language": "en",
+  "subtitles": [
+    {
+      "language": "en",
+      "formats": [
+        "vtt",
+        "srt"
+      ],
+      "url": "https://fixture.test/single_manual.en.vtt"
+    }
+  ],
+  "automatic_captions": [],
+  "audio_formats": [
+    {
+      "url": "https://fixture.test/single_manual.m4a",
+      "abr": 128,
+      "filesize": 4096
+    }
+  ]
+}

@@ -454,9 +454,10 @@ fn clone_error(error: &EngineError) -> EngineError {
         EngineError::Io(error) => {
             EngineError::Io(std::io::Error::new(error.kind(), error.to_string()))
         }
-        EngineError::Transport { code, retryable } => EngineError::Transport {
+        EngineError::Transport { code, retryable, domain_code } => EngineError::Transport {
             code: *code,
             retryable: *retryable,
+            domain_code: *domain_code,
         },
     }
 }

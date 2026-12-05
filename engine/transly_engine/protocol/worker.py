@@ -24,7 +24,7 @@ from .dispatch import (
     PipelineDispatcher,
     UnavailableDispatcher,
 )
-from .errors import Diagnostics, DispatchContractError, TransportCode
+from .errors import CapabilityFailure, Diagnostics, DispatchContractError, TransportCode
 from .frames import FrameWriter, error_frame, unit_response
 
 __all__ = [
@@ -190,6 +190,18 @@ class WorkerExecutor:
                 handle.context.request_id,
                 handle.context.engine_generation,
                 unit_result,
+            )
+        except CapabilityFailure as failure:
+            # A classified domain failure (a closed VL_* code) crosses the
+            # boundary with its domain code and retry flag so the Rust worker can
+            # populate Job.error.domain_code instead of collapsing every video
+            # rejection into a retryable engine_not_ready.
+            response = error_frame(
+                handle.context.request_id,
+                handle.context.engine_generation,
+                TransportCode.ENGINE_NOT_READY,
+                failure.retryable,
+                domain_code=failure.domain_code,
             )
         except CapabilityUnavailable:
             response = error_frame(

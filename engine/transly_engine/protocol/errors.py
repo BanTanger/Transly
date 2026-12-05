@@ -70,6 +70,29 @@ class CapabilityUnavailable(RuntimeError):
     """
 
 
+class CapabilityFailure(RuntimeError):
+    """A delivered capability failed with a frozen domain code.
+
+    ``domain_code`` is a closed ``VL_*`` code (the video-link vocabulary) carried
+    across the engine boundary so the Rust worker can populate ``Job.error``.
+    ``retryable`` mirrors the transport retry flag: network, timeout and
+    rate-limit are transient; every other class is deterministic. ``detail``
+    names a rule, never a URL, path, cookie or secret.
+    """
+
+    def __init__(
+        self,
+        domain_code: str,
+        *,
+        detail: str = "",
+        retryable: bool = False,
+    ) -> None:
+        super().__init__(domain_code)
+        self.domain_code = domain_code
+        self.detail = detail
+        self.retryable = retryable
+
+
 class JobCancelled(RuntimeError):
     """A dispatcher observed its cancel token and stopped before producing output."""
 

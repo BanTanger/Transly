@@ -163,6 +163,7 @@ fn run_params(job_id: Id, generation: u32, url: String) -> EngineRunParams {
             quality: Quality::Standard,
             target_lang: lang("zh-Hans"),
             provider_profile_id: None,
+            source_lang: None,
             output_format: OutputFormat::None,
             bilingual: false,
             polish: false,
@@ -265,7 +266,7 @@ fn missing_release_capability_never_confirms_and_stops_the_owned_process() {
     let released_generation = supervisor.generation();
     let result = supervisor.release_gpu(id());
     assert!(matches!(result, Err(EngineError::Transport {
-        code: transly_core::TransportCode::EngineCrashed, retryable: true,
+        code: transly_core::TransportCode::EngineCrashed, retryable: true, ..
     })), "missing release must be classified, got {result:?}");
 
     // No acknowledgement was received, so the process the supervisor owned

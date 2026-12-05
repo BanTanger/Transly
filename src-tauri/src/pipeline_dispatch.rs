@@ -15,7 +15,7 @@ use std::sync::Mutex;
 
 use transly_core::{
     transport_job_error, AsrOutput, EmptyPayload, ErrorCode, Id, OcrOutput, Stage, TranslateOutput,
-    UnitOutput, UnitPayload,
+    UnitOutput, UnitPayload, VideoLinkError,
 };
 use transly_runtime::engine::EngineError;
 use transly_runtime::llm::{Backend, FailureClass, LlmError};
@@ -25,7 +25,7 @@ use crate::jobs::{
 };
 use crate::pipeline_registry::{
     AsrDispatch, ImageDispatch, InputSubtype, OcrDispatch, PipelineDispatchError, PipelineRegistry,
-    RouteKey, SegmentDispatch, StageHandler, TranslateDispatch, WebDispatch,
+    RouteKey, SegmentDispatch, StageHandler, TranslateDispatch, VideoDispatch, WebDispatch,
 };
 
 /// Facade over one validated registry. Construction is infallible so the
@@ -182,6 +182,33 @@ impl StageDispatch for PipelineDispatcher {
             (StageHandler::FetchImages(handler), Stage::FetchImages) => {
                 dispatch_web(handler, call, key).map(UnitOutput::Empty)
             }
+            (StageHandler::ProbeMedia(handler), Stage::ProbeMedia) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::SelectSubtitle(handler), Stage::SelectSubtitle) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::DownloadSubtitle(handler), Stage::DownloadSubtitle) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::DownloadAudio(handler), Stage::DownloadAudio) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::ParseSubtitle(handler), Stage::ParseSubtitle) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::ExtractBitmapSubtitle(handler), Stage::ExtractBitmapSubtitle) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::OcrBitmapSubtitle(handler), Stage::OcrBitmapSubtitle) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::ExtractAudio(handler), Stage::ExtractAudio) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::Cleanup(handler), Stage::Cleanup) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
             (handler, _) => Err(failure(PipelineDispatchError::HandlerStageMismatch {
                 key,
                 handler_stage: handler.stage(),
@@ -235,6 +262,7 @@ fn dispatch_translate(
                     code: ErrorCode::LocalInferenceFailed,
                     message_key: "stage.local_runtime_missing",
                     retryable: false,
+                    domain_code: None,
                 })
             }
         },
@@ -378,7 +406,37 @@ fn registry_subtype(subtype: &JobInputSubtype) -> InputSubtype {
         JobInputSubtype::Page => InputSubtype::Page,
         JobInputSubtype::Audio => InputSubtype::Audio,
         JobInputSubtype::Web => InputSubtype::Web,
+        JobInputSubtype::Video => InputSubtype::Video,
     }
+}
+
+/// The video stages run the Python adapter on the workspace media state; 300 s
+/// matches the segment budget so a slow first probe does not time out a media
+/// item mid-run.
+const VIDEO_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn dispatch_video(
+    handler: crate::pipeline_registry::VideoHandler,
+    call: StageCall<'_>,
+    key: RouteKey,
+) -> Result<EmptyPayload, StageFailure> {
+    let unit = call.unit;
+    if !matches!(unit.payload, UnitPayload::Empty(_)) {
+        return Err(invalid_argument("stage.payload"));
+    }
+    handler(VideoDispatch {
+        key,
+        supervisor: call.supervisor,
+        job_id: call.job_id.clone(),
+        generation: call.generation,
+        unit_key: unit.unit_key.clone(),
+        input_fingerprint: unit.input_fingerprint.clone(),
+        execution_fingerprint: unit.execution_fingerprint.clone(),
+        input_refs: call.input_refs.to_vec(),
+        options: call.options.clone(),
+        deadline: VIDEO_DEADLINE,
+    })
+    .map_err(failure)
 }
 
 /// Only the export stage selects a file format; every other stage has one
@@ -399,26 +457,31 @@ fn failure(error: PipelineDispatchError) -> StageFailure {
             code: ErrorCode::InternalError,
             message_key: "pipeline.registry_invalid",
             retryable: false,
+            domain_code: None,
         },
         PipelineDispatchError::NotImplemented(_) => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "pipeline.not_implemented",
             retryable: false,
+            domain_code: None,
         },
         PipelineDispatchError::RegistryInvalid => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "pipeline.registry_invalid",
             retryable: false,
+            domain_code: None,
         },
         PipelineDispatchError::Busy => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "pipeline.busy",
             retryable: true,
+            domain_code: None,
         },
         PipelineDispatchError::Closed => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "pipeline.closed",
             retryable: false,
+            domain_code: None,
         },
         PipelineDispatchError::Engine(error) => engine_failure(error),
         PipelineDispatchError::Llm(error) => translation_failure(error),
@@ -426,17 +489,41 @@ fn failure(error: PipelineDispatchError) -> StageFailure {
             code: ErrorCode::InternalError,
             message_key: "stage.invalid_output",
             retryable: false,
+            domain_code: None,
         },
         PipelineDispatchError::PageManifest(_) => StageFailure {
             code: ErrorCode::SourceUnavailable,
             message_key: "stage.page_manifest_unavailable",
             retryable: false,
+            domain_code: None,
         },
         PipelineDispatchError::WebManifest(_) => StageFailure {
             code: ErrorCode::SourceUnavailable,
             message_key: "stage.web_manifest_unavailable",
             retryable: false,
+            domain_code: None,
         },
+    }
+}
+
+/// The coarse `ErrorCode` a closed `VL_*` rejection maps to. `domain_code`
+/// already names the precise reason; this only stops every video failure from
+/// collapsing into `MODEL_UNAVAILABLE`. Genuine model absence stays the
+/// `EngineNotReady` transport case (no domain code).
+fn video_link_error_code(code: VideoLinkError) -> ErrorCode {
+    use VideoLinkError::*;
+    match code {
+        LoginRequired | RegionRestricted | NoAudioFormat | NoAudioTrack => {
+            ErrorCode::SourceUnavailable
+        }
+        CookieAbe | SafariPermission | KeychainDenied => ErrorCode::PermissionDenied,
+        DiskFull => ErrorCode::StorageFull,
+        CleanupFailed | CookieSnapshotBusy | CookieDatabaseTooLarge => ErrorCode::StorageError,
+        AsrFailed => ErrorCode::LocalInferenceFailed,
+        NotSingleMedia | MediaTooLarge | HardsubRegionInvalid | CookieFileInvalid
+        | CookieFileNoMatch | BrowserNotFound | BrowserUnsupported => ErrorCode::InvalidArgument,
+        YtdlpOutdated => ErrorCode::CheckpointIncompatible,
+        RateLimited | Timeout | Network | ExtractionFailed => ErrorCode::InternalError,
     }
 }
 
@@ -447,25 +534,41 @@ fn engine_failure(error: EngineError) -> StageFailure {
             code: ErrorCode::ModelUnavailable,
             message_key: "stage.engine_not_ready",
             retryable: true,
+            domain_code: None,
         },
         EngineError::InvalidRequest(_) | EngineError::InvalidFrame(_) => {
             invalid_argument("stage.invalid_request")
         }
-        EngineError::Transport { code, retryable } => StageFailure {
-            code: transport_job_error(code).unwrap_or(ErrorCode::InternalError),
-            message_key: "stage.engine_transport",
-            retryable,
-        },
+        EngineError::Transport { code, retryable, domain_code } => {
+            let failure = StageFailure {
+                code: match domain_code {
+                    // A classified VL_* rejection carries its own coarse bucket
+                    // so `Job.error.code` is not MODEL_UNAVAILABLE for every
+                    // video-link failure; `domain_code` keeps the precise reason.
+                    Some(domain) => video_link_error_code(domain),
+                    None => transport_job_error(code).unwrap_or(ErrorCode::InternalError),
+                },
+                message_key: "stage.engine_transport",
+                retryable,
+                domain_code: None,
+            };
+            match domain_code {
+                Some(code) => failure.domain_code(code),
+                None => failure,
+            }
+        }
         EngineError::StaleGeneration => cancelled(),
         EngineError::Timeout | EngineError::HandshakeTimeout => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "stage.engine_timeout",
             retryable: false,
+            domain_code: None,
         },
         _ => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "stage.engine_failed",
             retryable: false,
+            domain_code: None,
         },
     }
 }
@@ -478,6 +581,7 @@ fn translation_failure(error: LlmError) -> StageFailure {
         code: error.code(),
         message_key: "stage.translation_failed",
         retryable: !matches!(error.failure_class(), FailureClass::Deterministic),
+        domain_code: None,
     }
 }
 
@@ -486,6 +590,7 @@ fn cancelled() -> StageFailure {
         code: ErrorCode::Cancelled,
         message_key: "stage.cancelled",
         retryable: false,
+        domain_code: None,
     }
 }
 
@@ -494,5 +599,30 @@ fn invalid_argument(message_key: &'static str) -> StageFailure {
         code: ErrorCode::InvalidArgument,
         message_key,
         retryable: false,
+        domain_code: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn video_link_errors_map_to_specific_coarse_codes() {
+        use VideoLinkError::*;
+        assert_eq!(video_link_error_code(LoginRequired), ErrorCode::SourceUnavailable);
+        assert_eq!(video_link_error_code(RegionRestricted), ErrorCode::SourceUnavailable);
+        assert_eq!(video_link_error_code(KeychainDenied), ErrorCode::PermissionDenied);
+        assert_eq!(video_link_error_code(DiskFull), ErrorCode::StorageFull);
+        assert_eq!(video_link_error_code(CleanupFailed), ErrorCode::StorageError);
+        assert_eq!(video_link_error_code(AsrFailed), ErrorCode::LocalInferenceFailed);
+        assert_eq!(video_link_error_code(NotSingleMedia), ErrorCode::InvalidArgument);
+        assert_eq!(video_link_error_code(YtdlpOutdated), ErrorCode::CheckpointIncompatible);
+        assert_eq!(video_link_error_code(Timeout), ErrorCode::InternalError);
+        assert_eq!(video_link_error_code(ExtractionFailed), ErrorCode::InternalError);
+        // No domain code is ever MODEL_UNAVAILABLE for a video rejection.
+        for code in [LoginRequired, RegionRestricted, DiskFull, AsrFailed, Timeout] {
+            assert_ne!(video_link_error_code(code), ErrorCode::ModelUnavailable);
+        }
     }
 }

@@ -579,6 +579,7 @@ fn run_ocr(
             code,
             message_key,
             retryable,
+            ..
         }) => return Err(api_error(code, message_key, retryable)),
     };
     let text = read_ocr_text(host, &job_id)?;
@@ -599,6 +600,7 @@ fn ocr_options(host: &Host) -> JobOptions {
         quality: Quality::Standard,
         target_lang: settings.target_lang,
         provider_profile_id: None,
+        source_lang: None,
         output_format: OutputFormat::None,
         bilingual: false,
         polish: false,

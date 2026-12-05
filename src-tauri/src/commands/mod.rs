@@ -14,6 +14,7 @@ pub(crate) mod jobs;
 pub(crate) mod portable;
 pub(crate) mod providers;
 pub(crate) mod settings;
+pub(crate) mod video;
 
 /// Route one frozen command name to its capability module.
 pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, ApiError> {
@@ -44,6 +45,9 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
     }
     if command.starts_with("settings_") {
         return settings::invoke(host, command, arguments);
+    }
+    if command.starts_with("video_") {
+        return video::invoke(host, command, arguments);
     }
     if command.starts_with("models_") {
         return crate::model_operations::invoke(host, command, arguments);

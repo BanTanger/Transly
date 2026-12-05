@@ -354,6 +354,7 @@ fn dispatch(
         quality: Quality::Standard,
         target_lang: Lang::try_from("zh-Hans").expect("target language"),
         provider_profile_id: None,
+        source_lang: None,
         output_format,
         bilingual: false,
         polish: false,

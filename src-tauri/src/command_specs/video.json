@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "surface": "host",
+  "commands": [
+    {"name": "video_link_declaration", "implementation": "transly_app::commands::video::invoke"}
+  ]
+}

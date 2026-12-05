@@ -188,6 +188,7 @@ export const fixtures: readonly ContractFixture[] = [
         "engine_generation": 3,
         "error": {
           "code": "ENGINE_NOT_READY",
+          "domain_code": null,
           "retryable": true
         },
         "kind": "error",
@@ -242,6 +243,7 @@ export const fixtures: readonly ContractFixture[] = [
             "quality": "standard",
             "rerun_nonce": null,
             "selected_segment_ids": [],
+            "source_lang": null,
             "target_lang": "zh-Hans"
           },
           "unit": {
@@ -371,6 +373,7 @@ export const fixtures: readonly ContractFixture[] = [
             "quality": "standard",
             "rerun_nonce": null,
             "selected_segment_ids": [],
+            "source_lang": null,
             "target_lang": "zh-Hans"
           },
           "unit": {
@@ -772,6 +775,7 @@ export const fixtures: readonly ContractFixture[] = [
             "quality": "standard",
             "rerun_nonce": null,
             "selected_segment_ids": [],
+            "source_lang": null,
             "target_lang": "zh-Hans"
           },
           "unit": {
@@ -851,6 +855,7 @@ export const fixtures: readonly ContractFixture[] = [
             "quality": "standard",
             "rerun_nonce": null,
             "selected_segment_ids": [],
+            "source_lang": null,
             "target_lang": "zh-Hans"
           },
           "temperature": 0.2,
@@ -903,6 +908,7 @@ export const fixtures: readonly ContractFixture[] = [
             "quality": "standard",
             "rerun_nonce": null,
             "selected_segment_ids": [],
+            "source_lang": null,
             "target_lang": "zh-Hans"
           },
           "unit": {
@@ -1030,6 +1036,7 @@ export const fixtures: readonly ContractFixture[] = [
           "quality": "standard",
           "rerun_nonce": null,
           "selected_segment_ids": [],
+          "source_lang": null,
           "target_lang": "zh-Hans"
         },
         "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -1113,6 +1120,7 @@ export const fixtures: readonly ContractFixture[] = [
           "quality": "standard",
           "rerun_nonce": null,
           "selected_segment_ids": [],
+          "source_lang": null,
           "target_lang": "zh-Hans"
         },
         "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -1195,6 +1203,7 @@ export const fixtures: readonly ContractFixture[] = [
           "quality": "standard",
           "rerun_nonce": null,
           "selected_segment_ids": [],
+          "source_lang": null,
           "target_lang": "zh-Hans"
         },
         "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -1278,6 +1287,7 @@ export const fixtures: readonly ContractFixture[] = [
           "quality": "standard",
           "rerun_nonce": null,
           "selected_segment_ids": [],
+          "source_lang": null,
           "target_lang": "zh-Hans"
         },
         "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -1361,6 +1371,7 @@ export const fixtures: readonly ContractFixture[] = [
           "quality": "standard",
           "rerun_nonce": null,
           "selected_segment_ids": [],
+          "source_lang": null,
           "target_lang": "zh-Hans"
         },
         "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -1444,6 +1455,7 @@ export const fixtures: readonly ContractFixture[] = [
           "quality": "standard",
           "rerun_nonce": null,
           "selected_segment_ids": [],
+          "source_lang": null,
           "target_lang": "zh-Hans"
         },
         "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -1586,6 +1598,7 @@ export const fixtures: readonly ContractFixture[] = [
         "quality": "standard",
         "rerun_nonce": null,
         "selected_segment_ids": [],
+        "source_lang": null,
         "target_lang": "zh-Hans"
       },
   },
@@ -3446,6 +3459,7 @@ export const fixtures: readonly ContractFixture[] = [
           "quality": "standard",
           "rerun_nonce": null,
           "selected_segment_ids": [],
+          "source_lang": null,
           "target_lang": "zh-Hans"
         },
         "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -3520,6 +3534,7 @@ export const fixtures: readonly ContractFixture[] = [
         "quality": "standard",
         "rerun_nonce": null,
         "selected_segment_ids": [],
+        "source_lang": null,
         "target_lang": "zh-Hans"
       },
   },

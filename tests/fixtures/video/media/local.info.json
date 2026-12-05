@@ -1,0 +1,10 @@
+{
+  "title": "Local container",
+  "duration_ms": 60000,
+  "language": "en",
+  "has_audio": true,
+  "text_tracks": [
+    {"language": "en", "format": "srt", "index": 2}
+  ],
+  "bitmap_tracks": []
+}

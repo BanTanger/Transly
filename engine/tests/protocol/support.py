@@ -37,6 +37,7 @@ def options(**overrides: Any) -> dict[str, Any]:
         "quality": "standard",
         "rerun_nonce": None,
         "selected_segment_ids": [],
+        "source_lang": None,
         "target_lang": "zh-Hans",
     }
     value.update(overrides)

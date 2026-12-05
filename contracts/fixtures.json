@@ -180,6 +180,7 @@
         "engine_generation": 3,
         "error": {
           "code": "ENGINE_NOT_READY",
+          "domain_code": null,
           "retryable": true
         },
         "kind": "error",
@@ -234,6 +235,7 @@
             "quality": "standard",
             "rerun_nonce": null,
             "selected_segment_ids": [],
+            "source_lang": null,
             "target_lang": "zh-Hans"
           },
           "unit": {
@@ -363,6 +365,7 @@
             "quality": "standard",
             "rerun_nonce": null,
             "selected_segment_ids": [],
+            "source_lang": null,
             "target_lang": "zh-Hans"
           },
           "unit": {
@@ -764,6 +767,7 @@
             "quality": "standard",
             "rerun_nonce": null,
             "selected_segment_ids": [],
+            "source_lang": null,
             "target_lang": "zh-Hans"
           },
           "unit": {
@@ -843,6 +847,7 @@
             "quality": "standard",
             "rerun_nonce": null,
             "selected_segment_ids": [],
+            "source_lang": null,
             "target_lang": "zh-Hans"
           },
           "temperature": 0.2,
@@ -895,6 +900,7 @@
             "quality": "standard",
             "rerun_nonce": null,
             "selected_segment_ids": [],
+            "source_lang": null,
             "target_lang": "zh-Hans"
           },
           "unit": {
@@ -1022,6 +1028,7 @@
           "quality": "standard",
           "rerun_nonce": null,
           "selected_segment_ids": [],
+          "source_lang": null,
           "target_lang": "zh-Hans"
         },
         "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -1105,6 +1112,7 @@
           "quality": "standard",
           "rerun_nonce": null,
           "selected_segment_ids": [],
+          "source_lang": null,
           "target_lang": "zh-Hans"
         },
         "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -1187,6 +1195,7 @@
           "quality": "standard",
           "rerun_nonce": null,
           "selected_segment_ids": [],
+          "source_lang": null,
           "target_lang": "zh-Hans"
         },
         "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -1270,6 +1279,7 @@
           "quality": "standard",
           "rerun_nonce": null,
           "selected_segment_ids": [],
+          "source_lang": null,
           "target_lang": "zh-Hans"
         },
         "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -1353,6 +1363,7 @@
           "quality": "standard",
           "rerun_nonce": null,
           "selected_segment_ids": [],
+          "source_lang": null,
           "target_lang": "zh-Hans"
         },
         "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -1436,6 +1447,7 @@
           "quality": "standard",
           "rerun_nonce": null,
           "selected_segment_ids": [],
+          "source_lang": null,
           "target_lang": "zh-Hans"
         },
         "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -1578,6 +1590,7 @@
         "quality": "standard",
         "rerun_nonce": null,
         "selected_segment_ids": [],
+        "source_lang": null,
         "target_lang": "zh-Hans"
       }
     },
@@ -3438,6 +3451,7 @@
           "quality": "standard",
           "rerun_nonce": null,
           "selected_segment_ids": [],
+          "source_lang": null,
           "target_lang": "zh-Hans"
         },
         "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
@@ -3512,6 +3526,7 @@
         "quality": "standard",
         "rerun_nonce": null,
         "selected_segment_ids": [],
+        "source_lang": null,
         "target_lang": "zh-Hans"
       }
     },

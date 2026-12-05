@@ -11,10 +11,11 @@ use std::collections::BTreeMap;
 use transly_core::{
     Asset, AssetMetadata, AttemptReason, CaptureMethod, ContextMode, Digest,
     Document, DocumentFlags, DocumentKind, DocumentMetadata, DocumentSummary, ErrorCode, Id,
-    InputRef, Job, JobAttempt, JobAttemptParameters, JobCheckpoint, JobExecution, JobOptions,
-    JobState, JobSummary, Lang, OutputFormat, Pipeline, Progress, ProgressUnit,
+    InputRef, InputVideoRef, Job, JobAttempt, JobAttemptParameters, JobCheckpoint, JobExecution,
+    JobOptions, JobState, JobSummary, Lang, OutputFormat, Pipeline, Progress, ProgressUnit,
     ProviderDefaults, ProviderKind, ProviderProfile, Quality, ReadingDirection, Segment,
-    SourceAssetTag, SourceCaptureTag, SourceRef, Stage, Time, TranslationOrigin,
+    SourceAssetTag, SourceCaptureTag, SourceRef, SourceVideoTag, Stage, Time, TranslationOrigin,
+    VideoSourceRef,
 };
 use transly_runtime::llm::ProviderGate;
 use transly_core::Validate;
@@ -195,6 +196,7 @@ pub(crate) fn resolve_options(
         quality,
         target_lang,
         provider_profile_id: Some(profile.id.clone()),
+        source_lang: Some(source_lang.clone()),
         output_format: args.output_format.unwrap_or(OutputFormat::None),
         bilingual: args.bilingual.unwrap_or(false),
         polish: args.polish.unwrap_or(false),
@@ -207,7 +209,6 @@ pub(crate) fn resolve_options(
     options
         .validate()
         .map_err(|_| JobFailure::invalid("options"))?;
-    let _ = source_lang;
     Ok(ResolvedOptions {
         options,
         profile,
@@ -363,11 +364,37 @@ fn new_job(
     checkpoint_document_revision: Option<u32>,
     at: Time,
 ) -> Job {
+    new_job_for_pipeline(
+        document_id,
+        client_request_id,
+        idempotency_key,
+        input_fingerprint,
+        options,
+        resolved,
+        stage,
+        checkpoint_document_revision,
+        Pipeline::Capture,
+        at,
+    )
+}
+
+fn new_job_for_pipeline(
+    document_id: Id,
+    client_request_id: Id,
+    idempotency_key: Digest,
+    input_fingerprint: Digest,
+    options: &JobOptions,
+    resolved: &ResolvedOptions,
+    stage: Stage,
+    checkpoint_document_revision: Option<u32>,
+    pipeline: Pipeline,
+    at: Time,
+) -> Job {
     let options_fingerprint = options_digest(options);
     Job {
         id: new_id(),
         document_id: Some(document_id),
-        pipeline: Pipeline::Capture,
+        pipeline,
         state: JobState::Queued,
         stage,
         attempt: 1,
@@ -571,6 +598,7 @@ impl ResolvedOptionsCopy {
                 quality: Quality::Standard,
                 target_lang: Lang::try_from("und").expect("unknown language tag"),
                 provider_profile_id: None,
+                source_lang: None,
                 output_format: OutputFormat::None,
                 bilingual: false,
                 polish: false,
@@ -633,9 +661,20 @@ fn same_request(
 }
 
 pub(crate) fn create_job(host: &Host, args: CreateJobArgs) -> Result<JobSummary, JobFailure> {
-    if args.pipeline != Pipeline::Capture {
-        return Err(JobFailure::invalid("pipeline.unsupported"));
+    match (&args.pipeline, &args.input_ref) {
+        (Pipeline::VideoLink, InputRef::Video(video)) => create_video_job(
+            host,
+            args.client_request_id,
+            args.source_lang,
+            args.options,
+            video.clone(),
+        ),
+        (Pipeline::Capture, _) => create_capture_job(host, args),
+        _ => Err(JobFailure::invalid("pipeline.unsupported")),
     }
+}
+
+fn create_capture_job(host: &Host, args: CreateJobArgs) -> Result<JobSummary, JobFailure> {
     match &args.input_ref {
         InputRef::Document(reference) => {
             let document = host
@@ -682,6 +721,270 @@ pub(crate) fn create_job(host: &Host, args: CreateJobArgs) -> Result<JobSummary,
         }
         _ => Err(JobFailure::invalid("input_ref.unsupported")),
     }
+}
+
+/// Create a queued video-link Job from one `video` input ref.
+///
+/// The video input is a transient ref (URL + browser, or a granted local media
+/// path) and is never persisted: the Job stores only a ``video`` Document with a
+/// canonical ``SourceRef::Video`` and an input fingerprint. The worker reads the
+/// transient ref back from the host for the current run; a restart that loses it
+/// fails as ``SOURCE_UNAVAILABLE`` (re-input, T18/T21).
+pub(crate) fn create_video_job(
+    host: &Host,
+    client_request_id: Id,
+    source_lang: Option<Lang>,
+    options_args: OptionsArgs,
+    video: InputVideoRef,
+) -> Result<JobSummary, JobFailure> {
+    // The backend re-validates the IPC input before any Job row exists: the URL
+    // bound, newline and userinfo rules are enforced here, never after the Job
+    // is already persisted (design §输入 rule 1).
+    video
+        .validate()
+        .map_err(|_| JobFailure::invalid("input_ref.video"))?;
+    let record = host.db.get_settings().map_err(JobFailure::from)?;
+    let settings = record
+        .as_ref()
+        .map(|record| record.value.clone())
+        .unwrap_or_default();
+    let target_lang = options_args
+        .target_lang
+        .clone()
+        .or_else(|| Some(settings.target_lang.clone()))
+        .ok_or_else(|| JobFailure::invalid("options.target_lang"))?;
+    if target_lang.is_unknown() {
+        return Err(JobFailure::invalid("options.target_lang"));
+    }
+    let quality = options_args.quality.unwrap_or(settings.quality);
+    let rerun_nonce = match &options_args.rerun_nonce {
+        Some(nonce) if nonce.is_empty() || nonce.len() > 128 => {
+            return Err(JobFailure::invalid("options.rerun_nonce"));
+        }
+        Some(nonce) => Some(nonce.clone()),
+        None => None,
+    };
+
+    let origin = video_origin(&video);
+    let document_id = new_id();
+    let input_fingerprint = job_input_digest_for_video(
+        host,
+        &video,
+        source_lang.as_ref(),
+        &target_lang,
+    )?;
+    let options = JobOptions {
+        quality,
+        target_lang: target_lang.clone(),
+        provider_profile_id: None,
+        source_lang: source_lang.clone(),
+        output_format: OutputFormat::None,
+        bilingual: false,
+        polish: false,
+        allow_stale_user: false,
+        rerun_nonce,
+        selected_segment_ids: Vec::new(),
+        keyword_rules_version: keyword_rules_version(),
+        pipeline_schema_version: 1,
+    };
+    options
+        .validate()
+        .map_err(|_| JobFailure::invalid("options"))?;
+    let options_fingerprint = options_digest(&options);
+    let idempotency_key = idempotency_digest(
+        &client_request_id,
+        &document_id,
+        Pipeline::VideoLink,
+        &input_fingerprint,
+        &options_fingerprint,
+    );
+    if let Some(existing) = fetch_by_request(host, &client_request_id)? {
+        return same_request(
+            existing,
+            &input_fingerprint,
+            &options_fingerprint,
+            &idempotency_key,
+        );
+    }
+
+    let created_at = now();
+    let execution = sha256_str(&format!("video.execution.v1:{}", input_fingerprint.as_str()));
+    let job = Job {
+        id: new_id(),
+        document_id: Some(document_id.clone()),
+        pipeline: Pipeline::VideoLink,
+        state: JobState::Queued,
+        stage: Stage::ProbeMedia,
+        attempt: 1,
+        generation: 1,
+        client_request_id: client_request_id.clone(),
+        idempotency_key: idempotency_key.clone(),
+        input_fingerprint: input_fingerprint.clone(),
+        options_fingerprint: options_fingerprint.clone(),
+        provider_profile_id: None,
+        provider_profile_revision: None,
+        execution_fingerprint: execution.clone(),
+        execution: JobExecution {
+            requested_fingerprint: execution.clone(),
+            attempts: vec![JobAttempt {
+                attempt: 1,
+                generation: 1,
+                effective_fingerprint: execution,
+                model_asset_id: None,
+                model_manifest_hash: None,
+                model_file_hashes: Vec::new(),
+                parameters: JobAttemptParameters {
+                    runtime: None,
+                    defaults: provider_defaults(),
+                    quality,
+                },
+                reason: AttemptReason::Initial,
+                committed_any: false,
+            }],
+        },
+        options: options.clone(),
+        checkpoint: JobCheckpoint {
+            version: 1,
+            stage: Stage::ProbeMedia,
+            input_fingerprint: input_fingerprint.clone(),
+            options_fingerprint: options_fingerprint.clone(),
+            document_revision: Some(1),
+            committed_units: Vec::new(),
+            asr: None,
+            volatile_input_required: false,
+        },
+        progress: Progress {
+            completed: 0,
+            total: None,
+            unit: ProgressUnit::Segment,
+        },
+        warnings: Vec::new(),
+        error: None,
+        cancel_requested: false,
+        terminal_outcome: None,
+        event_seq: 0,
+        created_at: created_at.clone(),
+        updated_at: created_at.clone(),
+        finished_at: None,
+    };
+    let document = Document {
+        id: document_id.clone(),
+        kind: DocumentKind::Video,
+        title: label(&video_title(&video)),
+        source_lang: source_lang.clone().unwrap_or_else(und_lang),
+        target_lang: target_lang.clone(),
+        source_ref: SourceRef::Video(VideoSourceRef {
+            kind: SourceVideoTag::Video,
+            origin: origin.clone(),
+            extractor: video.browser.as_str().to_owned(),
+            media_id: sha256_str(&origin).as_str().to_owned(),
+        }),
+        source_fingerprint: sha256_str(&origin),
+        revision: 1,
+        flags: DocumentFlags {
+            keyword_blocked: false,
+            blocked_count: 0,
+            keyword_rules_version: keyword_rules_version(),
+        },
+        metadata: DocumentMetadata {
+            author: None,
+            published_at: None,
+            site_name: None,
+            description: None,
+            page_count: None,
+            reading_direction: ReadingDirection::Ltr,
+            extractor_version: label("video.v1"),
+            pipeline_schema_version: 1,
+        },
+        created_at: created_at.clone(),
+        updated_at: created_at.clone(),
+    };
+
+    let client_request_id_for_tx = client_request_id.clone();
+    let job_for_tx = job.clone();
+    let document_for_tx = document.clone();
+    let outcome = host
+        .db
+        .write(move |tx| {
+            if let Some(existing) = tx.job_by_client_request_id(&client_request_id_for_tx)? {
+                return Ok(Some(existing));
+            }
+            tx.insert_document(&document_for_tx)?;
+            tx.insert_job(&job_for_tx)?;
+            Ok(None)
+        })
+        .map_err(JobFailure::from)?;
+    if let Some(existing) = outcome {
+        return existing_or_conflict(existing, &idempotency_key);
+    }
+    host.store_video_ref(&job.id, InputRef::Video(video));
+    host.enqueue(job.id.clone());
+    host.db.get_job(&job.id).map_err(JobFailure::from)
+}
+
+fn video_origin(video: &InputVideoRef) -> String {
+    match &video.media_path {
+        Some(path) if !path.is_empty() => path.clone(),
+        _ => video.url.clone(),
+    }
+}
+
+fn video_title(video: &InputVideoRef) -> String {
+    let origin = video_origin(video);
+    let fallback = origin
+        .rsplit('/')
+        .find(|segment| !segment.is_empty())
+        .unwrap_or("Video");
+    let title: String = fallback.chars().take(120).collect();
+    if title.is_empty() {
+        "Video".to_owned()
+    } else {
+        title
+    }
+}
+
+fn und_lang() -> Lang {
+    Lang::try_from("und".to_owned()).expect("und is a valid language tag")
+}
+
+fn job_input_digest_for_video(
+    _host: &Host,
+    video: &InputVideoRef,
+    source_lang: Option<&Lang>,
+    target_lang: &Lang,
+) -> Result<Digest, JobFailure> {
+    let mut value = BTreeMap::new();
+    value.insert(
+        "origin".to_owned(),
+        serde_json::Value::String(video_origin(video)),
+    );
+    value.insert(
+        "browser".to_owned(),
+        serde_json::Value::String(video.browser.as_str().to_owned()),
+    );
+    value.insert(
+        "media_path".to_owned(),
+        match &video.media_path {
+            Some(path) => serde_json::Value::String(path.clone()),
+            None => serde_json::Value::Null,
+        },
+    );
+    value.insert(
+        "source_lang".to_owned(),
+        match source_lang {
+            Some(lang) => serde_json::Value::String(lang.as_str().to_owned()),
+            None => serde_json::Value::Null,
+        },
+    );
+    value.insert(
+        "target_lang".to_owned(),
+        serde_json::Value::String(target_lang.as_str().to_owned()),
+    );
+    value.insert(
+        "pipeline_schema_version".to_owned(),
+        serde_json::Value::from(1u32),
+    );
+    Ok(canonical_digest(&value))
 }
 
 /// A Job that reuses an existing Document and its Segments (retranslate, export,
@@ -796,6 +1099,7 @@ pub(crate) fn export_document(
         quality: Quality::Standard,
         target_lang: document.target_lang.clone(),
         provider_profile_id: None,
+        source_lang: None,
         output_format,
         bilingual: false,
         polish: false,
