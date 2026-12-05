@@ -3,7 +3,13 @@ name = "transly-engine"
 version = "0.1.0"
 description = "Transly Python engine: protocol loop, pipeline dispatch and capability packages"
 requires-python = ">=3.12"
-dependencies = ["jsonschema==4.25.1"]
+dependencies = [
+    "jsonschema==4.25.1",
+    # Locked yt-dlp for the video link pipeline (docs/design/18-video-link.md
+    # §发布与更新). The cookie adapters reuse its bundled AES and CookieJar;
+    # the version must never be bumped without re-running the cookie audit.
+    "yt-dlp==2026.3.17",
+]
 
 [project.optional-dependencies]
 test = ["pytest==8.3.4"]
