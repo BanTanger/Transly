@@ -119,6 +119,24 @@ def install_build_lock(root: Path, python: Path) -> None:
     )
 
 
+def engine_hidden_imports(root: Path) -> list[str]:
+    """Every `transly_engine` module as a `--hidden-import`, sorted and stable."""
+    package = root / "engine" / "transly_engine"
+    modules: list[str] = []
+    for path in sorted(package.rglob("*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        relative = path.relative_to(root / "engine").with_suffix("")
+        parts = list(relative.parts)
+        if parts[-1] == "__init__":
+            parts.pop()
+        modules.append(".".join(parts))
+    names: list[str] = []
+    for module in modules:
+        names.extend(["--hidden-import", module])
+    return names
+
+
 def build_sidecar(root: Path, python: Path) -> Path:
     resources = root / "build" / "desktop-resources"
     if resources.exists():
@@ -145,6 +163,12 @@ def build_sidecar(root: Path, python: Path) -> Path:
             str(distpath),
             "--paths",
             str(root / "engine"),
+            # The protocol server imports the pipeline dispatch and its
+            # registrations lazily, so static analysis alone misses them and
+            # the packaged engine would answer every run with
+            # ENGINE_NOT_READY. Name every engine module explicitly; the list is
+            # computed from the source tree so a new module cannot be forgotten.
+            *engine_hidden_imports(root),
             str(root / "engine" / "entry.py"),
         ],
         env=env,

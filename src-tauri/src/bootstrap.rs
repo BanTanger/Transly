@@ -408,7 +408,7 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) {
     match runtime.status() {
         BootstrapStatus::Ready { generation, .. } => eprintln!("transly-app info engine_ready generation={generation}"),
         BootstrapStatus::Development => eprintln!("transly-app info unpackaged"),
-        BootstrapStatus::Failed(_) => eprintln!("transly-app error engine_bootstrap_failed"),
+        BootstrapStatus::Failed(detail) => eprintln!("transly-app error engine_bootstrap_failed {detail}"),
         BootstrapStatus::Stopped => {}
     }
     app.manage(runtime);

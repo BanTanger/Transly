@@ -17,7 +17,7 @@ export interface AckLog {
 }
 
 export class FakeChannel implements IpcChannel {
-  onmessage: ((event: { readonly data: unknown }) => void) | null = null;
+  onmessage: ((payload: unknown) => void) | null = null;
   closed = false;
 
   close(): void {
@@ -26,7 +26,7 @@ export class FakeChannel implements IpcChannel {
   }
 
   emit(data: unknown): void {
-    this.onmessage?.({ data });
+    this.onmessage?.(data);
   }
 }
 

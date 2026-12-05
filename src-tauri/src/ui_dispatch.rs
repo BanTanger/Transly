@@ -158,7 +158,11 @@ pub fn ui_status(state: State<'_, UiHost>) -> &'static str {
 /// the receiver, so no event between the two is lost. `after_event_seq` is
 /// accepted for protocol compatibility but never rewinds the snapshot: the
 /// snapshot is authoritative and the WebView drops events it already covers.
-#[tauri::command]
+///
+/// `rename_all` keeps the frozen snake_case argument names from
+/// `docs/design/20-desktop-integration.md` §2: Tauri would otherwise demand
+/// camelCase and silently reject the established subscription.
+#[tauri::command(rename_all = "snake_case")]
 pub fn desktop_subscribe(
     state: State<'_, UiHost>,
     channel: Channel<Value>,
@@ -212,7 +216,7 @@ pub fn desktop_subscribe(
 
 /// Ack the highest applied `event_seq`. A stale or closed subscription is a
 /// no-op; the WebView may ack after it already resubscribed.
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 pub fn desktop_ack(
     state: State<'_, UiHost>,
     subscription_id: String,
