@@ -11,9 +11,10 @@ The source order is ``text track -> graphic track -> hardsub -> audio`` and the
 handlers stop at the first source that yields cues. Hardsub sampling/merge are
 delegated to T35 and ASR to the ``audio`` registration; this module calls the
 existing subtitle/ASR capabilities instead of writing a second subtitle or ASR
-pipeline. Real yt-dlp, browsers and model weights are unavailable, so the probe
-and downloads route through the fixture seam enabled by ``--test-fixtures``; the
-real adapters are ``NOT VERIFIED``.
+pipeline. The probe and downloads route through the fixture seam only under the
+explicit ``--test-fixtures`` engine argument; everywhere else they use the lazy
+real adapters (pinned yt-dlp, ffprobe, ffmpeg), whose live network path is
+``NOT VERIFIED``. A missing yt-dlp/ffprobe/ffmpeg is a classified pause.
 """
 
 from __future__ import annotations
@@ -29,6 +30,8 @@ from transly_engine.ocr import DependencyError, MissingModelError
 from transly_engine.pipelines.registry import Route
 from transly_engine.protocol.errors import CapabilityFailure, CapabilityUnavailable
 from transly_engine.subtitle import parse_document
+from transly_engine.video import adapters
+from transly_engine.video.adapters import DependencyError as VideoDependencyError
 from transly_engine.video.cookies.errors import VideoLinkError
 from transly_engine.video.resolve import MediaError, MediaInfo, SubtitleChoice, probe_local_file, resolve_link
 from transly_engine.video.worker import (
@@ -69,19 +72,31 @@ def _workspace() -> Path:
     return path
 
 
-def _fixture_adapters() -> Mapping[str, Any]:
+def _adapters() -> Mapping[str, Any]:
+    """The video media seam: the fixture stand-in under ``--test-fixtures``, the
+    real lazy adapters everywhere else. The fixture seam is unreachable in a
+    product engine because ``test_fixtures_dir`` returns ``None`` without the
+    explicit ``--test-fixtures`` engine argument.
+    """
+
     from transly_engine.video import fixtures
 
     root = fixtures.test_fixtures_dir()
-    if root is None:
-        raise CapabilityUnavailable("video fixture seam is not configured")
-    store = fixtures.FixtureMediaStore(root)
+    if root is not None:
+        store = fixtures.FixtureMediaStore(root)
+        return {
+            "extractor": fixtures.fixture_extractor(store),
+            "downloader": fixtures.fixture_downloader(store),
+            "prober": fixtures.fixture_prober(store),
+            "ffmpeg": fixtures.fixture_ffmpeg(store),
+            "space": lambda _dir: 10 * 1024 * 1024 * 1024,
+        }
     return {
-        "extractor": fixtures.fixture_extractor(store),
-        "downloader": fixtures.fixture_downloader(store),
-        "prober": fixtures.fixture_prober(store),
-        "ffmpeg": fixtures.fixture_ffmpeg(store),
-        "space": lambda _dir: 10 * 1024 * 1024 * 1024,
+        "extractor": adapters.real_extractor(),
+        "downloader": adapters.real_downloader(),
+        "prober": adapters.real_prober(),
+        "ffmpeg": adapters.real_ffmpeg(),
+        "space": adapters.real_space(),
     }
 
 
@@ -89,6 +104,7 @@ def _fixture_adapters() -> Mapping[str, Any]:
 class _Job:
     info: MediaInfo
     choice: SubtitleChoice | None = None
+    candidates: tuple[SubtitleChoice, ...] = ()
     subtitle_path: Path | None = None
     audio_path: Path | None = None
     bitmap_frames: tuple[Path, ...] = ()
@@ -171,7 +187,7 @@ def probe_media(context: Any) -> Mapping[str, Any]:
     """Resolve one link or probe one local container into in-memory media info."""
 
     cancel = getattr(context, "cancel", None)
-    adapters = _fixture_adapters()
+    adapters = _adapters()
     try:
         ref = _video_ref(context)
         if ref is not None and isinstance(ref.get("media_path"), str) and ref["media_path"]:
@@ -189,7 +205,7 @@ def probe_media(context: Any) -> Mapping[str, Any]:
             info = probe_local_file(
                 _media_path(context), cancel, prober=adapters["prober"]
             )
-    except MediaError as error:
+    except (MediaError, VideoDependencyError) as error:
         _failure(error)
     _JOBS[context.job_id] = _Job(info)
     return {}
@@ -211,6 +227,7 @@ def select_subtitle(context: Any) -> Mapping[str, Any]:
     if selection.choice is None:
         return {}
     job.choice = selection.choice
+    job.candidates = selection.candidates
     return {}
 
 
@@ -221,38 +238,97 @@ def download_subtitle(context: Any) -> Mapping[str, Any]:
     if job.choice is None:
         raise CapabilityUnavailable("no subtitle track was selected")
     cancel = getattr(context, "cancel", None)
-    adapters = _fixture_adapters()
+    adapters = _adapters()
     work_dir = _workspace() / "media"
     try:
         job.subtitle_path = worker_download_subtitle(
             job.choice, work_dir, cancel, adapters["downloader"]
         )
-    except MediaError as error:
+    except (MediaError, VideoDependencyError) as error:
         _failure(error)
     return {}
 
 
+# Download failures that are access restrictions, never "no subtitle": they
+# stop immediately instead of falling through to the next candidate or ASR.
+_STOP_CODES = frozenset(
+    {
+        VideoLinkError.LOGIN_REQUIRED.value,
+        VideoLinkError.REGION_RESTRICTED.value,
+        VideoLinkError.RATE_LIMITED.value,
+        VideoLinkError.TIMEOUT.value,
+        VideoLinkError.NETWORK.value,
+    }
+)
+
+
+def _parse_cues(path: Path, language: str | None) -> list[Mapping[str, Any]]:
+    """Parse one downloaded subtitle file into ordered cues.
+
+    Raises ``OSError``/``ValueError`` for unreadable, invalid or cue-less input;
+    the caller advances to the next candidate on those.
+    """
+
+    text = path.read_text(encoding="utf-8")
+    document = parse_document(text, source_language=language)
+    return [
+        {
+            "text": cue.text,
+            "start_ms": cue.start_ms,
+            "end_ms": cue.end_ms,
+            "locator": f"subtitle:v1:{document.format}:{cue.ordinal}:{cue.start_ms}-{cue.end_ms}",
+        }
+        for cue in document.cues
+    ]
+
+
 def parse_subtitle(context: Any) -> Mapping[str, Any]:
-    """Parse the downloaded subtitle into ordered cues (subtitle capability)."""
+    """Parse the downloaded subtitle into ordered cues.
+
+    A candidate with no cue (an empty VTT, an invalid time field, an unsupported
+    format) advances to the next candidate in the fixed order; when every
+    candidate is empty the stage falls through to the next source (ASR). An
+    access restriction (login/region/rate/timeout/network) stops immediately.
+    """
 
     job = _job(context)
-    if job.subtitle_path is None:
-        raise CapabilityUnavailable("no subtitle was downloaded")
-    try:
-        text = job.subtitle_path.read_text(encoding="utf-8")
-        document = parse_document(text, source_language=job.choice.language if job.choice else None)
-        cues = [
-            {
-                "text": cue.text,
-                "start_ms": cue.start_ms,
-                "end_ms": cue.end_ms,
-                "locator": f"subtitle:v1:{document.format}:{cue.ordinal}:{cue.start_ms}-{cue.end_ms}",
-            }
-            for cue in document.cues
-        ]
-    except (OSError, ValueError) as error:
-        _failure(error)
-    _write_cues(context, "parse_subtitle", cues)
+    cancel = getattr(context, "cancel", None)
+    adapters = _adapters()
+    work_dir = _workspace() / "media"
+
+    candidates = list(job.candidates) or ([job.choice] if job.choice is not None else [])
+    start = 0
+    if job.subtitle_path is not None:
+        try:
+            cues = _parse_cues(job.subtitle_path, job.choice.language if job.choice else None)
+        except (OSError, ValueError):
+            cues = []
+        if cues:
+            _write_cues(context, "parse_subtitle", cues)
+            return {}
+        start = 1
+
+    for candidate in candidates[start:]:
+        try:
+            path = worker_download_subtitle(
+                candidate, work_dir, cancel, adapters["downloader"]
+            )
+        except MediaError as error:
+            if error.code.value in _STOP_CODES:
+                _failure(error)
+            continue
+        except VideoDependencyError as error:
+            _failure(error)
+        job.choice = candidate
+        job.subtitle_path = path
+        try:
+            cues = _parse_cues(path, candidate.language)
+        except (OSError, ValueError):
+            continue
+        if cues:
+            _write_cues(context, "parse_subtitle", cues)
+            return {}
+    # Every candidate was empty: fall through to the next source.
     return {}
 
 
@@ -269,13 +345,13 @@ def extract_bitmap_subtitle(context: Any) -> Mapping[str, Any]:
         job.bitmap_frames = ()
         return {}
     cancel = getattr(context, "cancel", None)
-    adapters = _fixture_adapters()
+    adapters = _adapters()
     work_dir = _workspace() / "media"
     try:
         job.bitmap_frames = worker_extract_bitmap_subtitle(
             _media_path(context), tracks[0], work_dir, adapters["ffmpeg"]
         )
-    except MediaError as error:
+    except (MediaError, VideoDependencyError) as error:
         _failure(error)
     return {}
 
@@ -334,13 +410,13 @@ def download_audio(context: Any) -> Mapping[str, Any]:
 
     job = _job(context)
     cancel = getattr(context, "cancel", None)
-    adapters = _fixture_adapters()
+    adapters = _adapters()
     work_dir = _workspace() / "media"
     try:
         job.audio_path = worker_download_audio(
             job.info, work_dir, cancel, adapters["downloader"], adapters["space"]
         )
-    except MediaError as error:
+    except (MediaError, VideoDependencyError) as error:
         _failure(error)
     return {}
 
@@ -348,11 +424,11 @@ def download_audio(context: Any) -> Mapping[str, Any]:
 def extract_audio(context: Any) -> Mapping[str, Any]:
     """Extract a local container's audio into a WAV."""
 
-    adapters = _fixture_adapters()
+    adapters = _adapters()
     work_dir = _workspace() / "media"
     try:
         worker_extract_audio(_media_path(context), work_dir, adapters["ffmpeg"])
-    except MediaError as error:
+    except (MediaError, VideoDependencyError) as error:
         _failure(error)
     return {}
 
@@ -393,11 +469,28 @@ def transcribe(context: Any) -> Mapping[str, Any]:
 
 
 def cleanup(context: Any) -> Mapping[str, Any]:
-    """Remove the job's temporary media and drop its in-memory worker."""
+    """Remove the job's temporary media, stage artifacts and in-memory worker.
+
+    Every artifact is removed before a success terminal outcome; a leftover
+    directory or stage file surfaces ``VL_CLEANUP_FAILED`` instead of reporting
+    success while temporary media remains.
+    """
 
     _JOBS.pop(context.job_id, None)
-    work_dir = _workspace() / "media"
-    worker_cleanup(work_dir)
+    workspace = _workspace()
+    work_dir = workspace / "media"
+    try:
+        worker_cleanup(work_dir)
+    except MediaError as error:
+        _failure(error)
+    for artifact in workspace.glob(f"*-{context.job_id}.json"):
+        try:
+            artifact.unlink()
+        except OSError as error:
+            raise CapabilityFailure(
+                VideoLinkError.CLEANUP_FAILED.value,
+                detail="stage artifact could not be removed",
+            ) from error
     return {}
 
 

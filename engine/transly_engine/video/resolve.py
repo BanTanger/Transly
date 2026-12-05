@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import Callable, Mapping
 from urllib.parse import urlsplit
 
+from transly_engine.protocol.errors import JobCancelled
 from transly_engine.video.cookies.errors import VideoLinkError
 
 __all__ = [
@@ -257,7 +258,7 @@ def resolve_link(
     # URL against ``assert_public_target``. The fixture extractor simulates the
     # same gate so the driver can exercise loopback/private rejections.
     if cancel is not None and getattr(cancel, "is_set", lambda: False)():
-        raise MediaError(VideoLinkError.TIMEOUT, detail="cancelled before extraction")
+        raise JobCancelled()
 
     info = extractor(url, browser)
     if not isinstance(info, MediaInfo):
@@ -278,7 +279,7 @@ def probe_local_file(path: str, cancel: object, *, prober: Prober) -> MediaInfo:
     """
 
     if cancel is not None and getattr(cancel, "is_set", lambda: False)():
-        raise MediaError(VideoLinkError.TIMEOUT, detail="cancelled before probing")
+        raise JobCancelled()
     try:
         result = prober(path)
     except MediaError:

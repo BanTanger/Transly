@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
+from transly_engine.protocol.errors import JobCancelled
 from transly_engine.video.cookies.errors import VideoLinkError
 from transly_engine.video.resolve import (
     AUTOMATIC,
@@ -40,10 +41,17 @@ from transly_engine.video.resolve import (
 )
 
 __all__ = [
+    "AUDIO_TIMEOUT_SECONDS",
     "LANGUAGE_WAIT_SECONDS",
     "MAX_AUDIO_BYTES",
+    "METADATA_TIMEOUT_SECONDS",
     "MIN_FREE_SPACE",
     "PRE_DOWNLOAD_FREE_SPACE",
+    "RATE_LIMIT_COOLDOWN_SECONDS",
+    "SOCKET_TIMEOUT_SECONDS",
+    "STALL_TIMEOUT_SECONDS",
+    "SUBTITLE_CANDIDATE_TIMEOUT_SECONDS",
+    "SUBTITLE_TOTAL_TIMEOUT_SECONDS",
     "SubtitleSelection",
     "cleanup",
     "download_audio",
@@ -59,6 +67,15 @@ MAX_AUDIO_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
 PRE_DOWNLOAD_FREE_SPACE = 512 * 1024 * 1024  # 512 MiB before any download
 MIN_FREE_SPACE = 128 * 1024 * 1024  # 128 MiB mid-download floor
 LANGUAGE_WAIT_SECONDS = 600  # 10 minutes for a source-language choice
+
+# Wall-clock and socket limits the worker and real adapters observe.
+RATE_LIMIT_COOLDOWN_SECONDS = 60  # 429 cooldown before a manual retry
+METADATA_TIMEOUT_SECONDS = 90  # resolve_link total wall clock
+SUBTITLE_CANDIDATE_TIMEOUT_SECONDS = 60  # per subtitle candidate
+SUBTITLE_TOTAL_TIMEOUT_SECONDS = 180  # whole subtitle fetch
+AUDIO_TIMEOUT_SECONDS = 45 * 60  # audio download wall clock
+STALL_TIMEOUT_SECONDS = 60  # no-byte stall on a download
+SOCKET_TIMEOUT_SECONDS = 20  # single socket connect/read
 
 # Best-audio format filter: prefer at most 160 kbit/s, never fall back to video.
 MAX_AUDIO_ABR = 160
@@ -83,6 +100,10 @@ class SubtitleSelection:
 
     choice: SubtitleChoice | None
     required_languages: tuple[str, ...] = ()
+    # The full ordered candidate list for the selected language. The caller
+    # retries the next candidate when one yields no cue (an empty VTT, an
+    # invalid time field or an unsupported format) before falling through.
+    candidates: tuple[SubtitleChoice, ...] = ()
 
 
 def _canonical(tag: str) -> str:
@@ -153,21 +174,26 @@ def _original_language(info: MediaInfo) -> str | None:
     return None
 
 
-def _choose_in_language(info: MediaInfo, language: str) -> SubtitleChoice | None:
-    """Choose the best manual-then-automatic track matching ``language``."""
+def _candidates_in_language(info: MediaInfo, language: str) -> tuple[SubtitleChoice, ...]:
+    """Every actionable candidate matching ``language``, manual before automatic.
 
-    candidates: list[tuple[int, str, SubtitleTrack]] = []
-    for source, tracks in ((MANUAL, info.subtitles), (AUTOMATIC, info.automatic_captions)):
+    ``None`` when no track matches. The order is the fixed selection order from
+    ``docs/design/18-video-link.md`` §字幕与语言: manual tracks before automatic
+    captions, exact match before variant before base, then canonical tag order.
+    """
+
+    ranked: list[tuple[int, int, str, SubtitleTrack]] = []
+    for source_order, (source, tracks) in enumerate(
+        ((MANUAL, info.subtitles), (AUTOMATIC, info.automatic_captions))
+    ):
         for track in tracks:
             level = language_match_level(language, track.language)
             if level is None:
                 continue
-            candidates.append((level, _canonical(track.language), track))
-    if not candidates:
-        return None
-    # Manual before automatic: rank manual tracks first, then automatic.
-    candidates.sort(key=lambda item: (0 if item[2].source == MANUAL else 1, item[0], item[1]))
-    for _level, _tag, track in candidates:
+            ranked.append((source_order, level, _canonical(track.language), track))
+    ranked.sort(key=lambda item: (item[0], item[1], item[2]))
+    choices: list[SubtitleChoice] = []
+    for _source_order, _level, _tag, track in ranked:
         fmt = _best_format(track)
         if fmt is None:
             continue
@@ -175,14 +201,23 @@ def _choose_in_language(info: MediaInfo, language: str) -> SubtitleChoice | None
         # track must carry a download URL. Either way the choice is actionable.
         if track.url is None and track.track_index is None:
             continue
-        return SubtitleChoice(
-            language=track.language,
-            source=track.source,
-            format=fmt,
-            url=track.url,
-            track_index=track.track_index,
+        choices.append(
+            SubtitleChoice(
+                language=track.language,
+                source=track.source,
+                format=fmt,
+                url=track.url,
+                track_index=track.track_index,
+            )
         )
-    return None
+    return tuple(choices)
+
+
+def _choose_in_language(info: MediaInfo, language: str) -> SubtitleChoice | None:
+    """The first candidate in the fixed selection order, or ``None``."""
+
+    candidates = _candidates_in_language(info, language)
+    return candidates[0] if candidates else None
 
 
 def select_subtitle(info: MediaInfo, source_language: str) -> SubtitleSelection:
@@ -195,30 +230,30 @@ def select_subtitle(info: MediaInfo, source_language: str) -> SubtitleSelection:
 
     manual_languages = _allowed_languages(info)
     if source_language != "auto":
-        choice = _choose_in_language(info, source_language)
-        if choice is not None:
-            return SubtitleSelection(choice)
+        candidates = _candidates_in_language(info, source_language)
+        if candidates:
+            return SubtitleSelection(candidates[0], candidates=candidates)
         # A concrete source language with no matching track falls through to
         # the next source (graphic/hardsub/audio); never download a translation.
         return SubtitleSelection(None)
 
     original = _original_language(info)
     if original is not None:
-        choice = _choose_in_language(info, original)
-        if choice is not None:
-            return SubtitleSelection(choice)
+        candidates = _candidates_in_language(info, original)
+        if candidates:
+            return SubtitleSelection(candidates[0], candidates=candidates)
     if len(manual_languages) == 1:
-        choice = _choose_in_language(info, manual_languages[0])
-        if choice is not None:
-            return SubtitleSelection(choice)
+        candidates = _candidates_in_language(info, manual_languages[0])
+        if candidates:
+            return SubtitleSelection(candidates[0], candidates=candidates)
     if len(manual_languages) > 1:
         return SubtitleSelection(None, required_languages=manual_languages)
     # One automatic track only, no manual: still usable in auto mode.
     auto_languages = tuple(sorted({t.language for t in info.automatic_captions}))
     if len(auto_languages) == 1:
-        choice = _choose_in_language(info, auto_languages[0])
-        if choice is not None:
-            return SubtitleSelection(choice)
+        candidates = _candidates_in_language(info, auto_languages[0])
+        if candidates:
+            return SubtitleSelection(candidates[0], candidates=candidates)
     return SubtitleSelection(None)
 
 
@@ -237,7 +272,7 @@ def download_subtitle(
     if choice.url is None:
         raise MediaError(VideoLinkError.EXTRACTION_FAILED, detail="subtitle has no url")
     if cancel is not None and getattr(cancel, "is_set", lambda: False)():
-        raise MediaError(VideoLinkError.TIMEOUT, detail="cancelled before subtitle download")
+        raise JobCancelled()
     return downloader(choice.url, work_dir)
 
 
@@ -292,7 +327,7 @@ def download_audio(
     needed = estimated + int(duration_s * 32_000) + PRE_DOWNLOAD_FREE_SPACE
     _require_free_space(space, work_dir, needed)
     if cancel is not None and getattr(cancel, "is_set", lambda: False)():
-        raise MediaError(VideoLinkError.TIMEOUT, detail="cancelled before audio download")
+        raise JobCancelled()
     return downloader(fmt.url, work_dir)
 
 
@@ -326,9 +361,20 @@ def extract_bitmap_subtitle(media_path: str, track_index: int, work_dir: Path, f
 
 
 def cleanup(work_dir: Path) -> None:
-    """Remove a Job's temporary media directory, ignoring an already-gone root."""
+    """Remove a Job's temporary media directory.
+
+    An already-gone root is a no-op; a directory that cannot be removed is a
+    ``VL_CLEANUP_FAILED`` so the caller never reports success while temporary
+    media remains.
+    """
 
     import shutil
 
-    if work_dir.is_dir():
-        shutil.rmtree(work_dir, ignore_errors=True)
+    if not work_dir.is_dir() and not work_dir.is_symlink():
+        return
+    try:
+        shutil.rmtree(work_dir)
+    except OSError as error:
+        raise MediaError(
+            VideoLinkError.CLEANUP_FAILED, detail="temporary media could not be removed"
+        ) from error

@@ -10,6 +10,7 @@ from transly_engine.video import fixtures
 from transly_engine.video.cookies.errors import VideoLinkError
 from transly_engine.video.resolve import MediaError, MediaInfo, SubtitleTrack, AudioFormat
 from transly_engine.video.worker import (
+    cleanup,
     download_audio,
     download_subtitle,
     extract_audio,
@@ -199,3 +200,30 @@ def test_extract_bitmap_subtitle_materializes_frames(tmp_path):
 
     frames = extract_bitmap_subtitle("/tmp/x.mkv", 3, tmp_path, ffmpeg)
     assert len(frames) == 1
+
+
+def test_cleanup_removes_directory(tmp_path):
+    target = tmp_path / "media"
+    target.mkdir()
+    (target / "part.mp4").write_bytes(b"x")
+    cleanup(target)
+    assert not target.exists()
+
+
+def test_cleanup_ignores_an_already_gone_root(tmp_path):
+    cleanup(tmp_path / "missing")
+
+
+def test_cleanup_surfaces_removal_failure(tmp_path, monkeypatch):
+    import shutil
+
+    target = tmp_path / "media"
+    target.mkdir()
+
+    def fail_rmtree(_path, **kwargs):
+        raise OSError("locked")
+
+    monkeypatch.setattr(shutil, "rmtree", fail_rmtree)
+    with pytest.raises(MediaError) as exc:
+        cleanup(target)
+    assert exc.value.code is VideoLinkError.CLEANUP_FAILED

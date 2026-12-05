@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from transly_engine.protocol.errors import JobCancelled
 from transly_engine.video.cookies.errors import VideoLinkError
 from transly_engine.video import fixtures
 from transly_engine.video.resolve import (
@@ -134,9 +135,8 @@ def test_resolve_link_returns_media_info(store):
 def test_resolve_link_cancel_before_extraction(store):
     cancel = _Cancel()
     cancel.flag = True
-    with pytest.raises(MediaError) as exc:
+    with pytest.raises(JobCancelled):
         resolve_link("https://fixture.test/single_manual", "none", cancel, extractor=_extractor(store))
-    assert exc.value.code is VideoLinkError.TIMEOUT
 
 
 def test_probe_local_file_reads_text_and_bitmap_tracks():

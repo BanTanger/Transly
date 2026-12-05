@@ -17,7 +17,7 @@ from transly_engine.pipelines.registry import (
 )
 from transly_engine.pipelines.dispatch import build_dispatcher
 from transly_engine.protocol.errors import CapabilityFailure, CapabilityUnavailable
-from transly_engine.video import fixtures
+from transly_engine.video import adapters, fixtures
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "video"
 
@@ -170,6 +170,38 @@ def test_dispatcher_auto_multi_language_requires_choice(monkeypatch, tmp_path):
     assert "source language is required" in str(exc.value)
 
 
+def test_dispatcher_empty_vtt_retries_next_candidate(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    dispatcher = build_dispatcher()
+    job = "candidate-retry"
+    url = "https://fixture.test/candidate_fallback"
+    assert dispatcher.dispatch(video_context("probe_media", url=url, job_id=job)) == {}
+    assert dispatcher.dispatch(video_context("select_subtitle", url=url, job_id=job)) == {}
+    assert dispatcher.dispatch(video_context("download_subtitle", url=url, job_id=job)) == {}
+    assert dispatcher.dispatch(video_context("parse_subtitle", url=url, job_id=job)) == {}
+
+    artifact = tmp_path / f"parse_subtitle-{job}.json"
+    cues = json.loads(artifact.read_text(encoding="utf-8"))["cues"]
+    # The empty VTT yields no cue, so the next candidate (the SRT) is tried.
+    assert cues[0]["text"] == "Fallback cue"
+
+
+def test_dispatcher_empty_vtt_without_fallback_falls_through_to_audio(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    dispatcher = build_dispatcher()
+    job = "empty-vtt"
+    url = "https://fixture.test/empty_vtt"
+    assert dispatcher.dispatch(video_context("probe_media", url=url, job_id=job)) == {}
+    assert dispatcher.dispatch(video_context("select_subtitle", url=url, job_id=job)) == {}
+    assert dispatcher.dispatch(video_context("download_subtitle", url=url, job_id=job)) == {}
+    # The only candidate is empty: parse falls through instead of failing, and
+    # the audio fallback is still available.
+    assert dispatcher.dispatch(video_context("parse_subtitle", url=url, job_id=job)) == {}
+    assert dispatcher.dispatch(video_context("download_audio", url=url, job_id=job)) == {}
+
+
 def test_dispatcher_no_subtitle_falls_back_to_audio_download(monkeypatch, tmp_path):
     monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
     fixtures.configure_test_fixtures(FIXTURE_ROOT)
@@ -226,9 +258,12 @@ def test_dispatcher_playlist_is_classified_failure(monkeypatch, tmp_path):
     assert exc.value.retryable is False
 
 
-def test_dispatcher_unconfigured_fixture_is_capability_unavailable(monkeypatch, tmp_path):
+def test_dispatcher_product_engine_missing_ffprobe_pauses(monkeypatch, tmp_path):
     monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
     fixtures.configure_test_fixtures(None)
+    # A product engine without ffprobe classifies a local probe as a pause
+    # (DependencyError), never a fabricated media or a crash.
+    monkeypatch.setattr(adapters, "_which", lambda _name: None)
     dispatcher = build_dispatcher()
     with pytest.raises(CapabilityUnavailable):
-        dispatcher.dispatch(video_context("probe_media"))
+        dispatcher.dispatch(local_video_context("probe_media", job_id="no-ffprobe"))
