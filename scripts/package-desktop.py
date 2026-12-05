@@ -3,10 +3,12 @@
 
 Usage:
     python scripts/package-desktop.py --target aarch64-apple-darwin --profile smoke
+    python scripts/package-desktop.py --target aarch64-apple-darwin --profile release
 
 Only the host target is built. Cross-architecture staging and fake runtimes are
-rejected instead of being simulated. T04 accepts only smoke and never produces a
-release package.
+rejected instead of being simulated. T04 produces the smoke onedir; T29 extends
+the same packager with ``release``, which adds the signed-zip round-trip and the
+artifact manifest that ``audit-package.py --checks all`` freezes.
 
 The output layout is the one in docs/design/20-desktop-integration.md §5:
 ``build/desktop-resources/{sidecar,runtime,build-manifest.json}`` is staged first
@@ -372,10 +374,48 @@ def align_app_minimum_os(app: Path, document: dict) -> None:
         info.write_bytes(plistlib.dumps(plist, fmt=plistlib.FMT_XML))
 
 
+def zip_round_trip(app: Path, artifacts: Path, variant: str) -> tuple[Path, str]:
+    """Package the signed ``.app`` into a variant-stamped zip the audit round-trips.
+
+    A and B are distinct builds of the same product; each keeps its own archive
+    so the frozen manifest can record two paths and two digests that both exist
+    on disk. ``ditto -c -k --keepParent`` preserves the bundle exactly (symlinks,
+    signatures, resource forks) where a plain ``zip`` would not.
+    """
+    artifacts.mkdir(parents=True, exist_ok=True)
+    archive = artifacts / f"Transly-{variant}.zip"
+    run(["ditto", "-c", "-k", "--keepParent", str(app), str(archive)])
+    if not archive.is_file():
+        raise build.BuildError(f"ditto did not produce {archive.name}")
+    digest = build.sha256_file(archive)
+    return archive, digest
+
+
+def write_artifact_manifest(
+    document: dict, artifacts: Path, archive: Path, digest: str, variant: str
+) -> Path:
+    """The external package-manifest.json: build manifest + artifact identity.
+
+    ``manifest_digest`` binds the external manifest to the exact build-manifest
+    bytes the package carries, so the compatibility check can reject a crafted
+    manifest that points the artifact hash at a different build.
+    """
+    artifact = dict(document)
+    artifact["artifact_name"] = archive.name
+    artifact["artifact_sha256"] = digest
+    artifact["manifest_digest"] = (
+        "sha256:" + build.sha256_file(ROOT / "build" / "desktop-resources" / "build-manifest.json")
+    )
+    path = artifacts / f"package-manifest-{variant}.json"
+    path.write_text(json.dumps(artifact, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", required=True, help="host target triple (or 'host')")
-    parser.add_argument("--profile", choices=("smoke",), default="smoke")
+    parser.add_argument("--profile", choices=("smoke", "release"), default="smoke")
+    parser.add_argument("--variant", choices=("A", "B"), default="A", help="stamp the release artifact A or B")
     parser.add_argument("--python", help="CPython 3.12 interpreter")
     parser.add_argument("--llama-source", type=Path, help="validated runtime tree containing <backend>/llama-server")
     parser.add_argument("--no-sign", action="store_true", help="skip ad-hoc signing")
@@ -408,7 +448,8 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"warning: staged llama runtime needs macOS {runtime.minimum_os}, "
                 f"above the {document['minimum_os']} schema floor; "
-                "the manifest records the measured minimum and this is not a release package",
+                "the manifest records the measured minimum and this package does "
+                "not claim the macOS 13 floor",
                 file=sys.stderr,
             )
         tauri_build(ROOT, platform_name)
@@ -417,6 +458,25 @@ def main(argv: list[str] | None = None) -> int:
             align_app_minimum_os(package, document)
             if not args.no_sign:
                 ad_hoc_sign(package)
+        artifact = None
+        artifact_digest = None
+        artifact_manifest = None
+        if args.profile == "release":
+            artifacts = ROOT / "artifacts"
+            if platform_name == "darwin":
+                archive, artifact_digest = zip_round_trip(package, artifacts, args.variant)
+                artifact = archive
+                artifact_manifest = write_artifact_manifest(
+                    document, artifacts, archive, artifact_digest, args.variant
+                )
+            elif platform_name == "windows":
+                # The NSIS installer is already a single artifact; stamp its digest
+                # into the external manifest without a zip round-trip.
+                artifact = package
+                artifact_digest = build.sha256_file(package)
+                artifact_manifest = write_artifact_manifest(
+                    document, artifacts, package, artifact_digest, args.variant
+                )
         summary = {
             "target": target,
             "profile": args.profile,
@@ -427,6 +487,10 @@ def main(argv: list[str] | None = None) -> int:
             "manifest": str(committed),
             "staged_manifest": str(staged),
         }
+        if artifact is not None:
+            summary["artifact"] = str(artifact)
+            summary["artifact_sha256"] = artifact_digest
+            summary["artifact_manifest"] = str(artifact_manifest)
         if platform_name == "darwin":
             summary["resources"] = str(package / "Contents" / "Resources")
             summary["engine"] = str(

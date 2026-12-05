@@ -11,6 +11,7 @@ assumed.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -221,10 +222,9 @@ class TargetTests(unittest.TestCase):
         with self.assertRaises(build.PrerequisiteError):
             build.resolve_target("x86_64-unknown-linux-gnu")
 
-    def test_the_cli_rejects_a_release_profile(self) -> None:
-        with mock.patch.dict(os.environ, {"TRANSLY_RELEASE_AUTHORIZATION": "external-approval-1234"}):
-            with self.assertRaises(SystemExit):
-                packager.main(["--target", "host", "--profile", "release"])
+    def test_the_cli_rejects_an_unknown_profile(self) -> None:
+        with self.assertRaises(SystemExit):
+            packager.main(["--target", "host", "--profile", "staging"])
 
 
 class BundleTargetTests(unittest.TestCase):
@@ -279,11 +279,33 @@ class LlamaProbeTests(unittest.TestCase):
         with mock.patch.object(
             build.subprocess,
             "run",
-            side_effect=subprocess.TimeoutExpired(cmd="llama-server", timeout=15),
+            side_effect=subprocess.TimeoutExpired(
+                cmd="llama-server", timeout=build.LLAMA_PROBE_TIMEOUT
+            ),
         ):
             with self.assertRaises(build.BuildError) as raised:
                 build.llama_build(Path("/nonexistent/llama-server"))
         self.assertIn("did not answer", str(raised.exception))
+
+    def test_the_probe_retries_once_after_a_cold_metal_compile(self) -> None:
+        calls = {"n": 0}
+
+        def flaky_run(command, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise subprocess.TimeoutExpired(
+                    cmd="llama-server", timeout=build.LLAMA_PROBE_TIMEOUT
+                )
+            return subprocess.CompletedProcess(
+                command, 0, stdout="version: 8360 (559646472)\n", stderr=""
+            )
+
+        with mock.patch.object(build.subprocess, "run", side_effect=flaky_run):
+            self.assertEqual(
+                build.llama_build(Path("/nonexistent/llama-server")),
+                "8360 (559646472)",
+            )
+        self.assertEqual(calls["n"], 2)
 
 
 class BuildLockTests(unittest.TestCase):
@@ -339,12 +361,12 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(document["minimum_os_measured"], "26.0")
             self.assertFalse(document["runtime_provenance"]["compatible_with_target_floor"])
 
-    def test_manifest_refuses_a_release_profile(self) -> None:
+    def test_manifest_refuses_an_unknown_profile(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaises(build.BuildError):
                 build.manifest(
                     ROOT,
-                    profile="release",
+                    profile="staging",
                     target_platform="darwin",
                     arch="aarch64",
                     runtime=self.runtime("13.0", True),
@@ -678,6 +700,327 @@ class AuditExitTests(unittest.TestCase):
         self.assertTrue(
             any("owned process" in failure for failure in report.failures), report.failures
         )
+
+
+class CheckExpansionTests(unittest.TestCase):
+    def test_all_names_every_release_check(self) -> None:
+        expanded = audit.parse_checks("all")
+        for name in audit.ALL_CHECKS:
+            self.assertIn(name, expanded)
+        self.assertEqual(len(expanded), len(audit.ALL_CHECKS))
+
+    def test_smoke_is_the_t04_subset(self) -> None:
+        self.assertEqual(audit.parse_checks("smoke"), ["resources", "handshake", "exit"])
+
+    def test_an_unknown_check_is_rejected(self) -> None:
+        with self.assertRaises(audit.AuditError):
+            audit.parse_checks("resources,not-a-check")
+
+
+class ReleaseManifestTests(unittest.TestCase):
+    def test_the_auditor_accepts_a_release_profile(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_package(root, manifest_document(profile="release"))
+            report = AuditResourceTests.check(root)
+            self.assertEqual(report.failures, [])
+
+
+class NoticesSbomTests(unittest.TestCase):
+    def test_a_gpl_marker_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            bundle_root = root / "Transly.app"
+            (bundle_root / "Contents" / "Resources" / "COPYING.GPL").write_text("gpl", encoding="utf-8")
+            report = audit.Report()
+            audit.check_notices_sbom(root / "Transly.app", resources, report, None)
+            self.assertTrue(any("GPL" in failure for failure in report.failures), report.failures)
+
+    def test_a_ffmpeg_binary_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            bundle_root = root / "Transly.app"
+            (bundle_root / "Contents" / "Resources" / "ffmpeg").write_bytes(b"x")
+            report = audit.Report()
+            audit.check_notices_sbom(root / "Transly.app", resources, report, None)
+            self.assertTrue(any("FFmpeg" in failure for failure in report.failures), report.failures)
+
+    def test_a_clean_tree_produces_an_sbom(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            report = audit.Report()
+            with mock.patch.object(audit, "verify_bundle_signature"):
+                audit.check_notices_sbom(root / "Transly.app", resources, report, None)
+            self.assertEqual(report.failures, [])
+
+
+class FreezeTests(unittest.TestCase):
+    def test_freeze_records_variant_under_platform_arch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_package(root)
+            record = audit.build_freeze_record(
+                root / "Transly.app",
+                root / "Transly.app" / "Contents" / "Resources",
+                root,
+                artifact=None,
+                variant="A",
+                evidence_dir=None,
+            )
+            frozen = audit.freeze_package(
+                root / "frozen-packages.json", record, source_commit="0" * 40
+            )
+            key = f"{record['platform']}-{record['arch']}"
+            self.assertEqual(frozen["packages"][key]["status"], "frozen")
+            self.assertEqual(frozen["packages"][key]["variants"]["A"]["variant"], "A")
+            self.assertEqual(record["install_path"], "/Applications/Transly.app")
+
+
+class FreezeReasonsTests(unittest.TestCase):
+    def test_freeze_gate_refuses_a_partial_check_run(self) -> None:
+        record = {"artifact": "artifacts/Transly-A.zip", "artifact_sha256": "a" * 64}
+        failures = audit.freeze_gate_failures(["resources"], True, record)
+        self.assertTrue(any("full 'all' gate" in failure for failure in failures), failures)
+        # A full gate with a real hash is accepted.
+        self.assertEqual(audit.freeze_gate_failures(list(audit.ALL_CHECKS), True, record), [])
+
+    def test_freeze_gate_refuses_a_missing_artifact_hash(self) -> None:
+        record: dict = {}
+        failures = audit.freeze_gate_failures(list(audit.ALL_CHECKS), True, record)
+        self.assertTrue(any("--artifact" in failure for failure in failures), failures)
+
+    def test_freezing_clears_stale_reasons(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_package(root)
+            resources = root / "Transly.app" / "Contents" / "Resources"
+            record = audit.build_freeze_record(
+                root / "Transly.app", resources, root,
+                artifact=None, variant="A", evidence_dir=None,
+            )
+            frozen_path = root / "frozen-packages.json"
+            key = f"{record['platform']}-{record['arch']}"
+            frozen_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "packages": {
+                            key: {
+                                "status": "not-verified",
+                                "reasons": ["no host: stale"],
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            frozen = audit.freeze_package(frozen_path, record, source_commit="0" * 40)
+            entry = frozen["packages"][key]
+            self.assertEqual(entry["status"], "frozen")
+            self.assertNotIn("reasons", entry)
+            self.assertNotIn("not_verified_reasons", entry)
+
+
+class LicenseBindingTests(unittest.TestCase):
+    def test_deleting_the_llama_license_fails_the_sbom(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            runtime = resources / "runtime" / "llama" / "metal"
+            # A provenance note and an AUTHORS list remain, so a generic name
+            # match would still pass; the exact LICENSE binding must not.
+            (runtime / "NOTICES.txt").write_text("provenance", encoding="utf-8")
+            (runtime / "AUTHORS").write_text("authors", encoding="utf-8")
+            (runtime / "LICENSE").unlink()
+            report = audit.Report()
+            audit.check_notices_sbom(root / "Transly.app", resources, report, None)
+            self.assertTrue(
+                any("no license notice file bound" in failure for failure in report.failures),
+                report.failures,
+            )
+
+    def test_the_sbom_lists_no_phantom_font_component(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            sbom = audit.build_sbom(root / "Transly.app", audit.read_manifest(resources))
+            names = [component["name"] for component in sbom["components"]]
+            self.assertFalse(any("font" in name.lower() for name in names), names)
+
+
+class SeparationGuardTests(unittest.TestCase):
+    def test_equal_roots_are_not_separated(self) -> None:
+        self.assertFalse(build.install_data_separated("/Applications/Transly.app", "/Applications/Transly.app"))
+        self.assertFalse(build.install_data_separated("/Applications/Transly.app", "/Applications/Transly.app/data"))
+        self.assertTrue(build.install_data_separated("/Applications/Transly.app", "~/Library/Application Support/com.transly.app"))
+
+    def test_the_audit_refuses_a_shared_install_and_data_root(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_package(root)
+            report = audit.Report()
+            with mock.patch.object(audit, "INSTALL_PATHS", {"darwin": "/Shared/Root", "windows": "%LOCALAPPDATA%\\Root"}):
+                with mock.patch.object(audit, "DATA_ROOTS", {"darwin": "/Shared/Root", "windows": "%LOCALAPPDATA%\\Root"}):
+                    audit.check_manifest(
+                        root / "Transly.app" / "Contents" / "Resources", report,
+                        expected_commit=build.source_state(ROOT)[0],
+                    )
+            self.assertTrue(any("not separate" in failure for failure in report.failures), report.failures)
+
+
+class FrozenManifestValidatorTests(unittest.TestCase):
+    def frozen_manifest(self, root: Path, packages: dict) -> Path:
+        frozen_path = root / "frozen-packages.json"
+        frozen_path.write_text(
+            json.dumps({"schema_version": 1, "packages": packages}), encoding="utf-8"
+        )
+        return frozen_path
+
+    def frozen_variant(self, root: Path, variant: str) -> dict:
+        artifact = root / f"Transly-{variant}.zip"
+        artifact.write_bytes(f"real {variant} archive bytes".encode())
+        return {
+            "variant": variant,
+            "artifact": artifact.name,
+            "artifact_sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+        }
+
+    def test_a_hand_edited_hash_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            variants = {variant: self.frozen_variant(root, variant) for variant in ("A", "B")}
+            variants["A"]["artifact_sha256"] = "0" * 64
+            frozen_path = self.frozen_manifest(
+                root, {"darwin-aarch64": {"status": "frozen", "variants": variants}}
+            )
+            failures = audit.validate_frozen_manifest(frozen_path, root)
+            self.assertTrue(any("hashes to" in failure for failure in failures), failures)
+
+    def test_a_frozen_entry_without_variants_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            frozen_path = self.frozen_manifest(root, {"darwin-aarch64": {"status": "frozen"}})
+            failures = audit.validate_frozen_manifest(frozen_path, root)
+            self.assertTrue(any("no variants object" in failure for failure in failures), failures)
+
+    def test_an_emptied_variants_object_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            frozen_path = self.frozen_manifest(
+                root, {"darwin-aarch64": {"status": "frozen", "variants": {}}}
+            )
+            failures = audit.validate_frozen_manifest(frozen_path, root)
+            self.assertTrue(
+                any("missing variant(s) A, B" in failure for failure in failures), failures
+            )
+
+    def test_a_single_variant_freeze_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            frozen_path = self.frozen_manifest(
+                root,
+                {
+                    "darwin-aarch64": {
+                        "status": "frozen",
+                        "variants": {"A": self.frozen_variant(root, "A")},
+                    }
+                },
+            )
+            failures = audit.validate_frozen_manifest(frozen_path, root)
+            self.assertTrue(
+                any("missing variant(s) B" in failure for failure in failures), failures
+            )
+
+    def test_an_unexpected_variant_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            variants = {variant: self.frozen_variant(root, variant) for variant in ("A", "B")}
+            variants["C"] = self.frozen_variant(root, "C")
+            frozen_path = self.frozen_manifest(
+                root, {"darwin-aarch64": {"status": "frozen", "variants": variants}}
+            )
+            failures = audit.validate_frozen_manifest(frozen_path, root)
+            self.assertTrue(
+                any("unexpected variant(s) C" in failure for failure in failures), failures
+            )
+
+    def test_a_valid_manifest_validates_clean(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            variants = {variant: self.frozen_variant(root, variant) for variant in ("A", "B")}
+            frozen_path = self.frozen_manifest(
+                root,
+                {
+                    "darwin-aarch64": {"status": "frozen", "variants": variants},
+                    "windows-x86_64": {
+                        "status": "not-verified",
+                        "reasons": ["no Windows host"],
+                    },
+                },
+            )
+            self.assertEqual(audit.validate_frozen_manifest(frozen_path, root), [])
+
+
+class OverwriteSurvivalTests(unittest.TestCase):
+    def test_markers_survive_an_overwrite(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            app = root / "Transly.app"
+            # B is a byte-distinct copy of the same fixture bundle.
+            b_root = root / "b"
+            b_root.mkdir()
+            make_package(b_root)
+            report = audit.Report()
+            audit.check_overwrite_survival(app, resources, report, b_root / "Transly.app")
+            self.assertEqual(report.failures, [])
+            self.assertTrue(any("survived the B overwrite" in note for note in report.notes), report.notes)
+
+    def test_missing_b_is_a_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            report = audit.Report()
+            audit.check_overwrite_survival(root / "Transly.app", resources, report, None)
+            self.assertTrue(any("--overwrite-with" in failure for failure in report.failures), report.failures)
+
+
+@unittest.skipUnless(sys.platform == "darwin", "ditto is macOS only")
+class ZipRoundtripBindingTests(unittest.TestCase):
+    def test_a_zip_from_another_build_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_package(root)
+            a_resources = root / "Transly.app" / "Contents" / "Resources"
+            b_root = root / "b"
+            b_root.mkdir()
+            b_doc = manifest_document()
+            b_doc["build_id"] = f"{b_doc['source_commit'][:12]}-release-20261205T111111Z"
+            b_doc["profile"] = "release"
+            make_package(b_root, b_doc)
+            b_zip = b_root / "Transly-B.zip"
+            subprocess.run(
+                ["ditto", "-c", "-k", "--keepParent", str(b_root / "Transly.app"), str(b_zip)],
+                check=True,
+            )
+            report = audit.Report()
+            with mock.patch.object(audit, "verify_bundle_signature"):
+                with mock.patch.object(
+                    audit, "designated_requirement",
+                    return_value='designated => identifier "com.transly.app"',
+                ):
+                    audit.check_zip_roundtrip(root / "Transly.app", a_resources, report, b_zip)
+            self.assertTrue(
+                any("differs" in failure or "restored build" in failure for failure in report.failures),
+                report.failures,
+            )
+            self.assertFalse(
+                any("restored the audited bundle" in note for note in report.notes),
+                report.notes,
+            )
 
 
 if __name__ == "__main__":
