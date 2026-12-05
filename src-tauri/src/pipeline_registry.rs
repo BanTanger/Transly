@@ -449,6 +449,44 @@ mod tests {
         Ok(EmptyPayload {})
     }
 
+    fn render_pages_stub(
+        _call: RenderPagesDispatch<'_>,
+    ) -> Result<EmptyPayload, PipelineDispatchError> {
+        Ok(EmptyPayload {})
+    }
+
+    #[test]
+    fn builtin_registry_advertises_render_pages_route() {
+        let registry = PipelineRegistry::builtin().expect("builtin registry");
+        let render = registry
+            .resolve(RouteKey::new(
+                Pipeline::Capture,
+                Stage::RenderPages,
+                InputSubtype::Page,
+                OutputFormat::None,
+            ))
+            .expect("render_pages page route");
+        assert!(matches!(render, StageHandler::RenderPages(_)));
+    }
+
+    #[test]
+    fn render_pages_stage_outside_capture_is_rejected() {
+        let route = RouteDescriptor {
+            key: RouteKey::new(
+                Pipeline::Subtitle,
+                Stage::RenderPages,
+                InputSubtype::Page,
+                OutputFormat::None,
+            ),
+            handler: StageHandler::RenderPages(render_pages_stub),
+        };
+        let error = PipelineRegistry::from_groups(&[&[route]]);
+        assert!(
+            matches!(error, Err(PipelineDispatchError::StageNotInPipeline(_))),
+            "render_pages is not in the subtitle pipeline"
+        );
+    }
+
     #[test]
     fn builtin_registry_advertises_ocr_routes() {
         let registry = PipelineRegistry::builtin().expect("builtin registry");
