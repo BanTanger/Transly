@@ -1,5 +1,6 @@
 import type { FeatureMount, MountContext, Unmount } from "../../app/mount-contract";
 import type { Settings, Theme } from "../../generated/types";
+import { mountProviderSection } from "./providers/mount";
 
 import "./preferences.css";
 
@@ -69,6 +70,11 @@ export function mountPreferences(context: MountContext): Unmount {
   shell.append(nav, body);
   root.append(shell);
 
+  // T24: the BYOK sub-view lives inside the 语言 category so the five-category
+  // contract stays intact. It is mounted once and moved between renders.
+  const providerSlot = element("div", "prefs-provider");
+  disposers.push(mountProviderSection(providerSlot, context));
+
   const buttons = new Map<CategoryId, HTMLButtonElement>();
   for (const category of CATEGORIES) {
     const button = element("button", "prefs-category", category.label);
@@ -98,7 +104,9 @@ export function mountPreferences(context: MountContext): Unmount {
 
   async function patch(update: (value: Settings) => Settings): Promise<void> {
     if (current === null) return;
-    await save(update(structuredClone(current)));
+    // Re-read the canonical row first: the provider sub-view writes the same
+    // Settings through its own client, and a stale snapshot would undo it.
+    await save(update(await client.get()));
   }
 
   function toggle(
@@ -211,6 +219,7 @@ export function mountPreferences(context: MountContext): Unmount {
         toggle("双语对照", value.bilingual, (next) =>
           void patch((settings) => ({ ...settings, bilingual: next })),
         ),
+        providerSlot,
       );
     } else if (active === "output") {
       body.append(

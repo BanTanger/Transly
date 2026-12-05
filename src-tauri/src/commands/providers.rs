@@ -8,13 +8,18 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use transly_core::{ApiError, ErrorCode, Id, ProviderKind, ProviderProfile, Validate};
-use transly_runtime::providers::ensure_capabilities;
+use transly_core::{
+    ApiError, AuthStyle, EffortLevel, ErrorCode, Id, Label, Protocol, ProviderCapabilities, ProviderDefaults,
+    ProviderHeaders, ProviderKind, ProviderLimits, ProviderModels, ProviderPricing, ProviderProfile,
+    ProviderTransport, ResponseFormat,
+};
+use transly_runtime::providers::{ensure_capabilities, ProtocolPlan, StructuredOutput};
 use transly_runtime::secrets::{SecretRef, SecretStore};
-use transly_store::Database;
+use transly_store::{Database, StoreError};
 
 use crate::jobs::error::api_error;
 use crate::jobs::host::Host;
+use crate::jobs::util::{new_id, now};
 use crate::jobs::JobFailure;
 
 #[derive(Deserialize)]
@@ -28,6 +33,20 @@ struct ProviderIdArgs {
 struct ProviderSecretArgs {
     profile_id: Id,
     secret: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProviderUpsertArgs {
+    id: Option<Id>,
+    name: String,
+    protocol: Protocol,
+    base_url: String,
+    model: String,
+    /// Optional override: gateways often keep one wire shape but expect a
+    /// different auth header than the protocol's default.
+    #[serde(default)]
+    auth_style: Option<AuthStyle>,
 }
 
 pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, ApiError> {
@@ -50,6 +69,11 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
             let args = decode::<ProviderIdArgs>(arguments)?;
             test_route(host.db.as_ref(), host.secrets.as_ref(), &args.profile_id)
         }
+        "provider_upsert" => {
+            let args = decode::<ProviderUpsertArgs>(arguments)?;
+            Ok(to_value(upsert(host.db.as_ref(), args)?)?)
+        }
+        "provider_list" => list(host.db.as_ref()),
         _ => Err(api_error(
             ErrorCode::InvalidArgument,
             "command.unknown",
@@ -131,6 +155,152 @@ fn test_route(
         "chat_path": plan.chat_path,
         "cloud_enabled": settings.cloud_enabled,
         "has_secret": has_secret,
+    }))
+}
+
+/// Build or replace a cloud provider profile and select it as the default.
+///
+/// The plan for the requested protocol fixes the auth style and capabilities,
+/// so a stored profile can never ask a protocol for something it cannot
+/// express. The write is one transaction: the profile row and the settings row
+/// (default provider + preserved settings value, revision bumped) land or roll
+/// back together.
+fn upsert(db: &Database, args: ProviderUpsertArgs) -> Result<ProviderProfile, ApiError> {
+    if args.protocol == Protocol::LlamaServer {
+        return Err(api_error(
+            ErrorCode::InvalidArgument,
+            "provider.invalid_protocol",
+            false,
+        ));
+    }
+    let name = Label::try_from(args.name)
+        .map_err(|_| api_error(ErrorCode::InvalidArgument, "provider.invalid_name", false))?;
+    if args.base_url.trim().is_empty() {
+        return Err(api_error(
+            ErrorCode::InvalidArgument,
+            "provider.invalid_base_url",
+            false,
+        ));
+    }
+    let model = Label::try_from(args.model)
+        .map_err(|_| api_error(ErrorCode::InvalidArgument, "provider.invalid_model", false))?;
+
+    let plan = ProtocolPlan::for_protocol(args.protocol);
+    let id = args.id.unwrap_or_else(new_id);
+    let base_url = Some(args.base_url);
+
+    db.write(move |tx| {
+        let previous = tx.provider_profile(&id)?;
+        let replacing = previous.is_some();
+        let (revision, created_at) = match previous {
+            Some(profile) => (profile.revision + 1, profile.created_at),
+            None => (1u32, now()),
+        };
+        let updated_at = now();
+        let profile = ProviderProfile {
+            id: id.clone(),
+            name: name.clone(),
+            kind: ProviderKind::Cloud,
+            revision,
+            enabled: true,
+            protocol: args.protocol,
+            base_url,
+            api_key_ref: Some(format!("provider/{}", id.as_str())),
+            auth_style: args.auth_style.unwrap_or(plan.auth_style),
+            model_ref: None,
+            models: ProviderModels {
+                translate: Some(model.clone()),
+                structured: None,
+                fast: None,
+                vision: None,
+            },
+            capabilities: ProviderCapabilities {
+                stream: plan.streaming,
+                json_object: plan.structured_output == StructuredOutput::JsonObject,
+                json_schema: plan.structured_output == StructuredOutput::JsonSchema,
+                thinking_toggle: plan.thinking,
+                effort_levels: Vec::new(),
+                vision: false,
+                max_context: None,
+            },
+            pricing: ProviderPricing {
+                input: None,
+                output: None,
+                cache_read: None,
+                currency: Label::try_from("USD".to_owned()).expect("currency label"),
+            },
+            limits: ProviderLimits {
+                rpm: None,
+                tpm: None,
+                concurrency: None,
+                rpd: None,
+            },
+            defaults: ProviderDefaults {
+                temperature: 0.2,
+                max_tokens: 1024,
+                thinking: false,
+                effort: EffortLevel::None,
+                response_format: ResponseFormat::None,
+            },
+            transport: ProviderTransport {
+                timeout_ms: 120000,
+                max_retries: 2,
+                proxy_ref: None,
+            },
+            headers: ProviderHeaders {
+                http_referer: None,
+                x_title: None,
+            },
+            runtime: None,
+            created_at,
+            updated_at: updated_at.clone(),
+        };
+        if replacing {
+            // Replace the row. Referencing rows use `ON DELETE SET NULL`; the
+            // settings write below re-points the default selection.
+            tx.connection()
+                .execute(
+                    "DELETE FROM provider_profile WHERE id = ?1",
+                    [id.as_str()],
+                )?;
+        }
+        tx.insert_provider_profile(&profile)?;
+
+        let current = transly_store::fetch::settings(tx.connection())?;
+        let (settings_revision, settings_value) = match current {
+            Some(record) => (record.revision + 1, record.value),
+            None => (1, transly_core::Settings::default()),
+        };
+        tx.write_settings(settings_revision, Some(&id), &settings_value, &updated_at)?;
+        Ok(profile)
+    })
+    .map_err(store_error)
+}
+
+/// List every stored provider profile plus the selected default id.
+fn list(db: &Database) -> Result<Value, ApiError> {
+    let items = db
+        .read(|connection| {
+            let mut statement = connection.prepare("SELECT id FROM provider_profile ORDER BY id")?;
+            let mut rows = statement.query([])?;
+            let mut profiles = Vec::new();
+            while let Some(row) = rows.next()? {
+                let raw = row.get::<_, String>(0)?;
+                let id = Id::try_from(raw).map_err(StoreError::Corrupt)?;
+                if let Some(profile) = transly_store::fetch::provider_profile(connection, &id)? {
+                    profiles.push(profile);
+                }
+            }
+            Ok(profiles)
+        })
+        .map_err(store_error)?;
+    let default_profile_id = db
+        .get_settings()
+        .map_err(store_error)?
+        .and_then(|record| record.default_provider_profile_id);
+    Ok(json!({
+        "items": items,
+        "default_profile_id": default_profile_id,
     }))
 }
 

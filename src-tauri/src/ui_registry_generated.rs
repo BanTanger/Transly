@@ -44,6 +44,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "provider_set_secret", surface: "preferences" },
     CommandSpec { name: "provider_clear_secret", surface: "preferences" },
     CommandSpec { name: "provider_test", surface: "preferences" },
+    CommandSpec { name: "provider_upsert", surface: "preferences" },
+    CommandSpec { name: "provider_list", surface: "preferences" },
     CommandSpec { name: "settings_get", surface: "preferences" },
     CommandSpec { name: "settings_set", surface: "preferences" },
     CommandSpec { name: "settings_reset", surface: "preferences" },
@@ -51,5 +53,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
 ];
 
 pub(crate) static MOUNTS: &[&str] = &[
+    "document",
+    "launcher",
     "preferences",
 ];

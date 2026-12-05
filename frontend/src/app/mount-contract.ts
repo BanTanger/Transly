@@ -11,12 +11,17 @@
  */
 
 import type { DocumentIpc } from "../ipc/subscription";
+import type { ProviderClient } from "../ipc/provider-client";
 import type { SettingsClient } from "../ipc/settings-client";
 
 export interface MountContext {
   readonly root: HTMLElement;
   readonly ipc: DocumentIpc;
   readonly settings: SettingsClient;
+  /** T24 BYOK surface; present in every window, no secret ever returns. */
+  readonly providers: ProviderClient;
+  /** Opens the preferences window from the launcher surface. */
+  readonly openPreferences: () => Promise<void>;
   readonly windowLabel: string;
   /** Accessible title slot for the feature's own surface. */
   readonly title: string;

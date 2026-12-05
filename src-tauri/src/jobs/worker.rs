@@ -127,6 +127,14 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         context_ids: Vec::new(),
         redacted_ids: Vec::new(),
     };
+    let supervisor = host.supervisor.as_ref().ok_or_else(|| {
+        JobFailure::new(
+            ErrorCode::ModelUnavailable,
+            "error.engine_unavailable",
+            false,
+        )
+        .at_stage(Stage::Segment)
+    })?;
     let call = StageCall {
         pipeline: job.pipeline,
         input_subtype: InputSubtype::Text,
@@ -136,7 +144,7 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         unit: &unit,
         options: &job.options,
         input_refs: &input_refs,
-        supervisor: host.supervisor.as_ref(),
+        supervisor,
         translation: None,
         observer: &mut observer,
     };
@@ -295,7 +303,7 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
             .map_err(JobFailure::from)?,
     };
     let gate = ProviderGate {
-        cloud_enabled: host.cloud_enabled,
+        cloud_enabled: host.cloud_enabled_effective(),
         selected_profile_id: profile.id.clone(),
     };
     let request = TranslationRequest {
@@ -374,10 +382,11 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         }),
     };
     let empty_glossary: Vec<transly_runtime::llm::GlossaryEntry> = Vec::new();
+    let credential = host.resolve_credential(&profile);
     let run = crate::jobs::dispatch::TranslationRun {
         profile: &profile,
         gate: &gate,
-        credential: host.credential.as_ref(),
+        credential: credential.as_ref(),
         local: local_runtime.as_ref(),
         glossary: &empty_glossary,
         request: &request,
@@ -411,6 +420,14 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         context_ids,
         redacted_ids,
     };
+    let supervisor = host.supervisor.as_ref().ok_or_else(|| {
+        JobFailure::new(
+            ErrorCode::ModelUnavailable,
+            "error.engine_unavailable",
+            false,
+        )
+        .at_stage(Stage::Translate)
+    })?;
     let call = StageCall {
         pipeline: job.pipeline,
         input_subtype: InputSubtype::Text,
@@ -420,7 +437,7 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         unit: &unit,
         options: &job.options,
         input_refs: &input_refs,
-        supervisor: host.supervisor.as_ref(),
+        supervisor,
         translation: Some(&run),
         observer: &mut observer,
     };

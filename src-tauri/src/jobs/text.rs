@@ -73,19 +73,19 @@ pub(crate) fn resolve_options(
     source_lang: &Lang,
     document_target: Option<&Lang>,
 ) -> Result<ResolvedOptions, JobFailure> {
-    let settings = host
-        .db
-        .get_settings()
-        .map_err(JobFailure::from)?;
-    let quality = args
-        .quality
-        .or_else(|| settings.as_ref().map(|record| record.value.quality))
-        .unwrap_or(Quality::Standard);
+    // A fresh install has no Settings row yet; the canonical defaults are the
+    // same value `settings_get` reports, so a first Job must not fail here.
+    let record = host.db.get_settings().map_err(JobFailure::from)?;
+    let settings = record
+        .as_ref()
+        .map(|record| record.value.clone())
+        .unwrap_or_default();
+    let quality = args.quality.unwrap_or(settings.quality);
     let target_lang = args
         .target_lang
         .clone()
         .or_else(|| document_target.cloned())
-        .or_else(|| settings.as_ref().map(|record| record.value.target_lang.clone()))
+        .or_else(|| Some(settings.target_lang.clone()))
         .ok_or_else(|| JobFailure::invalid("options.target_lang"))?;
     if target_lang.is_unknown() {
         return Err(JobFailure::invalid("options.target_lang"));
@@ -112,20 +112,16 @@ pub(crate) fn resolve_options(
         None => None,
     };
 
-    let quality_override = settings.as_ref().and_then(|record| match quality {
-        Quality::Fast => record.value.quality_overrides.fast.clone(),
-        Quality::Standard => record.value.quality_overrides.standard.clone(),
-        Quality::Refined => record.value.quality_overrides.refined.clone(),
-    });
+    let quality_override = match quality {
+        Quality::Fast => settings.quality_overrides.fast.clone(),
+        Quality::Standard => settings.quality_overrides.standard.clone(),
+        Quality::Refined => settings.quality_overrides.refined.clone(),
+    };
     let selected_id = args
         .provider_profile_id
         .clone()
         .or(quality_override)
-        .or_else(|| {
-            settings
-                .as_ref()
-                .and_then(|record| record.default_provider_profile_id.clone())
-        })
+        .or_else(|| record.as_ref().and_then(|r| r.default_provider_profile_id.clone()))
         .or_else(|| host.profile.as_ref().map(|profile| profile.id.clone()))
         .ok_or_else(|| {
             JobFailure::new(
@@ -150,11 +146,11 @@ pub(crate) fn resolve_options(
         ));
     }
     let gate = ProviderGate {
-        cloud_enabled: host.cloud_enabled,
+        cloud_enabled: host.cloud_enabled_effective(),
         selected_profile_id: profile.id.clone(),
     };
     ensure_route(&profile, &gate).map_err(JobFailure::from)?;
-    if profile.kind == ProviderKind::Cloud && host.credential.is_none() {
+    if profile.kind == ProviderKind::Cloud && host.resolve_credential(&profile).is_none() {
         return Err(JobFailure::new(
             ErrorCode::ProviderDisabled,
             "error.provider_disabled",

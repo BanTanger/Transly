@@ -19,10 +19,23 @@ function context(
     },
   };
   const settings: SettingsClient = { get, set, reset: async () => defaultSettings };
+  const unused = async (): Promise<never> => {
+    throw new Error("unused");
+  };
+  const providers = {
+    list: async () => ({ items: [], default_profile_id: null }),
+    get: unused,
+    upsert: unused,
+    setSecret: unused,
+    clearSecret: unused,
+    test: unused,
+  };
   return {
     root: document.createElement("div"),
     ipc,
     settings,
+    providers,
+    openPreferences: async () => {},
     windowLabel: "preferences",
     title: "Transly",
   };

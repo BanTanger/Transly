@@ -11,6 +11,7 @@
  */
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -124,17 +125,34 @@ async function waitFor(predicate, timeoutMs, intervalMs = 200) {
   return false;
 }
 
+function pids(pattern) {
+  try {
+    return run("pgrep", ["-fl", pattern]).split("\n").filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function readLog(path) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return "";
+  }
+}
+
 async function main() {
   record("H0 bundle", true, app);
 
-  const logPath = join(outDir, "preferences.log");
-  const log = spawn(executable, [], {
-    env: { ...process.env, TRANSLY_SMOKE_OPEN_PREFERENCES: "1" },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  // Launch through LaunchServices so the bundle resolves its resources; a
+  // directly spawned executable loses that context and the host never opens.
+  // The env hook is passed through launchctl, which LaunchServices inherits.
+  try { run("pkill", ["-f", "Contents/MacOS/transly-app"]); } catch { /* none */ }
+  await new Promise((done) => setTimeout(done, 800));
+  run("launchctl", ["setenv", "TRANSLY_SMOKE_OPEN_PREFERENCES", "1"]);
+  const logPath = join(tmpdir(), `transly-preferences-${process.pid}.log`);
+  run("open", ["-n", "--stderr", logPath, "--stdout", `${logPath}.out`, app]);
   let stderr = "";
-  log.stdout.on("data", (chunk) => { stderr += chunk.toString(); });
-  log.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
 
   let recorder = null;
   if (options.record) {
@@ -145,6 +163,8 @@ async function main() {
   }
 
   const found = await waitFor(() => findWindow("Preferences") !== null, options.timeout, 300);
+  // Preference reads need the Job host; without it the panel says 设置不可用.
+  record("H0b job host", /job_host_ready/.test(readLog(logPath)), "job_host_ready in the app log");
   const bounds = found ? findWindow("Preferences") : null;
   record("H1 window", bounds !== null, bounds ? `id=${bounds.id}` : "no Preferences window");
   record(
@@ -201,8 +221,11 @@ async function main() {
   }
 
   try { run("osascript", ["-e", 'quit app "Transly"']); } catch { /* fall through */ }
-  const gone = await waitFor(() => log.exitCode !== null, 5000);
-  if (!gone) log.kill();
+  try { run("launchctl", ["unsetenv", "TRANSLY_SMOKE_OPEN_PREFERENCES"]); } catch { /* best effort */ }
+  const gone = await waitFor(() => pids(executable).length === 0, 8000);
+  if (!gone) {
+    try { run("pkill", ["-f", "Contents/MacOS/transly-app"]); } catch { /* gone */ }
+  }
   if (recorder) {
     try { recorder.kill("SIGINT"); } catch { /* already gone */ }
   }

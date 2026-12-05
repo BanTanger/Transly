@@ -23,7 +23,10 @@ import type {
   JobOptions,
   JobSummary,
   Label,
+  Lang,
+  OutputFormat,
   Pipeline,
+  Quality,
   Retention,
   SegmentPage,
   SelectedTranslationSummary,
@@ -74,6 +77,30 @@ export interface AssetSummary {
   readonly id: Id;
   readonly kind: AssetKind;
   readonly retention: Retention;
+}
+
+/** `list_jobs` page. Jobs are ordered by `updated_at DESC, id` (§2.9). */
+export interface JobListPage {
+  readonly items: JobSummary[];
+  readonly next_cursor: string | null;
+}
+
+/**
+ * Partial `JobOptions` accepted by `create_text_job` and `export_document`.
+ * Missing fields are resolved from the canonical Settings.
+ */
+export interface OptionsArgs {
+  readonly quality?: Quality;
+  readonly target_lang?: Lang;
+  readonly provider_profile_id?: Id | null;
+  readonly output_format?: OutputFormat;
+  readonly bilingual?: boolean;
+  readonly polish?: boolean;
+  readonly allow_stale_user?: boolean;
+  readonly rerun_nonce?: string | null;
+  readonly selected_segment_ids?: Id[];
+  readonly keyword_rules_version?: Label;
+  readonly pipeline_schema_version?: number;
 }
 
 export interface Commands {
@@ -154,6 +181,23 @@ export interface Commands {
     args: { asset_id: Id };
     data: AssetSummary;
   };
+  create_text_job: {
+    args: {
+      client_request_id: Id;
+      text: string;
+      source_lang: Lang;
+      options?: OptionsArgs;
+    };
+    data: JobSummary;
+  };
+  list_jobs: {
+    args: { document_id?: Id | null; cursor?: string | null; limit?: number };
+    data: JobListPage;
+  };
+  export_document: {
+    args: { document_id: Id; output_format?: OutputFormat };
+    data: JobSummary;
+  };
 }
 
 export type CommandName = keyof Commands;
@@ -195,6 +239,18 @@ export const commandSpecs = {
     returns: "TranslationSummary",
   },
   retain_recording: { arguments: ["asset_id"], returns: "AssetSummary" },
+  create_text_job: {
+    arguments: ["client_request_id", "text", "source_lang", "options"],
+    returns: "JobSummary",
+  },
+  list_jobs: {
+    arguments: ["document_id", "cursor", "limit"],
+    returns: "JobListPage",
+  },
+  export_document: {
+    arguments: ["document_id", "output_format"],
+    returns: "JobSummary",
+  },
 } as const satisfies { readonly [C in CommandName]: CommandSpec };
 
 export const COMMAND_NAMES = Object.freeze(Object.keys(commandSpecs) as CommandName[]);

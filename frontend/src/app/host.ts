@@ -1,15 +1,17 @@
 /**
  * The installed-app host: Tauri invoke/Channel transport, the frozen IPC
- * adapter, the shared settings client and the mount registry. `main.ts` only
- * calls `startHost`.
+ * adapter, the shared settings and provider clients and the mount registry.
+ * `main.ts` only calls `startHost`.
  */
 
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { createIpc } from "../ipc/adapter";
+import { createProviderClient } from "../ipc/provider-client";
 import { createSettingsClient } from "../ipc/settings-client";
 import type { IpcChannel, IpcTransport } from "../ipc/subscription";
+import launcher from "../features/launcher/mount";
 import preferences from "../features/preferences/mount";
 import { MountRegistry } from "./mount-registry";
 import type { MountContext } from "./mount-contract";
@@ -61,6 +63,7 @@ export async function startHost(
   const transport = tauriTransport();
   const ipc = createIpc(transport);
   const settings = createSettingsClient(transport);
+  const providers = createProviderClient(transport);
   let status: HostHandle["status"] = "unknown";
   try {
     const reported = await invoke<string>("ui_status");
@@ -71,8 +74,21 @@ export async function startHost(
   const windowLabel = currentWindowLabel();
   if (windowLabel === PREFERENCES_LABEL) {
     registry.register(preferences);
+  } else {
+    registry.register(launcher);
   }
-  const context: MountContext = { root, ipc, settings, windowLabel, title: "Transly" };
+  const openPreferences = async (): Promise<void> => {
+    await invoke("open_preferences");
+  };
+  const context: MountContext = {
+    root,
+    ipc,
+    settings,
+    providers,
+    openPreferences,
+    windowLabel,
+    title: "Transly",
+  };
   registry.mountAll(context);
   return {
     registry,

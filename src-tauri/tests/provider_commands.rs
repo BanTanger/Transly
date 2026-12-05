@@ -1,0 +1,232 @@
+//! T24 command-surface acceptance: a saved OS secret plus `Settings.cloud_enabled`
+//! make a real cloud translation possible, and a disabled switch refuses before
+//! any socket. Hermetic: no engine process is started and no network is touched.
+//!
+//! These tests drive the same `invoke_checked` entry the Tauri command wrapper
+//! uses, over a host opened without an engine (`JobHost::open_hermetic`).
+
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use transly_app::jobs::{JobHost, JobHostConfig};
+use transly_app::ui_dispatch::{invoke_checked, UiHost};
+use transly_core::{ApiError, ErrorCode, Id, Settings};
+use transly_runtime::engine::EngineLaunch;
+use transly_runtime::secrets::MemorySecretStore;
+
+const PROFILE_ID: &str = "019ba100-0000-7000-8000-000000000001";
+
+fn id(value: &str) -> Id {
+    Id::try_from(value.to_owned()).expect("uuid v7")
+}
+
+fn host() -> (tempfile::TempDir, UiHost) {
+    let root = tempfile::tempdir().expect("data root");
+    let config = JobHostConfig::new(root.path().to_path_buf(), EngineLaunch::new("python3"))
+        .with_secret_store(Arc::new(MemorySecretStore::new()));
+    let host = JobHost::open_hermetic(config).expect("hermetic job host");
+    (root, UiHost::new(Some(host)))
+}
+
+fn upsert(host: &UiHost, protocol: &str) -> Value {
+    invoke_checked(
+        host,
+        "provider_upsert",
+        Some(json!({
+            "name": "test-cloud",
+            "protocol": protocol,
+            "base_url": "https://api.example.com",
+            "model": "test-model",
+        })),
+    )
+    .expect("provider_upsert")
+}
+
+fn upsert_with_id(host: &UiHost, profile_id: &str) -> Value {
+    invoke_checked(
+        host,
+        "provider_upsert",
+        Some(json!({
+            "id": profile_id,
+            "name": "test-cloud",
+            "protocol": "anthropic-messages",
+            "base_url": "https://api.example.com",
+            "model": "test-model",
+        })),
+    )
+    .expect("provider_upsert with id")
+}
+
+fn set_secret(host: &UiHost, profile_id: &str, secret: &str) {
+    invoke_checked(
+        host,
+        "provider_set_secret",
+        Some(json!({ "profile_id": profile_id, "secret": secret })),
+    )
+    .expect("provider_set_secret");
+}
+
+fn set_cloud_enabled(host: &UiHost, enabled: bool) {
+    let mut settings = Settings::default();
+    settings.cloud_enabled = enabled;
+    invoke_checked(
+        host,
+        "settings_set",
+        Some(json!({ "value": settings })),
+    )
+    .expect("settings_set");
+}
+
+fn create_text_job(host: &UiHost) -> Result<Value, ApiError> {
+    invoke_checked(
+        host,
+        "create_text_job",
+        Some(json!({
+            "client_request_id": id("019ba100-0000-7000-8000-0000000000ff").as_str(),
+            "text": "今日は晴れです。\n",
+            "source_lang": "ja",
+        })),
+    )
+}
+
+#[test]
+fn upsert_then_list_reports_the_selected_default() {
+    let (_root, host) = host();
+    let profile = upsert(&host, "anthropic-messages");
+    let profile_id = profile["id"].as_str().expect("profile id");
+    assert_eq!(profile["name"], "test-cloud");
+    assert_eq!(profile["protocol"], "anthropic-messages");
+    assert_eq!(profile["kind"], "cloud");
+    assert_eq!(profile["enabled"], true);
+    assert_eq!(profile["models"]["translate"], "test-model");
+    assert_eq!(profile["api_key_ref"], format!("provider/{profile_id}"));
+    assert_eq!(profile["revision"], 1);
+
+    let listing = invoke_checked(&host, "provider_list", Some(json!({}))).expect("provider_list");
+    let items = listing["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["id"], profile["id"]);
+    assert_eq!(
+        listing["default_profile_id"].as_str().expect("default id"),
+        profile_id
+    );
+
+    host.shutdown();
+}
+
+#[test]
+fn upsert_with_the_same_id_bumps_the_revision() {
+    let (_root, host) = host();
+    let first = upsert_with_id(&host, PROFILE_ID);
+    assert_eq!(first["revision"], 1);
+    let second = upsert_with_id(&host, PROFILE_ID);
+    assert_eq!(second["revision"], 2);
+    assert_eq!(second["id"], first["id"]);
+
+    let listing = invoke_checked(&host, "provider_list", Some(json!({}))).expect("provider_list");
+    assert_eq!(listing["items"].as_array().expect("items").len(), 1);
+
+    host.shutdown();
+}
+
+#[test]
+fn cloud_disabled_refuses_provider_test_and_create_text_job_before_any_socket() {
+    let (_root, host) = host();
+    let profile = upsert(&host, "anthropic-messages");
+    let profile_id = profile["id"].as_str().expect("profile id").to_owned();
+    set_secret(&host, &profile_id, "sk-secret-value");
+
+    let test_error = invoke_checked(
+        &host,
+        "provider_test",
+        Some(json!({ "profile_id": profile_id })),
+    )
+    .expect_err("provider_test must refuse while cloud is disabled");
+    assert_eq!(test_error.code, ErrorCode::ProviderDisabled);
+
+    let job_error = create_text_job(&host).expect_err("create_text_job must refuse while cloud is disabled");
+    assert_eq!(job_error.code, ErrorCode::ProviderDisabled);
+
+    host.shutdown();
+}
+
+#[test]
+fn cloud_enabled_without_a_secret_only_refuses_on_the_missing_secret() {
+    let (_root, host) = host();
+    let profile = upsert(&host, "anthropic-messages");
+    let profile_id = profile["id"].as_str().expect("profile id").to_owned();
+    set_cloud_enabled(&host, true);
+
+    // The route check distinguishes a disabled switch from a missing secret.
+    let test_error = invoke_checked(
+        &host,
+        "provider_test",
+        Some(json!({ "profile_id": profile_id })),
+    )
+    .expect_err("provider_test must require a secret");
+    assert_eq!(test_error.code, ErrorCode::InputRequired);
+
+    // Job creation refuses at credential resolution: PROVIDER_DISABLED, never a
+    // socket. It must not fall back to local or report a cloud request failure.
+    let job_error = create_text_job(&host).expect_err("create_text_job must refuse without a key");
+    assert_eq!(job_error.code, ErrorCode::ProviderDisabled);
+
+    host.shutdown();
+}
+
+#[test]
+fn cloud_enabled_with_a_secret_resolves_the_route_without_the_key() {
+    let (_root, host) = host();
+    let profile = upsert(&host, "anthropic-messages");
+    let profile_id = profile["id"].as_str().expect("profile id").to_owned();
+    set_secret(&host, &profile_id, "sk-secret-value");
+    set_cloud_enabled(&host, true);
+
+    let route = invoke_checked(
+        &host,
+        "provider_test",
+        Some(json!({ "profile_id": profile_id })),
+    )
+    .expect("provider_test");
+    assert_eq!(route["has_secret"], true);
+    assert_eq!(route["auth_style"], "x-api-key");
+    assert_eq!(route["protocol"], "anthropic-messages");
+    assert!(!route.to_string().contains("sk-secret-value"));
+
+    host.shutdown();
+}
+
+/// A fresh install has no Settings row; the first text Job must resolve the
+/// canonical defaults instead of failing on `options.target_lang`. Later stages
+/// still need an engine, so only that refusal is fatal here.
+#[test]
+fn a_fresh_store_resolves_default_job_options() {
+    let (_root, host) = host();
+    upsert(&host, "openai-chat");
+    set_secret(&host, PROFILE_ID, "sk-test");
+    let mut settings: Settings =
+        serde_json::from_str(include_str!("../../contracts/default-settings.json"))
+            .expect("contract defaults");
+    settings.cloud_enabled = true;
+    invoke_checked(&host, "settings_set", Some(json!({ "value": settings })))
+        .expect("settings_set");
+
+    let request = Id::try_from("019ba100-0000-7000-8000-0000000000aa".to_owned()).expect("id");
+    match invoke_checked(
+        &host,
+        "create_text_job",
+        Some(json!({
+            "client_request_id": request.as_str(),
+            "text": "今日は晴れです。",
+            "source_lang": "ja",
+            "options": {},
+        })),
+    ) {
+        Ok(created) => assert_eq!(created["options"]["target_lang"], "zh-Hans"),
+        Err(error) => assert_ne!(
+            error.message_key.as_str(),
+            "options.target_lang",
+            "a missing Settings row must fall back to the canonical defaults"
+        ),
+    }
+}

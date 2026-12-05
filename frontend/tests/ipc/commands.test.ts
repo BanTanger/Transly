@@ -103,6 +103,9 @@ const argumentNamesMatch: {
   cancel_job: true,
   select_translation: true,
   retain_recording: true,
+  create_text_job: true,
+  list_jobs: true,
+  export_document: true,
 };
 
 describe("generated command table", () => {
