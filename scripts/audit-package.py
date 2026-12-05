@@ -77,6 +77,10 @@ EOF_EXIT_OBSERVATION = EOF_EXIT_DEADLINE + 2.0
 SHUTDOWN_DEADLINE = 3.0
 SHUTDOWN_OBSERVATION = SHUTDOWN_DEADLINE + 2.0
 MINIMUM_OS_SCHEMA = {"darwin": "13.0", "windows": "10.0.19045"}
+# The window labels a capability may target. T22 delivered a floating-ball
+# WebView; any other label is refused so a stray capability cannot quietly
+# widen the WebView ACL.
+CAPABILITY_WINDOWS = {"launcher", "main", "floating-ball"}
 
 
 class AuditError(RuntimeError):
@@ -434,7 +438,7 @@ def check_config(repo_root: Path, report: Report) -> None:
             }:
                 report.fail(f"capability {path.name} grants {permission}")
         for window in document.get("windows", []):
-            if isinstance(window, str) and window not in {"launcher", "main"}:
+            if isinstance(window, str) and window not in CAPABILITY_WINDOWS:
                 report.fail(f"capability {path.name} targets unexpected window {window}")
 
 

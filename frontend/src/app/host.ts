@@ -104,6 +104,10 @@ export async function startHost(
   }
   const windowLabel = currentWindowLabel();
   if (windowLabel === PREFERENCES_LABEL) {
+    // The preferences surface keeps the full 720x520 window; the backup view
+    // stacks below it and is reached by scrolling, never by shrinking the
+    // five-category surface (shell.css `.preferences-window`).
+    root.classList.add("preferences-window");
     registry.register(preferences);
     // Backup is a data operation, not one of the five settings categories
     // (P14), so it mounts into its own container below the preferences
