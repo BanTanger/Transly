@@ -1,0 +1,116 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-20-s01",
+      "source_text": "So the plan is to finish the survey before Friday.",
+      "translations": [
+        "所以计划是在周五前完成调查。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-20-s02",
+      "source_text": "Before Friday. That is only three days.",
+      "translations": [
+        "周五前。那只有三天。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-20-s03",
+      "source_text": "Then we split the route in two.",
+      "translations": [
+        "那我们就把路线分成两条。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-20-s04",
+      "source_text": "I will take the north side.",
+      "translations": [
+        "我负责北边。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-20-s05",
+      "source_text": "And the south side?",
+      "translations": [
+        "南边呢？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-20-s06",
+      "source_text": "Someone has to start tomorrow at six.",
+      "translations": [
+        "得有人明天六点开始。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-20-s07",
+      "source_text": "Then I will do it.",
+      "translations": [
+        "那我来。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-20-s08",
+      "source_text": "Good. Let us meet at noon and compare notes.",
+      "translations": [
+        "好。我们中午碰头对笔记。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "asr": {
+    "transcript": "So the plan is to finish the survey before Friday. Before Friday. That is only three days. Then we split the route in two. I will take the north side. And the south side? Someone has to start tomorrow at six. Then I will do it. Good. Let us meet at noon and compare notes.",
+    "speech_intervals_ms": [
+      [
+        900,
+        8100
+      ],
+      [
+        8900,
+        15650
+      ],
+      [
+        16450,
+        22000
+      ],
+      [
+        22800,
+        27750
+      ],
+      [
+        31150,
+        34900
+      ],
+      [
+        35700,
+        42150
+      ],
+      [
+        42950,
+        46550
+      ],
+      [
+        47350,
+        54550
+      ]
+    ],
+    "language": "en",
+    "status": "pending_recording"
+  }
+}

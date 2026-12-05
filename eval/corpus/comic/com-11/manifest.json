@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "corpus_revision": "1",
+  "id": "com-11",
+  "feature": "comic",
+  "suite": [
+    "core",
+    "full"
+  ],
+  "source_language": "ja",
+  "target_language": "zh-Hans",
+  "difficulty": "hard",
+  "tags": [
+    "vertical",
+    "rtl_order",
+    "line_art",
+    "high_name_density",
+    "honorific"
+  ],
+  "source_sentence_count": 4,
+  "proper_noun_occurrence_count": 12,
+  "proper_noun_unique_count": 3,
+  "source": {
+    "kind": "original",
+    "uri": "urn:transly:corpus:com-11",
+    "author": "Transly evaluation corpus authors",
+    "acquired_at": "2026-12-05",
+    "license": "CC0-1.0",
+    "attribution": "",
+    "modified": false,
+    "rights_files": [
+      "rights/CC0-1.0.txt",
+      "rights/declaration.txt"
+    ]
+  },
+  "inputs": [
+    {
+      "path": "input/page.png",
+      "role": "primary",
+      "media_type": "image/png",
+      "provenance": "schematic",
+      "sha256": "be16c496c54d8e8fce059e6b7ba60f0a048456cf090ca9d1f72a9b157d8d09a4"
+    }
+  ],
+  "variants": [
+    "end_to_end",
+    "gold_text",
+    "gold_translation"
+  ],
+  "expected_routes": [
+    "ocr",
+    "translate",
+    "color_fill",
+    "typeset",
+    "export"
+  ],
+  "required_metrics": [
+    "rubric",
+    "proper_noun",
+    "chrf",
+    "ocr_cer",
+    "fill_iou",
+    "overflow",
+    "visual"
+  ],
+  "golden": {
+    "content": "golden/content.json",
+    "layout": "golden/layout.json",
+    "reference_author": "Transly evaluation corpus authors",
+    "reviewer": null,
+    "review": "golden/review.json"
+  },
+  "human_review": {
+    "record": "golden/review.json",
+    "scopes": [
+      "transcript",
+      "regions",
+      "reference_translations"
+    ],
+    "status": "pending"
+  },
+  "recording": null,
+  "gaps": [
+    "NOT VERIFIED: illustrated artwork not available for com-11 (deterministic schematic page, bubble geometry frozen)",
+    "NOT VERIFIED: human review not available for com-11"
+  ],
+  "files_sha256": {
+    "input/page.png": "be16c496c54d8e8fce059e6b7ba60f0a048456cf090ca9d1f72a9b157d8d09a4",
+    "golden/masks/allowed_ink/com-11-b01.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
+    "golden/masks/erase/com-11-b01.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
+    "golden/masks/allowed_ink/com-11-b02.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
+    "golden/masks/erase/com-11-b02.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
+    "golden/masks/allowed_ink/com-11-b03.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
+    "golden/masks/erase/com-11-b03.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
+    "golden/masks/allowed_ink/com-11-b04.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
+    "golden/masks/erase/com-11-b04.png": "6e0c16ef238998ed4aec49dd0aa1bce8c28c8a767eec5cce8dccbc91ac2670bd",
+    "golden/masks/protected.png": "3c41b5813fec86a990acfa523a23a19783ba8d7fb6d28cdb0f89b5160cf7a54e",
+    "golden/content.json": "a6c23a1e196617deb89b92136d9ef62d858a8661c90e3f24b0ab8653e1f2d1b8",
+    "golden/layout.json": "5d6172004d8451f043e7fe148b621dee900757a0bd225e9a38e6be4294a7df6c",
+    "golden/review.json": "daf0d9204697bc0375bea0b3382ed5936657f017bb1054021efbc1075ecf85cf",
+    "rights/CC0-1.0.txt": "338f9b40b2c93d253f1ffbabdfedd94ec4db55a34ee199663c963179176911de",
+    "rights/declaration.txt": "17c2e31a3488205540fd3e1c3a3d86decdf755d21b39603e0538e243d44af344"
+  }
+}

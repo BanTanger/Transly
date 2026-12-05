@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "corpus_revision": "1",
+  "id": "sub-04",
+  "feature": "subtitle",
+  "suite": [
+    "core",
+    "full"
+  ],
+  "source_language": "ja",
+  "target_language": "zh-Hans",
+  "difficulty": "easy",
+  "tags": [
+    "human_subtitles",
+    "long_sentence"
+  ],
+  "source_sentence_count": 8,
+  "proper_noun_occurrence_count": 0,
+  "proper_noun_unique_count": 0,
+  "source": {
+    "kind": "original",
+    "uri": "urn:transly:corpus:sub-04",
+    "author": "Transly evaluation corpus authors",
+    "acquired_at": "2026-12-05",
+    "license": "CC0-1.0",
+    "attribution": "",
+    "modified": false,
+    "rights_files": [
+      "rights/CC0-1.0.txt",
+      "rights/declaration.txt"
+    ]
+  },
+  "inputs": [
+    {
+      "path": "input/dialogue.srt",
+      "role": "subtitles",
+      "media_type": "application/x-subrip",
+      "provenance": "authored",
+      "sha256": "4c22230ec48aabf557d10ab498aafff3a9443cb3ba12dbb622aa131490b82c71"
+    }
+  ],
+  "variants": [
+    "end_to_end",
+    "gold_text",
+    "gold_translation"
+  ],
+  "expected_routes": [
+    "subtitle_import",
+    "translate",
+    "export"
+  ],
+  "required_metrics": [
+    "rubric",
+    "proper_noun",
+    "chrf",
+    "cps",
+    "line_length",
+    "timing",
+    "asr_cer"
+  ],
+  "golden": {
+    "content": "golden/content.json",
+    "layout": "golden/layout.json",
+    "reference_author": "Transly evaluation corpus authors",
+    "reviewer": null,
+    "review": "golden/review.json"
+  },
+  "human_review": {
+    "record": "golden/review.json",
+    "scopes": [
+      "transcript",
+      "timing_windows",
+      "reference_translations",
+      "layout_monolingual",
+      "layout_bilingual"
+    ],
+    "status": "pending"
+  },
+  "recording": null,
+  "gaps": [
+    "NOT VERIFIED: human review not available for sub-04"
+  ],
+  "files_sha256": {
+    "input/dialogue.srt": "4c22230ec48aabf557d10ab498aafff3a9443cb3ba12dbb622aa131490b82c71",
+    "golden/content.json": "fc15f7931fdec60f9198a6320d118a6d62dc5309c3640be5daf4c9b43e406092",
+    "golden/layout.json": "69c1cfad083fa81fc04d352629c89f1102363d6a6b2af18c21c6e69274653c63",
+    "golden/review.json": "be065b7ef9ce8d902b73f08c600d97806bcd4938082b19fb93c524939368f838",
+    "rights/CC0-1.0.txt": "338f9b40b2c93d253f1ffbabdfedd94ec4db55a34ee199663c963179176911de",
+    "rights/declaration.txt": "96626a1a7b210b9a585b896851423a9fb6134a2a431f4b5bc86bc40ddae8be4e"
+  }
+}

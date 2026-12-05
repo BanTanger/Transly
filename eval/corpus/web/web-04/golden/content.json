@@ -1,0 +1,305 @@
+{
+  "segments": [
+    {
+      "segment_id": "web-04-s01",
+      "source_text": "港の倉庫を巡る記録",
+      "translations": [
+        "巡访港口仓库的记录"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-04-s02",
+      "source_text": "港の古い倉庫を調べるため、ミナとハル、それにソラの三人が現地を訪れた。ミナは建物の構造を、ハルは使われ方の変化を、ソラは周辺の道の記録を担当した。",
+      "translations": [
+        "为了调查港口的旧仓库，米娜、哈鲁和索拉三人走访了现场。米娜负责建筑结构，哈鲁负责使用方式的变化，索拉负责周边道路的记录。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-04-s03",
+      "source_text": "ミナが最初に気づいたのは、倉庫の窓の形だった。ハルは、船から荷を下ろすための滑車がまだ残っていると話した。",
+      "translations": [
+        "米娜首先注意到的是仓库窗户的形状。哈鲁说，用来从船上卸货的滑轮还保留着。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-04-s04",
+      "source_text": "ソラは、倉庫の裏手に続く細い道を地図に書き込んだ。ミナとハルは、その道がかつて荷車の通り道だったと推測した。",
+      "translations": [
+        "索拉把通往仓库后方的窄道画进了地图。米娜和哈鲁推测，那条路过去是货车通行的路。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-04-s05",
+      "source_text": "三人は、倉庫を保存するか取り壊すかを決める前に、もう一度冬の海を見るべきだと話し合った。ソラは、季節によって建物の傷み方が違うと指摘した。",
+      "translations": [
+        "三人讨论认为，在决定保存还是拆除仓库之前，应该再看一次冬天的海。索拉指出，不同季节建筑受损的方式不同。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-04-s06",
+      "source_text": "記録は写真と文章にまとめ、来月の委員会に提出する。ミナは「数字だけでは見えないものが残っている」と話した。",
+      "translations": [
+        "记录将整理成照片和文章，下个月提交委员会。米娜说：“还有些东西是数字看不出来的。”"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-04-s07",
+      "source_text": "倉庫の壁には、荷の種類を示す番号が薄く残っていた。ミナはその番号を一つずつ読み取り、写真の番号と照らし合わせた。",
+      "translations": [
+        "仓库墙上还残留着标示货物种类的淡色编号。米娜逐一读出编号，与照片编号对照。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-04-s08",
+      "source_text": "ハルは、倉庫の使い方が時代とともに変わったことを記録した。戦後は食料、その後の高度成長期には部品が保管されていたという。",
+      "translations": [
+        "哈鲁记录了仓库用途随时代变化的情况。据说战后存放食品，之后的高度增长期存放零件。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-04-s09",
+      "source_text": "ソラは、倉庫の前の道がかつて線路だった可能性を指摘した。地面の下から古いレールの一部が見つかったためである。",
+      "translations": [
+        "索拉指出仓库前的道路可能曾是铁轨。因为从地下发现了部分旧铁轨。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-04-s10",
+      "source_text": "三人は、記録を一冊の報告書にまとめる前に、もう一度同じ季節に現地を訪れるべきだと話し合った。冬の海風は壁の傷みを早めるからだ。",
+      "translations": [
+        "三人讨论认为，在把记录整理成一份报告书之前，应该在同一季节再访现场。因为冬季海风会加速墙面损坏。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-04-s11",
+      "source_text": "ミナは、倉庫の屋根に使われている木材の種類を記録した。地元で採れた材木が使われている可能性があるという。",
+      "translations": [
+        "米娜记录了仓库屋顶所用木材的种类。据说可能使用了当地采伐的木材。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-04-s12",
+      "source_text": "ハルは、倉庫の近くに住んでいた人から話を聞いた。子どものころ、荷下ろしの音で朝が始まったと語っていた。",
+      "translations": [
+        "哈鲁采访了曾住在仓库附近的人。那人说小时候早晨是从卸货声中开始的。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-04-s13",
+      "source_text": "ソラは、記録の最後に「この倉庫を残すかどうかは、使う人の意見を聞いてから決めるべきだ」と書いた。三人はその一文を報告書の冒頭に移すことにした。",
+      "translations": [
+        "索拉在记录末尾写道“是否保留这座仓库，应该先听取使用者的意见再决定”。三人决定把这句话移到报告书开头。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-04-s14",
+      "source_text": "報告書の写真には、撮影した向きと高さを添えた。同じ場所から撮り直したときに、変化を比べやすくするためである。写真の番号は、報告書の章立てと同じ順に並べることにした。",
+      "translations": [
+        "报告书的照片附上了拍摄方向和高度。这样在同一地点重拍时更容易比较变化。照片编号决定按报告书章节顺序排列。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.ミナ",
+      "source": "ミナ",
+      "preferred_target": "米娜",
+      "allowed_targets": [
+        "米娜"
+      ],
+      "notes": "调查者名字，统一译作米娜"
+    },
+    {
+      "term_id": "pn.ハル",
+      "source": "ハル",
+      "preferred_target": "哈鲁",
+      "allowed_targets": [
+        "哈鲁"
+      ],
+      "notes": "调查者名字，统一译作哈鲁"
+    },
+    {
+      "term_id": "pn.ソラ",
+      "source": "ソラ",
+      "preferred_target": "索拉",
+      "allowed_targets": [
+        "索拉"
+      ],
+      "notes": "调查者名字，统一译作索拉"
+    }
+  ],
+  "web_units": [
+    {
+      "unit_id": "web-04-title",
+      "segment_id": "web-04-s01",
+      "source_text": "港の倉庫を巡る記録",
+      "label": "body",
+      "dom_path": "body/article/h1",
+      "ordinal": 0
+    },
+    {
+      "unit_id": "web-04-p02",
+      "segment_id": "web-04-s02",
+      "source_text": "港の古い倉庫を調べるため、ミナとハル、それにソラの三人が現地を訪れた。ミナは建物の構造を、ハルは使われ方の変化を、ソラは周辺の道の記録を担当した。",
+      "label": "body",
+      "dom_path": "body/article/p[1]",
+      "ordinal": 1
+    },
+    {
+      "unit_id": "web-04-p03",
+      "segment_id": "web-04-s03",
+      "source_text": "ミナが最初に気づいたのは、倉庫の窓の形だった。ハルは、船から荷を下ろすための滑車がまだ残っていると話した。",
+      "label": "body",
+      "dom_path": "body/article/p[2]",
+      "ordinal": 2
+    },
+    {
+      "unit_id": "web-04-p04",
+      "segment_id": "web-04-s04",
+      "source_text": "ソラは、倉庫の裏手に続く細い道を地図に書き込んだ。ミナとハルは、その道がかつて荷車の通り道だったと推測した。",
+      "label": "body",
+      "dom_path": "body/article/p[3]",
+      "ordinal": 3
+    },
+    {
+      "unit_id": "web-04-p05",
+      "segment_id": "web-04-s05",
+      "source_text": "三人は、倉庫を保存するか取り壊すかを決める前に、もう一度冬の海を見るべきだと話し合った。ソラは、季節によって建物の傷み方が違うと指摘した。",
+      "label": "body",
+      "dom_path": "body/article/p[4]",
+      "ordinal": 4
+    },
+    {
+      "unit_id": "web-04-p06",
+      "segment_id": "web-04-s06",
+      "source_text": "記録は写真と文章にまとめ、来月の委員会に提出する。ミナは「数字だけでは見えないものが残っている」と話した。",
+      "label": "body",
+      "dom_path": "body/article/p[5]",
+      "ordinal": 5
+    },
+    {
+      "unit_id": "web-04-p07",
+      "segment_id": "web-04-s07",
+      "source_text": "倉庫の壁には、荷の種類を示す番号が薄く残っていた。ミナはその番号を一つずつ読み取り、写真の番号と照らし合わせた。",
+      "label": "body",
+      "dom_path": "body/article/p[6]",
+      "ordinal": 6
+    },
+    {
+      "unit_id": "web-04-p08",
+      "segment_id": "web-04-s08",
+      "source_text": "ハルは、倉庫の使い方が時代とともに変わったことを記録した。戦後は食料、その後の高度成長期には部品が保管されていたという。",
+      "label": "body",
+      "dom_path": "body/article/p[7]",
+      "ordinal": 7
+    },
+    {
+      "unit_id": "web-04-p09",
+      "segment_id": "web-04-s09",
+      "source_text": "ソラは、倉庫の前の道がかつて線路だった可能性を指摘した。地面の下から古いレールの一部が見つかったためである。",
+      "label": "body",
+      "dom_path": "body/article/p[8]",
+      "ordinal": 8
+    },
+    {
+      "unit_id": "web-04-p10",
+      "segment_id": "web-04-s10",
+      "source_text": "三人は、記録を一冊の報告書にまとめる前に、もう一度同じ季節に現地を訪れるべきだと話し合った。冬の海風は壁の傷みを早めるからだ。",
+      "label": "body",
+      "dom_path": "body/article/p[9]",
+      "ordinal": 9
+    },
+    {
+      "unit_id": "web-04-p11",
+      "segment_id": "web-04-s11",
+      "source_text": "ミナは、倉庫の屋根に使われている木材の種類を記録した。地元で採れた材木が使われている可能性があるという。",
+      "label": "body",
+      "dom_path": "body/article/p[10]",
+      "ordinal": 10
+    },
+    {
+      "unit_id": "web-04-p12",
+      "segment_id": "web-04-s12",
+      "source_text": "ハルは、倉庫の近くに住んでいた人から話を聞いた。子どものころ、荷下ろしの音で朝が始まったと語っていた。",
+      "label": "body",
+      "dom_path": "body/article/p[11]",
+      "ordinal": 11
+    },
+    {
+      "unit_id": "web-04-p13",
+      "segment_id": "web-04-s13",
+      "source_text": "ソラは、記録の最後に「この倉庫を残すかどうかは、使う人の意見を聞いてから決めるべきだ」と書いた。三人はその一文を報告書の冒頭に移すことにした。",
+      "label": "body",
+      "dom_path": "body/article/p[12]",
+      "ordinal": 12
+    },
+    {
+      "unit_id": "web-04-p14",
+      "segment_id": "web-04-s14",
+      "source_text": "報告書の写真には、撮影した向きと高さを添えた。同じ場所から撮り直したときに、変化を比べやすくするためである。写真の番号は、報告書の章立てと同じ順に並べることにした。",
+      "label": "body",
+      "dom_path": "body/article/p[13]",
+      "ordinal": 13
+    },
+    {
+      "unit_id": "nav-1",
+      "segment_id": null,
+      "source_text": "ホーム",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[1]",
+      "ordinal": 14
+    },
+    {
+      "unit_id": "nav-2",
+      "segment_id": null,
+      "source_text": "記録",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[2]",
+      "ordinal": 15
+    },
+    {
+      "unit_id": "nav-3",
+      "segment_id": null,
+      "source_text": "委員会",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[3]",
+      "ordinal": 16
+    },
+    {
+      "unit_id": "footer",
+      "segment_id": null,
+      "source_text": "港町文化財調査会",
+      "label": "boilerplate",
+      "dom_path": "body/footer/p",
+      "ordinal": 17
+    }
+  ]
+}

@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-18-c01",
+      "segment_id": "sub-18-s01",
+      "start_ms": 900,
+      "end_ms": 4200,
+      "source_text": "レイさん、カナさんがお呼びです。",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        3900,
+        4500
+      ]
+    },
+    {
+      "cue_id": "sub-18-c02",
+      "segment_id": "sub-18-s02",
+      "start_ms": 5000,
+      "end_ms": 8300,
+      "source_text": "ありがとう。ジンさんはどちらに。",
+      "allowed_start_ms": [
+        4700,
+        5300
+      ],
+      "allowed_end_ms": [
+        8000,
+        8600
+      ]
+    },
+    {
+      "cue_id": "sub-18-c03",
+      "segment_id": "sub-18-s03",
+      "start_ms": 9100,
+      "end_ms": 12700,
+      "source_text": "ジンさんは会議室にいらっしゃいます。",
+      "allowed_start_ms": [
+        8800,
+        9400
+      ],
+      "allowed_end_ms": [
+        12400,
+        13000
+      ]
+    },
+    {
+      "cue_id": "sub-18-c04",
+      "segment_id": "sub-18-s04",
+      "start_ms": 13500,
+      "end_ms": 17700,
+      "source_text": "カナさんに伝えてください。五分後に伺います。",
+      "allowed_start_ms": [
+        13200,
+        13800
+      ],
+      "allowed_end_ms": [
+        17400,
+        18000
+      ]
+    },
+    {
+      "cue_id": "sub-18-c05",
+      "segment_id": "sub-18-s05",
+      "start_ms": 21100,
+      "end_ms": 24850,
+      "source_text": "はい、レイさん。カナさんはお待ちです。",
+      "allowed_start_ms": [
+        20800,
+        21400
+      ],
+      "allowed_end_ms": [
+        24550,
+        25150
+      ]
+    },
+    {
+      "cue_id": "sub-18-c06",
+      "segment_id": "sub-18-s06",
+      "start_ms": 25650,
+      "end_ms": 29700,
+      "source_text": "ジンさんにも資料を一部お渡ししてください。",
+      "allowed_start_ms": [
+        25350,
+        25950
+      ],
+      "allowed_end_ms": [
+        29400,
+        30000
+      ]
+    },
+    {
+      "cue_id": "sub-18-c07",
+      "segment_id": "sub-18-s07",
+      "start_ms": 30500,
+      "end_ms": 34400,
+      "source_text": "かしこまりました。レイさん、ほかに何か。",
+      "allowed_start_ms": [
+        30200,
+        30800
+      ],
+      "allowed_end_ms": [
+        34100,
+        34700
+      ]
+    },
+    {
+      "cue_id": "sub-18-c08",
+      "segment_id": "sub-18-s08",
+      "start_ms": 35200,
+      "end_ms": 38500,
+      "source_text": "いいえ、大丈夫です。ありがとう。",
+      "allowed_start_ms": [
+        34900,
+        35500
+      ],
+      "allowed_end_ms": [
+        38200,
+        38800
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-18-c01",
+        "start_ms": 900,
+        "end_ms": 4200,
+        "lines": [
+          "レイさん、カナさんがお呼びです。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-18-c02",
+        "start_ms": 5000,
+        "end_ms": 8300,
+        "lines": [
+          "ありがとう。ジンさんはどちらに。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-18-c03",
+        "start_ms": 9100,
+        "end_ms": 12700,
+        "lines": [
+          "ジンさんは会議室にいらっしゃいます。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-18-c04",
+        "start_ms": 13500,
+        "end_ms": 17700,
+        "lines": [
+          "カナさんに伝えてください。五分後に伺います。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-18-c05",
+        "start_ms": 21100,
+        "end_ms": 24850,
+        "lines": [
+          "はい、レイさん。カナさんはお待ちです。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-18-c06",
+        "start_ms": 25650,
+        "end_ms": 29700,
+        "lines": [
+          "ジンさんにも資料を一部お渡ししてください。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-18-c07",
+        "start_ms": 30500,
+        "end_ms": 34400,
+        "lines": [
+          "かしこまりました。レイさん、ほかに何か。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-18-c08",
+        "start_ms": 35200,
+        "end_ms": 38500,
+        "lines": [
+          "いいえ、大丈夫です。ありがとう。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-18-c01",
+        "start_ms": 900,
+        "end_ms": 4200,
+        "lines": [
+          "レイさん、カナさんがお呼びです。",
+          "玲女士，佳奈在叫您。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-18-c02",
+        "start_ms": 5000,
+        "end_ms": 8300,
+        "lines": [
+          "ありがとう。ジンさんはどちらに。",
+          "谢谢。仁先生在哪里？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-18-c03",
+        "start_ms": 9100,
+        "end_ms": 12700,
+        "lines": [
+          "ジンさんは会議室にいらっしゃいます。",
+          "仁先生在会议室。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-18-c04",
+        "start_ms": 13500,
+        "end_ms": 17700,
+        "lines": [
+          "カナさんに伝えてください。五分後に伺います。",
+          "请转告佳奈。我五分钟后过去。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-18-c05",
+        "start_ms": 21100,
+        "end_ms": 24850,
+        "lines": [
+          "はい、レイさん。カナさんはお待ちです。",
+          "好的，玲女士。佳奈在等您。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-18-c06",
+        "start_ms": 25650,
+        "end_ms": 29700,
+        "lines": [
+          "ジンさんにも資料を一部お渡ししてください。",
+          "也请给仁先生一份资料。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-18-c07",
+        "start_ms": 30500,
+        "end_ms": 34400,
+        "lines": [
+          "かしこまりました。レイさん、ほかに何か。",
+          "明白了。玲女士，还有其他事吗？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-18-c08",
+        "start_ms": 35200,
+        "end_ms": 38500,
+        "lines": [
+          "いいえ、大丈夫です。ありがとう。",
+          "没有，没问题。谢谢。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

@@ -1,0 +1,21 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Noto Sans CJK JP,48,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,60,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.90,0:00:08.10,Default,,0,0,0,,Mira, the archive closes at six, and Theo still has the only key, so we should call him before the front desk starts its evening shift, the guard locks the west corridor and the reading room lights go off.
+Dialogue: 0,0:00:08.90,0:00:14.90,Default,,0,0,0,,Right, June. I will call Theo now.
+Dialogue: 0,0:00:15.70,0:00:22.75,Default,,0,0,0,,Mira, tell Theo to bring the blue folder.
+Dialogue: 0,0:00:23.55,0:00:29.25,Default,,0,0,0,,June, he knows about the folder.
+Dialogue: 0,0:00:30.05,0:00:35.90,Default,,0,0,0,,Mira, I still want to remind him.
+Dialogue: 0,0:00:36.70,0:00:43.45,Default,,0,0,0,,Fine. Theo, June says bring the folder.
+Dialogue: 0,0:00:44.25,0:00:51.45,Default,,0,0,0,,Thank you, Mira. June, are you coming too?
+Dialogue: 0,0:00:52.25,0:00:59.45,Default,,0,0,0,,Yes, Theo. June and Mira will meet you at the desk.

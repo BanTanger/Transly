@@ -1,0 +1,78 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-13-s01",
+      "source_text": "When the ferry finally turned into the harbour after three hours of grey water and wind, nobody on the deck said anything, because the town looked exactly the way we had left it and that was the strangest part of coming home.",
+      "translations": [
+        "在三个小时灰蒙蒙的海水和风之后，渡轮终于驶入港口时，甲板上没有人说话，因为小镇看起来和我们离开时一模一样，而这正是回家最奇怪的地方。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-13-s02",
+      "source_text": "Did you expect it to change?",
+      "translations": [
+        "你期待它变了吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-13-s03",
+      "source_text": "Maybe a little.",
+      "translations": [
+        "也许有一点。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-13-s04",
+      "source_text": "It changed. We just cannot see it yet.",
+      "translations": [
+        "它变了。只是我们还看不出来。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-13-s05",
+      "source_text": "That sounds like something my father would say.",
+      "translations": [
+        "这听起来像我爸会说的话。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-13-s06",
+      "source_text": "He would say it better.",
+      "translations": [
+        "他会说得更好。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-13-s07",
+      "source_text": "Probably.",
+      "translations": [
+        "大概吧。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-13-s08",
+      "source_text": "Come on. The bakery is still open.",
+      "translations": [
+        "走吧。面包店还开着。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "asr": null
+}

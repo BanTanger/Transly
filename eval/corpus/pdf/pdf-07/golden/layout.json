@@ -1,0 +1,330 @@
+{
+  "pages": [
+    {
+      "page_index": 0,
+      "width_px": 1785,
+      "height_px": 2526,
+      "source_to_pixel_matrix": [
+        3.0,
+        0,
+        0,
+        0,
+        3.0,
+        0
+      ]
+    }
+  ],
+  "regions": [
+    {
+      "block_id": "pdf-07-b01",
+      "page_index": 0,
+      "text_polygon_px": [
+        180,
+        270,
+        855,
+        270,
+        855,
+        438,
+        180,
+        438
+      ],
+      "placement_polygon_px": [
+        174,
+        264,
+        861,
+        264,
+        861,
+        444,
+        174,
+        444
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 30,
+      "reading_order": 0
+    },
+    {
+      "block_id": "pdf-07-b02",
+      "page_index": 0,
+      "text_polygon_px": [
+        180,
+        468,
+        855,
+        468,
+        855,
+        636,
+        180,
+        636
+      ],
+      "placement_polygon_px": [
+        174,
+        462,
+        861,
+        462,
+        861,
+        642,
+        174,
+        642
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 30,
+      "reading_order": 1
+    },
+    {
+      "block_id": "pdf-07-b03",
+      "page_index": 0,
+      "text_polygon_px": [
+        180,
+        666,
+        855,
+        666,
+        855,
+        834,
+        180,
+        834
+      ],
+      "placement_polygon_px": [
+        174,
+        660,
+        861,
+        660,
+        861,
+        840,
+        174,
+        840
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 30,
+      "reading_order": 2
+    },
+    {
+      "block_id": "pdf-07-b04",
+      "page_index": 0,
+      "text_polygon_px": [
+        180,
+        864,
+        855,
+        864,
+        855,
+        1032,
+        180,
+        1032
+      ],
+      "placement_polygon_px": [
+        174,
+        858,
+        861,
+        858,
+        861,
+        1038,
+        174,
+        1038
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 30,
+      "reading_order": 3
+    },
+    {
+      "block_id": "pdf-07-b05",
+      "page_index": 0,
+      "text_polygon_px": [
+        180,
+        1062,
+        855,
+        1062,
+        855,
+        1230,
+        180,
+        1230
+      ],
+      "placement_polygon_px": [
+        174,
+        1056,
+        861,
+        1056,
+        861,
+        1236,
+        174,
+        1236
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 30,
+      "reading_order": 4
+    },
+    {
+      "block_id": "pdf-07-b06",
+      "page_index": 0,
+      "text_polygon_px": [
+        930,
+        270,
+        1605,
+        270,
+        1605,
+        438,
+        930,
+        438
+      ],
+      "placement_polygon_px": [
+        924,
+        264,
+        1611,
+        264,
+        1611,
+        444,
+        924,
+        444
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 30,
+      "reading_order": 5
+    },
+    {
+      "block_id": "pdf-07-b07",
+      "page_index": 0,
+      "text_polygon_px": [
+        930,
+        468,
+        1605,
+        468,
+        1605,
+        636,
+        930,
+        636
+      ],
+      "placement_polygon_px": [
+        924,
+        462,
+        1611,
+        462,
+        1611,
+        642,
+        924,
+        642
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 30,
+      "reading_order": 6
+    },
+    {
+      "block_id": "pdf-07-b08",
+      "page_index": 0,
+      "text_polygon_px": [
+        930,
+        666,
+        1605,
+        666,
+        1605,
+        834,
+        930,
+        834
+      ],
+      "placement_polygon_px": [
+        924,
+        660,
+        1611,
+        660,
+        1611,
+        840,
+        924,
+        840
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 30,
+      "reading_order": 7
+    },
+    {
+      "block_id": "pdf-07-b09",
+      "page_index": 0,
+      "text_polygon_px": [
+        930,
+        864,
+        1605,
+        864,
+        1605,
+        1032,
+        930,
+        1032
+      ],
+      "placement_polygon_px": [
+        924,
+        858,
+        1611,
+        858,
+        1611,
+        1038,
+        924,
+        1038
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 30,
+      "reading_order": 8
+    },
+    {
+      "block_id": "pdf-07-b10",
+      "page_index": 0,
+      "text_polygon_px": [
+        930,
+        1062,
+        1605,
+        1062,
+        1605,
+        1230,
+        930,
+        1230
+      ],
+      "placement_polygon_px": [
+        924,
+        1056,
+        1611,
+        1056,
+        1611,
+        1236,
+        924,
+        1236
+      ],
+      "allowed_ink_mask": null,
+      "erase_mask": null,
+      "protected_mask": null,
+      "direction": "horizontal",
+      "min_font_px": 30,
+      "reading_order": 9
+    }
+  ],
+  "subtitle_cues": [],
+  "pdf": {
+    "page_count": 1,
+    "page_sizes_pt": [
+      [
+        595,
+        842
+      ]
+    ],
+    "untranslated_regions": []
+  }
+}

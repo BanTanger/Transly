@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-01-c01",
+      "segment_id": "sub-01-s01",
+      "start_ms": 900,
+      "end_ms": 6000,
+      "source_text": "おはようございます、田中部長。今日の会議は十時からです。",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        5700,
+        6300
+      ]
+    },
+    {
+      "cue_id": "sub-01-c02",
+      "segment_id": "sub-01-s02",
+      "start_ms": 6800,
+      "end_ms": 10850,
+      "source_text": "おはよう。資料はもう席に置いてありますか。",
+      "allowed_start_ms": [
+        6500,
+        7100
+      ],
+      "allowed_end_ms": [
+        10550,
+        11150
+      ]
+    },
+    {
+      "cue_id": "sub-01-c03",
+      "segment_id": "sub-01-s03",
+      "start_ms": 11650,
+      "end_ms": 14950,
+      "source_text": "はい、部長の机の上に置きました。",
+      "allowed_start_ms": [
+        11350,
+        11950
+      ],
+      "allowed_end_ms": [
+        14650,
+        15250
+      ]
+    },
+    {
+      "cue_id": "sub-01-c04",
+      "segment_id": "sub-01-s04",
+      "start_ms": 15750,
+      "end_ms": 19650,
+      "source_text": "ありがとう。先輩にも声をかけてください。",
+      "allowed_start_ms": [
+        15450,
+        16050
+      ],
+      "allowed_end_ms": [
+        19350,
+        19950
+      ]
+    },
+    {
+      "cue_id": "sub-01-c05",
+      "segment_id": "sub-01-s05",
+      "start_ms": 20450,
+      "end_ms": 24050,
+      "source_text": "かしこまりました。すぐに連絡します。",
+      "allowed_start_ms": [
+        20150,
+        20750
+      ],
+      "allowed_end_ms": [
+        23750,
+        24350
+      ]
+    },
+    {
+      "cue_id": "sub-01-c06",
+      "segment_id": "sub-01-s06",
+      "start_ms": 24850,
+      "end_ms": 28150,
+      "source_text": "部長、お茶をお持ちしましょうか。",
+      "allowed_start_ms": [
+        24550,
+        25150
+      ],
+      "allowed_end_ms": [
+        27850,
+        28450
+      ]
+    },
+    {
+      "cue_id": "sub-01-c07",
+      "segment_id": "sub-01-s07",
+      "start_ms": 28950,
+      "end_ms": 33450,
+      "source_text": "いや、大丈夫です。会議の準備を優先してください。",
+      "allowed_start_ms": [
+        28650,
+        29250
+      ],
+      "allowed_end_ms": [
+        33150,
+        33750
+      ]
+    },
+    {
+      "cue_id": "sub-01-c08",
+      "segment_id": "sub-01-s08",
+      "start_ms": 34250,
+      "end_ms": 38900,
+      "source_text": "承知しました。では、十分後に会議室でお待ちします。",
+      "allowed_start_ms": [
+        33950,
+        34550
+      ],
+      "allowed_end_ms": [
+        38600,
+        39200
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-01-c01",
+        "start_ms": 900,
+        "end_ms": 6000,
+        "lines": [
+          "おはようございます、田中部長。今日の会議は十時からです。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-01-c02",
+        "start_ms": 6800,
+        "end_ms": 10850,
+        "lines": [
+          "おはよう。資料はもう席に置いてありますか。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-01-c03",
+        "start_ms": 11650,
+        "end_ms": 14950,
+        "lines": [
+          "はい、部長の机の上に置きました。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-01-c04",
+        "start_ms": 15750,
+        "end_ms": 19650,
+        "lines": [
+          "ありがとう。先輩にも声をかけてください。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-01-c05",
+        "start_ms": 20450,
+        "end_ms": 24050,
+        "lines": [
+          "かしこまりました。すぐに連絡します。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-01-c06",
+        "start_ms": 24850,
+        "end_ms": 28150,
+        "lines": [
+          "部長、お茶をお持ちしましょうか。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-01-c07",
+        "start_ms": 28950,
+        "end_ms": 33450,
+        "lines": [
+          "いや、大丈夫です。会議の準備を優先してください。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-01-c08",
+        "start_ms": 34250,
+        "end_ms": 38900,
+        "lines": [
+          "承知しました。では、十分後に会議室でお待ちします。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-01-c01",
+        "start_ms": 900,
+        "end_ms": 6000,
+        "lines": [
+          "おはようございます、田中部長。今日の会議は十時からです。",
+          "早上好，田中部長。今天的会议从十点开始。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-01-c02",
+        "start_ms": 6800,
+        "end_ms": 10850,
+        "lines": [
+          "おはよう。資料はもう席に置いてありますか。",
+          "早上好。资料已经放到座位上了吗？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-01-c03",
+        "start_ms": 11650,
+        "end_ms": 14950,
+        "lines": [
+          "はい、部長の机の上に置きました。",
+          "是的，已经放在部长的桌上了。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-01-c04",
+        "start_ms": 15750,
+        "end_ms": 19650,
+        "lines": [
+          "ありがとう。先輩にも声をかけてください。",
+          "谢谢。也请跟前辈说一声。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-01-c05",
+        "start_ms": 20450,
+        "end_ms": 24050,
+        "lines": [
+          "かしこまりました。すぐに連絡します。",
+          "明白了。我马上联系。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-01-c06",
+        "start_ms": 24850,
+        "end_ms": 28150,
+        "lines": [
+          "部長、お茶をお持ちしましょうか。",
+          "部长，要我给您倒杯茶吗？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-01-c07",
+        "start_ms": 28950,
+        "end_ms": 33450,
+        "lines": [
+          "いや、大丈夫です。会議の準備を優先してください。",
+          "不用了。请优先准备会议。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-01-c08",
+        "start_ms": 34250,
+        "end_ms": 38900,
+        "lines": [
+          "承知しました。では、十分後に会議室でお待ちします。",
+          "知道了。那么十分钟后在会议室等您。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

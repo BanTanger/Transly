@@ -1,0 +1,106 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-08-s01",
+      "source_text": "カイ、聞こえる？外がざわざわしてる。",
+      "translations": [
+        "海，听见了吗？外面吵吵嚷嚷的。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-08-s02",
+      "source_text": "うん、リナ。雨が屋根を叩いてる音だ。",
+      "translations": [
+        "嗯，莉娜。是雨点敲屋顶的声音。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-08-s03",
+      "source_text": "カイ、窓を閉めたほうがいいよ。",
+      "translations": [
+        "海，最好把窗户关上。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-08-s04",
+      "source_text": "そうだね。リナ、手伝ってくれる？",
+      "translations": [
+        "是啊。莉娜，能帮忙吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-08-s05",
+      "source_text": "いいよ。トウマも呼ぼうか。",
+      "translations": [
+        "好啊。要不要也叫上冬马？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-08-s06",
+      "source_text": "トウマはまだ帰ってないよ。",
+      "translations": [
+        "冬马还没回来。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-08-s07",
+      "source_text": "カイ、静かに。何か聞こえた。",
+      "translations": [
+        "海，安静。我听到什么了。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-08-s08",
+      "source_text": "リナ、トウマの声だ。玄関にいる。",
+      "translations": [
+        "莉娜，是冬马的声音。他在玄关。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.カイ",
+      "source": "カイ",
+      "preferred_target": "海",
+      "allowed_targets": [
+        "海"
+      ],
+      "notes": "主角名字，统一译作海"
+    },
+    {
+      "term_id": "pn.リナ",
+      "source": "リナ",
+      "preferred_target": "莉娜",
+      "allowed_targets": [
+        "莉娜"
+      ],
+      "notes": "配角名字，统一译作莉娜"
+    },
+    {
+      "term_id": "pn.トウマ",
+      "source": "トウマ",
+      "preferred_target": "冬马",
+      "allowed_targets": [
+        "冬马"
+      ],
+      "notes": "配角名字，统一译作冬马"
+    }
+  ],
+  "asr": null
+}

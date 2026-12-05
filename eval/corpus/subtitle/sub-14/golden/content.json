@@ -1,0 +1,78 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-14-s01",
+      "source_text": "The recipe says two cups of flour, but the bag is almost empty.",
+      "translations": [
+        "食谱上说两杯面粉，但袋子几乎空了。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-14-s02",
+      "source_text": "Then we need to buy more before the shop closes at eight.",
+      "translations": [
+        "那我们得在八点店关门前再买一些。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-14-s03",
+      "source_text": "Actually, the recipe is not precise about the milk either.",
+      "translations": [
+        "其实食谱里对牛奶的量也不精确。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-14-s04",
+      "source_text": "Let us use one and a half cups and see.",
+      "translations": [
+        "我们用一杯半看看。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-14-s05",
+      "source_text": "Fine. The oven needs twenty minutes to heat.",
+      "translations": [
+        "好。烤箱需要二十分钟预热。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-14-s06",
+      "source_text": "We have fifteen minutes, not twenty.",
+      "translations": [
+        "我们只有十五分钟，不是二十分钟。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-14-s07",
+      "source_text": "Then start now.",
+      "translations": [
+        "那就现在开始。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-14-s08",
+      "source_text": "I already did.",
+      "translations": [
+        "我已经开始了。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "asr": null
+}

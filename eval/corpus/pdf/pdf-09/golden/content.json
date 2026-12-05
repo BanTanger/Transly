@@ -1,0 +1,237 @@
+{
+  "segments": [
+    {
+      "segment_id": "pdf-09-s01",
+      "source_text": "Kara, Jonas and Marta spent the whole morning in the two harbour warehouses counting every pallet and checking the totals against the delivery sheets, because the quarterly stocktake had to be finished before the ferry left at noon and any difference between the physical count and the ledger would have delayed the loading schedule by at least one day.",
+      "translations": [
+        "卡拉、乔纳斯和玛尔塔花了整个上午在两个港口仓库清点每一个托盘，并把总数与送货单核对，因为季度盘点必须在中午渡轮离港前完成，实物清点与账本之间的任何差异都会使装船计划至少延误一天。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-09-b01",
+          "reading_order": 0,
+          "source_text": "Kara, Jonas and Marta spent the whole morning in the two harbour warehouses counting every pallet and checking the totals against the delivery sheets, because the quarterly stocktake had to be finished before the ferry left at noon and any difference between the physical count and the ledger would have delayed the loading schedule by at least one day.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-09-s02",
+      "source_text": "Jonas counted 24 pallets in the east warehouse.",
+      "translations": [
+        "乔纳斯在东仓库清点了二十四托盘。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-09-b02",
+          "reading_order": 1,
+          "source_text": "Jonas counted 24 pallets in the east warehouse.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-09-s03",
+      "source_text": "Kara and Jonas compared the two counts.",
+      "translations": [
+        "卡拉和乔纳斯比较了两次清点。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-09-b03",
+          "reading_order": 2,
+          "source_text": "Kara and Jonas compared the two counts.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-09-s04",
+      "source_text": "Jonas and Marta found that 5 pallets were recorded twice.",
+      "translations": [
+        "乔纳斯和玛尔塔发现有五托盘被重复记录。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-09-b04",
+          "reading_order": 3,
+          "source_text": "Jonas and Marta found that 5 pallets were recorded twice.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-09-s05",
+      "source_text": "Kara corrected the table and noted the change.",
+      "translations": [
+        "卡拉修正了表格并记录变更。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-09-b05",
+          "reading_order": 4,
+          "source_text": "Kara corrected the table and noted the change.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-09-s06",
+      "source_text": "Jonas photographed the corrected rows.",
+      "translations": [
+        "乔纳斯拍摄了修正后的行。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-09-b06",
+          "reading_order": 5,
+          "source_text": "Jonas photographed the corrected rows.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-09-s07",
+      "source_text": "Kara asked for a third count before closing.",
+      "translations": [
+        "卡拉要求在关闭前进行第三次清点。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-09-b07",
+          "reading_order": 6,
+          "source_text": "Kara asked for a third count before closing.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-09-s08",
+      "source_text": "Jonas agreed and started at 4 o'clock.",
+      "translations": [
+        "乔纳斯同意，四点开始。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-09-b08",
+          "reading_order": 7,
+          "source_text": "Jonas agreed and started at 4 o'clock.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-09-s09",
+      "source_text": "Kara recorded the final total as 55 pallets.",
+      "translations": [
+        "卡拉记录最终合计为五十五托盘。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-09-b09",
+          "reading_order": 8,
+          "source_text": "Kara recorded the final total as 55 pallets.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-09-s10",
+      "source_text": "Jonas signed the sheet, Marta copied it, and Kara filed it.",
+      "translations": [
+        "乔纳斯签了表，玛尔塔复印，卡拉归档。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-09-b10",
+          "reading_order": 9,
+          "source_text": "Jonas signed the sheet, Marta copied it, and Kara filed it.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-09-s11",
+      "source_text": "The table below matches the signed sheet.",
+      "translations": [
+        "下表与签署的表一致。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-09-b11",
+          "reading_order": 10,
+          "source_text": "The table below matches the signed sheet.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-09-s12",
+      "source_text": "A copy was sent to the warehouse office.",
+      "translations": [
+        "副本已送交仓库办公室。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-09-b12",
+          "reading_order": 11,
+          "source_text": "A copy was sent to the warehouse office.",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.Kara",
+      "source": "Kara",
+      "preferred_target": "卡拉",
+      "allowed_targets": [
+        "卡拉"
+      ],
+      "notes": "counter name"
+    },
+    {
+      "term_id": "pn.Jonas",
+      "source": "Jonas",
+      "preferred_target": "乔纳斯",
+      "allowed_targets": [
+        "乔纳斯"
+      ],
+      "notes": "counter name"
+    },
+    {
+      "term_id": "pn.Marta",
+      "source": "Marta",
+      "preferred_target": "玛尔塔",
+      "allowed_targets": [
+        "玛尔塔"
+      ],
+      "notes": "clerk name"
+    }
+  ]
+}

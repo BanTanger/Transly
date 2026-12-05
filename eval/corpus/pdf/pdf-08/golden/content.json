@@ -1,0 +1,203 @@
+{
+  "segments": [
+    {
+      "segment_id": "pdf-08-s01",
+      "source_text": "The committee reviewed the survey data for the north harbour warehouses, compared the original drawings with the current condition of each building, and agreed that a second inspection should take place after the winter storms before any decision on demolition is recorded in the public register.",
+      "translations": [
+        "委员会审查了北港仓库的调查数据，将原始图纸与每栋建筑的现状进行了比较，并同意在冬季风暴之后进行第二次检查，然后再把拆除决定记入公共登记册。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-08-b01",
+          "reading_order": 0,
+          "source_text": "The committee reviewed the survey data for the north harbour warehouses, compared the original drawings with the current condition of each building, and agreed that a second inspection should take place after the winter storms before any decision on demolition is recorded in the public register.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-08-s02",
+      "source_text": "Helen recorded 42 structural defects, and Omar classified 17 of them as urgent.",
+      "translations": [
+        "海伦记录了四十二处结构缺陷，奥马尔将其中的十七处列为紧急。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-08-b02",
+          "reading_order": 1,
+          "source_text": "Helen recorded 42 structural defects, and Omar classified 17 of them as urgent.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-08-s03",
+      "source_text": "Helen and Omar disagreed about the eastern wall, but both agreed to inspect it again.",
+      "translations": [
+        "海伦和奥马尔对东墙意见不同，但都同意再次检查。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-08-b03",
+          "reading_order": 2,
+          "source_text": "Helen and Omar disagreed about the eastern wall, but both agreed to inspect it again.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-08-s04",
+      "source_text": "Omar noted that Dana had found the roof drains blocked in three places.",
+      "translations": [
+        "奥马尔指出达娜发现屋顶排水口有三处堵塞。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-08-b04",
+          "reading_order": 3,
+          "source_text": "Omar noted that Dana had found the roof drains blocked in three places.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-08-s05",
+      "source_text": "Helen added that the northern door no longer closes properly.",
+      "translations": [
+        "海伦补充说北侧的门已经无法正常关闭。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-08-b05",
+          "reading_order": 4,
+          "source_text": "Helen added that the northern door no longer closes properly.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-08-s06",
+      "source_text": "The estimate for the first phase is 28 working days.",
+      "translations": [
+        "第一阶段的预计工期为二十八个工作日。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-08-b06",
+          "reading_order": 5,
+          "source_text": "The estimate for the first phase is 28 working days.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-08-s07",
+      "source_text": "Dana asked Omar to prepare the cost table before the next meeting.",
+      "translations": [
+        "达娜要求奥马尔在下次会议前准备费用表。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-08-b07",
+          "reading_order": 6,
+          "source_text": "Dana asked Omar to prepare the cost table before the next meeting.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-08-s08",
+      "source_text": "Helen will photograph the eastern wall from the same position each week.",
+      "translations": [
+        "海伦每周将从同一位置拍摄东墙。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-08-b08",
+          "reading_order": 7,
+          "source_text": "Helen will photograph the eastern wall from the same position each week.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-08-s09",
+      "source_text": "Footnote 1: measurements exclude the temporary scaffold.",
+      "translations": [
+        "脚注一：测量不包括临时脚手架。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-08-b09",
+          "reading_order": 8,
+          "source_text": "Footnote 1: measurements exclude the temporary scaffold.",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-08-s10",
+      "source_text": "Formula: total cost = labour + materials + inspection fees.",
+      "translations": [
+        "公式：总费用＝人工＋材料＋检查费。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-08-b10",
+          "reading_order": 9,
+          "source_text": "Formula: total cost = labour + materials + inspection fees.",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.Helen",
+      "source": "Helen",
+      "preferred_target": "海伦",
+      "allowed_targets": [
+        "海伦"
+      ],
+      "notes": "inspector name"
+    },
+    {
+      "term_id": "pn.Omar",
+      "source": "Omar",
+      "preferred_target": "奥马尔",
+      "allowed_targets": [
+        "奥马尔"
+      ],
+      "notes": "engineer name"
+    },
+    {
+      "term_id": "pn.Dana",
+      "source": "Dana",
+      "preferred_target": "达娜",
+      "allowed_targets": [
+        "达娜"
+      ],
+      "notes": "committee name"
+    }
+  ]
+}

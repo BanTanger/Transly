@@ -1,0 +1,106 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-06-s01",
+      "source_text": "ミナさん、この書類をハルさんに渡してください。",
+      "translations": [
+        "米娜女士，请把这份文件交给哈鲁。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-06-s02",
+      "source_text": "はい。ハルさんは今、会議中ですか。",
+      "translations": [
+        "好的。哈鲁现在在开会吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-06-s03",
+      "source_text": "いえ、ミナさんが来る前に戻ると言っていました。",
+      "translations": [
+        "不，他说米娜来之前会回来。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-06-s04",
+      "source_text": "では、席で待ちます。",
+      "translations": [
+        "那我在座位等他。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-06-s05",
+      "source_text": "ソラさんにも連絡しておいてください。",
+      "translations": [
+        "也请跟索拉联系一下。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-06-s06",
+      "source_text": "ソラさんにはもう伝えました。",
+      "translations": [
+        "已经告诉索拉了。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-06-s07",
+      "source_text": "ミナさん、仕事が早いですね。",
+      "translations": [
+        "米娜，你做事真快。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-06-s08",
+      "source_text": "ハルさんとソラさんが待っているので、急ぎます。",
+      "translations": [
+        "因为哈鲁和索拉在等，我抓紧。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.ミナ",
+      "source": "ミナ",
+      "preferred_target": "米娜",
+      "allowed_targets": [
+        "米娜"
+      ],
+      "notes": "主角名字，统一译作米娜"
+    },
+    {
+      "term_id": "pn.ハル",
+      "source": "ハル",
+      "preferred_target": "哈鲁",
+      "allowed_targets": [
+        "哈鲁"
+      ],
+      "notes": "配角名字，统一译作哈鲁"
+    },
+    {
+      "term_id": "pn.ソラ",
+      "source": "ソラ",
+      "preferred_target": "索拉",
+      "allowed_targets": [
+        "索拉"
+      ],
+      "notes": "配角名字，统一译作索拉"
+    }
+  ],
+  "asr": null
+}

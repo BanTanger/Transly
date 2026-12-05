@@ -1,0 +1,277 @@
+{
+  "segments": [
+    {
+      "segment_id": "web-03-s01",
+      "source_text": "八月の市場調査",
+      "translations": [
+        "八月的市场调查"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-03-s02",
+      "source_text": "八月の調査では、町の三つの市場を訪れ、合わせて百二十軒の店を確認しました。昨年より十五軒多く、開店時間は平均で二十分早くなっています。",
+      "translations": [
+        "八月的调查走访了镇上的三个市场，共确认一百二十家店铺。比去年多十五家，开门时间平均提前了二十分钟。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-03-s03",
+      "source_text": "朝市の利用者は一日およそ六百人で、そのうち四割が観光客でした。観光客の平均滞在時間は一時間半を超えています。",
+      "translations": [
+        "早市的使用者每天约六百人，其中四成是游客。游客平均停留时间超过一个半小时。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-03-s04",
+      "source_text": "調査を担当した森さんは、店の数だけでなく、通路の幅や休憩できる場所も記録したと話しています。高齢の利用者にとって、椅子の位置は買い物のしやすさを大きく左右するからです。",
+      "translations": [
+        "负责调查的森女士表示，不仅记录了店铺数量，还记录了通道宽度和可以休息的地方。对年长使用者来说，椅子的位置会极大影响购物的便利程度。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-03-s05",
+      "source_text": "九月には二回目の調査を行い、夏と秋の違いを比べる予定です。結果は十月の報告会で公開します。",
+      "translations": [
+        "九月将进行第二次调查，比较夏秋差异。结果将在十月的报告会上公开。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-03-s06",
+      "source_text": "報告会は市役所の三階会議室で、午後二時から四時まで開かれます。参加は無料で、事前の申し込みは不要です。",
+      "translations": [
+        "报告会将在市政府三楼会议室举行，时间为下午两点到四点。免费参加，无需提前报名。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-03-s07",
+      "source_text": "調査の記録は、市場ごとに色の違う用紙に分けられた。青は朝市、黄は中央市場、白は駅前の市場を表している。",
+      "translations": [
+        "调查记录按市场分在不同颜色的纸上。蓝色是早市，黄色是中央市场，白色是车站前市场。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-03-s08",
+      "source_text": "通路の幅を測る作業は午前中に行われ、買い物客の通行を妨げないよう、二人一組で短時間に済ませた。",
+      "translations": [
+        "测量通道宽度的工作在上午进行，为避免妨碍购物者通行，两人一组迅速完成。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-03-s09",
+      "source_text": "休憩場所の調査では、日陰の有無だけでなく、座面の高さと手すりの位置も記録した。高齢の利用者にとっては、立ち上がりやすさが重要だからである。",
+      "translations": [
+        "调查休息场所时，不仅记录有无阴凉，还记录了座面高度和扶手位置。因为对年长使用者来说，是否容易起身很重要。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-03-s10",
+      "source_text": "三つの市場のうち、最も古いのは中央市場で、開設から六十年以上が経つ。床の石は一部がすり減り、雨の日には水がたまるという指摘もあった。",
+      "translations": [
+        "三个市场中最古老的是中央市场，开设已超过六十年。有意见指出部分地面石板磨损，雨天会积水。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-03-s11",
+      "source_text": "調査の結果は、市場ごとの表と、三つの市場をまとめた表の二種類でまとめる予定である。表の数字は、現地で書いた記録と翌日に照合する。",
+      "translations": [
+        "调查结果计划整理成按市场的表格和三市场汇总表两种。表中的数字将在第二天与现场记录核对。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-03-s12",
+      "source_text": "森さんは、数字の横に短いメモを残すよう心がけた。数字だけでは分からない理由を、後から読み返せるようにするためだ。",
+      "translations": [
+        "森女士注意在数字旁留下简短备注。这样以后能回看数字之外的原因。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-03-s13",
+      "source_text": "九月の調査では、同じ項目に加えて、店の前の段差の高さも測る。車いすやベビーカーで通りやすいかを確かめるためである。",
+      "translations": [
+        "九月调查时，在相同项目之外还会测量店前台阶的高低差。这是为了确认轮椅和婴儿车是否容易通行。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-03-s14",
+      "source_text": "調査の表には、店の名前を書かない欄を設けた。個人の店が多く、名前を出すことについて同意を得ていなかったためである。その代わり、場所が分かるように通りの名前と番地を記録した。",
+      "translations": [
+        "调查表中设置了不写店名的栏目。因为个体店铺较多，事先没有取得公开店名的同意。作为替代，记录了街道名称和门牌号，以便了解位置。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "web_units": [
+    {
+      "unit_id": "web-03-title",
+      "segment_id": "web-03-s01",
+      "source_text": "八月の市場調査",
+      "label": "body",
+      "dom_path": "body/article/h1",
+      "ordinal": 0
+    },
+    {
+      "unit_id": "web-03-p02",
+      "segment_id": "web-03-s02",
+      "source_text": "八月の調査では、町の三つの市場を訪れ、合わせて百二十軒の店を確認しました。昨年より十五軒多く、開店時間は平均で二十分早くなっています。",
+      "label": "body",
+      "dom_path": "body/article/p[1]",
+      "ordinal": 1
+    },
+    {
+      "unit_id": "web-03-p03",
+      "segment_id": "web-03-s03",
+      "source_text": "朝市の利用者は一日およそ六百人で、そのうち四割が観光客でした。観光客の平均滞在時間は一時間半を超えています。",
+      "label": "body",
+      "dom_path": "body/article/p[2]",
+      "ordinal": 2
+    },
+    {
+      "unit_id": "web-03-p04",
+      "segment_id": "web-03-s04",
+      "source_text": "調査を担当した森さんは、店の数だけでなく、通路の幅や休憩できる場所も記録したと話しています。高齢の利用者にとって、椅子の位置は買い物のしやすさを大きく左右するからです。",
+      "label": "body",
+      "dom_path": "body/article/p[3]",
+      "ordinal": 3
+    },
+    {
+      "unit_id": "web-03-p05",
+      "segment_id": "web-03-s05",
+      "source_text": "九月には二回目の調査を行い、夏と秋の違いを比べる予定です。結果は十月の報告会で公開します。",
+      "label": "body",
+      "dom_path": "body/article/p[4]",
+      "ordinal": 4
+    },
+    {
+      "unit_id": "web-03-p06",
+      "segment_id": "web-03-s06",
+      "source_text": "報告会は市役所の三階会議室で、午後二時から四時まで開かれます。参加は無料で、事前の申し込みは不要です。",
+      "label": "body",
+      "dom_path": "body/article/p[5]",
+      "ordinal": 5
+    },
+    {
+      "unit_id": "web-03-p07",
+      "segment_id": "web-03-s07",
+      "source_text": "調査の記録は、市場ごとに色の違う用紙に分けられた。青は朝市、黄は中央市場、白は駅前の市場を表している。",
+      "label": "body",
+      "dom_path": "body/article/p[6]",
+      "ordinal": 6
+    },
+    {
+      "unit_id": "web-03-p08",
+      "segment_id": "web-03-s08",
+      "source_text": "通路の幅を測る作業は午前中に行われ、買い物客の通行を妨げないよう、二人一組で短時間に済ませた。",
+      "label": "body",
+      "dom_path": "body/article/p[7]",
+      "ordinal": 7
+    },
+    {
+      "unit_id": "web-03-p09",
+      "segment_id": "web-03-s09",
+      "source_text": "休憩場所の調査では、日陰の有無だけでなく、座面の高さと手すりの位置も記録した。高齢の利用者にとっては、立ち上がりやすさが重要だからである。",
+      "label": "body",
+      "dom_path": "body/article/p[8]",
+      "ordinal": 8
+    },
+    {
+      "unit_id": "web-03-p10",
+      "segment_id": "web-03-s10",
+      "source_text": "三つの市場のうち、最も古いのは中央市場で、開設から六十年以上が経つ。床の石は一部がすり減り、雨の日には水がたまるという指摘もあった。",
+      "label": "body",
+      "dom_path": "body/article/p[9]",
+      "ordinal": 9
+    },
+    {
+      "unit_id": "web-03-p11",
+      "segment_id": "web-03-s11",
+      "source_text": "調査の結果は、市場ごとの表と、三つの市場をまとめた表の二種類でまとめる予定である。表の数字は、現地で書いた記録と翌日に照合する。",
+      "label": "body",
+      "dom_path": "body/article/p[10]",
+      "ordinal": 10
+    },
+    {
+      "unit_id": "web-03-p12",
+      "segment_id": "web-03-s12",
+      "source_text": "森さんは、数字の横に短いメモを残すよう心がけた。数字だけでは分からない理由を、後から読み返せるようにするためだ。",
+      "label": "body",
+      "dom_path": "body/article/p[11]",
+      "ordinal": 11
+    },
+    {
+      "unit_id": "web-03-p13",
+      "segment_id": "web-03-s13",
+      "source_text": "九月の調査では、同じ項目に加えて、店の前の段差の高さも測る。車いすやベビーカーで通りやすいかを確かめるためである。",
+      "label": "body",
+      "dom_path": "body/article/p[12]",
+      "ordinal": 12
+    },
+    {
+      "unit_id": "web-03-p14",
+      "segment_id": "web-03-s14",
+      "source_text": "調査の表には、店の名前を書かない欄を設けた。個人の店が多く、名前を出すことについて同意を得ていなかったためである。その代わり、場所が分かるように通りの名前と番地を記録した。",
+      "label": "body",
+      "dom_path": "body/article/p[13]",
+      "ordinal": 13
+    },
+    {
+      "unit_id": "nav-1",
+      "segment_id": null,
+      "source_text": "ホーム",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[1]",
+      "ordinal": 14
+    },
+    {
+      "unit_id": "nav-2",
+      "segment_id": null,
+      "source_text": "調査報告",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[2]",
+      "ordinal": 15
+    },
+    {
+      "unit_id": "nav-3",
+      "segment_id": null,
+      "source_text": "問い合わせ",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[3]",
+      "ordinal": 16
+    },
+    {
+      "unit_id": "footer",
+      "segment_id": null,
+      "source_text": "市役所 産業振興課",
+      "label": "boilerplate",
+      "dom_path": "body/footer/p",
+      "ordinal": 17
+    }
+  ]
+}

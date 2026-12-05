@@ -1,0 +1,7 @@
+CC0 1.0 Universal (public domain dedication)
+https://creativecommons.org/publicdomain/zero/1.0/
+
+This sample is original material authored for the Transly evaluation corpus.
+To the extent possible under law, the Transly project dedicates it to the
+public domain under CC0-1.0. No third-party text, artwork, audio, font or
+page is reproduced.

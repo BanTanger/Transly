@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "corpus_revision": "1",
+  "id": "web-09",
+  "feature": "web",
+  "suite": [
+    "full"
+  ],
+  "source_language": "en",
+  "target_language": "zh-Hans",
+  "difficulty": "hard",
+  "tags": [
+    "js_rendered",
+    "high_name_density",
+    "long_sentence"
+  ],
+  "source_sentence_count": 6,
+  "proper_noun_occurrence_count": 9,
+  "proper_noun_unique_count": 3,
+  "source": {
+    "kind": "original",
+    "uri": "urn:transly:corpus:web-09",
+    "author": "Transly evaluation corpus authors",
+    "acquired_at": "2026-12-05",
+    "license": "CC0-1.0",
+    "attribution": "",
+    "modified": false,
+    "rights_files": [
+      "rights/CC0-1.0.txt",
+      "rights/declaration.txt"
+    ]
+  },
+  "inputs": [
+    {
+      "path": "input/page.html",
+      "role": "primary",
+      "media_type": "text/html",
+      "provenance": "authored",
+      "sha256": "80d1c39977680b407a81c8276de95a1e52cae92196ca6993769ce50469d8fa7d"
+    },
+    {
+      "path": "input/rendered_dom.html",
+      "role": "rendered_dom",
+      "media_type": "text/html",
+      "provenance": "rendered",
+      "sha256": "b220b6ac2d823d3c7436e7e70cc5c3d67dfbcd74c963214cf1d2ae1206bb0989"
+    },
+    {
+      "path": "input/render.js",
+      "role": "asset",
+      "media_type": "text/javascript",
+      "provenance": "authored",
+      "sha256": "36d539bb045eadbd19c3cc030f1fb908f54faa51a61477b083c300f9402f8093"
+    }
+  ],
+  "variants": [
+    "end_to_end",
+    "gold_text",
+    "gold_translation"
+  ],
+  "expected_routes": [
+    "render",
+    "extract",
+    "translate",
+    "export"
+  ],
+  "required_metrics": [
+    "rubric",
+    "proper_noun",
+    "chrf",
+    "body_precision",
+    "body_recall",
+    "dom_order"
+  ],
+  "golden": {
+    "content": "golden/content.json",
+    "layout": "golden/layout.json",
+    "reference_author": "Transly evaluation corpus authors",
+    "reviewer": null,
+    "review": "golden/review.json"
+  },
+  "human_review": {
+    "record": "golden/review.json",
+    "scopes": [
+      "body_text",
+      "dom_labels",
+      "reference_translations"
+    ],
+    "status": "pending"
+  },
+  "recording": null,
+  "gaps": [
+    "NOT VERIFIED: human review not available for web-09"
+  ],
+  "files_sha256": {
+    "input/page.html": "80d1c39977680b407a81c8276de95a1e52cae92196ca6993769ce50469d8fa7d",
+    "input/render.js": "36d539bb045eadbd19c3cc030f1fb908f54faa51a61477b083c300f9402f8093",
+    "input/rendered_dom.html": "b220b6ac2d823d3c7436e7e70cc5c3d67dfbcd74c963214cf1d2ae1206bb0989",
+    "golden/content.json": "17361e44166150577929a8560f97cefdc0c96375afe20a39a01f7447c096d71d",
+    "golden/layout.json": "3ca6f8e29a9b44471917018ea133654784d14de1f08d6c531d8149c61619df40",
+    "golden/review.json": "e6c211f3b575f93db017dbf1869c8287966bf39cbb6f12d8f051dcc4f98e694e",
+    "rights/CC0-1.0.txt": "338f9b40b2c93d253f1ffbabdfedd94ec4db55a34ee199663c963179176911de",
+    "rights/declaration.txt": "22ea6d4f607fc32e8e848d2ea79cb78d6b90f0a35ce68d344f1f0ab6f3535548"
+  }
+}

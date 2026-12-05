@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-13-c01",
+      "segment_id": "sub-13-s01",
+      "start_ms": 900,
+      "end_ms": 8100,
+      "source_text": "When the ferry finally turned into the harbour after three hours of grey water and wind, nobody on the deck said anything, because the town looked exactly the way we had left it and that was the strangest part of coming home.",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        7800,
+        8400
+      ]
+    },
+    {
+      "cue_id": "sub-13-c02",
+      "segment_id": "sub-13-s02",
+      "start_ms": 8900,
+      "end_ms": 14000,
+      "source_text": "Did you expect it to change?",
+      "allowed_start_ms": [
+        8600,
+        9200
+      ],
+      "allowed_end_ms": [
+        13700,
+        14300
+      ]
+    },
+    {
+      "cue_id": "sub-13-c03",
+      "segment_id": "sub-13-s03",
+      "start_ms": 14800,
+      "end_ms": 17950,
+      "source_text": "Maybe a little.",
+      "allowed_start_ms": [
+        14500,
+        15100
+      ],
+      "allowed_end_ms": [
+        17650,
+        18250
+      ]
+    },
+    {
+      "cue_id": "sub-13-c04",
+      "segment_id": "sub-13-s04",
+      "start_ms": 18750,
+      "end_ms": 25350,
+      "source_text": "It changed. We just cannot see it yet.",
+      "allowed_start_ms": [
+        18450,
+        19050
+      ],
+      "allowed_end_ms": [
+        25050,
+        25650
+      ]
+    },
+    {
+      "cue_id": "sub-13-c05",
+      "segment_id": "sub-13-s05",
+      "start_ms": 26150,
+      "end_ms": 33350,
+      "source_text": "That sounds like something my father would say.",
+      "allowed_start_ms": [
+        25850,
+        26450
+      ],
+      "allowed_end_ms": [
+        33050,
+        33650
+      ]
+    },
+    {
+      "cue_id": "sub-13-c06",
+      "segment_id": "sub-13-s06",
+      "start_ms": 34150,
+      "end_ms": 38500,
+      "source_text": "He would say it better.",
+      "allowed_start_ms": [
+        33850,
+        34450
+      ],
+      "allowed_end_ms": [
+        38200,
+        38800
+      ]
+    },
+    {
+      "cue_id": "sub-13-c07",
+      "segment_id": "sub-13-s07",
+      "start_ms": 39300,
+      "end_ms": 42300,
+      "source_text": "Probably.",
+      "allowed_start_ms": [
+        39000,
+        39600
+      ],
+      "allowed_end_ms": [
+        42000,
+        42600
+      ]
+    },
+    {
+      "cue_id": "sub-13-c08",
+      "segment_id": "sub-13-s08",
+      "start_ms": 43100,
+      "end_ms": 49100,
+      "source_text": "Come on. The bakery is still open.",
+      "allowed_start_ms": [
+        42800,
+        43400
+      ],
+      "allowed_end_ms": [
+        48800,
+        49400
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-13-c01",
+        "start_ms": 900,
+        "end_ms": 8100,
+        "lines": [
+          "When the ferry finally turned into the harbour after three hours of grey water and wind, nobody on the deck said anything, because the town looked exactly the way we had left it and that was the strangest part of coming home."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-13-c02",
+        "start_ms": 8900,
+        "end_ms": 14000,
+        "lines": [
+          "Did you expect it to change?"
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-13-c03",
+        "start_ms": 14800,
+        "end_ms": 17950,
+        "lines": [
+          "Maybe a little."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-13-c04",
+        "start_ms": 18750,
+        "end_ms": 25350,
+        "lines": [
+          "It changed. We just cannot see it yet."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-13-c05",
+        "start_ms": 26150,
+        "end_ms": 33350,
+        "lines": [
+          "That sounds like something my father would say."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-13-c06",
+        "start_ms": 34150,
+        "end_ms": 38500,
+        "lines": [
+          "He would say it better."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-13-c07",
+        "start_ms": 39300,
+        "end_ms": 42300,
+        "lines": [
+          "Probably."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-13-c08",
+        "start_ms": 43100,
+        "end_ms": 49100,
+        "lines": [
+          "Come on. The bakery is still open."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-13-c01",
+        "start_ms": 900,
+        "end_ms": 8100,
+        "lines": [
+          "When the ferry finally turned into the harbour after three hours of grey water and wind, nobody on the deck said anything, because the town looked exactly the way we had left it and that was the strangest part of coming home.",
+          "在三个小时灰蒙蒙的海水和风之后，渡轮终于驶入港口时，甲板上没有人说话，因为小镇看起来和我们离开时一模一样，而这正是回家最奇怪的地方。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-13-c02",
+        "start_ms": 8900,
+        "end_ms": 14000,
+        "lines": [
+          "Did you expect it to change?",
+          "你期待它变了吗？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-13-c03",
+        "start_ms": 14800,
+        "end_ms": 17950,
+        "lines": [
+          "Maybe a little.",
+          "也许有一点。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-13-c04",
+        "start_ms": 18750,
+        "end_ms": 25350,
+        "lines": [
+          "It changed. We just cannot see it yet.",
+          "它变了。只是我们还看不出来。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-13-c05",
+        "start_ms": 26150,
+        "end_ms": 33350,
+        "lines": [
+          "That sounds like something my father would say.",
+          "这听起来像我爸会说的话。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-13-c06",
+        "start_ms": 34150,
+        "end_ms": 38500,
+        "lines": [
+          "He would say it better.",
+          "他会说得更好。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-13-c07",
+        "start_ms": 39300,
+        "end_ms": 42300,
+        "lines": [
+          "Probably.",
+          "大概吧。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-13-c08",
+        "start_ms": 43100,
+        "end_ms": 49100,
+        "lines": [
+          "Come on. The bakery is still open.",
+          "走吧。面包店还开着。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

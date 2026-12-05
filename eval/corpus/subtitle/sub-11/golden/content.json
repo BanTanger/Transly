@@ -1,0 +1,106 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-11-s01",
+      "source_text": "Mira, the archive closes at six, and Theo still has the only key, so we should call him before the front desk starts its evening shift, the guard locks the west corridor and the reading room lights go off.",
+      "translations": [
+        "米拉，档案馆六点关门，西奥还有唯一的钥匙，所以我们得在前台开始晚班、保安锁上西廊之前给他打电话。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-11-s02",
+      "source_text": "Right, June. I will call Theo now.",
+      "translations": [
+        "对，琼。我现在就给西奥打电话。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-11-s03",
+      "source_text": "Mira, tell Theo to bring the blue folder.",
+      "translations": [
+        "米拉，告诉西奥带上蓝色文件夹。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-11-s04",
+      "source_text": "June, he knows about the folder.",
+      "translations": [
+        "琼，他知道文件夹的事。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-11-s05",
+      "source_text": "Mira, I still want to remind him.",
+      "translations": [
+        "米拉，我还是想提醒他一下。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-11-s06",
+      "source_text": "Fine. Theo, June says bring the folder.",
+      "translations": [
+        "好吧。西奥，琼说带上文件夹。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-11-s07",
+      "source_text": "Thank you, Mira. June, are you coming too?",
+      "translations": [
+        "谢谢你，米拉。琼，你也来吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-11-s08",
+      "source_text": "Yes, Theo. June and Mira will meet you at the desk.",
+      "translations": [
+        "是的，西奥。琼和米拉会在前台等你。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.Mira",
+      "source": "Mira",
+      "preferred_target": "米拉",
+      "allowed_targets": [
+        "米拉"
+      ],
+      "notes": "protagonist name"
+    },
+    {
+      "term_id": "pn.Theo",
+      "source": "Theo",
+      "preferred_target": "西奥",
+      "allowed_targets": [
+        "西奥"
+      ],
+      "notes": "supporting character name"
+    },
+    {
+      "term_id": "pn.June",
+      "source": "June",
+      "preferred_target": "琼",
+      "allowed_targets": [
+        "琼"
+      ],
+      "notes": "supporting character name"
+    }
+  ],
+  "asr": null
+}
