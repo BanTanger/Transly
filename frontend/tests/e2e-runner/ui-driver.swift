@@ -177,6 +177,8 @@ guard AXIsProcessTrusted() else {
 }
 
 switch arguments[1] {
+case "path":
+    print(app.executableURL?.path ?? "unknown")
 case "dump":
     for found in elements(app) where !found.title.isEmpty || !found.value.isEmpty {
         print("\(found.role) | \(found.title) | \(found.description) | \(found.placeholder) | \(found.value.prefix(120))")

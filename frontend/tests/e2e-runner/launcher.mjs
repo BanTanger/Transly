@@ -265,6 +265,16 @@ async function launch() {
   // `-n` forces a new instance: a copy left over from an earlier delivery
   // shares the bundle id and would otherwise be activated instead of this build.
   tryRun("open", ["-n", "--stderr", logPath, "--stdout", `${logPath}.out`, app]);
+  // Prove the running app is this bundle, not another copy that merely showed
+  // its window; one retry covers a slow previous shutdown.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const running = await waitFor(() => driverRun(["path"]).stdout.trim().length > 0, 8000, 300);
+    const path = running ? driverRun(["path"]).stdout.trim() : "";
+    if (path === `${app}/Contents/MacOS/transly-app`) break;
+    tryRun("pkill", ["-f", "Contents/MacOS/transly-app"]);
+    await new Promise((done) => setTimeout(done, 1500));
+    tryRun("open", ["-n", "--stderr", logPath, "--stdout", `${logPath}.out`, app]);
+  }
   const ready = await waitFor(() => {
     if (pids("transly-app").length === 0) return false;
     if (!existsSync(logPath)) return false;
@@ -277,8 +287,9 @@ async function launch() {
 function quit() {
   tryRun("osascript", ["-e", 'quit app "Transly"']);
   // Every copy shares the bundle id, so `open <path>` would otherwise activate
-  // whichever instance LaunchServices already knows. Kill by executable name.
-  tryRun("pkill", ["-f", "Transly.app/Contents/MacOS/transly-app"]);
+  // whichever instance LaunchServices already knows. Kill every copy by the
+  // executable name regardless of its bundle location.
+  tryRun("pkill", ["-f", "Contents/MacOS/transly-app"]);
 }
 
 function hideOthers() {
