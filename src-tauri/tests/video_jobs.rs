@@ -151,6 +151,21 @@ fn wait_terminal(host: &JobHost, job_id: &str) -> serde_json::Value {
     }
 }
 
+/// T21 sends every source pipeline through the translate tail. This fixture
+/// host has no provider, so the honest terminal state is either `succeeded`
+/// (a provider was injected) or `failed` with `PROVIDER_DISABLED` after the
+/// cues were committed. The cue and cleanup assertions below stay mandatory.
+fn assert_translated_or_provider_disabled(summary: &serde_json::Value) {
+    match summary["state"].as_str() {
+        Some("succeeded") => {}
+        Some("failed") => assert_eq!(
+            summary["error"]["code"], "PROVIDER_DISABLED",
+            "only a missing provider may stop the tail: {summary}"
+        ),
+        other => panic!("unexpected job state {other:?}: {summary}"),
+    }
+}
+
 fn workspace_media_files(workspace: &std::path::Path) -> usize {
     let media = workspace.join("media");
     media
@@ -279,7 +294,7 @@ fn no_subtitle_link_transcribes_cues_and_cleans_up() {
     let document_id = created["document_id"].as_str().expect("document id").to_owned();
 
     let summary = wait_terminal(&host, &job_id);
-    assert_eq!(summary["state"], "succeeded", "no-subtitle job: {summary}");
+    assert_translated_or_provider_disabled(&summary);
 
     // Transcription must have produced cues, not a success with zero segments.
     let page = host
@@ -397,7 +412,7 @@ fn a_local_video_with_a_confirmed_region_runs_the_hardsub_branch() {
     assert_eq!(confirmed["region"]["x0"], 0.1);
 
     let summary = wait_terminal(&host, &job_id);
-    assert_eq!(summary["state"], "succeeded", "hardsub job: {summary}");
+    assert_translated_or_provider_disabled(&summary);
 
     let page = host
         .invoke(

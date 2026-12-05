@@ -27,3 +27,6 @@ transly-engine.spec
 packaging/build-manifest.json
 staging/llama/
 artifacts/
+
+# Local engine venv used by integration tests and packaging
+/engine/.venv

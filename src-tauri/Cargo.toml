@@ -14,6 +14,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 unicode-normalization.workspace = true
 tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
 transly-core = { path = "../crates/core" }
 transly-capture = { path = "../crates/capture" }
 transly-runtime = { path = "../crates/runtime" }

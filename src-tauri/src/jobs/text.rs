@@ -12,10 +12,11 @@ use std::path::Path;
 use transly_core::{
     Asset, AssetKind, AssetMetadata, AttemptReason, CaptureMethod, ContextMode, Digest,
     Document, DocumentFlags, DocumentKind, DocumentMetadata, DocumentSummary, ErrorCode, Id,
-    InputRef, InputVideoRef, Job, JobAttempt, JobAttemptParameters, JobCheckpoint, JobExecution,
+    InputRef, InputVideoRef, InputWebRef, Job, JobAttempt, JobAttemptParameters, JobCheckpoint, JobExecution,
     JobOptions, JobState, JobSummary, Lang, OutputFormat, Pipeline, Progress, ProgressUnit,
     ProviderDefaults, ProviderKind, ProviderProfile, Quality, ReadingDirection, Retention,
-    Segment, SourceAssetTag, SourceCaptureTag, SourceRef, SourceVideoTag, Stage, Time,
+    Segment, SourceAssetTag, SourceCaptureTag, SourceRef, SourceVideoTag, SourceWebTag, Stage,
+    Time,
     TranslationOrigin, VideoSourceRef,
 };
 use transly_runtime::llm::ProviderGate;
@@ -28,8 +29,8 @@ use crate::jobs::host::Host;
 use crate::jobs::keywords::{keyword_rules_version, RULE_TABLE_VERSION};
 use crate::jobs::store_ext;
 use crate::jobs::types::{
-    CreateJobArgs, CreatePdfJobArgs, CreateTextJobArgs, ExportDocumentArgs, JobIdArgs,
-    OptionsArgs, RetranslateArgs,
+    CreateAudioJobArgs, CreateJobArgs, CreatePdfJobArgs, CreateSubtitleJobArgs, CreateTextJobArgs,
+    CreateWebJobArgs, ExportDocumentArgs, JobIdArgs, OptionsArgs, RetranslateArgs,
 };
 use crate::jobs::util::{
     canonical_digest, label, new_id, now, sha256, sha256_str,
@@ -362,6 +363,7 @@ fn new_job(
     input_fingerprint: Digest,
     options: &JobOptions,
     resolved: &ResolvedOptions,
+    pipeline: Pipeline,
     stage: Stage,
     checkpoint_document_revision: Option<u32>,
     at: Time,
@@ -370,7 +372,7 @@ fn new_job(
     Job {
         id: new_id(),
         document_id: Some(document_id),
-        pipeline: Pipeline::Capture,
+        pipeline,
         state: JobState::Queued,
         stage,
         attempt: 1,
@@ -467,6 +469,7 @@ pub(crate) fn create_text_job(
         input_fingerprint.clone(),
         &options,
         &resolved_owned.as_resolved(),
+        Pipeline::Capture,
         Stage::Segment,
         Some(1),
         created_at.clone(),
@@ -546,6 +549,500 @@ pub(crate) fn create_text_job(
     host.enqueue(job.id.clone());
     host.db.get_job(&job.id).map_err(JobFailure::from)
 }
+
+/// Create a subtitle Job from a local UTF-8 SRT file.
+///
+/// The product whitelist is one UTF-8 `.srt` file (T11); its cues travel as the
+/// `segment` unit so the engine parses and splits them in one pass. The Job then
+/// translates and, when the user asks for a file, exports SRT/ASS/VTT.
+pub(crate) fn create_subtitle_job(
+    host: &Host,
+    args: CreateSubtitleJobArgs,
+) -> Result<JobSummary, JobFailure> {
+    let raw_path = args.srt_path.trim();
+    if raw_path.is_empty() {
+        return Err(JobFailure::invalid("srt_path"));
+    }
+    let source = Path::new(raw_path);
+    if !source.is_file() {
+        return Err(JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.source_unavailable",
+            false,
+        ));
+    }
+    let is_srt = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.eq_ignore_ascii_case("srt"))
+        .unwrap_or(false);
+    if !is_srt {
+        return Err(JobFailure::invalid("subtitle.format"));
+    }
+    let bytes = std::fs::read(source).map_err(|_| {
+        JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
+    })?;
+    if bytes.len() > MAX_TEXT_BYTES {
+        return Err(JobFailure::invalid("subtitle.size"));
+    }
+    let text = String::from_utf8(bytes.clone()).map_err(|_| JobFailure::invalid("subtitle.encoding"))?;
+    if text.trim().is_empty() {
+        return Err(JobFailure::invalid("subtitle.empty"));
+    }
+    let mut resolved =
+        resolve_options(host, &args.options, &args.source_lang, args.target_lang.as_ref())?;
+    // The engine selects the subtitle route by the requested artifact format, so
+    // a subtitle Job always carries one. SRT is the product default; ASS/VTT are
+    // explicit export requests.
+    if resolved.options.output_format == OutputFormat::None {
+        resolved.options.output_format = OutputFormat::Srt;
+    }
+    let target_lang = resolved.options.target_lang.clone();
+    let input_fingerprint =
+        job_input_digest_for_text(host, &text, &args.source_lang, &target_lang)?;
+    let options_fingerprint = options_digest(&resolved.options);
+    let document_id = new_id();
+    let idempotency_key = idempotency_digest(
+        &args.client_request_id,
+        &document_id,
+        Pipeline::Subtitle,
+        &input_fingerprint,
+        &options_fingerprint,
+    );
+    if let Some(existing) = fetch_by_request(host, &args.client_request_id)? {
+        return same_request(
+            existing,
+            &input_fingerprint,
+            &options_fingerprint,
+            &idempotency_key,
+        );
+    }
+
+    let asset_id = new_id();
+    let relative_path = transly_store::Assets::asset_relative_path(&asset_id, "source.srt")
+        .map_err(JobFailure::from)?;
+    let staged = host
+        .assets
+        .prepare_bytes(&relative_path, &bytes)
+        .map_err(JobFailure::from)?;
+    let bytes_hash = staged.sha256().clone();
+    let bytes_size = staged.byte_size();
+    let published = staged.rename().map_err(JobFailure::from)?;
+
+    let created_at = now();
+    let options = resolved.options.clone();
+    let resolved_owned = ResolvedOptionsCopy::from(&resolved);
+    let job = new_job(
+        document_id.clone(),
+        args.client_request_id.clone(),
+        idempotency_key.clone(),
+        input_fingerprint.clone(),
+        &options,
+        &resolved_owned.as_resolved(),
+        Pipeline::Subtitle,
+        Stage::Segment,
+        Some(1),
+        created_at.clone(),
+    );
+    let title = source
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("Subtitle");
+    let document = Document {
+        id: document_id.clone(),
+        kind: DocumentKind::Subtitle,
+        title: label(title),
+        source_lang: args.source_lang.clone(),
+        target_lang: target_lang.clone(),
+        source_ref: SourceRef::Asset(transly_core::AssetSourceRef {
+            kind: SourceAssetTag::Asset,
+            asset_id: asset_id.clone(),
+        }),
+        source_fingerprint: bytes_hash.clone(),
+        revision: 1,
+        flags: DocumentFlags {
+            keyword_blocked: false,
+            blocked_count: 0,
+            keyword_rules_version: keyword_rules_version(),
+        },
+        metadata: DocumentMetadata {
+            author: None,
+            published_at: None,
+            site_name: None,
+            description: None,
+            page_count: None,
+            reading_direction: ReadingDirection::Ltr,
+            extractor_version: label("subtitle.v1"),
+            pipeline_schema_version: 1,
+        },
+        created_at: created_at.clone(),
+        updated_at: created_at.clone(),
+    };
+    let asset = Asset {
+        id: asset_id.clone(),
+        document_id: Some(document_id.clone()),
+        job_id: None,
+        parent_asset_id: None,
+        kind: AssetKind::Source,
+        retention: Retention::Persistent,
+        relative_path,
+        sha256: Some(bytes_hash),
+        mime_type: "application/x-subrip".to_owned(),
+        byte_size: bytes_size,
+        page_index: None,
+        width_px: None,
+        height_px: None,
+        duration_ms: None,
+        metadata: AssetMetadata {
+            coordinate_space: None,
+            derivation: None,
+            translation_ids: Vec::new(),
+            model: None,
+        },
+        created_at: created_at.clone(),
+    };
+
+    let client_request_id = args.client_request_id.clone();
+    let job_for_tx = job.clone();
+    let outcome = host
+        .db
+        .write(move |tx| {
+            if let Some(existing) = tx.job_by_client_request_id(&client_request_id)? {
+                return Ok(Some(existing));
+            }
+            tx.insert_document(&document)?;
+            tx.insert_asset(&asset)?;
+            tx.insert_job(&job_for_tx)?;
+            Ok(None)
+        })
+        .map_err(JobFailure::from)?;
+    if let Some(existing) = outcome {
+        let _ = std::fs::remove_file(published.absolute());
+        return existing_or_conflict(existing, &idempotency_key);
+    }
+    host.enqueue(job.id.clone());
+    host.db.get_job(&job.id).map_err(JobFailure::from)
+}
+
+/// Create a web-link Job from one pasted public URL.
+///
+/// The URL is transient: the Job carries it in the host's in-memory input map so
+/// the engine can resolve it, and the canonical stored form drops the query and
+/// fragment. A restart therefore cannot re-fetch an unfinished web Job; it fails
+/// as `error.source_unavailable` instead of keeping the URL on disk.
+pub(crate) fn create_web_job(
+    host: &Host,
+    args: CreateWebJobArgs,
+) -> Result<JobSummary, JobFailure> {
+    let canonical = canonical_web_url(&args.url).ok_or_else(|| JobFailure::invalid("url"))?;
+    let input = InputWebRef {
+        kind: transly_core::InputWebTag::Web,
+        url: args.url.trim().to_owned(),
+    };
+    input
+        .validate()
+        .map_err(|_| JobFailure::invalid("url"))?;
+    let source_lang = args
+        .source_lang
+        .clone()
+        .unwrap_or_else(|| Lang::try_from("auto").expect("frozen language tag"));
+    let resolved = resolve_options(host, &args.options, &source_lang, None)?;
+    let target_lang = resolved.options.target_lang.clone();
+    let input_fingerprint = sha256_str(&format!(
+        "web.v1:{}:{}:{}",
+        canonical,
+        source_lang.as_str(),
+        target_lang.as_str()
+    ));
+    let options_fingerprint = options_digest(&resolved.options);
+    let document_id = new_id();
+    let idempotency_key = idempotency_digest(
+        &args.client_request_id,
+        &document_id,
+        Pipeline::WebLink,
+        &input_fingerprint,
+        &options_fingerprint,
+    );
+    if let Some(existing) = fetch_by_request(host, &args.client_request_id)? {
+        return same_request(
+            existing,
+            &input_fingerprint,
+            &options_fingerprint,
+            &idempotency_key,
+        );
+    }
+
+    let created_at = now();
+    let options = resolved.options.clone();
+    let resolved_owned = ResolvedOptionsCopy::from(&resolved);
+    let job = new_job(
+        document_id.clone(),
+        args.client_request_id.clone(),
+        idempotency_key.clone(),
+        input_fingerprint.clone(),
+        &options,
+        &resolved_owned.as_resolved(),
+        Pipeline::WebLink,
+        Stage::ResolveLink,
+        Some(1),
+        created_at.clone(),
+    );
+    let host_name = canonical
+        .split("//")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next())
+        .filter(|host| !host.is_empty())
+        .unwrap_or("Web");
+    let document = Document {
+        id: document_id.clone(),
+        kind: DocumentKind::Web,
+        title: label(host_name),
+        source_lang: source_lang.clone(),
+        target_lang: target_lang.clone(),
+        source_ref: SourceRef::Web(transly_core::WebSourceRef {
+            kind: SourceWebTag::Web,
+            canonical_url: canonical.clone(),
+        }),
+        source_fingerprint: sha256_str(&canonical),
+        revision: 1,
+        flags: DocumentFlags {
+            keyword_blocked: false,
+            blocked_count: 0,
+            keyword_rules_version: keyword_rules_version(),
+        },
+        metadata: DocumentMetadata {
+            author: None,
+            published_at: None,
+            site_name: None,
+            description: None,
+            page_count: None,
+            reading_direction: ReadingDirection::Ltr,
+            extractor_version: label("web.v1"),
+            pipeline_schema_version: 1,
+        },
+        created_at: created_at.clone(),
+        updated_at: created_at.clone(),
+    };
+
+    let client_request_id = args.client_request_id.clone();
+    let job_for_tx = job.clone();
+    let outcome = host
+        .db
+        .write(move |tx| {
+            if let Some(existing) = tx.job_by_client_request_id(&client_request_id)? {
+                return Ok(Some(existing));
+            }
+            tx.insert_document(&document)?;
+            tx.insert_job(&job_for_tx)?;
+            Ok(None)
+        })
+        .map_err(JobFailure::from)?;
+    if let Some(existing) = outcome {
+        return existing_or_conflict(existing, &idempotency_key);
+    }
+    host.store_video_ref(&job.id, InputRef::Web(input));
+    host.enqueue(job.id.clone());
+    host.db.get_job(&job.id).map_err(JobFailure::from)
+}
+
+/// Store-canonical web URL: `http(s)`, no userinfo, no query, no fragment.
+fn canonical_web_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))?;
+    let scheme = if trimmed.starts_with("https://") { "https" } else { "http" };
+    let cut = rest.find(['?', '#']).unwrap_or(rest.len());
+    let rest = &rest[..cut];
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    if host.is_empty() {
+        return None;
+    }
+    let path = &rest[authority_end..];
+    Some(format!("{scheme}://{host}{path}"))
+}
+
+/// Create an audio-file Job from one picked media file.
+///
+/// The file is copied into the persistent Asset store, so the ASR stages read a
+/// store-owned path and the WebView never hands a path to the engine. VAD and
+/// transcription run against the real adapter; a missing weight pauses the Job
+/// with a classified error instead of fabricating cues.
+pub(crate) fn create_audio_job(
+    host: &Host,
+    args: CreateAudioJobArgs,
+) -> Result<JobSummary, JobFailure> {
+    let raw_path = args.audio_path.trim();
+    if raw_path.is_empty() {
+        return Err(JobFailure::invalid("audio_path"));
+    }
+    let source = Path::new(raw_path);
+    if !source.is_file() {
+        return Err(JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.source_unavailable",
+            false,
+        ));
+    }
+    let extension = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .filter(|extension| {
+            matches!(
+                extension.as_str(),
+                "mp3" | "m4a" | "wav" | "flac" | "aac" | "ogg" | "opus"
+            )
+        })
+        .ok_or_else(|| JobFailure::invalid("audio.format"))?;
+    let metadata = std::fs::metadata(source).map_err(|_| {
+        JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
+    })?;
+    if metadata.len() > MAX_AUDIO_BYTES {
+        return Err(JobFailure::invalid("audio.size"));
+    }
+    let bytes = std::fs::read(source).map_err(|_| {
+        JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
+    })?;
+    let resolved = resolve_options(host, &args.options, &args.source_lang, args.target_lang.as_ref())?;
+    let target_lang = resolved.options.target_lang.clone();
+    let input_fingerprint =
+        job_input_digest_for_text(host, &sha256(&bytes).as_str(), &args.source_lang, &target_lang)?;
+    let options_fingerprint = options_digest(&resolved.options);
+    let document_id = new_id();
+    let idempotency_key = idempotency_digest(
+        &args.client_request_id,
+        &document_id,
+        Pipeline::Audio,
+        &input_fingerprint,
+        &options_fingerprint,
+    );
+    if let Some(existing) = fetch_by_request(host, &args.client_request_id)? {
+        return same_request(
+            existing,
+            &input_fingerprint,
+            &options_fingerprint,
+            &idempotency_key,
+        );
+    }
+    let asset_id = new_id();
+    let relative_path =
+        transly_store::Assets::asset_relative_path(&asset_id, &format!("source.{extension}"))
+            .map_err(JobFailure::from)?;
+    let staged = host
+        .assets
+        .prepare_bytes(&relative_path, &bytes)
+        .map_err(JobFailure::from)?;
+    let bytes_hash = staged.sha256().clone();
+    let bytes_size = staged.byte_size();
+    let published = staged.rename().map_err(JobFailure::from)?;
+    let created_at = now();
+    let options = resolved.options.clone();
+    let resolved_owned = ResolvedOptionsCopy::from(&resolved);
+    let job = new_job(
+        document_id.clone(),
+        args.client_request_id.clone(),
+        idempotency_key.clone(),
+        input_fingerprint.clone(),
+        &options,
+        &resolved_owned.as_resolved(),
+        Pipeline::Audio,
+        Stage::Vad,
+        Some(1),
+        created_at.clone(),
+    );
+    let title = source
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or("Audio");
+    let mime = match extension.as_str() {
+        "mp3" => "audio/mpeg",
+        "m4a" | "aac" => "audio/mp4",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "ogg" | "opus" => "audio/ogg",
+        _ => "application/octet-stream",
+    };
+    let document = Document {
+        id: document_id.clone(),
+        kind: DocumentKind::Audio,
+        title: label(title),
+        source_lang: args.source_lang.clone(),
+        target_lang: target_lang.clone(),
+        source_ref: SourceRef::Asset(transly_core::AssetSourceRef {
+            kind: SourceAssetTag::Asset,
+            asset_id: asset_id.clone(),
+        }),
+        source_fingerprint: bytes_hash.clone(),
+        revision: 1,
+        flags: DocumentFlags {
+            keyword_blocked: false,
+            blocked_count: 0,
+            keyword_rules_version: keyword_rules_version(),
+        },
+        metadata: DocumentMetadata {
+            author: None,
+            published_at: None,
+            site_name: None,
+            description: None,
+            page_count: None,
+            reading_direction: ReadingDirection::Ltr,
+            extractor_version: label("audio.v1"),
+            pipeline_schema_version: 1,
+        },
+        created_at: created_at.clone(),
+        updated_at: created_at.clone(),
+    };
+    let asset = Asset {
+        id: asset_id.clone(),
+        document_id: Some(document_id.clone()),
+        job_id: None,
+        parent_asset_id: None,
+        kind: AssetKind::Source,
+        retention: Retention::Persistent,
+        relative_path,
+        sha256: Some(bytes_hash),
+        mime_type: mime.to_owned(),
+        byte_size: bytes_size,
+        page_index: None,
+        width_px: None,
+        height_px: None,
+        duration_ms: None,
+        metadata: AssetMetadata {
+            coordinate_space: None,
+            derivation: None,
+            translation_ids: Vec::new(),
+            model: None,
+        },
+        created_at: created_at.clone(),
+    };
+    let client_request_id = args.client_request_id.clone();
+    let job_for_tx = job.clone();
+    let outcome = host
+        .db
+        .write(move |tx| {
+            if let Some(existing) = tx.job_by_client_request_id(&client_request_id)? {
+                return Ok(Some(existing));
+            }
+            tx.insert_document(&document)?;
+            tx.insert_asset(&asset)?;
+            tx.insert_job(&job_for_tx)?;
+            Ok(None)
+        })
+        .map_err(JobFailure::from)?;
+    if let Some(existing) = outcome {
+        let _ = std::fs::remove_file(published.absolute());
+        return existing_or_conflict(existing, &idempotency_key);
+    }
+    host.enqueue(job.id.clone());
+    host.db.get_job(&job.id).map_err(JobFailure::from)
+}
+
+const MAX_AUDIO_BYTES: u64 = 1024 * 1024 * 1024;
 
 /// A resolved-profile copy that does not borrow the host. Needed because the
 /// writer closure must be `'static`.
@@ -1186,6 +1683,21 @@ pub(crate) fn create_pdf_job(
     host.db.get_job(&job.id).map_err(JobFailure::from)
 }
 
+/// The format a document's own content implies when the caller does not pick
+/// one: transcripts export as SRT, prose as JSON. Page documents keep JSON until
+/// their page export route is wired, so the export never claims a format it
+/// cannot render.
+fn default_export_format(kind: &DocumentKind) -> OutputFormat {
+    match kind {
+        DocumentKind::Subtitle | DocumentKind::Audio | DocumentKind::Speech | DocumentKind::Video => {
+            OutputFormat::Srt
+        }
+        DocumentKind::Text | DocumentKind::Web | DocumentKind::Image | DocumentKind::Comic | DocumentKind::Pdf => {
+            OutputFormat::Json
+        }
+    }
+}
+
 /// A Job that reuses an existing Document and its Segments (retranslate, export,
 /// or a document-asset create). Segment ids are never regenerated here.
 pub(crate) fn create_document_job(
@@ -1229,6 +1741,7 @@ pub(crate) fn create_document_job(
         input_fingerprint,
         &resolved.options,
         &resolved,
+        Pipeline::Capture,
         stage,
         Some(document.revision),
         at,
@@ -1293,7 +1806,9 @@ pub(crate) fn export_document(
     if store_ext::active_job_count(host.db.as_ref(), &document.id).map_err(JobFailure::from)? > 0 {
         return Err(JobFailure::conflict("job.busy"));
     }
-    let output_format = args.output_format.unwrap_or(OutputFormat::Json);
+    let output_format = args
+        .output_format
+        .unwrap_or_else(|| default_export_format(&document.kind));
     let options = JobOptions {
         quality: Quality::Standard,
         target_lang: document.target_lang.clone(),
@@ -1433,6 +1948,62 @@ mod tests {
 
     use transly_runtime::engine::EngineLaunch;
 
+    fn cloud_profile() -> ProviderProfile {
+        serde_json::from_value(serde_json::json!({
+            "id": "019ba100-0000-7000-8000-000000000011",
+            "name": "OpenAI",
+            "kind": "cloud",
+            "revision": 1,
+            "enabled": true,
+            "protocol": "anthropic-messages",
+            "base_url": "https://api.example.com/v1",
+            "api_key_ref": "keychain:transly/openai",
+            "auth_style": "x-api-key",
+            "model_ref": null,
+            "models": { "fast": null, "structured": null, "translate": "gpt", "vision": null },
+            "capabilities": {
+                "effort_levels": ["none", "low"],
+                "json_object": true,
+                "json_schema": true,
+                "max_context": 128000,
+                "stream": true,
+                "thinking_toggle": false,
+                "vision": false
+            },
+            "pricing": { "currency": "USD", "input": 1.0, "output": 2.0, "cache_read": null },
+            "limits": { "concurrency": 2, "rpd": null, "rpm": 60, "tpm": null },
+            "defaults": {
+                "temperature": 0.2,
+                "max_tokens": 4096,
+                "thinking": false,
+                "effort": "none",
+                "response_format": "none"
+            },
+            "transport": { "timeout_ms": 60000, "max_retries": 2, "proxy_ref": null },
+            "headers": {},
+            "runtime": null,
+            "created_at": "2026-12-04T00:00:00.000Z",
+            "updated_at": "2026-12-04T00:00:01.000Z"
+        }))
+        .expect("fixture profile")
+    }
+
+    fn hermetic_job_host(workspace: &std::path::Path) -> crate::jobs::JobHost {
+        let root = tempfile::tempdir().expect("data root");
+        let config = crate::jobs::JobHostConfig::new(
+            root.path().to_path_buf(),
+            EngineLaunch::new("python3"),
+        )
+        .with_workspace(workspace)
+        .without_worker()
+        .with_provider_profile(cloud_profile())
+        .with_provider_credential(transly_runtime::llm::ProviderCredential::new("test-token"))
+        .with_cloud_enabled(true);
+        let host = crate::jobs::JobHost::open_hermetic(config).expect("hermetic host");
+        std::mem::forget(root);
+        host
+    }
+
     fn hermetic_pdf_host(workspace: &std::path::Path) -> crate::jobs::JobHost {
         let root = tempfile::tempdir().expect("data root");
         let config = crate::jobs::JobHostConfig::new(
@@ -1491,6 +2062,106 @@ mod tests {
             .expect("job entity");
         assert_eq!(job.checkpoint.stage, Stage::RenderPages);
 
+        host.shutdown();
+    }
+
+    #[test]
+    fn create_subtitle_job_pins_the_subtitle_pipeline_and_stage() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let srt = workspace.path().join("sample.srt");
+        std::fs::write(&srt, b"1\n00:00:01,000 --> 00:00:03,000\n\xe4\xbb\x8a\xe6\x97\xa5\xe3\x81\xaf\xe6\x99\xb4\xe3\x82\x8c\xe3\x81\xa7\xe3\x81\x99\n").expect("write srt");
+        let host = hermetic_job_host(workspace.path());
+        let value = host
+            .invoke(
+                "create_subtitle_job",
+                serde_json::json!({
+                    "client_request_id": Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap().as_str(),
+                    "srt_path": srt.to_string_lossy(),
+                    "source_lang": "ja",
+                    "target_lang": "zh-Hans",
+                    "options": {},
+                }),
+            )
+            .expect("create_subtitle_job");
+        let summary: JobSummary = serde_json::from_value(value).expect("JobSummary");
+        let document_id = summary.document_id.expect("document_id");
+        let document = host
+            .host()
+            .db
+            .get_document_entity(&document_id)
+            .expect("document");
+        assert_eq!(document.kind, DocumentKind::Subtitle);
+        assert_eq!(document.source_lang.as_str(), "ja");
+        let job = host
+            .host()
+            .db
+            .get_job_entity(&summary.id)
+            .expect("job entity");
+        assert_eq!(job.pipeline, Pipeline::Subtitle);
+        assert_eq!(job.stage, Stage::Segment);
+        host.shutdown();
+    }
+
+    #[test]
+    fn create_web_job_drops_the_query_from_the_stored_source() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let host = hermetic_job_host(workspace.path());
+        let value = host
+            .invoke(
+                "create_web_job",
+                serde_json::json!({
+                    "client_request_id": Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap().as_str(),
+                    "url": "https://example.com/article?utm_source=x#top",
+                    "options": {},
+                }),
+            )
+            .expect("create_web_job");
+        let summary: JobSummary = serde_json::from_value(value).expect("JobSummary");
+        let document = host
+            .host()
+            .db
+            .get_document_entity(&summary.document_id.expect("document_id"))
+            .expect("document");
+        match &document.source_ref {
+            SourceRef::Web(reference) => {
+                assert_eq!(reference.canonical_url, "https://example.com/article");
+            }
+            other => panic!("unexpected source ref {other:?}"),
+        }
+        let job = host.host().db.get_job_entity(&summary.id).expect("job");
+        assert_eq!(job.pipeline, Pipeline::WebLink);
+        assert_eq!(job.stage, Stage::ResolveLink);
+        host.shutdown();
+    }
+
+    #[test]
+    fn create_audio_job_copies_the_media_and_pins_the_audio_pipeline() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let audio = workspace.path().join("sample.wav");
+        std::fs::write(&audio, b"RIFF....WAVE").expect("write audio");
+        let host = hermetic_job_host(workspace.path());
+        let value = host
+            .invoke(
+                "create_audio_job",
+                serde_json::json!({
+                    "client_request_id": Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap().as_str(),
+                    "audio_path": audio.to_string_lossy(),
+                    "source_lang": "ja",
+                    "target_lang": "zh-Hans",
+                    "options": {},
+                }),
+            )
+            .expect("create_audio_job");
+        let summary: JobSummary = serde_json::from_value(value).expect("JobSummary");
+        let document = host
+            .host()
+            .db
+            .get_document_entity(&summary.document_id.expect("document_id"))
+            .expect("document");
+        assert_eq!(document.kind, DocumentKind::Audio);
+        let job = host.host().db.get_job_entity(&summary.id).expect("job");
+        assert_eq!(job.pipeline, Pipeline::Audio);
+        assert_eq!(job.stage, Stage::Vad);
         host.shutdown();
     }
 }

@@ -2,22 +2,85 @@
   "schema_version": 1,
   "surface": "host",
   "commands": [
-    {"name": "create_text_job", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "create_pdf_job", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "create_job", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "get_job", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "cancel_job", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "resume_job", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "list_jobs", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "get_document", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "list_segments", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "read_text_range", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "edit_source", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "submit_manual_translation", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "reorder_segments", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "select_translation", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "retranslate", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "export_document", "implementation": "transly_app::commands::jobs::invoke"},
-    {"name": "list_job_warnings", "implementation": "transly_app::commands::jobs::invoke"}
+    {
+      "name": "create_text_job",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "create_pdf_job",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "create_subtitle_job",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "create_job",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "get_job",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "cancel_job",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "resume_job",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "list_jobs",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "get_document",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "list_segments",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "read_text_range",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "edit_source",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "submit_manual_translation",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "reorder_segments",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "select_translation",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "retranslate",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "export_document",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "list_job_warnings",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "create_web_job",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "create_audio_job",
+      "implementation": "transly_app::commands::jobs::invoke"
+    }
   ]
 }

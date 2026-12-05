@@ -14,7 +14,9 @@ use crate::jobs::error::api_error;
 use crate::jobs::host::Host;
 use crate::jobs::text;
 use crate::jobs::types::{
-    CreateJobArgs, CreatePdfJobArgs, CreateTextJobArgs, EditSourceArgs, ExportDocumentArgs,
+    CreateAudioJobArgs, CreateJobArgs, CreatePdfJobArgs, CreateSubtitleJobArgs, CreateTextJobArgs,
+    CreateWebJobArgs,
+    EditSourceArgs, ExportDocumentArgs,
     JobIdArgs, ListJobsArgs, ListSegmentsArgs, ReadTextRangeArgs, ReorderArgs, RetranslateArgs,
     SelectTranslationArgs, SubmitManualArgs,
 };
@@ -51,6 +53,9 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
     match command {
         "create_text_job" => call!(CreateTextJobArgs, text::create_text_job),
         "create_pdf_job" => call!(CreatePdfJobArgs, text::create_pdf_job),
+        "create_subtitle_job" => call!(CreateSubtitleJobArgs, text::create_subtitle_job),
+        "create_web_job" => call!(CreateWebJobArgs, text::create_web_job),
+        "create_audio_job" => call!(CreateAudioJobArgs, text::create_audio_job),
         "create_job" => call!(CreateJobArgs, text::create_job),
         "get_job" => call!(JobIdArgs, text::get_job),
         "cancel_job" => call!(JobIdArgs, cancel_job),

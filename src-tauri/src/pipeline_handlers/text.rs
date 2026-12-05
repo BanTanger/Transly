@@ -41,6 +41,54 @@ pub(crate) static ROUTES: &[RouteDescriptor] = &[
         ),
         handler: StageHandler::Translate(translate),
     },
+    // Translation is one provider call over text segments, independent of how
+    // the source was produced. Every pipeline that commits text segments reuses
+    // this route instead of registering a second translator.
+    RouteDescriptor {
+        key: RouteKey::new(
+            Pipeline::Subtitle,
+            Stage::Translate,
+            InputSubtype::Text,
+            OutputFormat::None,
+        ),
+        handler: StageHandler::Translate(translate),
+    },
+    RouteDescriptor {
+        key: RouteKey::new(
+            Pipeline::Audio,
+            Stage::Translate,
+            InputSubtype::Text,
+            OutputFormat::None,
+        ),
+        handler: StageHandler::Translate(translate),
+    },
+    RouteDescriptor {
+        key: RouteKey::new(
+            Pipeline::WebLink,
+            Stage::Translate,
+            InputSubtype::Text,
+            OutputFormat::None,
+        ),
+        handler: StageHandler::Translate(translate),
+    },
+    RouteDescriptor {
+        key: RouteKey::new(
+            Pipeline::Speech,
+            Stage::Translate,
+            InputSubtype::Text,
+            OutputFormat::None,
+        ),
+        handler: StageHandler::Translate(translate),
+    },
+    RouteDescriptor {
+        key: RouteKey::new(
+            Pipeline::VideoLink,
+            Stage::Translate,
+            InputSubtype::Text,
+            OutputFormat::None,
+        ),
+        handler: StageHandler::Translate(translate),
+    },
 ];
 
 fn segment(call: SegmentDispatch<'_>) -> Result<SegmentOutput, PipelineDispatchError> {

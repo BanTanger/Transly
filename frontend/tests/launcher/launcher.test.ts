@@ -251,7 +251,7 @@ describe("launcher surface", () => {
     unmount();
   });
 
-  it("renders at most 6 history entries and a reopen shows the previous job", async () => {
+  it("renders at most the recent three and a reopen shows the previous job", async () => {
     const first = mount((t) => {
       t.on("list_jobs", () =>
         ok({
@@ -266,15 +266,15 @@ describe("launcher surface", () => {
 
     await expect
       .poll(() => first.root.querySelectorAll('[data-testid="history-item"]').length)
-      .toBe(6);
+      .toBe(3);
     const items = [...first.root.querySelectorAll<HTMLElement>('[data-testid="history-item"]')];
-    expect(items.length).toBe(6);
+    expect(items.length).toBe(3);
     await expect
       .poll(() =>
         items.filter((item) => (item.querySelector(".history-excerpt")?.textContent ?? "") !== "")
           .length,
       )
-      .toBe(6);
+      .toBe(3);
     for (const item of items) {
       expect(item.querySelector(".history-state")?.textContent).toBeTruthy();
       expect(item.querySelector(".history-excerpt")?.textContent).toBeTruthy();

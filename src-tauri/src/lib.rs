@@ -4,6 +4,7 @@ mod asset_scheme;
 mod bootstrap;
 mod commands;
 pub mod desktop_windows;
+mod dialogs;
 pub mod file_grants;
 pub mod jobs;
 mod logging;
@@ -46,6 +47,7 @@ use crate::ui_dispatch::UiHost;
 /// both exit hooks stop it with a bounded deadline.
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("transly", |app, request| {
             asset_scheme::handle(app, request)
         })
@@ -70,7 +72,8 @@ pub fn run() {
             speech_window::speech_bar_open_region,
             speech_window::speech_bar_close_region,
             speech_window::speech_bar_resize,
-            speech_window::speech_bar_save_position
+            speech_window::speech_bar_save_position,
+            dialogs::desktop_pick_source
         ])
         .setup(|app| {
             // §6 diagnostics must be live before bootstrap and any other

@@ -1,0 +1,168 @@
+/**
+ * Launcher source client (T21).
+ *
+ * The six-mode launcher needs three things the frozen command table cannot
+ * express:
+ *
+ * - the native file picker, a direct Tauri command that answers `string | null`
+ *   instead of a Result envelope (the WebView cannot turn a file input into an
+ *   absolute path);
+ * - `create_subtitle_job`, `create_audio_job`, `create_web_job` and
+ *   `create_job`, which are real host commands but sit outside the §2.9 subset
+ *   mirrored in `commands.generated.ts`;
+ * - the screen-capture session start, which rides the checked `ui_invoke`
+ *   entry and answers the frozen quick-result snapshot.
+ *
+ * Only the picker touches `invoke`; every business call goes through the
+ * injected transport so the Result envelope is parsed in exactly one place.
+ */
+
+import { invoke } from "@tauri-apps/api/core";
+import { EnvelopeError, parseResult, unwrap } from "./envelope";
+import type { IpcTransport } from "./subscription";
+import type { InputVideoRef, JobSummary, Lang } from "../generated/types";
+
+/** File kinds the native picker knows about (`src-tauri/src/dialogs.rs`). */
+export type SourceKind = "subtitle" | "video" | "audio" | "image" | "pdf";
+
+/** The two product screen entries the launcher offers. */
+export type ScreenCaptureKind = "screenshot" | "selection";
+
+/** The quick-result failure the frozen snapshot carries, if any. */
+export interface SourceFailure {
+  readonly code: string;
+  readonly message_key: string;
+  readonly retryable: boolean;
+}
+
+/** The subset of `desktop_quick_result_start`'s snapshot the launcher reads. */
+export interface SourceSnapshot {
+  readonly phase: string;
+  readonly error?: SourceFailure | null;
+}
+
+export interface SubtitleJobInput {
+  readonly client_request_id: string;
+  readonly srt_path: string;
+  readonly source_lang: Lang;
+  readonly options: Readonly<Record<string, unknown>>;
+}
+
+export interface AudioJobInput {
+  readonly client_request_id: string;
+  readonly audio_path: string;
+  readonly source_lang: Lang;
+  readonly options: Readonly<Record<string, unknown>>;
+}
+
+export interface WebJobInput {
+  readonly client_request_id: string;
+  readonly url: string;
+  readonly options: Readonly<Record<string, unknown>>;
+}
+
+export interface VideoJobInput {
+  readonly client_request_id: string;
+  /** The http(s) link; empty when a local file was chosen. */
+  readonly url: string;
+  /** The granted local media path; `null` when a link was pasted. */
+  readonly media_path: string | null;
+}
+
+export interface SourceClient {
+  /** Native file picker; `null` when the user cancels. */
+  pick(kind: SourceKind): Promise<string | null>;
+  createSubtitleJob(input: SubtitleJobInput): Promise<JobSummary>;
+  createAudioJob(input: AudioJobInput): Promise<JobSummary>;
+  createWebJob(input: WebJobInput): Promise<JobSummary>;
+  createVideoJob(input: VideoJobInput): Promise<JobSummary>;
+  startScreenCapture(kind: ScreenCaptureKind): Promise<SourceSnapshot>;
+}
+
+/** Injectable picker so tests never reach the Tauri runtime. */
+export type SourcePicker = (kind: SourceKind) => Promise<string | null>;
+
+const tauriPicker: SourcePicker = (kind) =>
+  invoke<string | null>("desktop_pick_source", { kind });
+
+function isSourceSnapshot(value: unknown): value is SourceSnapshot {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (typeof record["phase"] !== "string") return false;
+  const error = record["error"];
+  if (error === undefined || error === null) return true;
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    typeof (error as Record<string, unknown>)["message_key"] === "string"
+  );
+}
+
+async function readJob(
+  transport: IpcTransport,
+  command: string,
+  args: Readonly<Record<string, unknown>>,
+): Promise<JobSummary> {
+  return unwrap(parseResult<JobSummary>(await transport.invoke(command, args)));
+}
+
+export function createSourceClient(
+  transport: IpcTransport,
+  pick: SourcePicker = tauriPicker,
+): SourceClient {
+  return {
+    pick: (kind) => pick(kind),
+
+    createSubtitleJob: (input) =>
+      readJob(transport, "create_subtitle_job", {
+        client_request_id: input.client_request_id,
+        srt_path: input.srt_path,
+        source_lang: input.source_lang,
+        options: input.options,
+      }),
+
+    createAudioJob: (input) =>
+      readJob(transport, "create_audio_job", {
+        client_request_id: input.client_request_id,
+        audio_path: input.audio_path,
+        source_lang: input.source_lang,
+        options: input.options,
+      }),
+
+    createWebJob: (input) =>
+      readJob(transport, "create_web_job", {
+        client_request_id: input.client_request_id,
+        url: input.url,
+        options: input.options,
+      }),
+
+    createVideoJob: (input) => {
+      // `browser`/`profile_ref` are required by the frozen InputVideoRef; a
+      // launcher video never opens a browser session, so both stay inert and
+      // the granted local path (when present) carries the source.
+      const inputRef: InputVideoRef = {
+        type: "video",
+        url: input.url,
+        browser: "none",
+        profile_ref: "none",
+        media_path: input.media_path,
+      };
+      return readJob(transport, "create_job", {
+        client_request_id: input.client_request_id,
+        pipeline: "video_link",
+        input_ref: inputRef,
+        options: {},
+      });
+    },
+
+    async startScreenCapture(kind) {
+      const snapshot = unwrap(
+        parseResult<unknown>(await transport.invoke("desktop_quick_result_start", { kind })),
+      );
+      if (!isSourceSnapshot(snapshot)) {
+        throw new EnvelopeError("desktop_quick_result_start returned a malformed snapshot");
+      }
+      return snapshot;
+    },
+  };
+}

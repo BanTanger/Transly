@@ -13,7 +13,8 @@ use std::time::Duration;
 use transly_core::{
     AsrCheckpoint, AsrCue, AsrOutput, AsrUnit, ContextMode, EmptyPayload, ErrorCode, ErrorDomain,
     Id, InputAssetRef, InputAssetTag, InputRef, InputSpeechRef, InputSpeechTag, Job, JobError,
-    JobErrorDetails, JobOptions, JobState, Lang, Pipeline, Segment, SegmentFlags, SegmentKind,
+    JobErrorDetails, JobOptions, JobState, Lang, OutputFormat, Pipeline, Segment, SegmentFlags,
+    SegmentKind,
     SegmentUnit, Stage, SubtitleAlignment, SubtitleCue, SubtitleCueSettings, SubtitleRole,
     SubtitleSource, TerminalOutcome, Time, TranslateInputSegment, TranslateOutput, TranslateUnit,
     Translation, TranslationContext, TranslationOrigin, TranslationProvenance, TranslationQa,
@@ -52,7 +53,12 @@ pub(crate) fn run(host: &Arc<Host>) {
             continue;
         }
         match job.pipeline {
-            Pipeline::Capture | Pipeline::Speech | Pipeline::VideoLink => {}
+            Pipeline::Audio
+            | Pipeline::Capture
+            | Pipeline::Speech
+            | Pipeline::Subtitle
+            | Pipeline::WebLink
+            | Pipeline::VideoLink => {}
             _ => {
                 // A pipeline without a worker would sit `queued` forever; fail
                 // fast with a classified error instead.
@@ -86,6 +92,10 @@ pub(crate) fn run(host: &Arc<Host>) {
                 Stage::ScreenKeywords => Ok(()),
                 Stage::Translate => Ok(()),
                 Stage::Export => run_export(host, &mut job),
+                Stage::ResolveLink | Stage::ExtractWeb | Stage::FetchImages => {
+                    run_web(host, &mut job)
+                }
+                Stage::Vad | Stage::Transcribe => run_audio(host, &mut job),
                 Stage::ProbeMedia
                 | Stage::SelectSubtitle
                 | Stage::DownloadSubtitle
@@ -99,25 +109,29 @@ pub(crate) fn run(host: &Arc<Host>) {
         };
         match outcome {
             Ok(()) => {
-                if speech {
-                    // The delivered speech stages end at `transcribe`: the
-                    // complete transcription is committed and the Job succeeds.
-                    // `segment`/`translate`/`reflow`/`export` land with T33/T21.
-                    finish(host, &mut job, JobState::Succeeded, None);
-                } else if job.cancel_requested {
+                if job.cancel_requested {
                     finish(host, &mut job, JobState::Cancelled, None);
-                } else if job.pipeline == Pipeline::VideoLink {
-                    finish(host, &mut job, JobState::Succeeded, None);
                 } else if entry_stage == Stage::Export {
                     finish(host, &mut job, JobState::Succeeded, None);
-                } else if let Err(error) = translate_if_needed(host, &mut job) {
-                    if error.code == ErrorCode::Cancelled || job.cancel_requested {
-                        finish(host, &mut job, JobState::Cancelled, None);
-                    } else {
-                        finish(host, &mut job, JobState::Failed, Some(error));
-                    }
                 } else {
-                    finish(host, &mut job, JobState::Succeeded, None);
+                    // Speech stops at `transcribe` and commits subtitle cues
+                    // only; T21 turns them into sentence segments so the same
+                    // translate/export tail serves every transcript pipeline.
+                    let segmented = if speech {
+                        segments_from_speech_cues(host, &mut job)
+                    } else {
+                        Ok(())
+                    };
+                    match segmented.and_then(|()| finish_job_tail(host, &mut job)) {
+                        Ok(()) => finish(host, &mut job, JobState::Succeeded, None),
+                        Err(error) => {
+                            if error.code == ErrorCode::Cancelled || job.cancel_requested {
+                                finish(host, &mut job, JobState::Cancelled, None);
+                            } else {
+                                finish(host, &mut job, JobState::Failed, Some(error));
+                            }
+                        }
+                    }
                 }
             }
             Err(error) => {
@@ -690,6 +704,83 @@ fn run_speech(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     persist(host, job)
 }
 
+/// Drive one audio-file Job: read the stored source media, run VAD and the
+/// real ASR adapter, commit cues, then segment them for the shared tail.
+fn run_audio(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+    let document_id = job
+        .document_id
+        .clone()
+        .ok_or_else(|| JobFailure::invalid("job.document"))?;
+    let document = host
+        .db
+        .get_document_entity(&document_id)
+        .map_err(JobFailure::from)?;
+    let asset_id =
+        source_asset_id(&document).ok_or_else(|| JobFailure::invalid("job.source"))?;
+    let asset = host.db.get_asset(&asset_id).map_err(JobFailure::from)?;
+    let media_path = host
+        .assets
+        .absolute(&asset.relative_path)
+        .map_err(JobFailure::from)?;
+    let source_lang = document.source_lang.clone();
+    let committed_until_ms = job
+        .checkpoint
+        .asr
+        .as_ref()
+        .map(|checkpoint| checkpoint.committed_until_ms)
+        .unwrap_or(0);
+    let supervisor = host.supervisor.as_ref().ok_or_else(|| {
+        JobFailure::new(ErrorCode::ModelUnavailable, "error.engine_unavailable", false)
+            .at_stage(Stage::Vad)
+    })?;
+    let _vad = dispatch_speech_asr(
+        host,
+        job,
+        &media_path,
+        &source_lang,
+        committed_until_ms,
+        supervisor,
+        Stage::Vad,
+    )?;
+    let transcribed = dispatch_speech_asr(
+        host,
+        job,
+        &media_path,
+        &source_lang,
+        committed_until_ms,
+        supervisor,
+        Stage::Transcribe,
+    )?;
+    if transcribed.cues.is_empty() {
+        return Err(JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.no_audio_track",
+            false,
+        )
+        .at_stage(Stage::Transcribe));
+    }
+    commit_speech_cues(host, &document_id, &transcribed, &source_lang)?;
+    segments_from_speech_cues(host, job)?;
+    let committed_until_ms = transcribed
+        .cues
+        .iter()
+        .map(|cue| cue.end_ms)
+        .max()
+        .unwrap_or(committed_until_ms);
+    job.stage = Stage::Transcribe;
+    job.checkpoint.stage = Stage::Transcribe;
+    job.checkpoint.asr = Some(AsrCheckpoint {
+        asset_id,
+        committed_until_ms,
+        overlap_ms: 0,
+    });
+    job.progress.completed = u64::try_from(transcribed.cues.len()).unwrap_or(0);
+    job.progress.total = Some(job.progress.completed);
+    job.updated_at = now();
+    job.event_seq = job.event_seq.saturating_add(1);
+    persist(host, job)
+}
+
 /// Dispatch one ASR stage for the speech pipeline through the fixed dispatcher.
 fn dispatch_speech_asr(
     host: &Arc<Host>,
@@ -905,7 +996,7 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
                 source_text: candidate.source_text.clone(),
                 source_lang: source_lang.clone(),
                 source_revision: 1,
-                origin_key: origin_key("text.v1", &candidate.origin_locator),
+                origin_key: origin_key(segment_extractor(job.pipeline), &candidate.origin_locator),
                 translatable: !blocked.blocked,
                 flags: SegmentFlags {
                     keyword_blocked: blocked.blocked,
@@ -966,6 +1057,246 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     job.progress.total = Some(count);
     job.updated_at = now();
     job.event_seq = job.event_seq.saturating_add(1);
+    persist(host, job)
+}
+
+/// Drive one web-link Job through resolve, extract and image fetch, then
+/// commit the ordered body units as sentence segments.
+///
+/// The URL never touches disk: the engine reads it from `web-<job>.json` in the
+/// per-Job workspace and the Rust side drops the transient input ref after the
+/// terminal path. A login wall, private target or missing browser is the
+/// engine's classified pause, never an empty body.
+fn run_web(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+    let supervisor = host.supervisor.as_ref().ok_or_else(|| {
+        JobFailure::new(ErrorCode::ModelUnavailable, "error.engine_unavailable", false)
+    })?;
+    let input_ref = host
+        .video_ref(&job.id)
+        .ok_or_else(|| {
+            JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
+        })?;
+    if !matches!(input_ref, InputRef::Web(_)) {
+        return Err(JobFailure::invalid("input_ref.web"));
+    }
+    let input_refs = vec![input_ref];
+    let workspace = host.workspace.as_ref().ok_or_else(|| {
+        JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.workspace_unavailable",
+            false,
+        )
+    })?;
+    crate::pipeline_handlers::web::produce_web_manifest(workspace, &job.id, &input_refs)
+        .map_err(web_manifest_failure)?;
+    let mut observer = HostObserver {
+        host: Arc::clone(host),
+        job_id: job.id.clone(),
+        generation: job.generation,
+        profile_id: job.provider_profile_id.clone(),
+        context_ids: Vec::new(),
+        redacted_ids: Vec::new(),
+    };
+    for (stage, next) in [
+        (Stage::ResolveLink, Stage::ExtractWeb),
+        (Stage::ExtractWeb, Stage::FetchImages),
+        (Stage::FetchImages, Stage::Segment),
+    ] {
+        run_web_stage(host, job, supervisor, &input_refs, &mut observer, stage)?;
+        if stage == Stage::FetchImages {
+            if let Ok(outcome) =
+                crate::pipeline_handlers::web::read_fetch_images_outcome(workspace, &job.id)
+            {
+                if !outcome.asset_missing.is_empty() {
+                    job.warnings.push(transly_core::Warning {
+                        code: transly_core::WarningCode::AssetMissing,
+                        stage: Stage::FetchImages,
+                        segment_ids: Vec::new(),
+                        asset_ids: Vec::new(),
+                        message_key: label("warning.asset_missing"),
+                    });
+                }
+            }
+        }
+        job.stage = next;
+        job.updated_at = now();
+        job.event_seq = job.event_seq.saturating_add(1);
+        persist(host, job)?;
+    }
+    let units = read_web_units(workspace, &job.id)?;
+    commit_web_segments(host, job, units)
+}
+
+fn run_web_stage(
+    host: &Arc<Host>,
+    job: &mut Job,
+    supervisor: &EngineSupervisor,
+    input_refs: &[InputRef],
+    observer: &mut HostObserver,
+    stage: Stage,
+) -> Result<(), JobFailure> {
+    let unit = UnitSpec {
+        stage,
+        unit_key: sha256_str(&format!("web.v1:{}:{}", job.id, stage.as_str())),
+        input_fingerprint: job.input_fingerprint.clone(),
+        execution_fingerprint: job.execution_fingerprint.clone(),
+        payload: UnitPayload::Empty(EmptyPayload {}),
+    };
+    let call = StageCall {
+        pipeline: Pipeline::WebLink,
+        input_subtype: InputSubtype::Web,
+        stage,
+        job_id: &job.id,
+        generation: job.generation,
+        unit: &unit,
+        options: &job.options,
+        input_refs,
+        supervisor,
+        translation: None,
+        observer,
+    };
+    match host.dispatcher.dispatch(call) {
+        Ok(UnitOutput::Empty(_)) => Ok(()),
+        Ok(_) => Err(JobFailure::new(
+            ErrorCode::InternalError,
+            "stage.invalid_output",
+            false,
+        )
+        .at_stage(stage)),
+        Err(failure) => Err(job_failure_from_stage(failure).at_stage(stage)),
+    }
+}
+
+fn web_manifest_failure(
+    error: crate::pipeline_handlers::web::WebManifestError,
+) -> JobFailure {
+    match error {
+        crate::pipeline_handlers::web::WebManifestError::Missing => JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.source_unavailable",
+            false,
+        ),
+        crate::pipeline_handlers::web::WebManifestError::Malformed(_) => {
+            JobFailure::invalid("input_ref.web")
+        }
+        crate::pipeline_handlers::web::WebManifestError::Io(_) => JobFailure::new(
+            ErrorCode::StorageError,
+            "error.storage_error",
+            true,
+        ),
+    }
+    .at_stage(Stage::ResolveLink)
+}
+
+struct WebUnit {
+    text: String,
+    kind: SegmentKind,
+    locator: String,
+}
+
+/// Read `extract_web-<job>.json` into ordered text units. Image units carry no
+/// text and are left for the image capability; they never become empty rows.
+fn read_web_units(workspace: &std::path::Path, job_id: &Id) -> Result<Vec<WebUnit>, JobFailure> {
+    let path = workspace.join(format!("extract_web-{job_id}.json"));
+    let bytes = std::fs::read(&path).map_err(|_| {
+        JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+            .at_stage(Stage::ExtractWeb)
+    })?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
+        JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+            .at_stage(Stage::ExtractWeb)
+    })?;
+    let units = value
+        .get("units")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| {
+            JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+                .at_stage(Stage::ExtractWeb)
+        })?;
+    let mut parsed = Vec::new();
+    for (index, unit) in units.iter().enumerate() {
+        let Some(text) = unit.get("text").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        let kind = match unit.get("kind").and_then(serde_json::Value::as_str) {
+            Some("heading") => SegmentKind::Heading,
+            Some("list_item") => SegmentKind::ListItem,
+            Some("quote") => SegmentKind::Quote,
+            Some("code") => SegmentKind::Code,
+            Some("table_cell") => SegmentKind::TableCell,
+            _ => SegmentKind::Sentence,
+        };
+        let dom = unit
+            .get("dom_path")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("body");
+        parsed.push(WebUnit {
+            text: text.to_owned(),
+            kind,
+            locator: format!("u{index}:{dom}"),
+        });
+    }
+    if parsed.is_empty() {
+        return Err(JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.web_empty",
+            false,
+        )
+        .at_stage(Stage::ExtractWeb));
+    }
+    Ok(parsed)
+}
+
+fn commit_web_segments(
+    host: &Arc<Host>,
+    job: &mut Job,
+    units: Vec<WebUnit>,
+) -> Result<(), JobFailure> {
+    let document_id = job
+        .document_id
+        .clone()
+        .ok_or_else(|| JobFailure::invalid("job.document"))?;
+    let document = host
+        .db
+        .get_document_entity(&document_id)
+        .map_err(JobFailure::from)?;
+    let at = now();
+    let source_lang = document.source_lang.clone();
+    let segments: Vec<Segment> = units
+        .iter()
+        .enumerate()
+        .map(|(index, unit)| {
+            let blocked = screen(&unit.text);
+            Segment {
+                id: deterministic_id(
+                    "transly.segment.v1",
+                    &[document_id.as_str(), &unit.locator],
+                ),
+                document_id: document_id.clone(),
+                ordinal: u32::try_from(index).unwrap_or(u32::MAX),
+                kind: unit.kind.clone(),
+                source_text: unit.text.clone(),
+                source_lang: source_lang.clone(),
+                source_revision: 1,
+                origin_key: origin_key("web.v1", &unit.locator),
+                translatable: !blocked.blocked,
+                flags: SegmentFlags {
+                    keyword_blocked: blocked.blocked,
+                    matched_rule_ids: blocked.rule_ids,
+                    keyword_rules_version: keyword_rules_version(),
+                    needs_review: false,
+                },
+                created_at: at.clone(),
+                updated_at: at.clone(),
+            }
+        })
+        .collect();
+    commit_segments(host, job, &document_id, segments)?;
+    job.stage = Stage::ScreenKeywords;
+    job.checkpoint.stage = Stage::ScreenKeywords;
     persist(host, job)
 }
 
@@ -1066,12 +1397,95 @@ fn run_render_pages(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         }
     }
 
-    job.stage = Stage::Segment;
-    job.progress.completed = 0;
-    job.progress.total = None;
+    // `render_pages` already assembled cross-page sentences; commit them so the
+    // shared translate/export tail runs. The artifact is the only source of
+    // page geometry; a missing one is a classified failure, never success.
+    let segments = read_pdf_segments(workspace, &job.id, &document, &asset_id)?;
+    commit_segments(host, job, &document_id, segments)?;
+    job.stage = Stage::ScreenKeywords;
+    job.checkpoint.stage = Stage::ScreenKeywords;
     job.updated_at = now();
     job.event_seq = job.event_seq.saturating_add(1);
     persist(host, job)
+}
+
+/// Read `render_pages-<job>.json` into ordered sentence segments.
+///
+/// The engine's cross-page assembly is authoritative: one segment per
+/// `segments[]` entry, with the engine's stable origin key. A segment with no
+/// text is a malformed artifact, not an empty success.
+fn read_pdf_segments(
+    workspace: &std::path::Path,
+    job_id: &Id,
+    document: &transly_core::Document,
+    asset_id: &Id,
+) -> Result<Vec<Segment>, JobFailure> {
+    let _ = asset_id;
+    let path = workspace.join(format!("render_pages-{job_id}.json"));
+    let bytes = std::fs::read(&path).map_err(|_| {
+        JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+            .at_stage(Stage::RenderPages)
+    })?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
+        JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+            .at_stage(Stage::RenderPages)
+    })?;
+    let entries = value
+        .get("segments")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| {
+            JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+                .at_stage(Stage::RenderPages)
+        })?;
+    let at = now();
+    let mut segments = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.iter().enumerate() {
+        let source_text = entry
+            .get("source_text")
+            .and_then(serde_json::Value::as_str)
+            .filter(|text| !text.trim().is_empty())
+            .ok_or_else(|| {
+                JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+                    .at_stage(Stage::RenderPages)
+            })?;
+        let locator = entry
+            .get("origin_key")
+            .and_then(serde_json::Value::as_str)
+            .filter(|key| !key.is_empty())
+            .ok_or_else(|| {
+                JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
+                    .at_stage(Stage::RenderPages)
+            })?;
+        let blocked = screen(source_text);
+        segments.push(Segment {
+            id: deterministic_id("transly.segment.v1", &[document.id.as_str(), locator]),
+            document_id: document.id.clone(),
+            ordinal: u32::try_from(index).unwrap_or(u32::MAX),
+            kind: SegmentKind::Sentence,
+            source_text: source_text.to_owned(),
+            source_lang: document.source_lang.clone(),
+            source_revision: 1,
+            origin_key: origin_key("pdf.v1", locator),
+            translatable: !blocked.blocked,
+            flags: SegmentFlags {
+                keyword_blocked: blocked.blocked,
+                matched_rule_ids: blocked.rule_ids,
+                keyword_rules_version: keyword_rules_version(),
+                needs_review: false,
+            },
+            created_at: at.clone(),
+            updated_at: at.clone(),
+        });
+    }
+    if segments.is_empty() {
+        return Err(JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.source_unavailable",
+            false,
+        )
+        .at_stage(Stage::RenderPages));
+    }
+    Ok(segments)
 }
 
 fn pdf_manifest_failure(
@@ -1353,6 +1767,7 @@ fn run_export(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     let target_lang = job.options.target_lang.clone();
     let mut items = Vec::new();
     for (index, segment) in ordered.iter().enumerate() {
+        let times = segment_time_range(segment.origin_key.as_str());
         let versions = store_ext::translations_for_segment(
             host.db.as_ref(),
             &segment.id,
@@ -1393,12 +1808,12 @@ fn run_export(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
             .unwrap_or(false);
         items.push(transly_core::DocumentExportItem {
             ordinal: u32::try_from(index).unwrap_or(u32::MAX),
-            kind: transly_core::DocumentKind::Text,
+            kind: document.kind.clone(),
             source_text: segment.source_text.clone(),
             target_text,
-            start_ms: None,
-            end_ms: None,
-            source: None,
+            start_ms: times.map(|(start, _)| start),
+            end_ms: times.map(|(_, end)| end),
+            source: subtitle_source_for(segment.origin_key.as_str()),
             keyword_blocked: segment.flags.keyword_blocked,
             stale,
             page: None,
@@ -1419,8 +1834,10 @@ fn run_export(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     export
         .validate()
         .map_err(|_| JobFailure::invalid("export.document"))?;
-    let bytes = serde_json::to_vec_pretty(&export)
-        .map_err(|_| JobFailure::invalid("export.document"))?;
+    let output_format = job.options.output_format;
+    let bytes = crate::jobs::export::render_export(&export, output_format).map_err(|error| {
+        JobFailure::invalid(error.message_key()).at_stage(Stage::Export)
+    })?;
     let relative = crate::jobs::export::export_relative_path(
         &document.id,
         document.revision,
@@ -1433,6 +1850,22 @@ fn run_export(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         job.options.output_format,
         job.options.rerun_nonce.as_deref(),
     );
+    // Export identity is deterministic per (document, revision, format,
+    // nonce). A second request for the same artifact — the Job's own tail plus
+    // an explicit export, for example — reuses the committed file instead of
+    // inserting a duplicate Asset row.
+    match host.db.get_asset(&asset_id) {
+        Ok(_existing) => {
+            job.stage = Stage::Export;
+            job.progress.completed = u64::try_from(ordered.len()).unwrap_or(0);
+            job.progress.total = Some(job.progress.completed);
+            job.updated_at = now();
+            job.event_seq = job.event_seq.saturating_add(1);
+            return persist(host, job);
+        }
+        Err(StoreError::NotFound(_)) => {}
+        Err(error) => return Err(JobFailure::from(error).at_stage(Stage::Export)),
+    }
     let final_path = host.assets.absolute(&relative).map_err(JobFailure::from)?;
     if final_path.exists() && !final_path.is_file() {
         return Err(JobFailure::new(
@@ -1456,7 +1889,7 @@ fn run_export(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         retention: transly_core::Retention::Persistent,
         relative_path: published.relative_path().to_owned(),
         sha256: Some(sha),
-        mime_type: "application/json".to_owned(),
+        mime_type: export_mime_type(output_format).to_owned(),
         byte_size: size,
         page_index: None,
         width_px: None,
@@ -1479,6 +1912,133 @@ fn run_export(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     job.updated_at = created_at;
     job.event_seq = job.event_seq.saturating_add(1);
     persist(host, job)
+}
+
+/// The origin-key prefix for a `segment` stage result, so a later export can
+/// tell a subtitle cue from a plain text sentence without guessing.
+fn segment_extractor(pipeline: Pipeline) -> &'static str {
+    match pipeline {
+        Pipeline::Subtitle => "subtitle.v1",
+        _ => "text.v1",
+    }
+}
+
+/// The absolute source time range a segment's origin locator carries.
+///
+/// ASR, speech, hardsub and subtitle locators all end a `:`-separated token
+/// with `<start_ms>-<end_ms>`; a text segment has no such token, so a text
+/// document cannot be exported as a subtitle by accident.
+fn segment_time_range(origin_key: &str) -> Option<(u64, u64)> {
+    for token in origin_key.rsplit(':') {
+        let Some((start, end)) = token.split_once('-') else {
+            continue;
+        };
+        let (Ok(start), Ok(end)) = (start.parse::<u64>(), end.parse::<u64>()) else {
+            continue;
+        };
+        if start < end {
+            return Some((start, end));
+        }
+    }
+    None
+}
+
+/// The source label a subtitle-format export carries for this segment.
+fn subtitle_source_for(origin_key: &str) -> Option<transly_core::SubtitleSource> {
+    if origin_key.starts_with("asr.v1:") {
+        Some(transly_core::SubtitleSource::Asr)
+    } else if origin_key.starts_with("hardsub.v1:") {
+        Some(transly_core::SubtitleSource::Hardsub)
+    } else if origin_key.starts_with("subtitle.v1:") {
+        Some(transly_core::SubtitleSource::Srt)
+    } else {
+        None
+    }
+}
+
+fn export_mime_type(output_format: transly_core::OutputFormat) -> &'static str {
+    match output_format {
+        transly_core::OutputFormat::Json => "application/json",
+        transly_core::OutputFormat::Srt => "application/x-subrip",
+        transly_core::OutputFormat::Ass => "text/x-ssa",
+        transly_core::OutputFormat::Vtt => "text/vtt",
+        transly_core::OutputFormat::Png => "image/png",
+        transly_core::OutputFormat::Webp => "image/webp",
+        transly_core::OutputFormat::Pdf => "application/pdf",
+        transly_core::OutputFormat::None => "application/octet-stream",
+    }
+}
+
+/// Run the shared tail of every source pipeline: translate the committed
+/// segments, then export when this Job asked for a file. A Job created only to
+/// view its result leaves `output_format = none`, so it never writes an export
+/// it did not request.
+fn finish_job_tail(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+    translate_if_needed(host, job)?;
+    if job.options.output_format == OutputFormat::None {
+        return Ok(());
+    }
+    run_export(host, job)
+}
+
+/// Turn the committed speech cues into ordered sentence segments.
+///
+/// The speech pipeline stops at `transcribe`; the subtitle cue rows are the
+/// canonical transcription. Segments keep the cue's absolute time in their
+/// origin locator so the same SRT export renders them without a second pass.
+fn segments_from_speech_cues(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+    let document_id = job
+        .document_id
+        .clone()
+        .ok_or_else(|| JobFailure::invalid("job.document"))?;
+    let document = host
+        .db
+        .get_document_entity(&document_id)
+        .map_err(JobFailure::from)?;
+    let cues = host
+        .db
+        .get_document_subtitle_cues(&document_id)
+        .map_err(JobFailure::from)?;
+    let source: Vec<SubtitleCue> = cues
+        .into_iter()
+        .filter(|cue| cue.role == SubtitleRole::Source)
+        .collect();
+    if source.is_empty() {
+        return Err(JobFailure::invalid("job.segments"));
+    }
+    let at = now();
+    let segments: Vec<Segment> = source
+        .iter()
+        .enumerate()
+        .map(|(index, cue)| {
+            let locator = format!("asr.v1:{}-{}", cue.start_ms, cue.end_ms);
+            let text = cue.lines.join("\n");
+            let blocked = screen(&text);
+            Segment {
+                id: deterministic_id(
+                    "transly.segment.v1",
+                    &[document_id.as_str(), &locator],
+                ),
+                document_id: document_id.clone(),
+                ordinal: u32::try_from(index).unwrap_or(u32::MAX),
+                kind: SegmentKind::Sentence,
+                source_text: text,
+                source_lang: document.source_lang.clone(),
+                source_revision: 1,
+                origin_key: label(&locator),
+                translatable: !blocked.blocked,
+                flags: SegmentFlags {
+                    keyword_blocked: blocked.blocked,
+                    matched_rule_ids: blocked.rule_ids,
+                    keyword_rules_version: keyword_rules_version(),
+                    needs_review: false,
+                },
+                created_at: at.clone(),
+                updated_at: at.clone(),
+            }
+        })
+        .collect();
+    commit_segments(host, job, &document_id, segments)
 }
 
 fn persist_translations(

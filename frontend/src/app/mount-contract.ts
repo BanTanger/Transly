@@ -17,6 +17,7 @@ import type { BackupClient } from "../ipc/backup-client";
 import type { DesktopClient } from "../ipc/desktop-client";
 import type { ModelsClient } from "../ipc/models-client";
 import type { SpeechClient } from "../ipc/speech-client";
+import type { SourceClient } from "../ipc/source-client";
 
 export interface MountContext {
   readonly root: HTMLElement;
@@ -40,6 +41,14 @@ export interface MountContext {
   /** T33 speech surface: recording capture/stop/save and the subtitle-bar
    *  session. Injected into the launcher and the speech-bar window. */
   readonly speech?: SpeechClient;
+  /** T21 six-mode launcher: the native picker, subtitle/audio/web/video Job
+   *  creation and the screen-capture session. The host builds it from the same
+   *  transport. */
+  readonly sources?: SourceClient;
+  /** T21: the element the speech feature mounts into. The launcher re-homes the
+   *  slot inside its 语音 section; the host mounts the feature into it once the
+   *  launcher has placed it. */
+  readonly speechRoot?: HTMLElement;
 }
 
 export type Unmount = () => void;

@@ -69,6 +69,44 @@ pub struct CreatePdfJobArgs {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct CreateSubtitleJobArgs {
+    pub client_request_id: Id,
+    pub srt_path: String,
+    pub source_lang: Lang,
+    #[serde(default)]
+    pub target_lang: Option<Lang>,
+    #[serde(default)]
+    pub options: OptionsArgs,
+}
+
+/// Create an audio-file Job. The chosen media is copied into the persistent
+/// Asset store so the ASR stages read a store-owned path, never a WebView path.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateAudioJobArgs {
+    pub client_request_id: Id,
+    pub audio_path: String,
+    pub source_lang: Lang,
+    #[serde(default)]
+    pub target_lang: Option<Lang>,
+    #[serde(default)]
+    pub options: OptionsArgs,
+}
+
+/// Create a web-link Job from one pasted URL.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateWebJobArgs {
+    pub client_request_id: Id,
+    pub url: String,
+    #[serde(default)]
+    pub source_lang: Option<Lang>,
+    #[serde(default)]
+    pub options: OptionsArgs,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateJobArgs {
     pub client_request_id: Id,
     #[serde(default)]

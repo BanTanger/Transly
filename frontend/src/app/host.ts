@@ -16,6 +16,7 @@ import { createPortableClient } from "../ipc/portable-client";
 import { createProviderClient } from "../ipc/provider-client";
 import { createQuickResultClient } from "../ipc/quick-result-client";
 import { createSettingsClient } from "../ipc/settings-client";
+import { createSourceClient } from "../ipc/source-client";
 import { createSpeechClient } from "../ipc/speech-client";
 import type { IpcChannel, IpcTransport } from "../ipc/subscription";
 import backup from "../features/backup/mount";
@@ -110,6 +111,7 @@ export async function startHost(
   const portable = createPortableClient(transport);
   const backupClient = createBackupClient(transport);
   const speechClient = createSpeechClient(transport);
+  const sources = createSourceClient(transport);
   let status: HostHandle["status"] = "unknown";
   try {
     const reported = await invoke<string>("ui_status");
@@ -118,6 +120,8 @@ export async function startHost(
     status = "unavailable";
   }
   const windowLabel = currentWindowLabel();
+  // Launcher-only: the element the speech feature builds its surface inside.
+  let speechSlot: HTMLElement | null = null;
   if (windowLabel === PREFERENCES_LABEL) {
     // The preferences surface keeps the full 720x520 window; the backup view
     // stacks below it and is reached by scrolling, never by shrinking the
@@ -159,17 +163,21 @@ export async function startHost(
     });
   } else {
     registry.register(launcher);
-    // The recording view is the speech mode of the launcher; it mounts into
-    // its own container below the launcher's translation surface. T21 re-homes
-    // it as one of the six entries.
+    // The recording view is the 语音 mode of the launcher. The host owns the
+    // slot; the launcher places it inside its 语音 section when it mounts, and
+    // this registration (ordered after the launcher) builds the feature's own
+    // surface inside that same slot.
+    speechSlot = document.createElement("div");
+    speechSlot.className = "speech-surface";
     registry.register({
       id: "speech",
       version: 1,
       mount: (mountContext) => {
-        const speechRoot = document.createElement("div");
-        speechRoot.className = "speech-surface";
-        mountContext.root.appendChild(speechRoot);
-        return speech.mount({ ...mountContext, root: speechRoot });
+        const slot = mountContext.speechRoot;
+        if (slot === undefined) {
+          throw new Error("speech mount requires the host speech slot");
+        }
+        return speech.mount({ ...mountContext, root: slot });
       },
     });
   }
@@ -193,6 +201,8 @@ export async function startHost(
     desktop,
     models,
     speech: speechClient,
+    sources,
+    speechRoot: speechSlot ?? undefined,
   };
   registry.mountAll(context);
   return {
