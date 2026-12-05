@@ -32,9 +32,13 @@ export const MAX_UNACKED_EVENTS = 64;
 /** Subscriptions the adapter opens by name; `job.progress | job.state` share one channel. */
 export const JOB_CHANNEL = "job";
 
-/** Tauri `Channel`-shaped handle. `onmessage` is the only required member. */
+/**
+ * Tauri `Channel`-shaped handle. `onmessage` receives the payload Rust sent,
+ * unwrapped: Tauri delivers the deserialized value itself, not a DOM-style
+ * `MessageEvent` with a `data` field.
+ */
 export interface IpcChannel {
-  onmessage: ((event: { readonly data: unknown }) => void) | null;
+  onmessage: ((payload: unknown) => void) | null;
   close?(): void;
 }
 
@@ -284,7 +288,7 @@ export function subscribeJob(
   }
 
   function bind(next: IpcChannel): void {
-    next.onmessage = (event) => handleMessage(event.data);
+    next.onmessage = (payload) => handleMessage(payload);
   }
 
   function detach(): void {
