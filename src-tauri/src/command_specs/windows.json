@@ -2,6 +2,10 @@
   "schema_version": 1,
   "surface": "preferences",
   "commands": [
-    {"name": "open_preferences", "implementation": "transly_app::desktop_windows::open_preferences"}
+    {"name": "open_preferences", "implementation": "transly_app::desktop_windows::open_preferences"},
+    {"name": "desktop_sync", "implementation": "transly_app::desktop_windows::desktop_sync"},
+    {"name": "desktop_show_launcher", "implementation": "transly_app::desktop_windows::desktop_show_launcher"},
+    {"name": "desktop_open_privacy", "implementation": "transly_app::desktop_windows::desktop_open_privacy"},
+    {"name": "tray_status", "implementation": "transly_app::tray::tray_status"}
   ]
 }

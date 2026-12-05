@@ -82,6 +82,59 @@ impl UiHost {
         Some((bytes, content_type(&relative)))
     }
 
+    /// The canonical Settings row, or `None` when no host is mounted.
+    pub fn settings_snapshot(&self) -> Option<transly_core::Settings> {
+        let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+        let host = guard.as_ref()?;
+        host.host()
+            .db
+            .get_settings()
+            .ok()
+            .flatten()
+            .map(|record| record.value)
+            .or_else(|| Some(transly_core::Settings::default()))
+    }
+
+    /// Write one value through the single settings path. The tray uses this for
+    /// the floating-ball toggle; the preferences surface writes through
+    /// `ui_invoke`, which reaches the same function.
+    pub fn replace_settings(
+        &self,
+        value: transly_core::Settings,
+    ) -> Result<transly_core::Settings, ApiError> {
+        let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+        let Some(host) = guard.as_ref() else {
+            return Err(api_error(
+                ErrorCode::InternalError,
+                "error.host_unavailable",
+                true,
+            ));
+        };
+        crate::commands::settings::write(host.host(), value)
+    }
+
+    /// Apply the saved global shortcuts at launch. A conflict leaves that
+    /// action unbound (the registry keeps the previous binding) and is logged;
+    /// it never blocks startup, and the preferences surface offers a rebind.
+    pub fn apply_startup_shortcuts(&self) {
+        let Some(settings) = self.settings_snapshot() else {
+            return;
+        };
+        let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+        if let Some(host) = guard.as_ref() {
+            let conflicts = host
+                .host()
+                .capture
+                .apply_shortcuts_best_effort(&settings.desktop.shortcuts);
+            if !conflicts.is_empty() {
+                eprintln!(
+                    "transly-app warn startup_hotkey_conflicts {:?}",
+                    conflicts
+                );
+            }
+        }
+    }
+
     pub fn shutdown(&self) {
         self.subscriptions.close_all();
         let taken = {

@@ -4,11 +4,15 @@
 //! for [`transly_core::Settings`]. A set is a compare-and-swap on the stored
 //! revision: the command reads the current row, validates the new value and
 //! writes `current + 1`, so two windows cannot silently roll each other back.
+//!
+//! Global shortcuts are applied before the row is written. A conflicting
+//! accelerator therefore returns `HOTKEY_CONFLICT` and the stored value keeps
+//! its old binding; the OS registration never diverges from the canonical row.
 
 use serde::Deserialize;
 use serde_json::Value;
 
-use transly_core::{ApiError, ErrorCode, Id, Settings, Validate};
+use transly_core::{ApiError, ErrorCode, Id, Settings, Shortcuts, Validate};
 use transly_store::Database;
 
 use crate::jobs::error::api_error;
@@ -29,12 +33,9 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
             let args: SettingsSetArgs = serde_json::from_value(arguments).map_err(|_| {
                 api_error(ErrorCode::InvalidArgument, "command.invalid_arguments", false)
             })?;
-            Ok(to_value(set_into(host.db.as_ref(), args.value)?)?)
+            Ok(to_value(write(host, args.value)?)?)
         }
-        "settings_reset" => Ok(to_value(set_into(
-            host.db.as_ref(),
-            Settings::default(),
-        )?)?),
+        "settings_reset" => Ok(to_value(write(host, Settings::default())?)?),
         _ => Err(api_error(
             ErrorCode::InvalidArgument,
             "command.unknown",
@@ -47,10 +48,30 @@ fn get_from(db: &Database) -> Result<Settings, ApiError> {
     Ok(current(db)?.2)
 }
 
-fn set_into(db: &Database, value: Settings) -> Result<Settings, ApiError> {
+/// Validate, bind the shortcuts, then persist. Kept separate from
+/// [`set_into`] so the tray and the startup sync reuse the same order.
+pub(crate) fn write(host: &Host, value: Settings) -> Result<Settings, ApiError> {
     value
         .validate()
         .map_err(|_| api_error(ErrorCode::InvalidArgument, "settings.invalid", false))?;
+    // Only a shortcut that actually changed needs the OS. Rewriting an
+    // unrelated preference must not depend on the platform being able to bind
+    // (a headless run, or a key another app already owns).
+    let previous = get_from(host.db.as_ref())?;
+    if previous.desktop.shortcuts != value.desktop.shortcuts {
+        apply_shortcuts(host, &value.desktop.shortcuts)?;
+    }
+    set_into(host.db.as_ref(), value)
+}
+
+/// Register the four Settings bindings transactionally.
+pub(crate) fn apply_shortcuts(host: &Host, shortcuts: &Shortcuts) -> Result<(), ApiError> {
+    host.capture
+        .apply_shortcuts(shortcuts)
+        .map_err(crate::commands::capture::capture_error)
+}
+
+fn set_into(db: &Database, value: Settings) -> Result<Settings, ApiError> {
     let (revision, default_provider, _) = current(db)?;
     db.write_settings(
         revision.saturating_add(1).max(1),

@@ -39,6 +39,70 @@ impl CaptureState {
             shortcuts: Mutex::new(ShortcutRegistry::new()),
         }
     }
+
+    /// Register every binding that is free, and report the actions that could
+    /// not be bound. Startup uses this: one conflicting default must leave only
+    /// that action unbound, never unbind the working ones.
+    pub(crate) fn apply_shortcuts_best_effort(
+        &self,
+        shortcuts: &transly_core::Shortcuts,
+    ) -> Vec<ShortcutAction> {
+        let wanted = [
+            (ShortcutAction::Launcher, shortcuts.launcher.clone()),
+            (ShortcutAction::Selection, shortcuts.selection.clone()),
+            (ShortcutAction::Screenshot, shortcuts.screenshot.clone()),
+            (ShortcutAction::Speech, shortcuts.speech.clone()),
+        ];
+        let mut registry = self
+            .shortcuts
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let mut conflicts = Vec::new();
+        for (action, binding) in wanted {
+            if registry.bind(&*self.platform, action, binding).is_err() {
+                conflicts.push(action);
+            }
+        }
+        conflicts
+    }
+
+    /// Apply the canonical Settings bindings as one transaction.
+    ///
+    /// Each action keeps one binding. A conflict on any action rolls back the
+    /// actions already rebound in this call and returns
+    /// [`CaptureError::HotkeyConflict`], so the caller can refuse the settings
+    /// write and the old accelerators stay live (`20-desktop-integration.md`
+    /// §4: register first, persist only after success).
+    pub(crate) fn apply_shortcuts(
+        &self,
+        shortcuts: &transly_core::Shortcuts,
+    ) -> Result<(), CaptureError> {
+        let wanted = [
+            (ShortcutAction::Launcher, shortcuts.launcher.clone()),
+            (ShortcutAction::Selection, shortcuts.selection.clone()),
+            (ShortcutAction::Screenshot, shortcuts.screenshot.clone()),
+            (ShortcutAction::Speech, shortcuts.speech.clone()),
+        ];
+        let mut registry = self
+            .shortcuts
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let previous = registry.snapshot();
+        for (action, binding) in &wanted {
+            if let Err(error) = registry.bind(&*self.platform, *action, binding.clone()) {
+                // Roll back every action this call already rebound, in reverse,
+                // so a failed batch leaves exactly the old bindings registered.
+                for (action, _) in wanted.iter().rev() {
+                    let old = previous.get(action).cloned().flatten();
+                    if registry.binding(*action) != old.as_ref() {
+                        let _ = registry.bind(&*self.platform, *action, old);
+                    }
+                }
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -345,7 +409,7 @@ fn ensure_permission(state: &CaptureState, capability: Capability) -> Result<(),
 
 /// Map a capture failure to a frozen [`ApiError`]. `message_key` carries the
 /// transport-level classification so the WebView can localize the behaviour.
-fn capture_error(error: CaptureError) -> ApiError {
+pub(crate) fn capture_error(error: CaptureError) -> ApiError {
     let (code, message_key) = match error {
         CaptureError::PermissionDenied => (ErrorCode::PermissionDenied, "capture.permission_denied"),
         CaptureError::HotkeyConflict => (ErrorCode::InvalidArgument, "capture.hotkey_conflict"),

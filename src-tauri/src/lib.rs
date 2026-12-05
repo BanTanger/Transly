@@ -15,6 +15,7 @@ pub mod quick_result;
 pub mod ui_dispatch;
 mod ui_registry;
 pub mod ui_subscription;
+pub mod tray;
 
 pub use bootstrap::{
     BootstrapError, BootstrapStatus, BuildManifest, DesktopRuntime, PackageLayout,
@@ -27,7 +28,7 @@ pub use pipeline_handlers::image::{
     produce_page_manifest, PageManifest, PageManifestError,
 };
 
-use tauri::{Manager, Runtime};
+use tauri::{Emitter, Manager, Runtime};
 
 use crate::ui_dispatch::UiHost;
 
@@ -46,12 +47,17 @@ pub fn run() {
             ui_dispatch::desktop_subscribe,
             ui_dispatch::desktop_ack,
             desktop_windows::open_preferences,
+            desktop_windows::desktop_sync,
+            desktop_windows::desktop_show_launcher,
+            desktop_windows::desktop_open_privacy,
+            tray::tray_status,
             quick_result::quick_result_trigger,
             quick_result::quick_result_close_window
         ])
         .setup(|app| {
             bootstrap::install(&app.handle());
             install_job_host(&app.handle());
+            install_resident_entry(&app.handle());
             // Smoke hook: open the preferences window on launch so the host
             // suite can capture it without a launcher entry (T21).
             if std::env::var_os("TRANSLY_SMOKE_OPEN_PREFERENCES").is_some() {
@@ -87,6 +93,52 @@ pub fn run() {
             }
         }
     });
+}
+
+/// Install the resident entry: tray, saved global shortcuts, the floating ball
+/// and the close behavior.
+///
+/// A tray that fails to build is recorded as unavailable, and the launcher
+/// close handler then exits instead of hiding, so the app can never keep
+/// running with no visible way to quit it.
+fn install_resident_entry<R: Runtime>(app: &tauri::AppHandle<R>) {
+    let tray = tray::install(app);
+    let tray_available = tray.is_available();
+    app.manage(tray);
+
+    if let Some(ui) = app.try_state::<UiHost>() {
+        ui.apply_startup_shortcuts();
+        if let Some(settings) = ui.settings_snapshot() {
+            let ball = &settings.desktop.floating_ball;
+            if let Err(error) =
+                desktop_windows::sync_floating_ball(app, ball.enabled, (ball.x, ball.y))
+            {
+                eprintln!("transly-app warn startup_floating_ball {error}");
+            }
+        }
+    }
+
+    if let Some(window) = app.get_webview_window(desktop_windows::LAUNCHER_LABEL) {
+        let handle = app.clone();
+        window.on_window_event(move |event| {
+            let tauri::WindowEvent::CloseRequested { api, .. } = event else {
+                return;
+            };
+            match desktop_windows::close_behavior(tray_available) {
+                desktop_windows::CloseBehavior::Hide => {
+                    api.prevent_close();
+                    let _ = desktop_windows::hide_launcher(&handle);
+                    if desktop_windows::take_close_hint() {
+                        let _ = handle.emit(
+                            "transly://desktop",
+                            serde_json::json!({ "action": "hidden_to_tray" }),
+                        );
+                    }
+                }
+                desktop_windows::CloseBehavior::Exit => handle.exit(0),
+            }
+        });
+    }
 }
 
 /// Mount the one Job host over the engine the bootstrap already owns.
