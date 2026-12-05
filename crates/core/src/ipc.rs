@@ -953,6 +953,10 @@ pub struct InputVideoRef {
     pub browser: Browser,
     /// Opaque Rust-issued session handle, never a filesystem path.
     pub profile_ref: Label,
+    /// The granted local media path for a local-file video input. When set, the
+    /// ref names a local container instead of an http(s) link; ``url`` is empty.
+    #[serde(deserialize_with = "crate::values::required_nullable")]
+    pub media_path: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -976,6 +980,10 @@ pub struct InputSpeechRef {
 pub struct TransportError {
     pub code: TransportCode,
     pub retryable: bool,
+    /// An additive closed domain code (``VL_*``) carried by a classified
+    /// capability failure; ``null`` for pure transport faults.
+    #[serde(deserialize_with = "crate::values::required_nullable")]
+    pub domain_code: Option<VideoLinkError>,
 }
 
 impl Validate for TransportError {
@@ -1303,10 +1311,23 @@ impl Validate for InputWebRef {
 
 impl Validate for InputVideoRef {
     fn validate(&self) -> Validation {
-        if self.url.starts_with("https://") || self.url.starts_with("http://") {
-            Ok(())
-        } else {
-            Err("INVALID_ARGUMENT")
+        match &self.media_path {
+            // A local-file input: a granted path, no link URL.
+            Some(path) => {
+                if path.is_empty() {
+                    Err("INVALID_ARGUMENT")
+                } else {
+                    Ok(())
+                }
+            }
+            // A link input: a single http(s) URL.
+            None => {
+                if self.url.starts_with("https://") || self.url.starts_with("http://") {
+                    Ok(())
+                } else {
+                    Err("INVALID_ARGUMENT")
+                }
+            }
         }
     }
 }

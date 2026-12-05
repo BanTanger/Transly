@@ -134,7 +134,7 @@ def test_entrypoint_rejects_oversized_inbound_frame_and_keeps_serving() -> None:
         reader = _PipeReader(proc.stdout)
         error = reader.read(3.0)
         assert error["kind"] == "error"
-        assert error["error"] == {"code": "IPC_FRAME_TOO_LARGE", "retryable": False}
+        assert error["error"] == {"code": "IPC_FRAME_TOO_LARGE", "retryable": False, "domain_code": None}
         _send(proc, hello_frame(generation=5))
         assert reader.read(2.0)["result"] == {"state": "ready"}
         code, remaining, stderr = _finish(proc)

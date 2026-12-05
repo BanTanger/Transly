@@ -579,6 +579,7 @@ fn run_ocr(
             code,
             message_key,
             retryable,
+            ..
         }) => return Err(api_error(code, message_key, retryable)),
     };
     let text = read_ocr_text(host, &job_id)?;

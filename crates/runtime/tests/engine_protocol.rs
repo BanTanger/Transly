@@ -265,7 +265,7 @@ fn missing_release_capability_never_confirms_and_stops_the_owned_process() {
     let released_generation = supervisor.generation();
     let result = supervisor.release_gpu(id());
     assert!(matches!(result, Err(EngineError::Transport {
-        code: transly_core::TransportCode::EngineCrashed, retryable: true,
+        code: transly_core::TransportCode::EngineCrashed, retryable: true, ..
     })), "missing release must be classified, got {result:?}");
 
     // No acknowledgement was received, so the process the supervisor owned

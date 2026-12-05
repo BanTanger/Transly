@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use transly_core::{
-    ContextMode, ErrorCode, Id, InputAssetRef, InputAssetTag, InputRef, Job, JobError, JobErrorDetails, JobOptions, JobState, Segment,
+    ContextMode, ErrorCode, ErrorDomain, Id, InputAssetRef, InputAssetTag, InputRef, Job, JobError, JobErrorDetails, JobOptions, JobState, Segment,
     SegmentFlags, SegmentKind, SegmentUnit, Stage, TerminalOutcome, Time, TranslateInputSegment,
     TranslateOutput, TranslateUnit, Translation, TranslationContext, TranslationOrigin,
     TranslationProvenance, TranslationQa, TranslationUsage, UnitOutput, UnitPayload, UnitSpec,
@@ -159,8 +159,7 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
             .at_stage(Stage::Segment))
         }
         Err(failure) => {
-            return Err(JobFailure::new(failure.code, failure.message_key, failure.retryable)
-                .at_stage(Stage::Segment))
+            return Err(job_failure_from_stage(failure).at_stage(Stage::Segment))
         }
     };
 
@@ -452,8 +451,7 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
             .at_stage(Stage::Translate))
         }
         Err(failure) => {
-            return Err(JobFailure::new(failure.code, failure.message_key, failure.retryable)
-                .at_stage(Stage::Translate))
+            return Err(job_failure_from_stage(failure).at_stage(Stage::Translate))
         }
     };
     if let Some(runtime) = local_runtime.as_mut() {
@@ -801,11 +799,25 @@ fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>
     host.forget_token(&job.id);
 }
 
+/// Convert a dispatcher `StageFailure` into the job-layer failure, keeping any
+/// video-link domain code so `Job.error.domain_code` is populated.
+fn job_failure_from_stage(failure: crate::jobs::dispatch::StageFailure) -> JobFailure {
+    let mut job = JobFailure::new(failure.code, failure.message_key, failure.retryable);
+    if let Some(code) = failure.domain_code {
+        job = job.domain_code(code);
+    }
+    job
+}
+
 fn job_error(failure: &JobFailure) -> JobError {
+    let (domain, domain_code) = match failure.domain_code {
+        Some(code) => (Some(ErrorDomain::VideoLink), Some(code)),
+        None => (None, None),
+    };
     JobError {
         code: failure.code,
-        domain: None,
-        domain_code: None,
+        domain,
+        domain_code,
         stage: failure.stage.unwrap_or(Stage::Segment),
         retryable: failure.retryable,
         message_key: label(failure.message_key),

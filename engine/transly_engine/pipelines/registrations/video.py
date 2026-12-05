@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from transly_engine.pipelines.registry import Route
-from transly_engine.protocol.errors import CapabilityUnavailable
+from transly_engine.protocol.errors import CapabilityFailure, CapabilityUnavailable
 from transly_engine.subtitle import parse_document
 from transly_engine.video.cookies.errors import VideoLinkError
 from transly_engine.video.resolve import MediaError, MediaInfo, SubtitleChoice, probe_local_file, resolve_link
@@ -130,7 +130,24 @@ def _write_cues(context: Any, stage: str, cues: list[Mapping[str, Any]]) -> None
     )
 
 
+# Transient classes the Job may auto-retry after the fixed backoff; every other
+# closed VL_* code is deterministic (login, region, too-large, no-audio, ...).
+_RETRYABLE_DOMAIN_CODES = frozenset(
+    {
+        VideoLinkError.RATE_LIMITED.value,
+        VideoLinkError.TIMEOUT.value,
+        VideoLinkError.NETWORK.value,
+    }
+)
+
+
 def _failure(error: Exception) -> None:
+    if isinstance(error, MediaError):
+        raise CapabilityFailure(
+            error.code.value,
+            detail=error.detail,
+            retryable=error.code.value in _RETRYABLE_DOMAIN_CODES,
+        ) from error
     raise CapabilityUnavailable(str(error)) from error
 
 

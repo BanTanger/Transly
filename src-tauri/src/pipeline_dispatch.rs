@@ -261,6 +261,7 @@ fn dispatch_translate(
                     code: ErrorCode::LocalInferenceFailed,
                     message_key: "stage.local_runtime_missing",
                     retryable: false,
+                    domain_code: None,
                 })
             }
         },
@@ -455,26 +456,31 @@ fn failure(error: PipelineDispatchError) -> StageFailure {
             code: ErrorCode::InternalError,
             message_key: "pipeline.registry_invalid",
             retryable: false,
+            domain_code: None,
         },
         PipelineDispatchError::NotImplemented(_) => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "pipeline.not_implemented",
             retryable: false,
+            domain_code: None,
         },
         PipelineDispatchError::RegistryInvalid => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "pipeline.registry_invalid",
             retryable: false,
+            domain_code: None,
         },
         PipelineDispatchError::Busy => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "pipeline.busy",
             retryable: true,
+            domain_code: None,
         },
         PipelineDispatchError::Closed => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "pipeline.closed",
             retryable: false,
+            domain_code: None,
         },
         PipelineDispatchError::Engine(error) => engine_failure(error),
         PipelineDispatchError::Llm(error) => translation_failure(error),
@@ -482,11 +488,13 @@ fn failure(error: PipelineDispatchError) -> StageFailure {
             code: ErrorCode::InternalError,
             message_key: "stage.invalid_output",
             retryable: false,
+            domain_code: None,
         },
         PipelineDispatchError::PageManifest(_) => StageFailure {
             code: ErrorCode::SourceUnavailable,
             message_key: "stage.page_manifest_unavailable",
             retryable: false,
+            domain_code: None,
         },
         PipelineDispatchError::WebManifest(_) => StageFailure {
             code: ErrorCode::SourceUnavailable,
@@ -503,25 +511,35 @@ fn engine_failure(error: EngineError) -> StageFailure {
             code: ErrorCode::ModelUnavailable,
             message_key: "stage.engine_not_ready",
             retryable: true,
+            domain_code: None,
         },
         EngineError::InvalidRequest(_) | EngineError::InvalidFrame(_) => {
             invalid_argument("stage.invalid_request")
         }
-        EngineError::Transport { code, retryable } => StageFailure {
-            code: transport_job_error(code).unwrap_or(ErrorCode::InternalError),
-            message_key: "stage.engine_transport",
-            retryable,
-        },
+        EngineError::Transport { code, retryable, domain_code } => {
+            let failure = StageFailure {
+                code: transport_job_error(code).unwrap_or(ErrorCode::InternalError),
+                message_key: "stage.engine_transport",
+                retryable,
+                domain_code: None,
+            };
+            match domain_code {
+                Some(code) => failure.domain_code(code),
+                None => failure,
+            }
+        }
         EngineError::StaleGeneration => cancelled(),
         EngineError::Timeout | EngineError::HandshakeTimeout => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "stage.engine_timeout",
             retryable: false,
+            domain_code: None,
         },
         _ => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "stage.engine_failed",
             retryable: false,
+            domain_code: None,
         },
     }
 }
@@ -534,6 +552,7 @@ fn translation_failure(error: LlmError) -> StageFailure {
         code: error.code(),
         message_key: "stage.translation_failed",
         retryable: !matches!(error.failure_class(), FailureClass::Deterministic),
+        domain_code: None,
     }
 }
 
@@ -542,6 +561,7 @@ fn cancelled() -> StageFailure {
         code: ErrorCode::Cancelled,
         message_key: "stage.cancelled",
         retryable: false,
+        domain_code: None,
     }
 }
 
@@ -550,5 +570,6 @@ fn invalid_argument(message_key: &'static str) -> StageFailure {
         code: ErrorCode::InvalidArgument,
         message_key,
         retryable: false,
+        domain_code: None,
     }
 }

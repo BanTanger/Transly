@@ -84,6 +84,9 @@ pub struct StageFailure {
     pub code: ErrorCode,
     pub message_key: &'static str,
     pub retryable: bool,
+    /// An additive closed ``VL_*`` code when a video-link stage failed with a
+    /// domain rejection; ``None`` for text/image/ASR and registry failures.
+    pub domain_code: Option<transly_core::VideoLinkError>,
 }
 
 impl StageFailure {
@@ -92,11 +95,17 @@ impl StageFailure {
             code,
             message_key,
             retryable: false,
+            domain_code: None,
         }
     }
 
     pub fn retryable(mut self, retryable: bool) -> Self {
         self.retryable = retryable;
+        self
+    }
+
+    pub fn domain_code(mut self, domain_code: transly_core::VideoLinkError) -> Self {
+        self.domain_code = Some(domain_code);
         self
     }
 }

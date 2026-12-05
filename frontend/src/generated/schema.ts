@@ -2091,6 +2091,13 @@ export const contractsSchema: AnySchemaObject =   {
           "browser": {
             "$ref": "#/$defs/Browser"
           },
+          "media_path": {
+            "description": "The granted local media path for a local-file video input. When set, the ref names a local container instead of an http(s) link; ``url`` is empty.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "profile_ref": {
             "$ref": "#/$defs/Label",
             "description": "Opaque Rust-issued session handle, never a filesystem path."
@@ -2104,6 +2111,7 @@ export const contractsSchema: AnySchemaObject =   {
         },
         "required": [
           "browser",
+          "media_path",
           "profile_ref",
           "type",
           "url"
@@ -5671,12 +5679,24 @@ export const contractsSchema: AnySchemaObject =   {
           "code": {
             "$ref": "#/$defs/TransportCode"
           },
+          "domain_code": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VideoLinkError"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An additive closed domain code (``VL_*``) carried by a classified capability failure; ``null`` for pure transport faults."
+          },
           "retryable": {
             "type": "boolean"
           }
         },
         "required": [
           "code",
+          "domain_code",
           "retryable"
         ],
         "type": "object"

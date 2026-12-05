@@ -1959,6 +1959,7 @@ impl Sample {
             error: TransportError {
                 code: TransportCode::EngineNotReady,
                 retryable: true,
+                domain_code: None,
             },
         }
     }

@@ -188,6 +188,7 @@ export const fixtures: readonly ContractFixture[] = [
         "engine_generation": 3,
         "error": {
           "code": "ENGINE_NOT_READY",
+          "domain_code": null,
           "retryable": true
         },
         "kind": "error",

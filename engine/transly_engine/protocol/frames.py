@@ -219,11 +219,18 @@ def error_frame(
     engine_generation: int | None,
     code: TransportCode,
     retryable: bool,
+    *,
+    domain_code: str | None = None,
 ) -> dict[str, Any]:
+    error: dict[str, Any] = {
+        "code": code.value,
+        "retryable": retryable,
+        "domain_code": domain_code,
+    }
     return {
         "v": 1,
         "kind": "error",
         "request_id": safe_request_id(request_id),
         "engine_generation": safe_generation(engine_generation),
-        "error": {"code": code.value, "retryable": retryable},
+        "error": error,
     }

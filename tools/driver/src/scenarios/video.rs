@@ -195,6 +195,7 @@ fn video_refs(url: &str) -> Vec<InputRef> {
         url: url.to_owned(),
         browser: Browser::None,
         profile_ref: Label::try_from("fixture".to_owned()).expect("label"),
+        media_path: None,
     })]
 }
 

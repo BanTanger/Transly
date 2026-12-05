@@ -16,7 +16,7 @@ from transly_engine.pipelines.registry import (
     load_builtin_registry,
 )
 from transly_engine.pipelines.dispatch import build_dispatcher
-from transly_engine.protocol.errors import CapabilityUnavailable
+from transly_engine.protocol.errors import CapabilityFailure, CapabilityUnavailable
 from transly_engine.video import fixtures
 
 FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures"
@@ -138,11 +138,12 @@ def test_dispatcher_playlist_is_classified_failure(monkeypatch, tmp_path):
     monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
     fixtures.configure_test_fixtures(FIXTURE_ROOT)
     dispatcher = build_dispatcher()
-    with pytest.raises(CapabilityUnavailable) as exc:
+    with pytest.raises(CapabilityFailure) as exc:
         dispatcher.dispatch(
             video_context("probe_media", url="https://fixture.test/playlist", job_id="playlist")
         )
-    assert "VL_NOT_SINGLE_MEDIA" in str(exc.value)
+    assert exc.value.domain_code == "VL_NOT_SINGLE_MEDIA"
+    assert exc.value.retryable is False
 
 
 def test_dispatcher_unconfigured_fixture_is_capability_unavailable(monkeypatch, tmp_path):

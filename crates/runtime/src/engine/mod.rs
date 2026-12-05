@@ -17,7 +17,7 @@ pub use supervisor::{
 };
 pub use transport::Diagnostics;
 
-use transly_core::TransportCode;
+use transly_core::{TransportCode, VideoLinkError};
 
 /// The only protocol version this build speaks.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -77,7 +77,13 @@ pub enum EngineError {
     ProtocolMismatch,
     Cancelled,
     InvalidRequest(&'static str),
-    Transport { code: TransportCode, retryable: bool },
+    Transport {
+        code: TransportCode,
+        retryable: bool,
+        /// An additive closed domain code (``VL_*``) a classified capability
+        /// failure carried across the engine boundary.
+        domain_code: Option<VideoLinkError>,
+    },
 }
 
 impl std::fmt::Display for EngineError {
@@ -100,8 +106,12 @@ impl std::fmt::Display for EngineError {
             EngineError::ProtocolMismatch => formatter.write_str("engine protocol mismatch"),
             EngineError::Cancelled => formatter.write_str("engine cancelled the request"),
             EngineError::InvalidRequest(detail) => write!(formatter, "invalid engine request: {detail}"),
-            EngineError::Transport { code, retryable } => {
-                write!(formatter, "engine error {} (retryable={retryable})", code.as_str())
+            EngineError::Transport { code, retryable, domain_code } => {
+                write!(formatter, "engine error {} (retryable={retryable})", code.as_str())?;
+                if let Some(domain) = domain_code {
+                    write!(formatter, " domain={}", domain.as_str())?;
+                }
+                Ok(())
             }
         }
     }
