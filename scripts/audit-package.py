@@ -832,7 +832,10 @@ class EngineProcess:
             else:
                 try:
                     os.killpg(self.process.pid, signal.SIGKILL)
-                except ProcessLookupError:
+                except (ProcessLookupError, PermissionError):
+                    # The process group already dissolved (the engine exited on
+                    # its own between ``poll`` and the signal). There is nothing
+                    # left to kill; ``wait`` below reaps the process.
                     pass
             try:
                 self.process.wait(timeout=3)
@@ -1381,7 +1384,6 @@ def build_freeze_record(
         "build_id": document.get("build_id"),
         "profile": document.get("profile"),
         "source_commit": document.get("source_commit"),
-        "app": _relative(package, repo_root),
         "install_path": INSTALL_PATHS.get(document.get("platform", ""), "unknown"),
         "manifest_digest": "sha256:"
         + hashlib.sha256(
