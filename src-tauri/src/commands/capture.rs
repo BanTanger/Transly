@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use transly_capture::{
     assist, auto_selection_allowed, plan_capture, read_selection, Capability, CaptureError,
     CapturedFrame, Display, PermissionStatus, PermissionTracker, Platform, Rect, Region,
-    ShortcutAction, ShortcutRegistry, SystemClock,
+    Screenshot, ShortcutAction, ShortcutRegistry, SystemClock,
 };
 use transly_core::{Accelerator, ApiError, ErrorCode};
 
@@ -221,13 +221,38 @@ fn bind_shortcut(
 }
 
 /// Capture a physical-pixel region on one display, excluding app overlays.
+///
+/// `desktop_start_capture` reports the frame geometry; it never encodes a PNG
+/// and then discards the bytes. Only the quick-result OCR stage asks for the
+/// encoded frame through [`capture_region_png`].
 fn screenshot(state: &CaptureState, args: ScreenshotArgs) -> Result<Value, ApiError> {
-    let shot = capture_region_png(state, args.display_id, args.rect, &[])?;
+    let shot = capture_region(state, args.display_id, args.rect)?;
     Ok(json!({
         "display_id": shot.region.display_id,
         "width": shot.width,
         "height": shot.height,
     }))
+}
+
+/// Capture one region as metadata only (physical pixel size). The raw pixels
+/// stay inside the platform; callers that need bytes use [`capture_region_png`].
+fn capture_region(
+    state: &CaptureState,
+    display_id: u32,
+    rect: Rect,
+) -> Result<Screenshot, ApiError> {
+    ensure_permission(state, Capability::ScreenCapture)?;
+    let region = Region {
+        display_id: transly_capture::DisplayId(display_id),
+        rect,
+    };
+    let layout = state.platform.displays();
+    let overlays = state.platform.overlays();
+    let plan = plan_capture(&layout, region, &overlays).map_err(capture_error)?;
+    state
+        .platform
+        .capture(plan.region, &plan.hide)
+        .map_err(capture_error)
 }
 
 /// Capture one region as real PNG bytes for the OCR stage.

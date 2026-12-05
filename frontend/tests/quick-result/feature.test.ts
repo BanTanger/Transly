@@ -168,6 +168,60 @@ describe("quick-result feature", () => {
     unmount();
   });
 
+  it("hydrates a keyword-blocked document with the rendered count and original text", async () => {
+    const { transport, root, unmount } = mount((t) => {
+      t.on("desktop_quick_result_status", () => ok(snapshot()));
+      t.on("desktop_subscribe", () =>
+        ok({ subscription_id: "sub-1", snapshot: runningJob, event_seq: runningJob.event_seq }),
+      );
+      t.on("desktop_ack", () => ok(null));
+      t.on("get_job", () =>
+        ok(
+          makeJobSummary({
+            id: JOB_ID,
+            state: "succeeded",
+            document_id: DOCUMENT_ID,
+            stage: "cleanup",
+          }),
+        ),
+      );
+      t.on("get_document", () =>
+        ok(
+          makeDocumentSummary({
+            revision: 4,
+            flags: { keyword_blocked: true, blocked_count: 2, keyword_rules_version: "1" },
+          }),
+        ),
+      );
+      t.on("list_segments", () =>
+        ok({
+          document_id: DOCUMENT_ID,
+          document_revision: 4,
+          items: [translatedSegment(0, "今天天气晴朗。")],
+          next_cursor: null,
+        }),
+      );
+    });
+
+    await settle();
+    transport.latestChannel.emit(
+      makeJobEvent({ state: "succeeded", stage: "cleanup", event_seq: 12 }),
+    );
+
+    const blocked = query<HTMLElement>(root, '[data-testid="quick-result-blocked"]');
+    await expect.poll(() => blocked.textContent).toContain("2 段命中关键词拦截");
+    expect(blocked.hidden).toBe(false);
+
+    const original = query<HTMLElement>(root, '[data-testid="quick-result-original"]');
+    await expect.poll(() => original.textContent).toContain("今日は晴れです。");
+    expect(original.hidden).toBe(false);
+
+    const warnings = query<HTMLElement>(root, '[data-testid="quick-result-warnings"]');
+    expect(warnings.hidden).toBe(false);
+    expect(warnings.querySelector('[data-code="KEYWORD_BLOCKED"]')).not.toBeNull();
+    unmount();
+  });
+
   it("cancels with the session latch and ignores a late success snapshot", async () => {
     let cancelled = false;
     const { transport, root, unmount } = mount((t) => {

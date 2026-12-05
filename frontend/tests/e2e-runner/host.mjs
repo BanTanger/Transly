@@ -413,7 +413,14 @@ async function runQuickResult() {
     join(repoRoot, "src-tauri", "src", "ui_registry_generated.rs"),
     "utf8",
   );
-  const commands = ["desktop_quick_result_start", "desktop_quick_result_status", "desktop_quick_result_cancel", "desktop_quick_result_close"];
+  const commands = [
+    "desktop_quick_result_start",
+    "desktop_quick_result_status",
+    "desktop_quick_result_cancel",
+    "desktop_quick_result_close",
+    "quick_result_trigger",
+    "quick_result_close_window",
+  ];
   record(
     "Q2 quick_result commands registered",
     commands.every((name) => registrySource.includes(`name: "${name}"`)),

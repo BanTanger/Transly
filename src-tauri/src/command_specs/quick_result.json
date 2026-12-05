@@ -5,6 +5,8 @@
     {"name": "desktop_quick_result_start", "implementation": "transly_app::quick_result::invoke"},
     {"name": "desktop_quick_result_status", "implementation": "transly_app::quick_result::invoke"},
     {"name": "desktop_quick_result_cancel", "implementation": "transly_app::quick_result::invoke"},
-    {"name": "desktop_quick_result_close", "implementation": "transly_app::quick_result::invoke"}
+    {"name": "desktop_quick_result_close", "implementation": "transly_app::quick_result::invoke"},
+    {"name": "quick_result_trigger", "implementation": "transly_app::quick_result::quick_result_trigger"},
+    {"name": "quick_result_close_window", "implementation": "transly_app::quick_result::quick_result_close_window"}
   ]
 }

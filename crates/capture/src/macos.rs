@@ -317,6 +317,12 @@ impl Platform for MacosPlatform {
         region: Region,
         _hide: &[OverlayId],
     ) -> Result<CapturedFrame, CaptureError> {
+        // `hide` is the plan's overlay exclusion, but this platform owns no
+        // app-window handles: `overlays()` is empty until T22/T33 deliver the
+        // floating ball and speech bar, and the quick-result window is a Tauri
+        // `WebviewWindow` the capture crate never sees. The quick-result trigger
+        // hides its own window before it calls this, so the frame cannot contain
+        // it; the exclusion is asserted against the plan, not re-hid here.
         let (image, width, height) = self.capture_image(region)?;
         let png = encode_png(image);
         unsafe { CGImageRelease(image) };

@@ -308,55 +308,7 @@ fn start(host: &Host, args: StartArgs) -> Result<Snapshot, ApiError> {
     };
 
     match captured {
-        Ok(captured) => {
-            // The capture may have been cancelled while OCR ran. Discard the
-            // late result instead of committing a success the user cancelled.
-            if is_stale(host, session_id) {
-                return Ok(snapshot(host));
-            }
-            {
-                let mut session = lock(host);
-                if session.id != session_id {
-                    return Ok(session.snapshot());
-                }
-                session.text = Some(captured.text.clone());
-                session.asset_id = captured.asset_id.clone();
-                session.warnings = captured.warnings.clone();
-            }
-            let options = if args.kind == Trigger::Text {
-                args.options.clone()
-            } else {
-                OptionsArgs::default()
-            };
-            match crate::jobs::text::create_text_job(
-                host,
-                CreateTextJobArgs {
-                    client_request_id: new_id(),
-                    text: captured.text,
-                    source_lang,
-                    options,
-                },
-            ) {
-                Ok(job) => {
-                    let mut session = lock(host);
-                    if session.id == session_id && !session.cancelled {
-                        session.job_id = Some(job.id);
-                        session.phase = Phase::Running;
-                        session.error = None;
-                        return Ok(session.snapshot());
-                    }
-                    Ok(session.snapshot())
-                }
-                Err(failure) => {
-                    let mut session = lock(host);
-                    if session.id == session_id && !session.cancelled {
-                        session.phase = Phase::Failed;
-                        session.error = Some(failure.to_api());
-                    }
-                    Ok(session.snapshot())
-                }
-            }
-        }
+        Ok(captured) => commit_result(host, session_id, args.kind, source_lang, args.options.clone(), captured),
         Err(failure) => {
             let mut session = lock(host);
             if session.id != session_id || session.cancelled {
@@ -377,6 +329,69 @@ fn start(host: &Host, args: StartArgs) -> Result<Snapshot, ApiError> {
             };
             if failure.error.code == ErrorCode::Cancelled {
                 session.error = None;
+            }
+            Ok(session.snapshot())
+        }
+    }
+}
+
+/// Commit a successful capture into the session and submit the text Job.
+///
+/// This is the one path a late result can turn into a success, so it owns the
+/// latch: a result that lands after the user cancelled (or closed, which bumps
+/// the session id) is discarded instead of committing an orphan Job. Extracted
+/// so the latch is reachable without the real OCR supervisor.
+fn commit_result(
+    host: &Host,
+    session_id: u64,
+    kind: Trigger,
+    source_lang: Lang,
+    options: OptionsArgs,
+    captured: CapturedText,
+) -> Result<Snapshot, ApiError> {
+    // The capture may have been cancelled while OCR ran. Discard the late
+    // result instead of committing a success the user cancelled.
+    if is_stale(host, session_id) {
+        return Ok(snapshot(host));
+    }
+    {
+        let mut session = lock(host);
+        if session.id != session_id {
+            return Ok(session.snapshot());
+        }
+        session.text = Some(captured.text.clone());
+        session.asset_id = captured.asset_id.clone();
+        session.warnings = captured.warnings.clone();
+    }
+    let options = if kind == Trigger::Text {
+        options
+    } else {
+        OptionsArgs::default()
+    };
+    match crate::jobs::text::create_text_job(
+        host,
+        CreateTextJobArgs {
+            client_request_id: new_id(),
+            text: captured.text,
+            source_lang,
+            options,
+        },
+    ) {
+        Ok(job) => {
+            let mut session = lock(host);
+            if session.id == session_id && !session.cancelled {
+                session.job_id = Some(job.id);
+                session.phase = Phase::Running;
+                session.error = None;
+                return Ok(session.snapshot());
+            }
+            Ok(session.snapshot())
+        }
+        Err(failure) => {
+            let mut session = lock(host);
+            if session.id == session_id && !session.cancelled {
+                session.phase = Phase::Failed;
+                session.error = Some(failure.to_api());
             }
             Ok(session.snapshot())
         }
@@ -666,8 +681,13 @@ fn cancel(host: &Host) -> Result<Snapshot, ApiError> {
 
 /// Close clears the surface without cancelling the submitted Job (design §4:
 /// Esc does not cancel a Job). The Tauri layer then destroys the window.
+///
+/// The session id is bumped so a capture/OCR unit that was still in flight when
+/// the window closed lands against a stale generation and can never commit an
+/// orphan Job into a surface that no longer exists.
 fn close(host: &Host) -> Snapshot {
     let mut session = lock(host);
+    session.id = session.id.saturating_add(1);
     session.phase = Phase::Idle;
     session.trigger = None;
     session.text = None;
@@ -928,6 +948,27 @@ mod tests {
             .with_control(ControlInfo::new(ControlKind::TextField, Some(text.to_owned())))
     }
 
+    /// Build a host whose workspace is a real directory, so the OCR handoff
+    /// (`read_ocr_text`) can be exercised against the same `ocr-<job_id>.json`
+    /// path the engine's registration handler writes.
+    fn host_with_workspace(
+        platform: FakePlatform,
+    ) -> (JobHost, Arc<FakePlatform>, tempfile::TempDir) {
+        let platform = Arc::new(platform);
+        let root = tempfile::tempdir().expect("data root");
+        let workspace = root.path().join("workspace");
+        std::fs::create_dir_all(&workspace).expect("workspace dir");
+        let config = JobHostConfig::new(root.path().to_path_buf(), EngineLaunch::new("python3"))
+            .with_capture(platform.clone())
+            .with_provider_profile(cloud_profile())
+            .with_provider_credential(ProviderCredential::new("test-token"))
+            .with_cloud_enabled(true)
+            .with_dispatcher(Arc::new(NoEngineStages))
+            .with_workspace(workspace);
+        let host = JobHost::open_hermetic(config).expect("hermetic host");
+        (host, platform, root)
+    }
+
     #[test]
     fn selection_creates_a_text_job_and_reports_the_original_text() {
         let (host, _platform, _root) = host(selection_platform("hello world"));
@@ -1097,7 +1138,49 @@ mod tests {
     }
 
     #[test]
-    fn cancel_latches_so_a_late_result_is_not_a_success() {
+    fn read_ocr_text_reads_the_engine_artifact_and_classifies_failures() {
+        let (host, _platform, _root) = host_with_workspace(FakePlatform::new());
+        let workspace = host.host().workspace.clone().expect("workspace");
+
+        // The artifact matches OcrResult.as_dict(): blocks carry source_text.
+        let job_id = new_id();
+        std::fs::write(
+            workspace.join(format!("ocr-{job_id}.json")),
+            serde_json::json!({
+                "page_index": 0,
+                "width": 100,
+                "height": 50,
+                "reading_direction": "ltr",
+                "needs_review": false,
+                "blocks": [
+                    { "source_text": "一行目", "confidence": 0.9 },
+                    { "source_text": "二行目", "confidence": 0.8 }
+                ],
+                "warnings": []
+            })
+            .to_string(),
+        )
+        .expect("write artifact");
+        assert_eq!(
+            read_ocr_text(host.host(), &job_id).expect("read back"),
+            "一行目\n二行目"
+        );
+
+        // A malformed artifact is a classified failure, never a fallback.
+        let malformed = new_id();
+        std::fs::write(workspace.join(format!("ocr-{malformed}.json")), "{ not json")
+            .expect("write malformed");
+        let error = read_ocr_text(host.host(), &malformed).expect_err("malformed");
+        assert_eq!(error.message_key.as_str(), "quick_result.ocr_result_invalid");
+
+        // A missing artifact is a classified failure, never an empty success.
+        let missing = new_id();
+        let error = read_ocr_text(host.host(), &missing).expect_err("missing");
+        assert_eq!(error.message_key.as_str(), "quick_result.ocr_result_missing");
+    }
+
+    #[test]
+    fn cancel_then_restart_starts_a_fresh_generation() {
         let (host, _platform, _root) = host(selection_platform("hello"));
         let started = call(
             &host,
@@ -1124,6 +1207,36 @@ mod tests {
     }
 
     #[test]
+    fn cancel_during_ocr_discards_the_late_succeeded_result() {
+        let (host, _platform, _root) = host(FakePlatform::new());
+        // A screenshot generation begins, then the user cancels while the OCR
+        // unit is still in flight.
+        let session_id = { lock(host.host()).begin(Trigger::Screenshot) };
+        cancel(host.host()).expect("cancel");
+
+        // The late capture lands as a success. The latch discards it instead of
+        // committing a Job the user already cancelled.
+        let captured = CapturedText {
+            text: "認識したテキスト".to_owned(),
+            asset_id: None,
+            warnings: Vec::new(),
+        };
+        let out = commit_result(
+            host.host(),
+            session_id,
+            Trigger::Screenshot,
+            auto_lang(),
+            OptionsArgs::default(),
+            captured,
+        )
+        .expect("late commit");
+        assert_eq!(out.phase, Phase::Cancelled, "{out:?}");
+        assert_eq!(out.cancelled, true, "{out:?}");
+        assert!(out.job_id.is_none(), "{out:?}");
+        assert!(out.text.is_none(), "late text never surfaces: {out:?}");
+    }
+
+    #[test]
     fn close_clears_the_surface_without_cancelling_the_job() {
         let (host, _platform, _root) = host(selection_platform("hello"));
         let started = call(
@@ -1138,6 +1251,34 @@ mod tests {
         assert!(closed["job_id"].is_null());
         let job = call(&host, "get_job", json!({ "job_id": job_id })).expect("job survives");
         assert_ne!(job["state"], "cancelled");
+    }
+
+    #[test]
+    fn close_bumps_the_session_so_a_late_result_is_stale() {
+        let (host, _platform, _root) = host(FakePlatform::new());
+        // A screenshot generation begins, then the window closes while the OCR
+        // unit is still in flight.
+        let session_id = { lock(host.host()).begin(Trigger::Screenshot) };
+        close(host.host());
+
+        // The late success lands on the stale generation and is discarded.
+        let captured = CapturedText {
+            text: "認識したテキスト".to_owned(),
+            asset_id: None,
+            warnings: Vec::new(),
+        };
+        let out = commit_result(
+            host.host(),
+            session_id,
+            Trigger::Screenshot,
+            auto_lang(),
+            OptionsArgs::default(),
+            captured,
+        )
+        .expect("late commit");
+        assert_eq!(out.phase, Phase::Idle, "{out:?}");
+        assert!(out.job_id.is_none(), "{out:?}");
+        assert!(out.text.is_none(), "{out:?}");
     }
 
     #[test]
