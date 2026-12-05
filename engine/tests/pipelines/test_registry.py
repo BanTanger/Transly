@@ -41,10 +41,11 @@ def route(**overrides) -> Route:
     return Route(**fields)
 
 
-def test_builtin_registry_advertises_only_delivered_text_routes():
+def test_builtin_registry_advertises_only_delivered_routes():
     registry = load_builtin_registry()
     assert {item.key for item in registry.routes()} == {
         ("capture", "segment", "text", "none"),
+        ("subtitle", "segment", "cue", "none"),
     }
     match = registry.resolve(
         pipeline="capture",
@@ -54,6 +55,14 @@ def test_builtin_registry_advertises_only_delivered_text_routes():
     )
     assert match is not None
     assert match.handler.__name__ == "segment"
+    subtitle = registry.resolve(
+        pipeline="subtitle",
+        stage="segment",
+        input_subtype="cue",
+        output_format="none",
+    )
+    assert subtitle is not None
+    assert subtitle.handler.__name__ == "segment"
 
 
 def test_duplicate_route_is_rejected():

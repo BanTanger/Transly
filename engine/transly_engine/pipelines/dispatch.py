@@ -14,6 +14,10 @@ Route resolution from a `DispatchContext`:
 - input subtype comes from the closed payload shape. A `segment` payload with
   `source_text`, or a capture input ref, is the delivered `text` subtype.
 - output format comes from the Job options snapshot (default `none`).
+- a Job that requests a subtitle output format (`srt`, `ass`, `vtt`) runs the
+  `subtitle` pipeline with the `cue` subtype. The unit envelope has no pipeline
+  field, so this snapshot is the one signal that separates a subtitle document
+  from a capture text block; both carry `SegmentUnit` in and `SegmentOutput` out.
 
 `release_gpu` and `close` are real callbacks, not missing attributes: the
 protocol server calls them on `engine.release_gpu` and shutdown. This dispatcher
@@ -39,6 +43,10 @@ _PIPELINE_BY_INPUT_TAG = {
     "web": "web_link",
     "video": "video_link",
 }
+
+# Export formats only the subtitle pipeline produces. A Job that asks for one is
+# a subtitle Job; the frozen envelope carries no other pipeline signal.
+_SUBTITLE_FORMATS = frozenset({"srt", "ass", "vtt"})
 
 
 class PipelineDispatcher:
@@ -111,18 +119,21 @@ class PipelineDispatcher:
 
 def _pipeline_of(context: Any) -> str | None:
     refs = getattr(context, "input_refs", ())
-    if not refs:
-        return None
-    first = refs[0]
-    if not isinstance(first, Mapping):
-        return None
-    tag = first.get("type")
-    if isinstance(tag, str):
-        return _PIPELINE_BY_INPUT_TAG.get(tag)
+    first = refs[0] if refs else None
+    if isinstance(first, Mapping):
+        tag = first.get("type")
+        if isinstance(tag, str):
+            mapped = _PIPELINE_BY_INPUT_TAG.get(tag)
+            if mapped is not None:
+                return mapped
+    if _subtitle_job(context):
+        return "subtitle"
     return None
 
 
 def _input_subtype_of(context: Any) -> str | None:
+    if _subtitle_job(context):
+        return "cue"
     payload = getattr(context, "payload", None)
     if isinstance(payload, Mapping):
         if "source_text" in payload:
@@ -133,6 +144,15 @@ def _input_subtype_of(context: Any) -> str | None:
     if refs and isinstance(refs[0], Mapping) and refs[0].get("type") == "capture":
         return "text"
     return None
+
+
+def _subtitle_job(context: Any) -> bool:
+    """True when the Job snapshot asks for a subtitle artifact."""
+
+    options = getattr(context, "options", None)
+    if not isinstance(options, Mapping):
+        return False
+    return options.get("output_format") in _SUBTITLE_FORMATS
 
 
 def _output_format_of(context: Any, stage: str) -> str:
