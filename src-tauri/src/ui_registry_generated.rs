@@ -9,6 +9,11 @@ pub(crate) struct CommandSpec {
 }
 
 pub(crate) static COMMANDS: &[CommandSpec] = &[
+    CommandSpec { name: "desktop_get_state", surface: "host" },
+    CommandSpec { name: "desktop_request_permission", surface: "host" },
+    CommandSpec { name: "desktop_bind_shortcut", surface: "host" },
+    CommandSpec { name: "desktop_start_capture", surface: "host" },
+    CommandSpec { name: "desktop_stop_capture", surface: "host" },
     CommandSpec { name: "desktop_subscribe", surface: "host" },
     CommandSpec { name: "desktop_ack", surface: "host" },
     CommandSpec { name: "create_text_job", surface: "host" },

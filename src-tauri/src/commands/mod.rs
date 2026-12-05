@@ -8,6 +8,7 @@ use transly_core::ApiError;
 
 use crate::jobs::host::Host;
 
+pub(crate) mod capture;
 pub(crate) mod jobs;
 pub(crate) mod portable;
 pub(crate) mod providers;
@@ -15,6 +16,28 @@ pub(crate) mod settings;
 
 /// Route one frozen command name to its capability module.
 pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, ApiError> {
+    if matches!(
+        command,
+        "desktop_get_state"
+            | "desktop_request_permission"
+            | "desktop_bind_shortcut"
+            | "desktop_start_capture"
+            | "desktop_stop_capture"
+    ) {
+        let auto_selection_enabled = host
+            .db
+            .get_settings()
+            .ok()
+            .flatten()
+            .map(|record| record.value.desktop.auto_selection_enabled)
+            .unwrap_or(false);
+        return capture::invoke(
+            &host.capture,
+            command,
+            arguments,
+            auto_selection_enabled,
+        );
+    }
     if command.starts_with("settings_") {
         return settings::invoke(host, command, arguments);
     }

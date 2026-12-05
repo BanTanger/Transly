@@ -277,6 +277,7 @@ impl Host {
             local_runtime: None,
             supervisor: None,
             secrets: Arc::from(default_store()),
+            capture: Arc::new(transly_capture::FakePlatform::new()),
         };
         let inner = JobHost::open(config).map_err(|error| format!("open job host: {error:?}"))?;
         let events = inner.subscribe();

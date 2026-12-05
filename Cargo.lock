@@ -3958,6 +3958,8 @@ dependencies = [
 name = "transly-capture"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "transly-core",
 ]
 
@@ -3982,6 +3984,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "transly-app",
+ "transly-capture",
  "transly-core",
  "transly-runtime",
  "transly-store",

@@ -113,7 +113,11 @@ fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>) {
         }
     };
     let mut config = crate::jobs::JobHostConfig::new(data_root, layout.engine_launch())
-        .with_supervisor(std::sync::Arc::new(supervisor));
+        .with_supervisor(std::sync::Arc::new(supervisor))
+        // The real host-OS capture platform (macOS CoreGraphics/AX/NSPasteboard/
+        // Carbon). On an OS without one it is the Unsupported platform, which
+        // classifies every capability instead of fabricating a frame.
+        .with_capture(transly_capture::product_platform());
     if let (Ok(profile_path), Ok(token)) = (
         std::env::var("TRANSLY_SMOKE_PROVIDER_PROFILE"),
         std::env::var("TRANSLY_SMOKE_PROVIDER_TOKEN"),

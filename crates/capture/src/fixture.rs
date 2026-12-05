@@ -1,0 +1,274 @@
+//! A scriptable [`Platform`] and [`Clock`] double for tests and the
+//! non-interactive driver scenario.
+//!
+//! Every OS touch is recorded so a test can assert *observable behaviour*: how
+//! many times a permission prompt was opened, whether the clipboard was
+//! restored, whether a conflicting shortcut kept its old binding. The shipped
+//! app swaps this for the real FFI-backed platform.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use transly_core::Accelerator;
+
+use crate::clipboard::ClipboardPlatform;
+use crate::geometry::{DisplayLayout, Region};
+use crate::permissions::{Capability, PermissionPlatform, PermissionStatus};
+use crate::screenshot::{OverlayId, OverlayWindow, Screenshot};
+use crate::selection::{ControlInfo, ControlKind};
+use crate::shortcuts::{ShortcutAction, ShortcutPlatform};
+use crate::{CaptureError, Clock, Platform};
+
+/// A real monotonic clock (millisecond resolution).
+pub struct SystemClock {
+    start: Instant,
+}
+
+impl SystemClock {
+    pub fn new() -> Self {
+        Self {
+            start: Instant::now(),
+        }
+    }
+}
+
+impl Clock for SystemClock {
+    fn now_millis(&self) -> u64 {
+        self.start.elapsed().as_millis() as u64
+    }
+
+    fn sleep(&self, duration: Duration) {
+        std::thread::sleep(duration);
+    }
+}
+
+/// A clock that advances only when `sleep` is called, for deterministic waits.
+#[derive(Default)]
+pub struct FakeClock {
+    millis: Mutex<u64>,
+}
+
+impl FakeClock {
+    pub fn new(millis: u64) -> Self {
+        Self {
+            millis: Mutex::new(millis),
+        }
+    }
+
+    pub fn advance(&self, duration: Duration) {
+        *self.millis.lock().unwrap() += duration.as_millis() as u64;
+    }
+
+    pub fn now(&self) -> u64 {
+        *self.millis.lock().unwrap()
+    }
+}
+
+impl Clock for FakeClock {
+    fn now_millis(&self) -> u64 {
+        self.now()
+    }
+
+    fn sleep(&self, duration: Duration) {
+        self.advance(duration);
+    }
+}
+
+/// The scripted platform. `synthesize_copy` sets `clipboard` to the snapshot in
+/// `on_copy`, if one is configured, so the wait loop observes a real change.
+pub struct FakePlatform {
+    displays: Mutex<DisplayLayout>,
+    overlays: Mutex<Vec<OverlayWindow>>,
+    control: Mutex<ControlInfo>,
+    clipboard: Mutex<crate::ClipboardSnapshot>,
+    on_copy: Mutex<Option<crate::ClipboardSnapshot>>,
+    permission_statuses: Mutex<BTreeMap<Capability, PermissionStatus>>,
+    permission_requests: Mutex<BTreeMap<Capability, PermissionStatus>>,
+    conflicts: Mutex<BTreeSet<String>>,
+    /// Call records, exposed for assertions.
+    pub requested: Mutex<Vec<Capability>>,
+    pub restores: Mutex<Vec<crate::ClipboardSnapshot>>,
+    pub copies: Mutex<u32>,
+    pub registered: Mutex<Vec<(ShortcutAction, String)>>,
+    pub unregistered: Mutex<Vec<(ShortcutAction, String)>>,
+    /// Registrations the OS currently holds, keyed by action and binding, so a
+    /// test can see that a rebind released the old binding and kept the new one.
+    pub live: Mutex<BTreeSet<(ShortcutAction, String)>>,
+    pub captured: Mutex<Vec<Region>>,
+}
+
+impl FakePlatform {
+    pub fn new() -> Self {
+        Self {
+            displays: Mutex::new(DisplayLayout::default()),
+            overlays: Mutex::new(Vec::new()),
+            control: Mutex::new(ControlInfo::new(ControlKind::Unknown, None)),
+            clipboard: Mutex::new(crate::ClipboardSnapshot::new(0, "", true)),
+            on_copy: Mutex::new(None),
+            permission_statuses: Mutex::new(BTreeMap::new()),
+            permission_requests: Mutex::new(BTreeMap::new()),
+            conflicts: Mutex::new(BTreeSet::new()),
+            requested: Mutex::new(Vec::new()),
+            restores: Mutex::new(Vec::new()),
+            copies: Mutex::new(0),
+            registered: Mutex::new(Vec::new()),
+            unregistered: Mutex::new(Vec::new()),
+            live: Mutex::new(BTreeSet::new()),
+            captured: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn with_displays(self, displays: DisplayLayout) -> Self {
+        *self.displays.lock().unwrap() = displays;
+        self
+    }
+
+    pub fn with_overlays(self, overlays: Vec<OverlayWindow>) -> Self {
+        *self.overlays.lock().unwrap() = overlays;
+        self
+    }
+
+    pub fn with_control(self, control: ControlInfo) -> Self {
+        *self.control.lock().unwrap() = control;
+        self
+    }
+
+    pub fn with_clipboard(self, sequence: u64, text: &str, restorable: bool) -> Self {
+        *self.clipboard.lock().unwrap() =
+            crate::ClipboardSnapshot::new(sequence, text, restorable);
+        self
+    }
+
+    /// The clipboard state that `synthesize_copy` installs.
+    pub fn with_copy_result(self, sequence: u64, text: &str) -> Self {
+        *self.on_copy.lock().unwrap() =
+            Some(crate::ClipboardSnapshot::new(sequence, text, true));
+        self
+    }
+
+    pub fn with_permission(self, capability: Capability, status: PermissionStatus) -> Self {
+        self.permission_statuses
+            .lock()
+            .unwrap()
+            .insert(capability, status);
+        self
+    }
+
+    pub fn with_permission_request(self, capability: Capability, status: PermissionStatus) -> Self {
+        self.permission_requests
+            .lock()
+            .unwrap()
+            .insert(capability, status);
+        self
+    }
+
+    /// Mark a binding as conflicting; `register` then fails with `HotkeyConflict`.
+    pub fn with_conflict(self, binding: &str) -> Self {
+        self.conflicts.lock().unwrap().insert(binding.to_owned());
+        self
+    }
+
+    /// Change the clipboard at runtime (e.g. to simulate a user paste).
+    pub fn set_clipboard(&self, sequence: u64, text: &str) {
+        *self.clipboard.lock().unwrap() =
+            crate::ClipboardSnapshot::new(sequence, text, true);
+    }
+}
+
+impl Platform for FakePlatform {
+    fn displays(&self) -> DisplayLayout {
+        self.displays.lock().unwrap().clone()
+    }
+
+    fn overlays(&self) -> Vec<OverlayWindow> {
+        self.overlays.lock().unwrap().clone()
+    }
+
+    fn capture(&self, region: Region, _hide: &[OverlayId]) -> Result<Screenshot, CaptureError> {
+        self.captured.lock().unwrap().push(region);
+        Ok(Screenshot {
+            width: region.rect.width,
+            height: region.rect.height,
+            region,
+        })
+    }
+
+    fn focused_control(&self) -> ControlInfo {
+        self.control.lock().unwrap().clone()
+    }
+}
+
+impl ClipboardPlatform for FakePlatform {
+    fn snapshot(&self) -> crate::ClipboardSnapshot {
+        self.clipboard.lock().unwrap().clone()
+    }
+
+    fn restore(&self, snapshot: crate::ClipboardSnapshot) -> Result<(), CaptureError> {
+        self.restores.lock().unwrap().push(snapshot.clone());
+        *self.clipboard.lock().unwrap() = snapshot;
+        Ok(())
+    }
+
+    fn synthesize_copy(&self) -> Result<(), CaptureError> {
+        *self.copies.lock().unwrap() += 1;
+        if let Some(next) = self.on_copy.lock().unwrap().clone() {
+            *self.clipboard.lock().unwrap() = next;
+        }
+        Ok(())
+    }
+}
+
+impl PermissionPlatform for FakePlatform {
+    fn status(&self, capability: Capability) -> PermissionStatus {
+        self.permission_statuses
+            .lock()
+            .unwrap()
+            .get(&capability)
+            .copied()
+            .unwrap_or(PermissionStatus::Unknown)
+    }
+
+    fn request(&self, capability: Capability) -> PermissionStatus {
+        self.requested.lock().unwrap().push(capability);
+        let status = self
+            .permission_requests
+            .lock()
+            .unwrap()
+            .get(&capability)
+            .copied()
+            .unwrap_or(PermissionStatus::Granted);
+        self.permission_statuses.lock().unwrap().insert(capability, status);
+        status
+    }
+}
+
+impl ShortcutPlatform for FakePlatform {
+    fn register(&self, action: ShortcutAction, binding: &Accelerator) -> Result<(), CaptureError> {
+        if self.conflicts.lock().unwrap().contains(binding.as_str()) {
+            return Err(CaptureError::HotkeyConflict);
+        }
+        self.registered
+            .lock()
+            .unwrap()
+            .push((action, binding.as_str().to_owned()));
+        self.live
+            .lock()
+            .unwrap()
+            .insert((action, binding.as_str().to_owned()));
+        Ok(())
+    }
+
+    fn unregister(&self, action: ShortcutAction, binding: &Accelerator) {
+        self.unregistered
+            .lock()
+            .unwrap()
+            .push((action, binding.as_str().to_owned()));
+        // Model the OS: release exactly the binding named, not every binding
+        // the action ever held.
+        self.live
+            .lock()
+            .unwrap()
+            .remove(&(action, binding.as_str().to_owned()));
+    }
+}

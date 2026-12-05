@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "surface": "host",
+  "commands": [
+    {"name": "desktop_get_state", "implementation": "transly_app::commands::capture::invoke"},
+    {"name": "desktop_request_permission", "implementation": "transly_app::commands::capture::invoke"},
+    {"name": "desktop_bind_shortcut", "implementation": "transly_app::commands::capture::invoke"},
+    {"name": "desktop_start_capture", "implementation": "transly_app::commands::capture::invoke"},
+    {"name": "desktop_stop_capture", "implementation": "transly_app::commands::capture::invoke"}
+  ]
+}
