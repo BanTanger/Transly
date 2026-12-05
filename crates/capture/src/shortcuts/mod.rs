@@ -12,6 +12,11 @@ use transly_core::Accelerator;
 
 use crate::CaptureError;
 
+/// Carbon key-code mapping used by the macOS platform; compiled there and in
+/// tests so the whole table is exercised on any host.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod keymap;
+
 /// The four product shortcuts. One binding per action; `None` means disabled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -100,7 +105,10 @@ fn is_reserved(binding: &Accelerator) -> bool {
     let text = binding.as_str();
     // Never claim the OS quit / task-switch combos; the design keeps only two
     // global entries and forbids media keys, but these guards are structural.
+    // Both macOS (`Cmd+Q`) and the cross-platform spelling are reserved.
     text.eq_ignore_ascii_case("CmdOrCtrl+Q")
+        || text.eq_ignore_ascii_case("Cmd+Q")
+        || text.eq_ignore_ascii_case("Command+Q")
         || text.eq_ignore_ascii_case("CmdOrCtrl+Alt+Esc")
         || text.eq_ignore_ascii_case("Alt+F4")
         || text.eq_ignore_ascii_case("CmdOrCtrl+Tab")
@@ -112,4 +120,79 @@ pub trait ShortcutPlatform: Send + Sync {
     fn register(&self, action: ShortcutAction, binding: &Accelerator) -> Result<(), CaptureError>;
     /// Release a previously registered shortcut.
     fn unregister(&self, action: ShortcutAction, binding: &Accelerator);
+}
+
+/// Live OS registrations keyed by action **and** binding.
+///
+/// [`ShortcutRegistry::bind`] registers the new binding before it releases the
+/// old one. A platform that keyed its ref map by action alone would overwrite
+/// the old ref on `register`, then delete the *new* ref on `unregister`,
+/// leaking the old hotkey and leaving the new one dead. Keying by the pair
+/// makes `take(action, old_binding)` release exactly the old registration.
+#[derive(Debug, Default)]
+pub(crate) struct RegisteredHotkeys {
+    refs: BTreeMap<(ShortcutAction, Accelerator), usize>,
+}
+
+impl RegisteredHotkeys {
+    pub(crate) fn insert(
+        &mut self,
+        action: ShortcutAction,
+        binding: &Accelerator,
+        reference: usize,
+    ) {
+        self.refs.insert((action, binding.clone()), reference);
+    }
+
+    pub(crate) fn take(&mut self, action: ShortcutAction, binding: &Accelerator) -> Option<usize> {
+        self.refs.remove(&(action, binding.clone()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.refs.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn accelerator(text: &str) -> Accelerator {
+        Accelerator::try_from(text).expect("accelerator")
+    }
+
+    #[test]
+    fn rebind_releases_the_old_registration_and_keeps_the_new_one() {
+        let mut refs = RegisteredHotkeys::default();
+        let old = accelerator("CmdOrCtrl+Shift+Y");
+        let new = accelerator("CmdOrCtrl+Shift+U");
+
+        // The registry registers first, then releases the old binding.
+        refs.insert(ShortcutAction::Selection, &old, 1);
+        refs.insert(ShortcutAction::Selection, &new, 2);
+
+        // Releasing the old binding must return the old ref, not the new one.
+        assert_eq!(refs.take(ShortcutAction::Selection, &old), Some(1));
+        assert_eq!(refs.take(ShortcutAction::Selection, &new), Some(2));
+        assert_eq!(refs.len(), 0);
+    }
+
+    #[test]
+    fn releasing_an_unrelated_binding_leaves_the_live_one() {
+        let mut refs = RegisteredHotkeys::default();
+        let live = accelerator("CmdOrCtrl+Shift+Y");
+        refs.insert(ShortcutAction::Launcher, &live, 7);
+
+        assert_eq!(
+            refs.take(ShortcutAction::Launcher, &accelerator("CmdOrCtrl+Shift+U")),
+            None
+        );
+        assert_eq!(
+            refs.take(ShortcutAction::Screenshot, &live),
+            None,
+            "another action must not release this ref"
+        );
+        assert_eq!(refs.len(), 1);
+    }
 }

@@ -86,13 +86,15 @@ pub struct FakePlatform {
     permission_statuses: Mutex<BTreeMap<Capability, PermissionStatus>>,
     permission_requests: Mutex<BTreeMap<Capability, PermissionStatus>>,
     conflicts: Mutex<BTreeSet<String>>,
-    capture_blocked: Mutex<BTreeSet<u32>>,
     /// Call records, exposed for assertions.
     pub requested: Mutex<Vec<Capability>>,
     pub restores: Mutex<Vec<crate::ClipboardSnapshot>>,
     pub copies: Mutex<u32>,
     pub registered: Mutex<Vec<(ShortcutAction, String)>>,
     pub unregistered: Mutex<Vec<(ShortcutAction, String)>>,
+    /// Registrations the OS currently holds, keyed by action and binding, so a
+    /// test can see that a rebind released the old binding and kept the new one.
+    pub live: Mutex<BTreeSet<(ShortcutAction, String)>>,
     pub captured: Mutex<Vec<Region>>,
 }
 
@@ -107,12 +109,12 @@ impl FakePlatform {
             permission_statuses: Mutex::new(BTreeMap::new()),
             permission_requests: Mutex::new(BTreeMap::new()),
             conflicts: Mutex::new(BTreeSet::new()),
-            capture_blocked: Mutex::new(BTreeSet::new()),
             requested: Mutex::new(Vec::new()),
             restores: Mutex::new(Vec::new()),
             copies: Mutex::new(0),
             registered: Mutex::new(Vec::new()),
             unregistered: Mutex::new(Vec::new()),
+            live: Mutex::new(BTreeSet::new()),
             captured: Mutex::new(Vec::new()),
         }
     }
@@ -167,20 +169,10 @@ impl FakePlatform {
         self
     }
 
-    /// Mark a display's capture as blocked (DRM / protected content).
-    pub fn with_capture_blocked(self, display_id: u32) -> Self {
-        self.capture_blocked.lock().unwrap().insert(display_id);
-        self
-    }
-
     /// Change the clipboard at runtime (e.g. to simulate a user paste).
     pub fn set_clipboard(&self, sequence: u64, text: &str) {
         *self.clipboard.lock().unwrap() =
             crate::ClipboardSnapshot::new(sequence, text, true);
-    }
-
-    pub fn set_displays(&self, displays: DisplayLayout) {
-        *self.displays.lock().unwrap() = displays;
     }
 }
 
@@ -194,14 +186,6 @@ impl Platform for FakePlatform {
     }
 
     fn capture(&self, region: Region, _hide: &[OverlayId]) -> Result<Screenshot, CaptureError> {
-        if self
-            .capture_blocked
-            .lock()
-            .unwrap()
-            .contains(&region.display_id.0)
-        {
-            return Err(CaptureError::ProtectedContent);
-        }
         self.captured.lock().unwrap().push(region);
         Ok(Screenshot {
             width: region.rect.width,
@@ -268,6 +252,10 @@ impl ShortcutPlatform for FakePlatform {
             .lock()
             .unwrap()
             .push((action, binding.as_str().to_owned()));
+        self.live
+            .lock()
+            .unwrap()
+            .insert((action, binding.as_str().to_owned()));
         Ok(())
     }
 
@@ -276,5 +264,11 @@ impl ShortcutPlatform for FakePlatform {
             .lock()
             .unwrap()
             .push((action, binding.as_str().to_owned()));
+        // Model the OS: release exactly the binding named, not every binding
+        // the action ever held.
+        self.live
+            .lock()
+            .unwrap()
+            .remove(&(action, binding.as_str().to_owned()));
     }
 }

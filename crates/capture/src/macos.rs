@@ -23,7 +23,8 @@ use crate::geometry::{Display, DisplayId, DisplayLayout, Rect, Region};
 use crate::permissions::{Capability, PermissionPlatform, PermissionStatus};
 use crate::screenshot::{OverlayId, OverlayWindow, Screenshot};
 use crate::selection::{ControlInfo, ControlKind};
-use crate::shortcuts::{ShortcutAction, ShortcutPlatform};
+use crate::shortcuts::keymap::parse_accelerator;
+use crate::shortcuts::{RegisteredHotkeys, ShortcutAction, ShortcutPlatform};
 use crate::{CaptureError, Platform};
 
 type CGDirectDisplayID = u32;
@@ -40,17 +41,6 @@ const kCGHIDEventTap: u32 = 0;
 const kCGEventSourceStateHIDSystemState: i32 = 1;
 const kCGEventFlagMaskCommand: u64 = 1 << 20;
 const kVK_ANSI_C: u16 = 0x08;
-
-// Carbon event modifiers.
-const kCmdKey: u32 = 0x0100;
-const kShiftKey: u32 = 0x0200;
-const kOptionKey: u32 = 0x0800;
-const kControlKey: u32 = 0x1000;
-
-// Carbon virtual key codes for the letters A..Z and digits 0..9.
-const kVK_ANSI_A: u32 = 0x00;
-const kVK_ANSI_0: u32 = 0x1D;
-const kVK_SPACE: u32 = 0x31;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -183,13 +173,13 @@ const HOTKEY_SIGNATURE: u32 = 0x5452_314c; // 'TR1L'
 /// snapshot path (`CGDisplayCreateImageForRect`); ScreenCaptureKit streaming is
 /// a real-device upgrade that remains `NOT VERIFIED`.
 pub struct MacosPlatform {
-    hotkeys: Mutex<BTreeMap<ShortcutAction, usize>>,
+    hotkeys: Mutex<RegisteredHotkeys>,
 }
 
 impl MacosPlatform {
     pub fn new() -> Self {
         Self {
-            hotkeys: Mutex::new(BTreeMap::new()),
+            hotkeys: Mutex::new(RegisteredHotkeys::default()),
         }
     }
 
@@ -478,6 +468,10 @@ impl ShortcutPlatform for MacosPlatform {
             signature: HOTKEY_SIGNATURE,
             id: action_id(action),
         };
+        // T22/T33 own the Carbon event handler that turns these events into
+        // capture actions. Until it exists a registered combination is claimed
+        // by the app and ignored, so registration stays behind the explicit
+        // `desktop_bind_shortcut` command; the deferral is recorded in PR #102.
         let status = unsafe {
             RegisterEventHotKey(key_code, modifiers, id, std::ptr::null_mut(), 0, &mut hot_key_ref)
         };
@@ -487,16 +481,19 @@ impl ShortcutPlatform for MacosPlatform {
         self.hotkeys
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .insert(action, hot_key_ref as usize);
+            .insert(action, binding, hot_key_ref as usize);
         Ok(())
     }
 
-    fn unregister(&self, action: ShortcutAction, _binding: &Accelerator) {
+    fn unregister(&self, action: ShortcutAction, binding: &Accelerator) {
+        // The registry registers the new binding before releasing the old one,
+        // so the ref must be looked up by the binding being released, never by
+        // the action alone.
         let ref_ptr = self
             .hotkeys
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .remove(&action);
+            .take(action, binding);
         if let Some(hot_key) = ref_ptr {
             unsafe { UnregisterEventHotKey(hot_key as EventHotKeyRef) };
         }
@@ -509,47 +506,6 @@ fn action_id(action: ShortcutAction) -> u32 {
         ShortcutAction::Selection => 2,
         ShortcutAction::Screenshot => 3,
         ShortcutAction::Speech => 4,
-    }
-}
-
-/// Map a frozen accelerator to a Carbon key code and modifier mask. Only the
-/// product surface (letter, digit or Space plus Cmd/Ctrl/Shift/Option) is
-/// supported; media keys and function keys are never bound.
-fn parse_accelerator(binding: &Accelerator) -> Option<(u32, u32)> {
-    let mut modifiers = 0u32;
-    let mut key: Option<u32> = None;
-    for token in binding.as_str().split('+') {
-        match token.trim() {
-            "Cmd" | "Command" | "CmdOrCtrl" | "Meta" | "Super" => modifiers |= kCmdKey,
-            "Ctrl" | "Control" => modifiers |= kControlKey,
-            "Shift" => modifiers |= kShiftKey,
-            "Alt" | "Option" => modifiers |= kOptionKey,
-            other => {
-                if key.is_some() {
-                    return None;
-                }
-                key = key_code(other);
-            }
-        }
-    }
-    key.map(|code| (code, modifiers))
-}
-
-fn key_code(token: &str) -> Option<u32> {
-    if token.eq_ignore_ascii_case("space") {
-        return Some(kVK_SPACE);
-    }
-    let mut chars = token.chars();
-    let first = chars.next()?;
-    if chars.next().is_some() {
-        return None;
-    }
-    match first {
-        'a'..='z' | 'A'..='Z' => {
-            Some(kVK_ANSI_A + (first.to_ascii_uppercase() as u32 - 'A' as u32))
-        }
-        '0'..='9' => Some(kVK_ANSI_0 + (first as u32 - '0' as u32)),
-        _ => None,
     }
 }
 

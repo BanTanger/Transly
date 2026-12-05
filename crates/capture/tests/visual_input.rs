@@ -365,6 +365,63 @@ fn successful_bind_releases_the_old_and_records_the_new() {
 }
 
 #[test]
+fn rebind_leaves_the_new_binding_live_on_the_os() {
+    // The platform records registrations by binding value, so it can tell the
+    // exact binding being released. After a rebind the old binding must be
+    // gone and the new one live, and the registry must report the new one.
+    let platform = FakePlatform::new();
+    let mut registry = ShortcutRegistry::new();
+    let old = accelerator("CmdOrCtrl+Shift+Y");
+    let new = accelerator("CmdOrCtrl+Shift+U");
+
+    registry
+        .bind(&platform, ShortcutAction::Selection, Some(old.clone()))
+        .expect("first bind");
+    registry
+        .bind(&platform, ShortcutAction::Selection, Some(new.clone()))
+        .expect("rebind");
+
+    assert_eq!(registry.binding(ShortcutAction::Selection), Some(&new));
+    assert_eq!(
+        registry.snapshot().get(&ShortcutAction::Selection).cloned().flatten(),
+        Some(new.clone())
+    );
+
+    let live = platform.live.lock().unwrap();
+    assert!(
+        live.contains(&(ShortcutAction::Selection, new.as_str().to_owned())),
+        "the new binding must be live"
+    );
+    assert!(
+        !live.contains(&(ShortcutAction::Selection, old.as_str().to_owned())),
+        "the old binding must be released"
+    );
+}
+
+#[test]
+fn reserved_shortcuts_are_never_registered() {
+    let platform = FakePlatform::new();
+    let mut registry = ShortcutRegistry::new();
+
+    for reserved in [
+        "CmdOrCtrl+Q",
+        "Cmd+Q",
+        "Command+Q",
+        "CmdOrCtrl+Alt+Esc",
+        "Alt+F4",
+        "CmdOrCtrl+Tab",
+    ] {
+        let result =
+            registry.bind(&platform, ShortcutAction::Launcher, Some(accelerator(reserved)));
+        assert_eq!(result, Err(CaptureError::HotkeyConflict), "{reserved}");
+    }
+
+    assert_eq!(registry.binding(ShortcutAction::Launcher), None);
+    assert!(platform.registered.lock().unwrap().is_empty());
+    assert!(platform.live.lock().unwrap().is_empty());
+}
+
+#[test]
 fn conflicting_bind_keeps_the_old_binding_and_releases_nothing() {
     let platform = FakePlatform::new().with_conflict("CmdOrCtrl+Shift+Z");
     let mut registry = ShortcutRegistry::new();
