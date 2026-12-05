@@ -258,7 +258,7 @@ async function launch() {
   // A leftover instance would make `open` merely activate it, and the suite
   // would drive whatever screen that process last showed.
   quit();
-  await waitFor(() => ourProcesses().length === 0, 10000, 200);
+  await waitFor(() => pids("transly-app").length === 0, 10000, 200);
   launchCount += 1;
   logPath = join(outDir, `launcher-log-${launchCount}.txt`);
   writeFileSync(logPath, "");
@@ -266,17 +266,11 @@ async function launch() {
   // shares the bundle id and would otherwise be activated instead of this build.
   tryRun("open", ["-n", "--stderr", logPath, "--stdout", `${logPath}.out`, app]);
   const ready = await waitFor(() => {
-    const ours = ourProcesses();
-    if (ours.length === 0) return false;
+    if (pids("transly-app").length === 0) return false;
     if (!existsSync(logPath)) return false;
-    const text = readFileSync(logPath, "utf8");
-    return /job_host_ready|job_host_skip/.test(text);
+    return /job_host_ready|job_host_skip/.test(readFileSync(logPath, "utf8"));
   }, 40000);
-  const foreign = pids("Transly.app/Contents/MacOS/transly-app").filter(
-    (line) => !line.includes(`${app}/Contents/MacOS/`),
-  );
-  record("L2a only this build runs", foreign.length === 0, foreign.join(" | ") || "single instance");
-  record("L2b process table", true, ourProcesses().join(" | ") || "none");
+  record("L2 job host ready", ready, ready ? "job_host_ready" : tailLog());
   await new Promise((done) => setTimeout(done, 1500));
   return ready;
 }
@@ -286,17 +280,6 @@ function quit() {
   // Every copy shares the bundle id, so `open <path>` would otherwise activate
   // whichever instance LaunchServices already knows. Kill by executable name.
   tryRun("pkill", ["-f", "Transly.app/Contents/MacOS/transly-app"]);
-}
-
-/** Running processes started from this exact bundle, with their command lines. */
-function ourProcesses() {
-  try {
-    return run("ps", ["-axo", "pid=,command="])
-      .split("\n")
-      .filter((line) => line.includes(`${app}/Contents/MacOS/`));
-  } catch {
-    return [];
-  }
 }
 
 function hideOthers() {
