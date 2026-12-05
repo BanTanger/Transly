@@ -159,6 +159,117 @@ describe("job subscription", () => {
     subscription.close();
   });
 
+  it("applies every event buffered while a slow resubscribe is in flight", async () => {
+    const gate = deferred<void>();
+    let subscribeCalls = 0;
+    const transport = new FakeTransport()
+      .on("desktop_subscribe", async () => {
+        subscribeCalls += 1;
+        // The host's reply to the recovery subscribe outlasts the event stream
+        // that follows the gap, so these events only exist in the buffer.
+        if (subscribeCalls === 2) await gate.promise;
+        return snapshotPayload(`sub-${subscribeCalls}`, { generation: 2, event_seq: 10 });
+      })
+      .on("desktop_ack", () => ok(null));
+    const frames = manualFrames();
+    const applied: number[] = [];
+    const subscription = subscribeJob(transport, {
+      scheduleFrame: frames.schedule,
+      onEvent: (event) => applied.push(event.event_seq),
+    });
+    await subscription.ready;
+
+    transport.latestChannel.emit({ type: "EVENT_GAP", reason: "queue_full" });
+    await settle();
+    const second = transport.latestChannel;
+    second.emit(makeJobEvent({ generation: 2, event_seq: 11 }));
+    second.emit(makeJobEvent({ generation: 2, event_seq: 12 }));
+    expect(applied).toEqual([]);
+
+    gate.resolve();
+    await settle();
+    frames.runFrame();
+    await settle();
+
+    expect(applied).toEqual([11, 12]);
+
+    // The stream stays live after the recovery: later events still land.
+    second.emit(makeJobEvent({ generation: 2, event_seq: 13 }));
+    frames.runFrame();
+    await settle();
+    frames.runFrame();
+    await settle();
+
+    expect(applied).toEqual([11, 12, 13]);
+    expect(subscription.stats.applied).toBe(3);
+    expect(subscription.stats.dropped).toBe(0);
+    expect(transport.acks[transport.acks.length - 1]?.event_seq).toBe(13);
+    subscription.close();
+  });
+
+  it("handles a gap that arrives while a resubscribe is still in flight", async () => {
+    const gate = deferred<void>();
+    let subscribeCalls = 0;
+    const transport = new FakeTransport()
+      .on("desktop_subscribe", async () => {
+        subscribeCalls += 1;
+        if (subscribeCalls === 2) await gate.promise;
+        return snapshotPayload(`sub-${subscribeCalls}`, { generation: 2, event_seq: 10 });
+      })
+      .on("desktop_ack", () => ok(null));
+    const frames = manualFrames();
+    const gaps: string[] = [];
+    const subscription = subscribeJob(transport, {
+      scheduleFrame: frames.schedule,
+      onGap: (reason) => gaps.push(reason),
+    });
+    await subscription.ready;
+
+    transport.latestChannel.emit({ type: "EVENT_GAP", reason: "queue_full" });
+    await settle();
+    // The replacement channel dies before its subscribe reply lands.
+    transport.latestChannel.emit({ type: "EVENT_GAP", reason: "ack_timeout" });
+    gate.resolve();
+    await settle();
+    await settle();
+
+    expect(subscribeCalls).toBe(3);
+    expect(gaps).toEqual(["queue_full", "ack_timeout"]);
+    expect(subscription.stats.gaps).toBe(2);
+    expect(transport.latestChannel.onmessage).not.toBeNull();
+    subscription.close();
+  });
+
+  it("holds the host cap of 64 unacked events and fires the backstop one above it", async () => {
+    let subscribeCalls = 0;
+    const transport = new FakeTransport()
+      .on("desktop_subscribe", () => {
+        subscribeCalls += 1;
+        return snapshotPayload(`sub-${subscribeCalls}`, { generation: 2, event_seq: 10 });
+      })
+      .on("desktop_ack", () => ok(null));
+    const frames = manualFrames();
+    const subscription = subscribeJob(transport, { scheduleFrame: frames.schedule });
+    await subscription.ready;
+
+    for (let seq = 11; seq < 11 + 64; seq += 1) {
+      transport.latestChannel.emit(makeJobEvent({ generation: 2, event_seq: seq }));
+    }
+    // 64 unacked is the host's legal maximum; no recovery yet.
+    expect(subscription.stats.maxUnacked).toBe(64);
+    expect(subscription.stats.gaps).toBe(0);
+    expect(subscribeCalls).toBe(1);
+
+    transport.latestChannel.emit(makeJobEvent({ generation: 2, event_seq: 75 }));
+    await settle();
+
+    expect(subscription.stats.maxUnacked).toBe(65);
+    expect(subscription.stats.gaps).toBe(1);
+    expect(subscribeCalls).toBe(2);
+    expect(frames.pending).toBeGreaterThan(0);
+    subscription.close();
+  });
+
   it("closes without leaving a pending frame or an ack behind", async () => {
     vi.useFakeTimers();
     const transport = new FakeTransport()

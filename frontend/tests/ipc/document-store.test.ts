@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DocumentStore } from "../../src/app/store/document-store";
 import type { Patch } from "../../src/app/store/document-store";
+import { projectJobSnapshot } from "../../src/app/store/job-projection";
 import { ok } from "../../src/ipc/envelope";
 import { createIpc } from "../../src/ipc/adapter";
 import { FakeTransport, manualFrames, settle } from "./fake-transport";
@@ -175,6 +176,99 @@ describe("document projection store", () => {
     });
     expect(store.stats.reloads).toBe(1);
     expect(store.projection.job?.state).toBe("succeeded");
+
+    store.close();
+  });
+
+  it("adopts the post-gap snapshot, terminal state included, without replaying lost events", async () => {
+    const transport = new FakeTransport();
+    let subscribeCalls = 0;
+    const authoritative = makeJobSummary({
+      event_seq: 20,
+      generation: 2,
+      state: "failed",
+      stage: "translate",
+      progress: { completed: 7, total: 1200, unit: "segment" },
+      error: {
+        code: "LOCAL_INFERENCE_FAILED",
+        details: { asset_id: null, segment_id: null },
+        domain: null,
+        domain_code: null,
+        message_key: "errors.provider_failed",
+        retryable: true,
+        stage: "translate",
+      },
+      warnings_count: 2,
+    });
+    transport.on("get_document", () => ok(makeDocumentSummary({ revision: 4 })));
+    transport.on("list_segments", () =>
+      ok({
+        document_id: DOCUMENT_ID,
+        document_revision: 4,
+        items: [makeSegmentSummary(0)],
+        next_cursor: null,
+      }),
+    );
+    transport.on("desktop_subscribe", () => {
+      subscribeCalls += 1;
+      return subscribeCalls === 1
+        ? ok({
+            subscription_id: "sub-1",
+            snapshot: makeJobSummary({ event_seq: 10, generation: 2, state: "running" }),
+            event_seq: 10,
+          })
+        : ok({ subscription_id: "sub-2", snapshot: authoritative, event_seq: 20 });
+    });
+    transport.on("desktop_ack", () => ok(null));
+
+    const frames = manualFrames();
+    const store = new DocumentStore({
+      ipc: createIpc(transport),
+      documentId: DOCUMENT_ID,
+      jobId: JOB_ID,
+      scheduleFrame: frames.schedule,
+    });
+    const patches: Patch[] = [];
+    store.subscribe((patch) => patches.push(patch));
+    await store.open();
+    while (frames.runFrame()) {
+      /* flush the snapshot patch */
+    }
+    patches.length = 0;
+
+    const first = transport.latestChannel;
+    first.emit(makeJobEvent({ generation: 2, event_seq: 11 }));
+    while (frames.runFrame()) {
+      /* flush the event patch */
+    }
+    expect(store.projection.job?.eventSeq).toBe(11);
+    patches.length = 0;
+
+    // The host dropped 12..20, the terminal failure among them. Only the
+    // recovery snapshot can describe the job now.
+    first.emit({ type: "EVENT_GAP", reason: "queue_full" });
+    await settle();
+    while (frames.runFrame()) {
+      /* flush the snapshot patch */
+    }
+
+    expect(subscribeCalls).toBe(2);
+    expect(store.projection.job).toEqual(projectJobSnapshot(authoritative));
+    expect(store.projection.job?.state).toBe("failed");
+    expect(store.projection.job?.error?.message_key).toBe("errors.provider_failed");
+    expect(patches).toHaveLength(1);
+    expect(patches[0]).toMatchObject({ job: true, state: true });
+
+    // A stale event on the replacement channel cannot pull the projection back.
+    transport.latestChannel.emit(makeJobEvent({ generation: 2, event_seq: 15, state: "running" }));
+    while (frames.runFrame()) {
+      /* nothing should be queued */
+    }
+    expect(store.projection.job).toEqual(projectJobSnapshot(authoritative));
+
+    // The terminal snapshot re-reads committed pages, as a terminal event does.
+    await settle();
+    expect(store.stats.reloads).toBe(1);
 
     store.close();
   });
