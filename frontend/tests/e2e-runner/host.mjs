@@ -560,6 +560,7 @@ async function runSpeech() {
     "speech_bar_open",
     "speech_bar_close",
     "speech_bar_import_srt",
+    "speech_bar_mount_document",
     "speech_bar_play",
     "speech_bar_pause",
     "speech_bar_toggle",

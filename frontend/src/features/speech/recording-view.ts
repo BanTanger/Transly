@@ -29,6 +29,8 @@ export function mountRecordingView(context: SpeechMountContext): Unmount {
   let startedAt: number | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
   let devices: readonly AudioDevice[] = [];
+  let sourceLabel: string | null = null;
+  let stopping = false;
 
   const render = (): void => {
     if (disposed) return;
@@ -94,10 +96,22 @@ export function mountRecordingView(context: SpeechMountContext): Unmount {
       panel.appendChild(select);
       panel.appendChild(start);
     }
+
+    // The subtitle bar is reached from the speech surface; T33 wires the
+    // launcher entry (T21 re-homes it as one of the six entries).
+    panel.appendChild(
+      button("打开字幕条", () => void speech.barOpen(), "speech-recorder-bar"),
+    );
   };
 
   const renderRecording = (): void => {
     panel.appendChild(title("录制中"));
+    if (sourceLabel !== null) {
+      const source = document.createElement("p");
+      source.className = "speech-recorder-source-name";
+      source.textContent = `声源：${sourceLabel}`;
+      panel.appendChild(source);
+    }
     const indicator = document.createElement("p");
     indicator.className = "speech-recorder-indicator";
     indicator.textContent = "● 正在录制";
@@ -145,6 +159,7 @@ export function mountRecordingView(context: SpeechMountContext): Unmount {
       try {
         const result = await speech.startCapture(source, deviceId ?? undefined);
         captureId = result.capture_id;
+        sourceLabel = sourceLabelOf(source, deviceId);
         startedAt = Date.now();
         render();
       } catch (error) {
@@ -157,8 +172,17 @@ export function mountRecordingView(context: SpeechMountContext): Unmount {
     })();
   };
 
+  const sourceLabelOf = (source: AudioSourceKind, deviceId: string | null): string => {
+    if (source === "system_audio") return "系统声音";
+    const device = devices.find((candidate) => candidate.id === deviceId);
+    return device === undefined ? "麦克风" : `麦克风 · ${device.label}`;
+  };
+
   const stop = (): void => {
-    if (captureId === null) return;
+    // A second click during an in-flight stop must not wipe the task card the
+    // first stop is about to render.
+    if (captureId === null || stopping) return;
+    stopping = true;
     const id = captureId;
     void (async () => {
       try {
@@ -174,6 +198,8 @@ export function mountRecordingView(context: SpeechMountContext): Unmount {
         panel.appendChild(title("停止失败"));
         panel.appendChild(errorBox(message));
         panel.appendChild(button("重试", () => void stop(), "speech-recorder-back"));
+      } finally {
+        stopping = false;
       }
     })();
   };

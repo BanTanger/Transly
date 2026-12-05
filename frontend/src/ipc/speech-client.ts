@@ -30,7 +30,6 @@ export interface SpeechDesktopState {
     readonly microphone: readonly AudioDevice[];
   };
   readonly recording: RecordingState | null;
-  readonly permissions: Readonly<Record<string, string>>;
 }
 
 export interface StartCaptureResult {
@@ -85,6 +84,7 @@ export interface SpeechClient {
   stopCapture(captureId: string): Promise<StopCaptureResult>;
   retainRecording(assetId: string): Promise<RetainResult>;
   importSrt(srt: string): Promise<BarState>;
+  importDocument(documentId: string): Promise<BarState>;
   barPlay(): Promise<BarState>;
   barPause(): Promise<BarState>;
   barToggle(): Promise<BarState>;
@@ -119,6 +119,8 @@ export function createSpeechClient(transport: IpcTransport): SpeechClient {
     retainRecording: (assetId) =>
       read<RetainResult>(transport, "retain_recording", { asset_id: assetId }),
     importSrt: (srt) => read<BarState>(transport, "speech_bar_import_srt", { srt }),
+    importDocument: (documentId) =>
+      read<BarState>(transport, "speech_bar_mount_document", { document_id: documentId }),
     barPlay: () => read<BarState>(transport, "speech_bar_play", {}),
     barPause: () => read<BarState>(transport, "speech_bar_pause", {}),
     barToggle: () => read<BarState>(transport, "speech_bar_toggle", {}),

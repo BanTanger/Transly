@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountBarView } from "../../src/features/speech/bar-view";
 import type { SpeechMountContext } from "../../src/features/speech/mount";
@@ -25,26 +25,32 @@ function context(root: HTMLElement, transport: FakeTransport): SpeechMountContex
   };
 }
 
+const unmounts: Array<() => void> = [];
+
 function mount(transport: FakeTransport): HTMLElement {
   const root = document.createElement("div");
   document.body.appendChild(root);
-  mountBarView(context(root, transport));
+  unmounts.push(mountBarView(context(root, transport)));
   return root;
 }
 
-function activeBarState(current: string | null, status = "aligned") {
+function activeBarState(current: string | null, status = "aligned", calibrationEnabled = false) {
   return data({
     session_active: true,
     cue_count: 2,
     clock_ms: 1000,
     playing: true,
     current,
-    calibration: null,
+    calibration: calibrationEnabled
+      ? { enabled: true, display_id: 0, rect: { x: 0, y: 0, width: 100, height: 100 } }
+      : null,
     status,
   });
 }
 
 afterEach(() => {
+  for (const unmount of unmounts) unmount();
+  unmounts.length = 0;
   document.body.innerHTML = "";
 });
 
@@ -90,7 +96,7 @@ describe("subtitle bar view", () => {
     transport2.on("speech_bar_get_state", () => activeBarState("内容", "mismatch"));
     const root2 = document.createElement("div");
     document.body.appendChild(root2);
-    mountBarView(context(root2, transport2));
+    unmounts.push(mountBarView(context(root2, transport2)));
     await settle();
     expect(root2.textContent).toContain("字幕可能不对应");
   });
@@ -143,5 +149,166 @@ describe("subtitle bar view", () => {
 
     expect(writtenRef.value).not.toBeNull();
     expect(writtenRef.value?.desktop.speech_bar.text_color).toBe("warm_yellow");
+  });
+
+  it("keeps the import textarea stable across polls", async () => {
+    const transport = new FakeTransport();
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("speech_bar_get_state", () =>
+      data({ session_active: false, cue_count: 0, clock_ms: 0, playing: false, current: null, calibration: null, status: "aligned" }),
+    );
+    const root = mount(transport);
+    await settle();
+
+    const textarea = root.querySelector<HTMLTextAreaElement>(".speech-bar-import-text");
+    expect(textarea).not.toBeNull();
+    textarea!.value = "1\n00:00:00,000 --> 00:00:02,000\n正在输入\n";
+    await settle();
+
+    // The 100 ms poll must not replace the node or clear the user's text.
+    const after = root.querySelector<HTMLTextAreaElement>(".speech-bar-import-text");
+    expect(after).toBe(textarea);
+    expect(after!.value).toContain("正在输入");
+  });
+
+  it("surfaces the malformed entry index on import failure", async () => {
+    const transport = new FakeTransport();
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("speech_bar_get_state", () =>
+      data({ session_active: false, cue_count: 0, clock_ms: 0, playing: false, current: null, calibration: null, status: "aligned" }),
+    );
+    transport.on("speech_bar_import_srt", () => ({
+      schema_version: 1,
+      ok: false,
+      error: { code: "INVALID_ARGUMENT", message_key: "speech_bar.srt_parse_failed.2", retryable: false },
+    }));
+    const root = mount(transport);
+    await settle();
+
+    root.querySelector<HTMLTextAreaElement>(".speech-bar-import-text")!.value = "bad";
+    (root.querySelector(".speech-bar-import") as HTMLButtonElement).click();
+    await settle();
+
+    expect(root.textContent).toContain("第 2 条字幕格式错误");
+  });
+
+  it("nudges ±0.5s with the arrow keys", async () => {
+    const transport = new FakeTransport();
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("speech_bar_get_state", () => activeBarState("内容"));
+    transport.on("speech_bar_nudge", () => activeBarState("内容"));
+    mount(transport);
+    await settle();
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
+    await settle();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+    await settle();
+
+    const nudges = transport.calls.filter((call) => call.command === "speech_bar_nudge");
+    expect(nudges).toHaveLength(2);
+    expect(nudges[0]?.args.delta_ms).toBe(-500);
+    expect(nudges[1]?.args.delta_ms).toBe(500);
+  });
+
+  it("selects a calibration region through the picker", async () => {
+    const transport = new FakeTransport();
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("speech_bar_get_state", () => activeBarState("内容"));
+    const calibrationCalls: Array<Record<string, unknown>> = [];
+    transport.on("speech_bar_set_calibration", (args) => {
+      calibrationCalls.push(args);
+      return activeBarState("内容", "aligned", true);
+    });
+    const root = mount(transport);
+    await settle();
+
+    (root.querySelector(".speech-bar-calibrate") as HTMLButtonElement).click();
+    await settle();
+    const canvas = root.querySelector<HTMLElement>(".speech-bar-region-canvas");
+    expect(canvas).not.toBeNull();
+    canvas!.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 640, height: 360, right: 640, bottom: 360, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+
+    canvas!.dispatchEvent(new MouseEvent("mousedown", { clientX: 10, clientY: 20, bubbles: true }));
+    canvas!.dispatchEvent(new MouseEvent("mousemove", { clientX: 210, clientY: 140, bubbles: true }));
+    canvas!.dispatchEvent(new MouseEvent("mouseup", { clientX: 210, clientY: 140, bubbles: true }));
+    (root.querySelector(".speech-bar-region-confirm") as HTMLButtonElement).click();
+    await settle();
+
+    expect(transport.commands()).toContain("speech_bar_set_calibration");
+    expect(calibrationCalls).toHaveLength(1);
+    expect(calibrationCalls[0]?.enabled).toBe(true);
+    expect(calibrationCalls[0]?.rect).toEqual({ x: 10, y: 20, width: 200, height: 120 });
+  });
+
+  it("drives calibration sampling on a timer", async () => {
+    vi.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      transport.on("settings_get", () => data(defaultSettings));
+      let sampleCalls = 0;
+      transport.on("speech_bar_get_state", () => activeBarState("内容", "aligned", true));
+      transport.on("speech_bar_sample", () => {
+        sampleCalls += 1;
+        return activeBarState("内容", "aligned", true);
+      });
+      mount(transport);
+      await settle();
+      vi.advanceTimersByTime(1_500);
+      expect(sampleCalls).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the exit hit area at least 28px", async () => {
+    const transport = new FakeTransport();
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("speech_bar_get_state", () => activeBarState("内容"));
+    const root = mount(transport);
+    await settle();
+
+    const exit = root.querySelector<HTMLButtonElement>(".speech-bar-exit");
+    expect(exit).not.toBeNull();
+    expect(exit!.style.minWidth).toBe("28px");
+    expect(exit!.style.minHeight).toBe("28px");
+  });
+
+  it("applies the persisted theme and writes width/font/opacity", async () => {
+    const transport = new FakeTransport();
+    const writtenRef: { value: Settings | null } = { value: null };
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("settings_set", (args) => {
+      writtenRef.value = args.value as Settings;
+      return data(args.value);
+    });
+    transport.on("speech_bar_get_state", () => activeBarState("内容"));
+    const root = mount(transport);
+    await settle();
+
+    const bar = root.querySelector<HTMLElement>(".speech-bar");
+    expect(bar?.dataset.theme).toBe("quiet");
+
+    const widthInput = root.querySelector<HTMLInputElement>('.speech-bar-field input[aria-label="宽度"]');
+    expect(widthInput).not.toBeNull();
+    widthInput!.value = "900";
+    widthInput!.dispatchEvent(new Event("change"));
+    await settle();
+
+    expect(writtenRef.value?.desktop.speech_bar.width_px).toBe(900);
+  });
+
+  it("mounts an app-generated document's cues through importDocument", async () => {
+    const transport = new FakeTransport();
+    transport.on("speech_bar_mount_document", () => activeBarState("来自文档"));
+    const speech = createSpeechClient(transport);
+
+    const state = await speech.importDocument("doc-123");
+
+    expect(state.session_active).toBe(true);
+    expect(state.current).toBe("来自文档");
+    expect(transport.commands()).toContain("speech_bar_mount_document");
+    expect(transport.calls[0]?.args.document_id).toBe("doc-123");
   });
 });

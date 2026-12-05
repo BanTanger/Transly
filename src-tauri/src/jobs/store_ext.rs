@@ -155,6 +155,36 @@ pub(crate) fn job_temp_assets(
     })
 }
 
+/// `(job_id, document_id)` for every unsaved speech recording: a `speech` Job
+/// whose audio Asset is still `job_temp`. `retain_recording` promotes the Asset
+/// to `persistent`, so an explicit save never appears here and survives the
+/// exit sweep.
+pub(crate) fn unsaved_recordings(
+    database: &Database,
+) -> Result<Vec<(Id, Id)>, StoreError> {
+    database.read(move |connection| {
+        let mut statement = connection.prepare(
+            "SELECT DISTINCT j.id, j.document_id FROM job j
+             JOIN asset a ON a.job_id = j.id
+             WHERE j.pipeline = 'speech' AND a.retention = 'job_temp' AND a.kind = 'audio'",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut recordings = Vec::new();
+        while let Some(row) = rows.next()? {
+            let job_id: Option<String> = row.get(0)?;
+            let document_id: Option<String> = row.get(1)?;
+            let (Some(job_id), Some(document_id)) = (job_id, document_id) else {
+                continue;
+            };
+            recordings.push((
+                Id::try_from(job_id).map_err(StoreError::Corrupt)?,
+                Id::try_from(document_id).map_err(StoreError::Corrupt)?,
+            ));
+        }
+        Ok(recordings)
+    })
+}
+
 pub(crate) fn job_id_for_client_request(
     database: &Database,
     client_request_id: &Id,
@@ -213,23 +243,6 @@ pub(crate) fn active_job_count(
             None => 0,
         };
         u32::try_from(value).map_err(|_| malformed("job.active_count"))
-    })
-}
-
-/// Startup sweep target: every non-terminal Job id.
-pub(crate) fn nonterminal_job_ids(database: &Database) -> Result<Vec<Id>, StoreError> {
-    database.read(move |connection| {
-        let mut statement = connection.prepare(
-            "SELECT id FROM job
-             WHERE state IN ('queued','running','waiting_resource','waiting_input','interrupted','cancelling')
-             ORDER BY updated_at, id",
-        )?;
-        let mut rows = statement.query([])?;
-        let mut ids = Vec::new();
-        while let Some(row) = rows.next()? {
-            ids.push(Id::try_from(row.get::<_, String>(0)?).map_err(StoreError::Corrupt)?);
-        }
-        Ok(ids)
     })
 }
 

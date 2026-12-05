@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 
 use transly_capture::{Capability, PermissionStatus, Rect};
-use transly_core::{ApiError, ErrorCode};
+use transly_core::{ApiError, ErrorCode, Label};
 
 use crate::jobs::error::api_error;
 use crate::jobs::host::Host;
@@ -162,11 +162,16 @@ struct BarSession {
     /// Timestamp of the last calibration hit, for the 10-second "time only"
     /// transition.
     last_hit_at: Option<Instant>,
+    /// When calibration was enabled. It is the reference point for the
+    /// 10-second rule until the first hit, so a fresh calibration never flips
+    /// to "仅按时间" on its first miss.
+    calibration_started_at: Option<Instant>,
     /// Consecutive OCR samples that had text but matched no cue.
     consecutive_mismatch: u32,
-    /// The last sampled OCR text, for the 2-second stillness pause.
+    /// The last sampled OCR text, and how long it has stayed unchanged, for
+    /// the 2-second stillness pause.
     last_sample_text: Option<String>,
-    last_sample_at: Option<Instant>,
+    text_unchanged_since: Option<Instant>,
 }
 
 impl BarSession {
@@ -177,9 +182,10 @@ impl BarSession {
             calibration: None,
             status: BarStatus::Aligned,
             last_hit_at: None,
+            calibration_started_at: None,
             consecutive_mismatch: 0,
             last_sample_text: None,
-            last_sample_at: None,
+            text_unchanged_since: None,
         }
     }
 
@@ -513,14 +519,15 @@ fn match_cues(cues: &[BarCue], clock_ms: i64, ocr_text: &str, status: BarStatus)
     }
 }
 
-/// Advance the status after one calibration sample that had text but no match,
-/// and after a hit. `now_ms` and the timestamps are elapsed milliseconds.
+/// Advance the status after one calibration sample. `millis_since_reference`
+/// is the elapsed time since the last hit, or since calibration started before
+/// the first hit (`None` when neither has happened — never in practice, but the
+/// caller must not fabricate a "time only" from it).
 fn next_status(
     status: BarStatus,
     hit: bool,
     has_text: bool,
-    now_ms: i64,
-    last_hit_ms: Option<i64>,
+    millis_since_reference: Option<i64>,
     consecutive_mismatch: u32,
 ) -> (BarStatus, u32) {
     let mut mismatch = consecutive_mismatch;
@@ -536,12 +543,13 @@ fn next_status(
             next = BarStatus::Mismatch;
         }
     }
-    if let Some(last_hit) = last_hit_ms {
-        if now_ms - last_hit >= TIME_ONLY_MS {
+    // "仅按时间" only after a real 10-second gap with no hit. A fresh
+    // calibration has a reference (its start time), so it never flips on the
+    // first miss; only a genuine ten seconds of no hit does.
+    if let Some(millis) = millis_since_reference {
+        if millis >= TIME_ONLY_MS {
             next = BarStatus::TimeOnly;
         }
-    } else if next == BarStatus::Aligned {
-        next = BarStatus::TimeOnly;
     }
     (next, mismatch)
 }
@@ -620,6 +628,7 @@ pub fn speech_bar_close(app: AppHandle) -> Value {
 pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, ApiError> {
     match command {
         "speech_bar_import_srt" => import_srt(host, arguments),
+        "speech_bar_mount_document" => mount_document(host, arguments),
         "speech_bar_play" => play(host),
         "speech_bar_pause" => pause(host),
         "speech_bar_toggle" => toggle(host),
@@ -648,6 +657,12 @@ struct ImportArgs {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct DocumentArgs {
+    document_id: transly_core::Id,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct NudgeArgs {
     delta_ms: i64,
 }
@@ -670,14 +685,62 @@ struct CalibrationArgs {
 
 fn import_srt(host: &Host, arguments: Value) -> Result<Value, ApiError> {
     let args: ImportArgs = decode(arguments)?;
-    let cues = parse_srt(&args.srt).map_err(|_| {
-        api_error(
-            ErrorCode::InvalidArgument,
-            "speech_bar.srt_parse_failed",
-            false,
-        )
-    })?;
+    let cues = parse_srt(&args.srt).map_err(srt_parse_api_error)?;
     let session = BarSession::new(cues);
+    *host
+        .speech_window
+        .session
+        .lock()
+        .unwrap_or_else(|p| p.into_inner()) = Some(session);
+    Ok(state(host))
+}
+
+/// Map a parse failure to a classified error that keeps the 1-based entry
+/// index. The frozen `ApiError` has no detail field, so the index rides a
+/// stable, suffixed message key the surface can display and locate.
+fn srt_parse_api_error(error: SrtParseError) -> ApiError {
+    ApiError {
+        code: ErrorCode::InvalidArgument,
+        message_key: Label::try_from(format!("speech_bar.srt_parse_failed.{}", error.entry))
+            .unwrap_or_else(|_| {
+                Label::try_from("speech_bar.srt_parse_failed".to_owned()).expect("static label")
+            }),
+        retryable: false,
+    }
+}
+
+/// Mount the cues an app-generated Document already owns (T21 integration) in
+/// addition to a pasted SRT. The Document's ordered SubtitleCues are read into
+/// memory only: no file copy, no DB write, no stored path.
+fn mount_document(host: &Host, arguments: Value) -> Result<Value, ApiError> {
+    let args: DocumentArgs = decode(arguments)?;
+    let cues = host
+        .db
+        .get_document_subtitle_cues(&args.document_id)
+        .map_err(|_| {
+            api_error(
+                ErrorCode::NotFound,
+                "speech_bar.no_cues",
+                false,
+            )
+        })?;
+    if cues.is_empty() {
+        return Err(api_error(
+            ErrorCode::NotFound,
+            "speech_bar.no_cues",
+            false,
+        ));
+    }
+    let bar_cues: Vec<BarCue> = cues
+        .into_iter()
+        .map(|cue| BarCue {
+            index: cue.ordinal,
+            start_ms: cue.start_ms as i64,
+            end_ms: cue.end_ms as i64,
+            text: cue.lines.join("\n"),
+        })
+        .collect();
+    let session = BarSession::new(bar_cues);
     *host
         .speech_window
         .session
@@ -808,6 +871,7 @@ fn set_calibration(host: &Host, arguments: Value) -> Result<Value, ApiError> {
     };
     if !args.enabled {
         session.calibration = None;
+        session.calibration_started_at = None;
         drop(guard);
         return Ok(state(host));
     }
@@ -856,6 +920,7 @@ fn set_calibration(host: &Host, arguments: Value) -> Result<Value, ApiError> {
         display_id,
         rect,
     });
+    session.calibration_started_at = Some(Instant::now());
     drop(guard);
     Ok(state(host))
 }
@@ -923,35 +988,33 @@ fn sample(host: &Host) -> Result<Value, ApiError> {
         session.clock.seek(seek_to);
         session.last_hit_at = Some(Instant::now());
     }
-    // Stillness: an unchanged OCR sample for at least 2 seconds pauses the
-    // clock (the source video is paused).
     let has_text = !ocr_text.trim().is_empty();
-    let stillness = match (&session.last_sample_text, session.last_sample_at) {
-        (Some(prev), Some(at)) if prev == &ocr_text && at.elapsed().as_millis() >= 2000 => true,
-        _ => false,
-    };
-    if stillness && session.clock.playing {
+
+    // Stillness: pause once the sampled text has stayed unchanged for two
+    // seconds, measured from when it last changed — not from the previous
+    // sample, which would never reach two seconds under a faster poll.
+    let now = Instant::now();
+    if session.last_sample_text.as_deref() != Some(ocr_text.as_str()) {
+        session.text_unchanged_since = Some(now);
+    }
+    let unchanged_for = session
+        .text_unchanged_since
+        .map(|since| now.duration_since(since))
+        .unwrap_or_default();
+    if unchanged_for.as_millis() >= 2000 && session.clock.playing {
         session.clock.pause();
     }
     session.last_sample_text = Some(ocr_text);
-    session.last_sample_at = Some(Instant::now());
 
-    let now_ms = session
-        .last_hit_at
-        .map(|at| at.elapsed().as_millis() as i64)
-        .map(|_| {
-            // Elapsed since last hit is measured from the hit timestamp; the
-            // status transition only needs the hit age, so pass 0 when there
-            // is no hit and let `next_status` fall through.
-            0
-        })
-        .unwrap_or(0);
+    // The 10-second reference is the last hit, or the calibration start before
+    // the first hit, so "仅按时间" only appears after a real gap.
+    let reference = session.last_hit_at.or(session.calibration_started_at);
+    let millis_since_reference = reference.map(|at| now.duration_since(at).as_millis() as i64);
     let (status, mismatch) = next_status(
         session.status,
         outcome.hit.is_some(),
         has_text,
-        now_ms,
-        session.last_hit_at.map(|_| 0),
+        millis_since_reference,
         session.consecutive_mismatch,
     );
     session.status = status;
@@ -1088,17 +1151,30 @@ mod tests {
 
     #[test]
     fn two_mismatches_raise_the_mismatch_status() {
-        let (status, mismatch) = next_status(BarStatus::Aligned, false, true, 0, Some(0), 0);
+        let (status, mismatch) = next_status(BarStatus::Aligned, false, true, Some(0), 0);
         assert_eq!(mismatch, 1);
         assert_eq!(status, BarStatus::Aligned);
-        let (status, mismatch) = next_status(status, false, true, 0, Some(0), mismatch);
+        let (status, mismatch) = next_status(status, false, true, Some(0), mismatch);
         assert_eq!(mismatch, 2);
         assert_eq!(status, BarStatus::Mismatch);
     }
 
     #[test]
     fn ten_seconds_without_a_hit_goes_time_only() {
-        let (status, _) = next_status(BarStatus::Aligned, false, false, 10_500, Some(0), 0);
+        let (status, _) = next_status(BarStatus::Aligned, false, false, Some(10_500), 0);
+        assert_eq!(status, BarStatus::TimeOnly);
+    }
+
+    #[test]
+    fn a_fresh_calibration_does_not_flip_time_only_on_the_first_miss() {
+        // Before the first hit the reference is the calibration start: a miss
+        // less than 10 seconds later must stay aligned (or mismatch), never
+        // jump straight to "仅按时间".
+        let (status, _) = next_status(BarStatus::Aligned, false, true, Some(500), 0);
+        assert_ne!(status, BarStatus::TimeOnly);
+        let (status, _) = next_status(status, false, true, Some(9_900), 0);
+        assert_ne!(status, BarStatus::TimeOnly);
+        let (status, _) = next_status(status, false, true, Some(10_100), 0);
         assert_eq!(status, BarStatus::TimeOnly);
     }
 
@@ -1167,5 +1243,36 @@ mod tests {
             .invoke("speech_bar_get_state", json!({}))
             .expect("state");
         assert_eq!(state["calibration"], json!(null));
+    }
+
+    #[test]
+    fn a_parse_failure_keeps_the_entry_index_in_the_error() {
+        let bad = "1\n00:00:00,000 --> 00:00:02,000\nok\n\n2\nnot-a-time --> 00:00:05,000\nbroken\n";
+        let error = parse_srt(bad).expect_err("reject");
+        let api = srt_parse_api_error(error);
+        assert_eq!(api.message_key.as_str(), "speech_bar.srt_parse_failed.2");
+    }
+
+    #[test]
+    fn import_srt_reports_the_entry_index_through_invoke() {
+        use std::sync::Arc;
+        use transly_capture::FakePlatform;
+        use transly_runtime::engine::EngineLaunch;
+
+        let platform = Arc::new(FakePlatform::new());
+        let root = tempfile::tempdir().expect("data root");
+        let config = crate::jobs::JobHostConfig::new(
+            root.path().to_path_buf(),
+            EngineLaunch::new("python3"),
+        )
+        .with_capture(platform)
+        .without_worker();
+        let host = crate::jobs::JobHost::open_hermetic(config).expect("hermetic host");
+
+        let bad = "1\n00:00:00,000 --> 00:00:02,000\nok\n\n2\nnot-a-time --> 00:00:05,000\nbroken\n";
+        let error = host
+            .invoke("speech_bar_import_srt", json!({ "srt": bad }))
+            .expect_err("reject");
+        assert_eq!(error.message_key.as_str(), "speech_bar.srt_parse_failed.2");
     }
 }

@@ -222,4 +222,100 @@ describe("recording view", () => {
     expect(captureCalls).toHaveLength(1);
     expect(captureCalls[0]?.args.kind).toBe("system_audio");
   });
+
+  it("opens the subtitle bar from the speech surface", async () => {
+    const transport = new FakeTransport();
+    transport.on("desktop_get_state", () => ({
+      schema_version: 1,
+      ok: true,
+      data: {
+        audio_devices: { system_audio: [], microphone: [] },
+        recording: null,
+      },
+    }));
+    transport.on("speech_bar_open", () => ({ schema_version: 1, ok: true, data: null }));
+    const root = mount(transport);
+    await settle();
+
+    (root.querySelector(".speech-recorder-bar") as HTMLButtonElement).click();
+    await settle();
+
+    expect(transport.commands()).toContain("speech_bar_open");
+  });
+
+  it("shows the source name while recording", async () => {
+    const transport = new FakeTransport();
+    transport.on("desktop_get_state", () => ({
+      schema_version: 1,
+      ok: true,
+      data: {
+        audio_devices: { system_audio: [], microphone: [] },
+        recording: null,
+      },
+    }));
+    transport.on("desktop_start_capture", () => ({
+      schema_version: 1,
+      ok: true,
+      data: {
+        capture_id: CAPTURE_ID,
+        source: "system_audio",
+        device_id: null,
+        state: "recording",
+        started_at: "2026-12-06T00:00:00.000Z",
+      },
+    }));
+    const root = mount(transport);
+    await settle();
+
+    (root.querySelector(".speech-recorder-source") as HTMLButtonElement).click();
+    await settle();
+
+    expect(root.textContent).toContain("声源：系统声音");
+  });
+
+  it("ignores a second stop while the first is in flight", async () => {
+    const transport = new FakeTransport();
+    transport.on("desktop_get_state", () => ({
+      schema_version: 1,
+      ok: true,
+      data: {
+        audio_devices: { system_audio: [], microphone: [] },
+        recording: null,
+      },
+    }));
+    transport.on("desktop_start_capture", () => ({
+      schema_version: 1,
+      ok: true,
+      data: {
+        capture_id: CAPTURE_ID,
+        source: "system_audio",
+        device_id: null,
+        state: "recording",
+        started_at: "2026-12-06T00:00:00.000Z",
+      },
+    }));
+    transport.on("desktop_stop_capture", () => ({
+      schema_version: 1,
+      ok: true,
+      data: {
+        capture_id: CAPTURE_ID,
+        job_id: JOB_ID,
+        asset_id: ASSET_ID,
+        outcome: "stopped",
+      },
+    }));
+    const root = mount(transport);
+    await settle();
+
+    (root.querySelector(".speech-recorder-source") as HTMLButtonElement).click();
+    await settle();
+
+    const stopButton = root.querySelector(".speech-recorder-stop") as HTMLButtonElement;
+    stopButton.click();
+    stopButton.click();
+    await settle();
+
+    const stopCalls = transport.calls.filter((c) => c.command === "desktop_stop_capture");
+    expect(stopCalls).toHaveLength(1);
+  });
 });
