@@ -22,6 +22,9 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
     if command.starts_with("desktop_quick_result_") {
         return crate::quick_result::invoke(host, command, arguments);
     }
+    if command.starts_with("speech_bar_") {
+        return crate::speech_window::invoke(host, command, arguments);
+    }
     if matches!(
         command,
         "desktop_get_state"

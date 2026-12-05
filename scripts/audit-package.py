@@ -112,9 +112,9 @@ SHUTDOWN_DEADLINE = 3.0
 SHUTDOWN_OBSERVATION = SHUTDOWN_DEADLINE + 2.0
 MINIMUM_OS_SCHEMA = {"darwin": "13.0", "windows": "10.0.19045"}
 # The window labels a capability may target. T22 delivered a floating-ball
-# WebView; any other label is refused so a stray capability cannot quietly
-# widen the WebView ACL.
-CAPABILITY_WINDOWS = {"launcher", "main", "floating-ball"}
+# WebView and T33 a subtitle bar; any other label is refused so a stray
+# capability cannot quietly widen the WebView ACL.
+CAPABILITY_WINDOWS = {"launcher", "main", "floating-ball", "speech-bar"}
 
 
 class AuditError(RuntimeError):

@@ -62,6 +62,14 @@ impl Database {
         })
     }
 
+    pub fn get_document_subtitle_cues(
+        &self,
+        document_id: &Id,
+    ) -> Result<Vec<transly_core::SubtitleCue>, StoreError> {
+        let document_id = document_id.clone();
+        self.read(move |connection| fetch::subtitle_cues_for_document(connection, &document_id))
+    }
+
     pub fn get_provider_profile(
         &self,
         profile_id: &Id,

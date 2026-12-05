@@ -81,6 +81,18 @@ fn job_state(root: &Path, job_id: &str) -> String {
         .expect("read job state")
 }
 
+fn row_count(root: &Path, table: &'static str, id: &str) -> i64 {
+    let database = Database::open(root).expect("open store");
+    database
+        .read(move |connection| {
+            let sql = format!("SELECT COUNT(*) FROM {table} WHERE id = ?1");
+            connection
+                .query_row(&sql, [id], |row| row.get(0))
+                .map_err(transly_store::StoreError::from)
+        })
+        .expect("count rows")
+}
+
 #[test]
 fn exit_while_recording_deletes_the_temp_wav() {
     let platform = Arc::new(
@@ -105,6 +117,42 @@ fn exit_while_recording_deletes_the_temp_wav() {
         "temp WAV leaked after exit: {}",
         wav.display()
     );
+}
+
+#[test]
+fn exit_after_stop_without_save_purges_the_speech_rows() {
+    let platform = Arc::new(
+        FakePlatform::new().with_audio_frames(AudioSource::Microphone, vec![vec![0u8; 640]]),
+    );
+    let root = tempfile::tempdir().expect("data root");
+    let data_root = root.path().to_path_buf();
+    let host = host(&data_root, platform, false);
+
+    let capture_id = start_microphone(&host);
+    let stopped = invoke_checked(
+        &host,
+        "desktop_stop_capture",
+        Some(json!({ "capture_id": capture_id })),
+    )
+    .expect("desktop_stop_capture");
+    let job_id = stopped["job_id"].as_str().expect("job_id").to_owned();
+    let document_id = stopped["document_id"]
+        .as_str()
+        .expect("document_id")
+        .to_owned();
+    let asset_id = stopped["asset_id"].as_str().expect("asset_id").to_owned();
+
+    // Stop registers the Document, Job and job_temp Asset.
+    assert_eq!(row_count(&data_root, "document", &document_id), 1);
+    assert_eq!(row_count(&data_root, "job", &job_id), 1);
+    assert_eq!(row_count(&data_root, "asset", &asset_id), 1);
+
+    // Exit without `retain_recording`: the unsaved recording leaves no
+    // Document, Job or audio Asset behind.
+    host.shutdown();
+    assert_eq!(row_count(&data_root, "document", &document_id), 0);
+    assert_eq!(row_count(&data_root, "job", &job_id), 0);
+    assert_eq!(row_count(&data_root, "asset", &asset_id), 0);
 }
 
 #[test]

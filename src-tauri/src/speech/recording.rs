@@ -239,7 +239,7 @@ fn set_end(slot: &Mutex<Option<RecordingEnd>>, reason: RecordingEnd) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
 
     /// A synthetic stream that yields frames forever until stopped.
     struct EndlessStream {
@@ -262,6 +262,60 @@ mod tests {
 
     fn frame() -> Vec<u8> {
         vec![0u8; 640]
+    }
+
+    /// A stream that hands the writer one frame at a time: each frame is
+    /// released only after the writer has polled the disk once for the
+    /// previous one. The 100-frame buffer can therefore never fill before the
+    /// writer's per-frame disk check runs, which pins the overrun reason.
+    struct DiskGateStream {
+        frame: Vec<u8>,
+        sent: usize,
+        stopped: Arc<AtomicBool>,
+        disk_polls: Arc<AtomicUsize>,
+        started_at: std::time::Instant,
+    }
+
+    impl AudioStream for DiskGateStream {
+        fn next_frame(&mut self) -> Result<Option<PcmFrame>, AudioCaptureError> {
+            if self.stopped.load(Ordering::SeqCst) {
+                return Ok(None);
+            }
+            if self.disk_polls.load(Ordering::SeqCst) >= self.sent {
+                self.sent += 1;
+                return Ok(Some(PcmFrame::from_bytes(self.frame.clone())));
+            }
+            assert!(
+                self.started_at.elapsed() < std::time::Duration::from_secs(30),
+                "the writer never polled the disk; the recording loop is stuck"
+            );
+            std::thread::yield_now();
+            Ok(None)
+        }
+
+        fn stop(&mut self) {
+            self.stopped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// A sink whose `finish` (run by the writer after it settled the terminal
+    /// reason) stops the capture side, so a disk-low recording ends without
+    /// the capture thread racing to record a reason of its own.
+    struct StopOnFinishSink {
+        bytes: u64,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl RecordingSink for StopOnFinishSink {
+        fn write_frame(&mut self, pcm: &[u8]) -> io::Result<()> {
+            self.bytes += pcm.len() as u64;
+            Ok(())
+        }
+
+        fn finish(self: Box<Self>) -> io::Result<u64> {
+            self.stop.store(true, Ordering::SeqCst);
+            Ok(self.bytes)
+        }
     }
 
     #[test]
@@ -302,17 +356,35 @@ mod tests {
     fn low_disk_stops_and_keeps_the_written_part() {
         let stop = Arc::new(AtomicBool::new(false));
         let limits = RecordingLimits::default();
-        let sink = Box::new(CountingSink {
+        // The disk is healthy for the writer's first frame and low afterwards,
+        // so one frame is already written when the disk check fires.
+        let disk_polls = Arc::new(AtomicUsize::new(0));
+        let sink = Box::new(StopOnFinishSink {
             bytes: 0,
-            frames: 0,
-            write_delay: std::time::Duration::ZERO,
+            stop: Arc::clone(&stop),
         });
-        let stream: Box<dyn AudioStream> = Box::new(EndlessStream {
+        let stream: Box<dyn AudioStream> = Box::new(DiskGateStream {
             frame: frame(),
+            sent: 0,
             stopped: Arc::clone(&stop),
+            disk_polls: Arc::clone(&disk_polls),
+            started_at: std::time::Instant::now(),
         });
-        let result = record(stream, sink, &limits, Arc::new(|| 64 * 1024 * 1024), Arc::clone(&stop));
+        let disk_free = {
+            let disk_polls = Arc::clone(&disk_polls);
+            Arc::new(move || {
+                if disk_polls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    u64::MAX
+                } else {
+                    64 * 1024 * 1024
+                }
+            })
+        };
+        let result = record(stream, sink, &limits, disk_free, Arc::clone(&stop));
         assert_eq!(result.end, RecordingEnd::Overrun(OverrunReason::DiskLow));
+        // The frame written before the disk check fired is kept.
+        assert_eq!(result.frame_count, 1);
+        assert_eq!(result.byte_size, PCM_FRAME_BYTES as u64);
     }
 
     #[test]

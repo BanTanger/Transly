@@ -14,6 +14,7 @@ mod pipeline_handlers;
 mod pipeline_registry;
 pub mod quick_result;
 pub mod speech;
+pub mod speech_window;
 pub mod ui_dispatch;
 mod ui_registry;
 pub mod ui_subscription;
@@ -63,7 +64,13 @@ pub fn run() {
             desktop_windows::desktop_save_ball_position,
             tray::tray_status,
             quick_result::quick_result_trigger,
-            quick_result::quick_result_close_window
+            quick_result::quick_result_close_window,
+            speech_window::speech_bar_open,
+            speech_window::speech_bar_close,
+            speech_window::speech_bar_open_region,
+            speech_window::speech_bar_close_region,
+            speech_window::speech_bar_resize,
+            speech_window::speech_bar_save_position
         ])
         .setup(|app| {
             // §6 diagnostics must be live before bootstrap and any other

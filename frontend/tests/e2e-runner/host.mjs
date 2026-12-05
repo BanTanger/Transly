@@ -21,15 +21,16 @@ import { dirname, join, resolve } from "node:path";
 
 const USAGE = `Usage: node tests/e2e-runner/host.mjs --app <Transly.app> [options]
 
-  --suite <name>      suite to run ("host", "glossary-history" or "quick-result")
+  --suite <name>      suite to run ("host", "glossary-history", "quick-result", "preferences-desktop" or "speech")
   --app <path>        Transly.app bundle to launch (required for "host")
   --out <dir>         evidence directory (default <app>/../../evidence)
   --record <mov>      record the run to this .mov with ffmpeg avfoundation
   --keep-open         do not quit the app at the end
+  --interactive       real-window/device checks need a human (accepted, inert when no app)
   --timeout <ms>      launch/ready timeout (default 20000)
 `;
 
-const options = { suite: "host", app: null, out: null, record: null, keepOpen: false, timeout: 20000, screenDevice: "2" };
+const options = { suite: "host", app: null, out: null, record: null, keepOpen: false, timeout: 20000, screenDevice: "2", interactive: false };
 for (let index = 2; index < process.argv.length; index += 1) {
   const arg = process.argv[index];
   const next = () => process.argv[++index];
@@ -40,6 +41,7 @@ for (let index = 2; index < process.argv.length; index += 1) {
     case "--record": options.record = next(); break;
     case "--screen-device": options.screenDevice = next(); break;
     case "--keep-open": options.keepOpen = true; break;
+    case "--interactive": options.interactive = true; break;
     case "--timeout": options.timeout = Number(next()); break;
     case "-h": case "--help": console.log(USAGE); process.exit(0); break;
     // pnpm forwards its own `--` separator to the script; ignore it.
@@ -48,10 +50,10 @@ for (let index = 2; index < process.argv.length; index += 1) {
   }
 }
 
-const SUITES = new Set(["host", "glossary-history", "quick-result", "preferences-desktop"]);
+const SUITES = new Set(["host", "glossary-history", "quick-result", "preferences-desktop", "speech"]);
 if (!SUITES.has(options.suite)) {
   console.error(
-    `unknown suite ${JSON.stringify(options.suite)}; expected "host", "glossary-history", "quick-result" or "preferences-desktop"`,
+    `unknown suite ${JSON.stringify(options.suite)}; expected "host", "glossary-history", "quick-result", "preferences-desktop" or "speech"`,
   );
   process.exit(2);
 }
@@ -527,12 +529,95 @@ async function runQuickResult() {
   finish("quick-result", { app, stderr_tail: stderr.split("\n").slice(-20).join("\n") });
 }
 
+/**
+ * T33 speech suite. The non-window checks run against the frozen registry and
+ * mount table; the real two-OS recording run, the screen calibration and the
+ * packaged app are NOT VERIFIED without an installed app and real audio/screen
+ * devices, and driver output is never accepted as a substitute.
+ */
+async function runSpeech() {
+  const repoRoot = resolve(process.cwd(), "..");
+
+  const registryOk = (() => {
+    try {
+      run("python3", [join(repoRoot, "scripts", "generate-ui-registry.py"), "--check"]);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  record("S0 registry in sync", registryOk, "generate-ui-registry --check");
+
+  const mounts = readMounts(repoRoot);
+  record("S1 speech mount listed", mounts.includes("speech"), mounts.join(","));
+
+  const registrySource = readFileSync(
+    join(repoRoot, "src-tauri", "src", "ui_registry_generated.rs"),
+    "utf8",
+  );
+  const commands = [
+    "retain_recording",
+    "speech_bar_open",
+    "speech_bar_close",
+    "speech_bar_open_region",
+    "speech_bar_close_region",
+    "speech_bar_resize",
+    "speech_bar_save_position",
+    "speech_bar_import_srt",
+    "speech_bar_mount_document",
+    "speech_bar_play",
+    "speech_bar_pause",
+    "speech_bar_toggle",
+    "speech_bar_nudge",
+    "speech_bar_seek",
+    "speech_bar_set_calibration",
+    "speech_bar_sample",
+    "speech_bar_get_state",
+    "speech_bar_close_session",
+  ];
+  record(
+    "S2 speech commands registered",
+    commands.every((name) => registrySource.includes(`name: "${name}"`)),
+    commands.join(","),
+  );
+
+  record(
+    "S3 recording source/timer/stop",
+    null,
+    "NOT VERIFIED: no installed app and no real audio device",
+  );
+  record(
+    "S4 permission denial terminates without switching microphone",
+    null,
+    "NOT VERIFIED: no installed app and no real audio device",
+  );
+  record(
+    "S5 subtitle bar real window",
+    null,
+    "NOT VERIFIED: no installed app",
+  );
+  record(
+    "S6 screen calibration (region + OCR match)",
+    null,
+    "NOT VERIFIED: no real screen and no OCR model",
+  );
+  record(
+    "S7 unsaved recording leaves no history/audio",
+    null,
+    "NOT VERIFIED: no installed app",
+  );
+
+  finish("speech", { app: options.app ?? "no installed app" });
+}
+
 const runner =
   options.suite === "host"
     ? main
     : options.suite === "quick-result"
       ? runQuickResult
-      : runGlossaryHistory;
+      : options.suite === "speech"
+        ? runSpeech
+        : runGlossaryHistory;
 runner().catch((error) => {
   console.error(`FAIL ${options.suite} suite: ${error?.stack ?? error}`);
   process.exit(1);

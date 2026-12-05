@@ -37,7 +37,7 @@ use crate::jobs::keywords::keyword_rules_version;
 use crate::jobs::text;
 use crate::jobs::util::{canonical_digest, label, new_id, now, sha256_str};
 
-use recording::{record, RecordingLimits, RecordingResult, RecordingSink};
+use recording::{record, RecordingEnd, RecordingLimits, RecordingResult, RecordingSink};
 
 /// The WAV file name a recording is stored under inside its Job generation.
 const RECORDING_FILE: &str = "recording.wav";
@@ -92,6 +92,30 @@ impl SpeechState {
         }
         let _ = std::fs::remove_file(&recording.wav_path);
     }
+
+    /// Discard the active recording when its capture thread has already ended
+    /// with a terminal device or permission failure. A mid-recording device
+    /// loss leaves the slot populated until the next `start`; clearing it here
+    /// lets a new recording begin without an app restart. A recording that is
+    /// still running (or ended any other way) is left alone.
+    pub(crate) fn discard_ended(&self) {
+        let ended = {
+            let active = self.active.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(recording) = active.as_ref() else {
+                return;
+            };
+            // Copy the end state out so the inner lock guard drops before the
+            // outer `active` guard; `RecordingEnd` is `Copy`.
+            let end = *recording.end.lock().unwrap_or_else(|p| p.into_inner());
+            matches!(
+                end,
+                Some(RecordingEnd::DeviceLost) | Some(RecordingEnd::PermissionDenied)
+            )
+        };
+        if ended {
+            self.discard_active();
+        }
+    }
 }
 
 struct ActiveRecording {
@@ -100,11 +124,18 @@ struct ActiveRecording {
     stop: Arc<AtomicBool>,
     wav_path: PathBuf,
     handle: Mutex<Option<JoinHandle<RecordingResult>>>,
+    /// How the capture thread ended, set as soon as the loop exits so the
+    /// recording view can surface a mid-recording device loss instead of a
+    /// timer that keeps counting against a dead device.
+    end: Arc<Mutex<Option<RecordingEnd>>>,
 }
 
 /// The frozen `desktop_start_capture` projection for an audio source.
 fn start(host: &Host, source: AudioSource, device_id: Option<String>) -> Result<Value, ApiError> {
     let state = &host.speech;
+    // A device lost or permission denied mid-recording already ended the
+    // capture; discard it so a new recording can start without a restart.
+    state.discard_ended();
     {
         let mut active = state.active.lock().unwrap_or_else(|p| p.into_inner());
         if active.is_some() {
@@ -192,20 +223,25 @@ fn start(host: &Host, source: AudioSource, device_id: Option<String>) -> Result<
         let sink = WavSink::open(&wav_path).map_err(|_| {
             api_error(ErrorCode::StorageError, "speech.capture_failed", true)
         })?;
+        let end = Arc::new(Mutex::new(None::<RecordingEnd>));
         let recording = Arc::new(ActiveRecording {
             capture_id: capture_id.clone(),
             started_at: now(),
             stop: Arc::clone(&stop),
             wav_path,
             handle: Mutex::new(None),
+            end: Arc::clone(&end),
         });
         let thread_stop = Arc::clone(&stop);
+        let thread_end = Arc::clone(&end);
         let thread = std::thread::Builder::new()
             .name("transly-audio-capture".to_owned())
             .spawn(move || {
                 let volume = wav_volume.clone();
                 let disk_free = Arc::new(move || free_disk(&volume));
-                record(stream, Box::new(sink), &limits, disk_free, thread_stop)
+                let result = record(stream, Box::new(sink), &limits, disk_free, thread_stop);
+                *thread_end.lock().unwrap_or_else(|p| p.into_inner()) = Some(result.end);
+                result
             })
             .expect("spawn audio capture");
         *recording.handle.lock().unwrap_or_else(|p| p.into_inner()) = Some(thread);
@@ -696,8 +732,10 @@ impl RecordingSink for WavSink {
 /// The audio surface's slice of `desktop_get_state`: capturable devices per
 /// source plus the active recording, if any. The recording view (T33) reads
 /// this to show the source before starting and the live indicator while
-/// recording; an overrun is reported through `desktop_stop_capture`'s
-/// `AUDIO_OVERRUN` code, never as a fabricated state.
+/// recording. A mid-recording device loss or permission revocation is surfaced
+/// as a terminal `state` so the view can stop its timer; an overrun is reported
+/// through `desktop_stop_capture`'s `AUDIO_OVERRUN` code, never as a fabricated
+/// state.
 pub(crate) fn desktop_state(host: &Host) -> Value {
     let platform = host.capture.platform();
     let recording = host
@@ -707,9 +745,14 @@ pub(crate) fn desktop_state(host: &Host) -> Value {
         .unwrap_or_else(|p| p.into_inner())
         .as_ref()
         .map(|active| {
+            let state = match *active.end.lock().unwrap_or_else(|p| p.into_inner()) {
+                Some(RecordingEnd::DeviceLost) => "device_lost",
+                Some(RecordingEnd::PermissionDenied) => "permission_denied",
+                _ => "recording",
+            };
             json!({
                 "capture_id": active.capture_id,
-                "state": "recording",
+                "state": state,
                 "started_at": active.started_at,
             })
         });
@@ -788,4 +831,70 @@ struct RetainArgs {
 fn decode<T: for<'de> serde::Deserialize<'de>>(arguments: Value) -> Result<T, ApiError> {
     serde_json::from_value(arguments)
         .map_err(|_| api_error(ErrorCode::InvalidArgument, "command.arguments", false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use transly_capture::{AudioCaptureError, AudioDevice, FakePlatform};
+    use transly_runtime::engine::EngineLaunch;
+
+    /// A host whose microphone stream disappears after three frames, so the
+    /// recording loop observes a real device loss mid-capture.
+    fn device_loss_host() -> (crate::jobs::JobHost, tempfile::TempDir) {
+        let platform = Arc::new(
+            FakePlatform::new()
+                .with_audio_devices(
+                    AudioSource::Microphone,
+                    vec![AudioDevice::new("mic", "Microphone")],
+                )
+                .with_audio_frames(AudioSource::Microphone, vec![vec![0u8; 640]])
+                .with_audio_stream_error(3, AudioCaptureError::DeviceLost)
+                .with_audio_frame_delay(Duration::from_millis(1)),
+        );
+        let root = tempfile::tempdir().expect("data root");
+        let config = crate::jobs::JobHostConfig::new(
+            root.path().to_path_buf(),
+            EngineLaunch::new("python3"),
+        )
+        .with_capture(platform)
+        .without_worker();
+        let host = crate::jobs::JobHost::open_hermetic(config).expect("hermetic host");
+        (host, root)
+    }
+
+    #[test]
+    fn a_new_recording_starts_after_a_mid_recording_device_loss() {
+        let (host, _root) = device_loss_host();
+
+        let first = host
+            .invoke(
+                "desktop_start_capture",
+                json!({ "kind": "microphone", "options": { "device_id": "mic" } }),
+            )
+            .expect("first start");
+        let capture_id = first["capture_id"].as_str().expect("capture id").to_owned();
+
+        // Let the capture thread pull its three frames and hit the injected
+        // device loss; the state then reports the terminal loss while the slot
+        // is still populated.
+        std::thread::sleep(Duration::from_millis(200));
+        let state = host.invoke("desktop_get_state", json!({})).expect("state");
+        assert_eq!(state["recording"]["state"], "device_lost");
+        assert_eq!(state["recording"]["capture_id"], json!(capture_id));
+
+        // The next start discards the ended recording and begins a new one,
+        // instead of refusing with `speech.already_recording` until restart.
+        let second = host
+            .invoke(
+                "desktop_start_capture",
+                json!({ "kind": "microphone", "options": { "device_id": "mic" } }),
+            )
+            .expect("second start after device loss");
+        assert_ne!(second["capture_id"].as_str(), Some(capture_id.as_str()));
+
+        host.shutdown();
+    }
 }

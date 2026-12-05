@@ -201,6 +201,10 @@ pub(crate) struct Host {
     pub(crate) capture: crate::commands::capture::CaptureState,
     pub(crate) workspace: Option<PathBuf>,
     pub(crate) speech: crate::speech::SpeechState,
+    /// The in-memory subtitle-bar session (T33). It never reaches SQLite; the
+    /// cue table, clock and calibration region live here while the bar window
+    /// is open.
+    pub(crate) speech_window: crate::speech_window::BarState,
     /// The in-memory quick-result session. It never reaches SQLite; the Job it
     /// points at is canonical and survives the window.
     pub(crate) quick_result: Mutex<crate::quick_result::Session>,
@@ -461,6 +465,7 @@ impl JobHost {
             capture: crate::commands::capture::CaptureState::new(config.capture),
             workspace: config.workspace,
             speech: crate::speech::SpeechState::default(),
+            speech_window: crate::speech_window::BarState::default(),
             quick_result: Mutex::new(crate::quick_result::Session::default()),
             video_refs: Mutex::new(HashMap::new()),
             models,
@@ -557,11 +562,16 @@ impl JobHost {
         // never reaches it.
         self.inner.speech.discard_active();
         // Closing the main window / floating ball never cancels queued Jobs,
-        // but the app is exiting: an unsaved recording that never reached a
-        // terminal state is deleted so it does not leak on the next start.
-        if let Ok(ids) = store_ext::nonterminal_job_ids(self.inner.db.as_ref()) {
-            for id in ids {
-                let _ = self.inner.delete_job_temp_assets(&id);
+        // but the app is exiting: an unsaved recording (its audio Asset is
+        // still `job_temp`) must leave no Document, Job or audio behind, so the
+        // ticket's "no recording content after an unsaved exit" holds. Deleting
+        // the Document cascades the Job and Asset rows; the WAV file goes with
+        // the job_temp sweep. `retain_recording` promotes the Asset first, so
+        // an explicit save survives this sweep untouched.
+        if let Ok(recordings) = store_ext::unsaved_recordings(self.inner.db.as_ref()) {
+            for (job_id, document_id) in recordings {
+                let _ = self.inner.delete_job_temp_assets(&job_id);
+                let _ = self.inner.db.delete_document(document_id);
             }
         }
         {

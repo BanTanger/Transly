@@ -101,6 +101,24 @@ pub fn subtitle_cue(connection: &Connection, id: &Id) -> Result<Option<SubtitleC
     )
 }
 
+/// All cues of one Document, ordered by their display ordinal. The subtitle
+/// bar (T33) reads these to mount an app-generated SRT in memory only.
+pub fn subtitle_cues_for_document(
+    connection: &Connection,
+    document_id: &Id,
+) -> Result<Vec<SubtitleCue>, StoreError> {
+    let mut statement = connection.prepare(&format!(
+        "SELECT {SUBTITLE_CUE_COLUMNS} FROM subtitle_cue \
+         WHERE document_id = ?1 ORDER BY ordinal"
+    ))?;
+    let mut rows = statement.query(params![document_id.as_str()])?;
+    let mut cues = Vec::new();
+    while let Some(row) = rows.next()? {
+        cues.push(row_to_subtitle_cue(row)?);
+    }
+    Ok(cues)
+}
+
 pub fn subtitle_cue_segment(
     connection: &Connection,
     cue_id: &Id,

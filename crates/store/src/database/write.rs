@@ -1331,6 +1331,18 @@ impl<'a> WriterTx<'a> {
         )?;
         Ok(())
     }
+
+    /// Delete a Document and, through the schema's `ON DELETE CASCADE` edges,
+    /// its Jobs, Assets, Segments, SubtitleCues and Translations. Used by the
+    /// unsaved-recording sweep: an unretained speech recording leaves no row
+    /// behind after exit.
+    pub fn delete_document(&self, document_id: &Id) -> Result<(), StoreError> {
+        self.transaction.execute(
+            "DELETE FROM document WHERE id = ?1",
+            params![document_id.as_str()],
+        )?;
+        Ok(())
+    }
 }
 
 impl Database {
@@ -1400,6 +1412,10 @@ impl Database {
 
     pub fn delete_asset(&self, asset_id: Id) -> Result<(), StoreError> {
         self.write(move |tx| tx.delete_asset(&asset_id))
+    }
+
+    pub fn delete_document(&self, document_id: Id) -> Result<(), StoreError> {
+        self.write(move |tx| tx.delete_document(&document_id))
     }
 
     pub fn bump_document_revision(
