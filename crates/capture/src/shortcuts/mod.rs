@@ -129,11 +129,13 @@ pub trait ShortcutPlatform: Send + Sync {
 /// the old ref on `register`, then delete the *new* ref on `unregister`,
 /// leaking the old hotkey and leaving the new one dead. Keying by the pair
 /// makes `take(action, old_binding)` release exactly the old registration.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Debug, Default)]
 pub(crate) struct RegisteredHotkeys {
     refs: BTreeMap<(ShortcutAction, Accelerator), usize>,
 }
 
+#[cfg(any(target_os = "macos", test))]
 impl RegisteredHotkeys {
     pub(crate) fn insert(
         &mut self,
