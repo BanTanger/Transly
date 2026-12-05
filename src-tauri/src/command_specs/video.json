@@ -2,6 +2,7 @@
   "schema_version": 1,
   "surface": "host",
   "commands": [
-    {"name": "video_link_declaration", "implementation": "transly_app::commands::video::invoke"}
+    {"name": "video_link_declaration", "implementation": "transly_app::commands::video::invoke"},
+    {"name": "video_set_hardsub_region", "implementation": "transly_app::commands::video::invoke"}
   ]
 }

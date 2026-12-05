@@ -207,6 +207,18 @@ impl StageDispatch for PipelineDispatcher {
             (StageHandler::OcrBitmapSubtitle(handler), Stage::OcrBitmapSubtitle) => {
                 dispatch_video(handler, call, key).map(UnitOutput::Empty)
             }
+            (StageHandler::DetectRegion(handler), Stage::DetectRegion) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::SampleFrames(handler), Stage::SampleFrames) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::OcrHardsub(handler), Stage::OcrHardsub) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::MergeCues(handler), Stage::MergeCues) => {
+                dispatch_video(handler, call, key).map(UnitOutput::Empty)
+            }
             (StageHandler::ExtractAudio(handler), Stage::ExtractAudio) => {
                 dispatch_video(handler, call, key).map(UnitOutput::Empty)
             }

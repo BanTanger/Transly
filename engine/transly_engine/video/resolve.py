@@ -113,6 +113,10 @@ class MediaInfo:
     audio_formats: tuple[AudioFormat, ...]
     has_audio_track: bool = True
     is_live: bool = False
+    # Video frame dimensions, when the container carries a video stream. They
+    # feed the region pixel-minimum check (64x24) before any frame is sampled.
+    width: int | None = None
+    height: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,6 +305,8 @@ def probe_local_file(path: str, cancel: object, *, prober: Prober) -> MediaInfo:
     )
     bitmap = tuple(int(index) for index in result.get("bitmap_tracks", ()))
     has_audio = bool(result.get("has_audio", True))
+    width = result.get("width")
+    height = result.get("height")
     return MediaInfo(
         kind="local",
         title=result.get("title", ""),
@@ -311,4 +317,6 @@ def probe_local_file(path: str, cancel: object, *, prober: Prober) -> MediaInfo:
         bitmap_subtitle_tracks=bitmap,
         audio_formats=(),
         has_audio_track=has_audio,
+        width=int(width) if isinstance(width, int) else None,
+        height=int(height) if isinstance(height, int) else None,
     )

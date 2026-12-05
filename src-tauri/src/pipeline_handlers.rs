@@ -28,3 +28,6 @@ pub(crate) mod web;
 
 #[path = "pipeline_handlers/video.rs"]
 pub(crate) mod video;
+
+#[path = "pipeline_handlers/hardsub.rs"]
+pub(crate) mod hardsub;

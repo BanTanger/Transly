@@ -1,0 +1,7 @@
+{
+  "frames": [
+    {"pts_ms": 500, "dhash": 0},
+    {"pts_ms": 1000, "dhash": 1},
+    {"pts_ms": 1500, "dhash": 2}
+  ]
+}

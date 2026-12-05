@@ -6,6 +6,7 @@
 
 pub(crate) static HANDLER_ROUTES: &[&[crate::pipeline_registry::RouteDescriptor]] = &[
     crate::pipeline_registry::handlers::asr::ROUTES,
+    crate::pipeline_registry::handlers::hardsub::ROUTES,
     crate::pipeline_registry::handlers::image::ROUTES,
     crate::pipeline_registry::handlers::ocr::ROUTES,
     crate::pipeline_registry::handlers::pdf::ROUTES,
