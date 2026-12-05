@@ -1,12 +1,12 @@
 {
-  "build_id": "964ef3005e4c-release-20261205T195513Z",
+  "build_id": "77424623e2e1-release-20261205T215822Z",
   "suite": "host",
-  "started_at": "2026-12-05T20:34:14.189Z",
+  "started_at": "2026-12-05T22:10:18.304Z",
   "results": [
     {
       "name": "H0 bundle",
       "ok": true,
-      "detail": "/private/tmp/transly-refreeze/.audit/refreeze/desktop/darwin-aarch64/variant-A/Transly.app"
+      "detail": "/private/tmp/transly-finalfreeze/.audit/finalfreeze/apps/Transly-A.app"
     },
     {
       "name": "H1 codesign",
@@ -16,7 +16,7 @@
     {
       "name": "H2 process",
       "ok": true,
-      "detail": "46778 /private/tmp/transly-refreeze/.audit/refreeze/desktop/darwin-aarch64/variant-A/Transly.app/Contents/MacOS/transly-app"
+      "detail": "44074 /private/tmp/transly-finalfreeze/.audit/finalfreeze/apps/Transly-A.app/Contents/MacOS/transly-app"
     },
     {
       "name": "H3 job host",
@@ -26,17 +26,17 @@
     {
       "name": "H4 window",
       "ok": true,
-      "detail": "id=123398"
+      "detail": "id=123959"
     },
     {
       "name": "H5 screenshot",
-      "ok": true,
-      "detail": "YAVG=180.8"
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123959 failed: Error: Command failed: screencapture -x -l 123959 /private/tmp/transly-finalfreeze/verification/desktop/e2e/host-window.png could not create image from window"
     },
     {
       "name": "H6 surface text",
-      "ok": true,
-      "detail": "len=75 \"ee@ Transly ike RB ES BMA BEAN AR 4 Bape © ied Bigs: ik h3 -\""
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123959 failed: Error: Command failed: screencapture -x -l 123959 /private/tmp/transly-finalfreeze/verification/desktop/e2e/host-window.png could not create image from window"
     },
     {
       "name": "H7 no engine residue",
@@ -44,6 +44,6 @@
       "detail": "none"
     }
   ],
-  "app": "/private/tmp/transly-refreeze/.audit/refreeze/desktop/darwin-aarch64/variant-A/Transly.app",
+  "app": "/private/tmp/transly-finalfreeze/.audit/finalfreeze/apps/Transly-A.app",
   "stderr_tail": "transly-app info engine_ready generation=1\ntransly-app info job_host_ready\ntransly-app warn startup_hotkey_conflicts [Launcher, Selection]\n"
 }
