@@ -14,6 +14,8 @@ import type { DocumentIpc } from "../ipc/subscription";
 import type { ProviderClient } from "../ipc/provider-client";
 import type { SettingsClient } from "../ipc/settings-client";
 import type { BackupClient } from "../ipc/backup-client";
+import type { DesktopClient } from "../ipc/desktop-client";
+import type { ModelsClient } from "../ipc/models-client";
 
 export interface MountContext {
   readonly root: HTMLElement;
@@ -29,6 +31,11 @@ export interface MountContext {
   /** T25 backup/package surface; the preferences window injects it, the
    *  launcher surface never reads it. */
   readonly backup?: BackupClient;
+  /** T22 resident entry: tray status, floating ball, permission pane. */
+  readonly desktop?: DesktopClient;
+  /** T22 model install/runtime surface. A build without the model commands
+   *  injects it anyway and the section shows an actionable failure. */
+  readonly models?: ModelsClient;
 }
 
 export type Unmount = () => void;

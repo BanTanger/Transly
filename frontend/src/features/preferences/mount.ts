@@ -1,6 +1,17 @@
 import type { FeatureMount, MountContext, Unmount } from "../../app/mount-contract";
 import type { Settings, Theme } from "../../generated/types";
+import { IpcCallError } from "../../ipc/envelope";
+import { mountModelsSection } from "./models/section";
 import { mountProviderSection } from "./providers/mount";
+import { applyMotionPreference } from "./desktop/motion";
+import { remedyFor } from "./desktop/remedies";
+import {
+  SHORTCUT_ACTIONS,
+  displayAccelerator,
+  parseAccelerator,
+  shortcutErrorText,
+} from "./desktop/shortcuts";
+import { THEMES, applyTheme } from "./desktop/theme";
 
 import "./preferences.css";
 
@@ -13,15 +24,6 @@ const CATEGORIES = [
 ] as const;
 
 type CategoryId = (typeof CATEGORIES)[number]["id"];
-
-const THEMES: readonly { id: Theme; label: string }[] = [
-  { id: "quiet", label: "静默" },
-  { id: "liquid", label: "液态玻璃" },
-  { id: "paper", label: "纸感" },
-  { id: "swiss", label: "瑞士" },
-  { id: "terminal", label: "终端" },
-  { id: "bento", label: "便当" },
-];
 
 const LANGUAGES = [
   { value: "zh-Hans", label: "简体中文" },
@@ -46,20 +48,41 @@ function element<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function applyTheme(theme: Theme): void {
-  document.documentElement.dataset["theme"] = theme;
+/** One inline failure. It is not a toast: it stays until the next success. */
+interface InlineError {
+  readonly title: string;
+  readonly detail: string;
+}
+
+function errorFrom(reason: unknown): InlineError {
+  if (reason instanceof IpcCallError) {
+    if (reason.messageKey === "capture.hotkey_conflict") {
+      return { title: "快捷键冲突", detail: shortcutErrorText(reason.messageKey) };
+    }
+    const remedy = remedyFor(String(reason.code));
+    return { title: remedy.title, detail: remedy.detail };
+  }
+  const remedy = remedyFor("UNKNOWN");
+  return { title: remedy.title, detail: remedy.detail };
 }
 
 /**
  * The five-category preferences surface. Every control writes through the
  * settings client immediately; there is no save button, and a failed write
  * leaves the visible value unchanged (the canonical reply replaces it).
+ *
+ * A theme switch re-renders the body, so the active control is restored by its
+ * stable focus key: switching themes must not lose a typed shortcut, the
+ * focused control or the category. Nothing here touches a Job.
  */
 export function mountPreferences(context: MountContext): Unmount {
-  const { root, settings: client } = context;
+  const { root, settings: client, desktop, models } = context;
   let current: Settings | null = null;
   let active: CategoryId = "general";
   let disposed = false;
+  let inlineError: InlineError | null = null;
+  let registered: ReadonlySet<string> | null = null;
+  let trayAvailable: boolean | null = null;
   const disposers: Unmount[] = [];
 
   root.textContent = "";
@@ -70,10 +93,23 @@ export function mountPreferences(context: MountContext): Unmount {
   shell.append(nav, body);
   root.append(shell);
 
-  // T24: the BYOK sub-view lives inside the 语言 category so the five-category
-  // contract stays intact. It is mounted once and moved between renders.
+  disposers.push(applyMotionPreference(document, globalThis.window));
+
+  // The provider and model sub-views mount once and move between renders, so
+  // an in-progress provider edit or a download row is not rebuilt on a click.
   const providerSlot = element("div", "prefs-provider");
   disposers.push(mountProviderSection(providerSlot, context));
+
+  const modelsSlot = element("div", "prefs-models");
+  if (models !== undefined) {
+    disposers.push(
+      mountModelsSection(modelsSlot, models, {
+        openPrivacy: async (pane) => {
+          await desktop?.openPrivacy(pane);
+        },
+      }),
+    );
+  }
 
   const buttons = new Map<CategoryId, HTMLButtonElement>();
   for (const category of CATEGORIES) {
@@ -90,49 +126,89 @@ export function mountPreferences(context: MountContext): Unmount {
     buttons.set(category.id, button);
   }
 
-  async function save(next: Settings): Promise<void> {
-    if (disposed) return;
+  async function save(next: Settings, options: { rerender?: boolean } = {}): Promise<boolean> {
+    if (disposed) return false;
     current = next;
     applyTheme(next.theme);
-    render();
-    const canonical = await client.set(next);
-    if (disposed) return;
-    current = canonical;
-    applyTheme(canonical.theme);
-    render();
+    if (options.rerender !== false) render();
+    try {
+      const canonical = await client.set(next);
+      if (disposed) return false;
+      current = canonical;
+      applyTheme(canonical.theme);
+      inlineError = null;
+      // The floating ball is a real window; sync it after the row is accepted
+      // so a rejected write never opens or closes one.
+      if (desktop !== undefined) {
+        try {
+          await desktop.sync();
+        } catch {
+          /* the setting is canonical; a window failure shows no raw error */
+        }
+      }
+      render();
+      return true;
+    } catch (reason) {
+      if (disposed) return false;
+      inlineError = errorFrom(reason);
+      current = await client.get().catch(() => current);
+      if (current !== null) applyTheme(current.theme);
+      render();
+      return false;
+    }
   }
 
-  async function patch(update: (value: Settings) => Settings): Promise<void> {
-    if (current === null) return;
+  async function patch(update: (value: Settings) => Settings): Promise<boolean> {
+    if (current === null) return false;
     // Re-read the canonical row first: the provider sub-view writes the same
     // Settings through its own client, and a stale snapshot would undo it.
-    await save(update(await client.get()));
+    return save(update(await client.get()));
+  }
+
+  function focusKeyOf(node: Element | null): string | null {
+    if (node === null) return null;
+    const key = (node as HTMLElement).dataset["focusKey"];
+    return key ?? null;
   }
 
   function toggle(
+    key: string,
     label: string,
     value: boolean,
     onChange: (next: boolean) => void,
   ): HTMLElement {
-    const row = element("label", "prefs-row");
+    // A div row with an explicit label target: wrapping the input in a label
+    // makes a click dispatch a second activation (and a second change) in
+    // some engines, which would silently undo the toggle.
+    const row = element("div", "prefs-row");
     const input = element("input", "prefs-switch");
     input.type = "checkbox";
+    input.id = `prefs-${key}`;
     input.checked = value;
+    input.dataset["focusKey"] = key;
+    const text = element("label", "prefs-label", label);
+    text.htmlFor = input.id;
+    // `click` rather than `change`: a checkbox toggles before the click
+    // listener runs, Space activates it natively, and the handler works for a
+    // detached component root (the unit-test harness).
     const listener = () => onChange(input.checked);
-    input.addEventListener("change", listener);
-    disposers.push(() => input.removeEventListener("change", listener));
-    row.append(element("span", "prefs-label", label), input);
+    input.addEventListener("click", listener);
+    disposers.push(() => input.removeEventListener("click", listener));
+    row.append(text, input);
     return row;
   }
 
   function select(
+    key: string,
     label: string,
     value: string,
     options: readonly { value: string; label: string }[],
     onChange: (next: string) => void,
   ): HTMLElement {
-    const row = element("label", "prefs-row");
+    const row = element("div", "prefs-row");
     const control = element("select", "prefs-select");
+    control.id = `prefs-${key}`;
+    control.dataset["focusKey"] = key;
     for (const option of options) {
       const item = element("option", undefined, option.label);
       item.value = option.value;
@@ -142,7 +218,9 @@ export function mountPreferences(context: MountContext): Unmount {
     const listener = () => onChange(control.value);
     control.addEventListener("change", listener);
     disposers.push(() => control.removeEventListener("change", listener));
-    row.append(element("span", "prefs-label", label), control);
+    const text = element("label", "prefs-label", label);
+    text.htmlFor = control.id;
+    row.append(text, control);
     return row;
   }
 
@@ -154,6 +232,7 @@ export function mountPreferences(context: MountContext): Unmount {
       const button = element("button", "theme-swatch", option.label);
       button.type = "button";
       button.dataset["theme"] = option.id;
+      button.dataset["focusKey"] = `theme-${option.id}`;
       button.setAttribute("aria-pressed", String(option.id === theme));
       button.classList.toggle("is-active", option.id === theme);
       const listener = () => void patch((value) => ({ ...value, theme: option.id }));
@@ -165,7 +244,136 @@ export function mountPreferences(context: MountContext): Unmount {
     return block;
   }
 
+  function trayNote(): HTMLElement | null {
+    if (desktop === undefined || trayAvailable !== false) return null;
+    const note = element("p", "prefs-note", "托盘不可用，关闭主窗口将退出 Transly。");
+    note.dataset["testid"] = "tray-unavailable";
+    return note;
+  }
+
+  function general(value: Settings): Node[] {
+    const nodes: Node[] = [
+      themeBlock(value.theme),
+      select("ui-language", "界面语言", value.ui_language, LANGUAGES, (next) =>
+        void patch((settings) => ({ ...settings, ui_language: next as Settings["ui_language"] })),
+      ),
+      toggle("start-at-login", "开机启动", value.desktop.start_at_login, (next) =>
+        void patch((settings) => ({
+          ...settings,
+          desktop: { ...settings.desktop, start_at_login: next },
+        })),
+      ),
+    ];
+    if (models !== undefined) nodes.push(modelsSlot);
+    return nodes;
+  }
+
+  function capture(value: Settings): Node[] {
+    const nodes: Node[] = [
+      toggle("auto-selection", "自动划词", value.desktop.auto_selection_enabled, (next) =>
+        void patch((settings) => ({
+          ...settings,
+          desktop: { ...settings.desktop, auto_selection_enabled: next },
+        })),
+      ),
+      toggle("floating-ball", "悬浮球", value.desktop.floating_ball.enabled, (next) =>
+        void patch((settings) => ({
+          ...settings,
+          desktop: {
+            ...settings.desktop,
+            floating_ball: { ...settings.desktop.floating_ball, enabled: next },
+          },
+        })),
+      ),
+      element(
+        "p",
+        "prefs-note",
+        "悬浮球默认关闭。关闭它只销毁这个窗口，不停止任务。",
+      ),
+    ];
+    if (desktop !== undefined) {
+      const note = trayNote();
+      if (note !== null) nodes.push(note);
+    }
+    return nodes;
+  }
+
+  function shortcutRow(value: Settings, action: { key: string; label: string }): HTMLElement {
+    const bindings = value.desktop.shortcuts as unknown as Record<string, string | null>;
+    const row = element("div", "prefs-row prefs-shortcut");
+    const label = element("span", "prefs-label", action.label);
+    const control = element("input", "prefs-input");
+    control.type = "text";
+    control.dataset["focusKey"] = `shortcut-${action.key}`;
+    control.setAttribute("aria-label", action.label);
+    control.value = displayAccelerator(bindings[action.key]);
+    control.placeholder = "未绑定";
+    const hint = element("span", "prefs-note", "");
+    hint.dataset["testid"] = `shortcut-hint-${action.key}`;
+    if (registered !== null && !registered.has(action.key)) {
+      hint.textContent = "本次未注册，可重新绑定";
+    }
+    const commit = (): void => {
+      const parsed = parseAccelerator(control.value);
+      if (!parsed.ok) {
+        hint.textContent = "格式无效，写成 CmdOrCtrl+Shift+K";
+        return;
+      }
+      control.value = parsed.value ?? "";
+      void patch((settings) => {
+        const next = {
+          ...(settings.desktop.shortcuts as unknown as Record<string, string | null>),
+          [action.key]: parsed.value,
+        };
+        return {
+          ...settings,
+          desktop: {
+            ...settings.desktop,
+            shortcuts: next as unknown as Settings["desktop"]["shortcuts"],
+          },
+        };
+      });
+    };
+    control.addEventListener("change", commit);
+    disposers.push(() => control.removeEventListener("change", commit));
+    row.append(label, control, hint);
+    return row;
+  }
+
+  function shortcuts(value: Settings): Node[] {
+    const section = element("div", "prefs-section");
+    section.append(
+      element("h2", "prefs-section-title", "全局快捷键"),
+      element(
+        "p",
+        "prefs-note",
+        "默认只保留两个全局入口。冲突时保留原来的绑定。",
+      ),
+    );
+    for (const action of SHORTCUT_ACTIONS) section.append(shortcutRow(value, action));
+    return [section];
+  }
+
+  function errorBlock(error: InlineError): HTMLElement {
+    const block = element("div", "prefs-inline-error");
+    block.dataset["testid"] = "prefs-inline-error";
+    block.setAttribute("role", "alert");
+    block.append(
+      element("p", "prefs-inline-title", error.title),
+      element("p", "prefs-inline-detail", error.detail),
+    );
+    const dismiss = element("button", "prefs-dismiss", "知道了");
+    dismiss.type = "button";
+    dismiss.addEventListener("click", () => {
+      inlineError = null;
+      render();
+    });
+    block.append(dismiss);
+    return block;
+  }
+
   function render(): void {
+    const previousFocus = focusKeyOf(document.activeElement);
     for (const [id, button] of buttons) {
       const selected = id === active;
       button.setAttribute("aria-selected", String(selected));
@@ -175,95 +383,42 @@ export function mountPreferences(context: MountContext): Unmount {
     body.append(
       element("h1", "prefs-title", CATEGORIES.find((category) => category.id === active)!.label),
     );
+    if (inlineError !== null) body.append(errorBlock(inlineError));
     if (current === null) {
       body.append(element("p", "prefs-loading", "加载中…"));
       return;
     }
     const value = current;
-    if (active === "general") {
+    if (active === "general") body.append(...general(value));
+    else if (active === "capture") body.append(...capture(value));
+    else if (active === "language") {
       body.append(
-        themeBlock(value.theme),
-        select("界面语言", value.ui_language, LANGUAGES, (next) =>
-          void patch((settings) => ({ ...settings, ui_language: next })),
+        select("target-lang", "目标语言", value.target_lang, LANGUAGES, (next) =>
+          void patch((settings) => ({ ...settings, target_lang: next as Settings["target_lang"] })),
         ),
-        toggle("开机启动", value.desktop.start_at_login, (next) =>
+        toggle("bilingual", "双语对照", value.bilingual, (next) =>
           void patch((settings) => ({
             ...settings,
-            desktop: { ...settings.desktop, start_at_login: next },
+            bilingual: next,
           })),
-        ),
-      );
-    } else if (active === "capture") {
-      body.append(
-        toggle("自动划词", value.desktop.auto_selection_enabled, (next) =>
-          void patch((settings) => ({
-            ...settings,
-            desktop: { ...settings.desktop, auto_selection_enabled: next },
-          })),
-        ),
-        toggle("悬浮球", value.desktop.floating_ball.enabled, (next) =>
-          void patch((settings) => ({
-            ...settings,
-            desktop: {
-              ...settings.desktop,
-              floating_ball: { ...settings.desktop.floating_ball, enabled: next },
-            },
-          })),
-        ),
-      );
-    } else if (active === "language") {
-      body.append(
-        select("目标语言", value.target_lang, LANGUAGES, (next) =>
-          void patch((settings) => ({ ...settings, target_lang: next })),
-        ),
-        toggle("双语对照", value.bilingual, (next) =>
-          void patch((settings) => ({ ...settings, bilingual: next })),
         ),
         providerSlot,
       );
     } else if (active === "output") {
       body.append(
-        select("质量", value.quality, QUALITIES, (next) =>
+        select("quality", "质量", value.quality, QUALITIES, (next) =>
           void patch((settings) => ({ ...settings, quality: next as Settings["quality"] })),
         ),
-        toggle("历史记录", value.history_enabled, (next) =>
+        toggle("history", "历史记录", value.history_enabled, (next) =>
           void patch((settings) => ({ ...settings, history_enabled: next })),
         ),
       );
     } else {
-      const shortcuts = value.desktop.shortcuts as unknown as Record<string, string | null>;
-      const actions: readonly { label: string; key: string }[] = [
-        { label: "启动器", key: "launcher" },
-        { label: "划词", key: "selection" },
-        { label: "截图", key: "screenshot" },
-        { label: "语音", key: "speech" },
-      ];
-      const section = element("div", "prefs-section");
-      for (const action of actions) {
-        const row = element("label", "prefs-row");
-        const input = element("input", "prefs-input");
-        input.type = "text";
-        input.value = shortcuts[action.key] ?? "";
-        const listener = () =>
-          void patch((settings) => {
-            const next = {
-              ...(settings.desktop.shortcuts as unknown as Record<string, string | null>),
-              [action.key]: input.value === "" ? null : input.value,
-            };
-            return {
-              ...settings,
-              desktop: {
-                ...settings.desktop,
-                shortcuts: next as unknown as Settings["desktop"]["shortcuts"],
-              },
-            };
-          });
-        input.addEventListener("change", listener);
-        disposers.push(() => input.removeEventListener("change", listener));
-        row.append(element("span", "prefs-label", action.label), input);
-        section.append(row);
-      }
-      body.append(section);
+      body.append(...shortcuts(value));
+    }
+    if (previousFocus !== null) {
+      const next = body.querySelector<HTMLElement>(`[data-focus-key="${previousFocus}"]`);
+      next?.focus();
     }
   }
 
@@ -284,6 +439,36 @@ export function mountPreferences(context: MountContext): Unmount {
         element("p", "prefs-error", "设置不可用"),
       );
     });
+
+  // Which bindings the OS actually holds. A failed registration leaves the
+  // action unbound and the row shows a rebind hint; nothing is claimed.
+  if (desktop !== undefined) {
+    void desktop
+      .state()
+      .then((state) => {
+        if (disposed) return;
+        const bound = new Set(
+          Object.entries(state.shortcuts)
+            .filter(([, accelerator]) => accelerator !== null)
+            .map(([action]) => action),
+        );
+        registered = bound;
+        if (active === "shortcuts") render();
+      })
+      .catch(() => {
+        /* the registration snapshot is advisory; settings stay canonical */
+      });
+    void desktop
+      .trayStatus()
+      .then((status) => {
+        if (disposed) return;
+        trayAvailable = status.available;
+        if (!status.available && active === "capture") render();
+      })
+      .catch(() => {
+        /* tray status is advisory */
+      });
+  }
 
   return () => {
     disposed = true;

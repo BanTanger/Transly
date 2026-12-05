@@ -1,0 +1,50 @@
+/* Floating ball. Tokens only; the OS window is already transparent. */
+
+html[data-window="floating-ball"],
+html[data-window="floating-ball"] body,
+html[data-window="floating-ball"] #app {
+  background: transparent;
+  overflow: hidden;
+  border-radius: 0;
+}
+
+.ball {
+  inline-size: 100%;
+  block-size: 100%;
+  display: grid;
+  place-items: center;
+}
+
+.ball-button {
+  appearance: none;
+  inline-size: 48px;
+  block-size: 48px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  font-weight: 650;
+  box-shadow: var(--shadow-window);
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform var(--dur-press) var(--ease-out);
+}
+
+.ball-button:active {
+  cursor: grabbing;
+  transform: scale(.96);
+}
+
+.ball-button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ball-button {
+    transition: none;
+  }
+}

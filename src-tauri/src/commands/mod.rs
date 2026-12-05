@@ -45,6 +45,9 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
     if command.starts_with("settings_") {
         return settings::invoke(host, command, arguments);
     }
+    if command.starts_with("models_") {
+        return crate::model_operations::invoke(host, command, arguments);
+    }
     if command.starts_with("provider_") {
         return providers::invoke(host, command, arguments);
     }

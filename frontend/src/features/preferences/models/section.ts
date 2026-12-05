@@ -1,0 +1,373 @@
+/**
+ * 「模型与运行」 inside the general category (`docs/design/16-model-manager.md`
+ * §10: the model manager lives in the existing 720×520 preferences surface).
+ *
+ * Every row shows exactly one projected state and only the actions that state
+ * allows. Errors are inline, persistent blocks with a remedy action; no raw
+ * exception, path or token is rendered, and nothing is announced as a toast
+ * that disappears before the user can act.
+ *
+ * Unmounting never pauses or cancels an install: the download belongs to the
+ * engine, not to this window, so closing settings leaves it running.
+ */
+
+import { IpcCallError } from "../../../ipc/envelope";
+import type { Unmount } from "../../../app/mount-contract";
+import type { PrivacyPane } from "../desktop/remedies";
+import { EMPTY_LIST, remedyFor } from "../desktop/remedies";
+import type { LicenseDeclaration, ModelsClient } from "../../../ipc/models-client";
+import { intentKey } from "../../../ipc/models-client";
+import {
+  ACTION_LABEL,
+  UI_STATE_LABEL,
+  type ModelAction,
+  type ModelEntry,
+  type ModelCapabilities,
+  type UiState,
+} from "./types";
+import { actionsFor, formatBytes, progressPercent, progressText, projectUiState } from "./projection";
+
+import "./models.css";
+
+/** The desktop seam the section needs for a real "open system settings". */
+export interface ModelRemedyHost {
+  openPrivacy(pane: PrivacyPane): Promise<void>;
+}
+
+function element<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className !== undefined) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+const DECLARATIONS: readonly { value: LicenseDeclaration; label: string }[] = [
+  { value: "region_applicable", label: "许可适用我的所在地" },
+  { value: "private_use", label: "仅本人非分发使用" },
+  { value: "region_restricted", label: "我在受限地区" },
+];
+
+/** A failure is inline state; it is never thrown to the console as the only
+ * record of what happened. */
+interface SectionState {
+  entries: readonly ModelEntry[];
+  capabilities: ModelCapabilities;
+  errorCode: string | null;
+  licenseFor: string | null;
+  busy: string | null;
+}
+
+export function mountModelsSection(
+  container: HTMLElement,
+  client: ModelsClient,
+  host?: ModelRemedyHost,
+): Unmount {
+  let disposed = false;
+  let state: SectionState = {
+    entries: [],
+    capabilities: { runtime: false, import: false },
+    errorCode: null,
+    licenseFor: null,
+    busy: null,
+  };
+
+  container.textContent = "";
+  const section = element("section", "models");
+  section.dataset["testid"] = "models-section";
+  section.setAttribute("aria-label", "模型与运行");
+  const heading = element("h2", "models-title", "模型与运行");
+  const body = element("div", "models-body");
+  section.append(heading, body);
+  container.append(section);
+
+  function failureCode(error: unknown): string {
+    if (error instanceof IpcCallError) {
+      if (error.messageKey === "command.unknown" || error.messageKey === "error.host_unavailable") {
+        return "MODEL_SERVICE_UNAVAILABLE";
+      }
+      // The code selects the product copy; the raw code itself is never shown.
+      return String(error.code);
+    }
+    return "UNKNOWN";
+  }
+
+  async function reload(): Promise<void> {
+    if (disposed) return;
+    try {
+      const list = await client.list();
+      if (disposed) return;
+      state = {
+        ...state,
+        entries: list.items,
+        capabilities: list.capabilities,
+        errorCode: null,
+        busy: null,
+      };
+      render();
+    } catch (error) {
+      if (disposed) return;
+      state = { ...state, entries: [], errorCode: failureCode(error) };
+      render();
+    }
+  }
+
+  function entryFor(catalogId: string): ModelEntry | null {
+    return state.entries.find((entry) => entry.catalog_id === catalogId) ?? null;
+  }
+
+  async function run(
+    catalogId: string,
+    action: ModelAction,
+    pane: PrivacyPane = "screen",
+  ): Promise<void> {
+    const entry = entryFor(catalogId);
+    if (entry === null) return;
+    const operationId = entry.install?.operation_id ?? null;
+    state = { ...state, busy: `${catalogId}:${action}` };
+    render();
+    try {
+      switch (action) {
+        case "download":
+        case "retry":
+          await client.download({
+            catalog_id: entry.catalog_id,
+            intent_key: intentKey(entry.catalog_id),
+            license: licensePair(entry),
+          });
+          break;
+        case "pause":
+          if (operationId !== null) await client.pause(operationId);
+          break;
+        case "resume":
+          if (operationId !== null) await client.resume(operationId);
+          break;
+        case "cancel":
+          if (operationId !== null) await client.cancel(operationId);
+          break;
+        case "remove":
+          if (entry.asset_id !== null) await client.remove(entry.asset_id);
+          break;
+        case "accept_license":
+          if (disposed) return;
+          state = { ...state, licenseFor: catalogId, busy: null };
+          render();
+          return;
+        case "open_system_settings":
+          if (host !== undefined) await host.openPrivacy(pane);
+          break;
+        case "refresh":
+          break;
+      }
+      state = { ...state, errorCode: null };
+      await reload();
+    } catch (error) {
+      if (disposed) return;
+      state = { ...state, busy: null, errorCode: failureCode(error) };
+      render();
+    }
+  }
+
+  function licensePair(
+    entry: ModelEntry,
+  ): { text_sha256: string; declaration: LicenseDeclaration } | null {
+    if (entry.license?.requires_acceptance !== true) return null;
+    if (!entry.license.accepted) return null;
+    if (entry.license.text_sha256 === null || entry.license.declaration === null) return null;
+    return { text_sha256: entry.license.text_sha256, declaration: entry.license.declaration };
+  }
+
+  function remedyBlock(code: string, catalogId: string): HTMLElement {
+    const remedy = remedyFor(code);
+    const block = element("div", "models-remedy");
+    block.dataset["testid"] = "model-remedy";
+    block.setAttribute("role", "alert");
+    block.append(
+      element("p", "models-remedy-title", remedy.title),
+      element("p", "models-remedy-detail", remedy.detail),
+    );
+    const actions = element("div", "models-remedy-actions");
+    for (const remedyAction of remedy.actions) {
+      const button = element("button", "models-action", remedyAction.label);
+      button.type = "button";
+      button.dataset["action"] = remedyAction.kind;
+      button.dataset["catalogId"] = catalogId;
+      button.addEventListener("click", () => {
+        if (remedyAction.kind === "refresh" || remedyAction.kind === "import") void reload();
+        else if (remedyAction.kind === "install") void run(catalogId, "download");
+        else if (remedyAction.kind === "open_system_settings")
+          void run(catalogId, "open_system_settings", remedyAction.pane);
+        else void run(catalogId, remedyAction.kind as ModelAction);
+      });
+      actions.append(button);
+    }
+    block.append(actions);
+    return block;
+  }
+
+  function licenseBlock(entry: ModelEntry): HTMLElement {
+    const block = element("div", "models-license");
+    block.dataset["testid"] = "model-license";
+    block.append(
+      element(
+        "p",
+        "models-remedy-detail",
+        "启用前需要接受该模型的许可。声明仅记录你的选择，不收集位置。",
+      ),
+    );
+    const select = element("select", "models-select");
+    select.dataset["testid"] = "license-declaration";
+    for (const option of DECLARATIONS) {
+      const item = element("option", undefined, option.label);
+      item.value = option.value;
+      select.append(item);
+    }
+    const confirm = element("button", "models-action", "同意并继续");
+    confirm.type = "button";
+    confirm.dataset["action"] = "license_confirm";
+    confirm.addEventListener("click", () => {
+      const sha = entry.license?.text_sha256;
+      if (sha === null || sha === undefined) return;
+      void (async () => {
+        try {
+          const declaration = select.value as LicenseDeclaration;
+          await client.acceptLicense(entry.catalog_id, sha, declaration);
+          // The accepted pair travels with this download; the list snapshot is
+          // stale until the reload below, so it cannot supply the declaration.
+          await client.download({
+            catalog_id: entry.catalog_id,
+            intent_key: intentKey(entry.catalog_id),
+            license: { text_sha256: sha, declaration },
+          });
+          state = { ...state, licenseFor: null, errorCode: null };
+          await reload();
+        } catch (error) {
+          if (disposed) return;
+          state = { ...state, licenseFor: null, errorCode: failureCode(error) };
+          render();
+        }
+      })();
+    });
+    const cancel = element("button", "models-action is-quiet", "稍后");
+    cancel.type = "button";
+    cancel.addEventListener("click", () => {
+      state = { ...state, licenseFor: null };
+      render();
+    });
+    const actions = element("div", "models-remedy-actions");
+    actions.append(select, confirm, cancel);
+    block.append(actions);
+    return block;
+  }
+
+  function row(entry: ModelEntry): HTMLElement {
+    const uiState: UiState = projectUiState(entry);
+    const line = element("article", "models-row");
+    line.dataset["testid"] = "model-row";
+    line.dataset["catalogId"] = entry.catalog_id;
+    line.dataset["state"] = uiState;
+
+    const head = element("div", "models-row-head");
+    head.append(
+      element("span", "models-name", entry.name),
+      element("span", "models-state", UI_STATE_LABEL[uiState]),
+    );
+    if (uiState === "downloading" || uiState === "verifying") {
+      head.append(element("span", "models-badge", uiState === "verifying" ? "校验" : "下载"));
+    }
+    line.append(head);
+
+    const size = entry.installed_bytes > 0 ? entry.installed_bytes : entry.size_bytes;
+    line.append(element("p", "models-size", formatBytes(size)));
+
+    const progress = progressText(entry.install);
+    const percent = progressPercent(entry.install);
+    if (progress !== null) {
+      const bar = element("div", "models-progress");
+      bar.dataset["testid"] = "model-progress";
+      bar.setAttribute("role", "progressbar");
+      if (percent !== null) {
+        bar.setAttribute("aria-valuenow", String(percent));
+        bar.setAttribute("aria-valuemin", "0");
+        bar.setAttribute("aria-valuemax", "100");
+      }
+      const fill = element("span", "models-progress-fill");
+      fill.style.inlineSize = `${percent ?? 30}%`;
+      bar.append(fill);
+      line.append(bar, element("p", "models-size", progress));
+    }
+
+    if (uiState === "running" && entry.runtime?.detail !== null) {
+      line.append(element("p", "models-size", runtimeLabel(entry.runtime?.detail ?? "")));
+    }
+    if (uiState === "downloading" && entry.install?.queue_position !== null) {
+      line.append(
+        element("p", "models-size", `排队第 ${entry.install?.queue_position} 位`),
+      );
+    }
+
+    if (uiState === "failed") {
+      line.append(
+        remedyBlock(
+          entry.install?.error_code ?? entry.runtime?.error_code ?? "UNKNOWN",
+          entry.catalog_id,
+        ),
+      );
+    }
+
+    if (state.licenseFor === entry.catalog_id) {
+      line.append(licenseBlock(entry));
+    }
+
+    const actions = element("div", "models-actions");
+    for (const action of actionsFor(uiState, entry)) {
+      const button = element("button", "models-action", ACTION_LABEL[action]);
+      button.type = "button";
+      button.dataset["action"] = action;
+      button.dataset["catalogId"] = entry.catalog_id;
+      button.disabled = state.busy === `${entry.catalog_id}:${action}`;
+      button.addEventListener("click", () => void run(entry.catalog_id, action));
+      actions.append(button);
+    }
+    line.append(actions);
+    return line;
+  }
+
+  function runtimeLabel(detail: string): string {
+    const labels: Readonly<Record<string, string>> = {
+      starting: "准备中",
+      ready: "空闲",
+      busy: "执行中",
+      stopping: "卸载中",
+      backoff: "等待重试",
+    };
+    return labels[detail] ?? "运行中";
+  }
+
+  function render(): void {
+    body.textContent = "";
+    if (state.errorCode !== null) {
+      const block = remedyBlock(state.errorCode, "");
+      block.dataset["scope"] = "section";
+      // A failed write cannot be attributed to one row; keep the rows visible
+      // below it so the install state before the attempt stays readable.
+      body.append(block);
+    }
+    if (state.entries.length === 0) {
+      if (state.errorCode === null) body.append(remedyBlock(EMPTY_LIST, ""));
+      return;
+    }
+    for (const entry of state.entries) body.append(row(entry));
+  }
+
+  render();
+  void reload();
+
+  return () => {
+    disposed = true;
+    container.textContent = "";
+  };
+}

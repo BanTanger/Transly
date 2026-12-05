@@ -37,6 +37,8 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "retranslate", surface: "host" },
     CommandSpec { name: "export_document", surface: "host" },
     CommandSpec { name: "list_job_warnings", surface: "host" },
+    CommandSpec { name: "models_list", surface: "preferences" },
+    CommandSpec { name: "models_get_operation", surface: "preferences" },
     CommandSpec { name: "models_download", surface: "preferences" },
     CommandSpec { name: "models_pause", surface: "preferences" },
     CommandSpec { name: "models_resume", surface: "preferences" },
@@ -72,6 +74,12 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "settings_set", surface: "preferences" },
     CommandSpec { name: "settings_reset", surface: "preferences" },
     CommandSpec { name: "open_preferences", surface: "preferences" },
+    CommandSpec { name: "desktop_sync", surface: "preferences" },
+    CommandSpec { name: "desktop_show_launcher", surface: "preferences" },
+    CommandSpec { name: "desktop_open_privacy", surface: "preferences" },
+    CommandSpec { name: "desktop_show_ball_menu", surface: "preferences" },
+    CommandSpec { name: "desktop_save_ball_position", surface: "preferences" },
+    CommandSpec { name: "tray_status", surface: "preferences" },
 ];
 
 pub(crate) static MOUNTS: &[&str] = &[

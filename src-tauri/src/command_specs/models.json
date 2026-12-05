@@ -3,6 +3,18 @@
   "surface": "preferences",
   "commands": [
     {
+      "name": "models_list",
+      "implementation": "transly_app::model_operations::invoke",
+      "data": "transly_app::model_operations::ModelListResult"
+    },
+    {
+      "name": "models_get_operation",
+      "implementation": "transly_app::model_operations::invoke",
+      "args": "transly_app::model_operations::OperationArgs",
+      "data": "transly_runtime::model_install::OperationSnapshot",
+      "event": "models://progress"
+    },
+    {
       "name": "models_download",
       "implementation": "transly_app::model_operations::models_download",
       "args": "transly_app::model_operations::DownloadArgs",

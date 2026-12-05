@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "floating-ball",
+  "description": "Floating-ball window only: the native window drag it calls from the WebView. No shell, filesystem, HTTP or menu access.",
+  "windows": ["floating-ball"],
+  "permissions": ["core:window:allow-start-dragging"]
+}

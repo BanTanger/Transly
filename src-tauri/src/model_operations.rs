@@ -38,13 +38,14 @@ use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use transly_core::{
-    Asset, AssetKind, AssetMetadata, Digest, Id, Label, ModelFile, ModelFormat, ModelMetadata,
-    ModelRole, Retention, Time,
+    ApiError, Asset, AssetKind, AssetMetadata, Digest, ErrorCode, Id, Label, ModelFile, ModelFormat,
+    ModelMetadata, ModelRole, Retention, Time,
 };
 use transly_runtime::catalog::{
-    Arch, Backend, CpuFeature, HardwareSnapshot, LicenseDeclaration, Manifest, Os,
+    Arch, Backend, Catalog, CpuFeature, HardwareSnapshot, LicenseDeclaration, Manifest, Os,
 };
 use transly_runtime::model_install::check_license;
 use transly_runtime::model_install::error::ModelError;
@@ -56,11 +57,14 @@ use transly_runtime::model_install::manager::ModelManager;
 use transly_runtime::model_install::offline;
 use transly_runtime::model_install::receipt::CompletedInstall;
 use transly_runtime::model_install::{
-    AssetReferences, CleanupOutcome, CleanupPlan, CleanupScope, DownloadRequest,
-    LicenseAcceptanceRecord, OperationSnapshot, ReferenceProbe, RemovalOutcome, RemovalPlan,
-    RootMigration,
+    AssetReferences, CleanupOutcome, CleanupPlan, CleanupScope, DownloadRequest, HttpClient,
+    LicenseAcceptanceRecord, ManagerConfig, NetworkConfig, NoStructureCheck, OperationSnapshot,
+    ReferenceProbe, RemovalOutcome, RemovalPlan, RootMigration,
 };
 use transly_store::assets::{AuthorizedFile, FileGrants, GrantError, GrantId};
+
+use crate::jobs::error::api_error;
+use crate::jobs::host::Host;
 use transly_store::model_license::ModelLicenseAcceptance;
 use transly_store::{Database, LicenseDeclaration as StoredDeclaration};
 
@@ -225,6 +229,270 @@ impl ModelOperations {
     pub fn manager(&self) -> &ModelManager {
         &self.manager
     }
+}
+
+/// Build the resident model service over `models_root`. `None` means the model
+/// service is not connected this session (no catalog, no HTTP client, or an
+/// unwritable root); the command surface reports that honestly instead of
+/// fabricating a ready model list.
+pub fn build(models_root: &Path) -> Option<ModelOperations> {
+    let catalog = match Catalog::embedded() {
+        Ok(catalog) => Arc::new(catalog.clone()),
+        Err(error) => {
+            eprintln!("transly-app warn model_service_catalog {error}");
+            return None;
+        }
+    };
+    let client = match HttpClient::production(&NetworkConfig::default()) {
+        Ok(client) => client,
+        Err(error) => {
+            eprintln!("transly-app warn model_service_http {error}");
+            return None;
+        }
+    };
+    let config = ManagerConfig::new(client, Arc::new(NoStructureCheck));
+    let manager = match ModelManager::new(models_root, catalog, config) {
+        Ok(manager) => Arc::new(manager),
+        Err(error) => {
+            eprintln!("transly-app warn model_service_manager {error}");
+            return None;
+        }
+    };
+    Some(ModelOperations::new(manager, Arc::new(FileGrants::new())))
+}
+
+/// Serialize a command result into the §2.9 envelope payload.
+fn to_json<T: Serialize>(value: T) -> Result<Value, ApiError> {
+    serde_json::to_value(value)
+        .map_err(|_| api_error(ErrorCode::InternalError, "command.serialize", false))
+}
+
+/// Dispatch one `models_*` command to its operation. `None` model service is a
+/// classified, retryable `MODEL_UNAVAILABLE`, never a silent success and never
+/// `command.unknown`; the WebView renders the actionable remedy.
+pub fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, ApiError> {
+    let Some(operations) = &host.models else {
+        return Err(api_error(
+            ErrorCode::ModelUnavailable,
+            "error.model_service_unavailable",
+            true,
+        ));
+    };
+    let invalid = || api_error(ErrorCode::InvalidArgument, "command.invalid_arguments", false);
+    macro_rules! call_db {
+        ($ty:ty, $func:path) => {{
+            let args = serde_json::from_value::<$ty>(arguments).map_err(|_| invalid())?;
+            to_json($func(operations, host.db.as_ref(), args).map_err(model_error_to_api)?)
+        }};
+    }
+    macro_rules! call {
+        ($ty:ty, $func:path) => {{
+            let args = serde_json::from_value::<$ty>(arguments).map_err(|_| invalid())?;
+            to_json($func(operations, args).map_err(model_error_to_api)?)
+        }};
+    }
+    match command {
+        "models_list" => to_json(models_list(operations, host.db.as_ref()).map_err(model_error_to_api)?),
+        "models_get_operation" => {
+            let args = serde_json::from_value::<OperationArgs>(arguments).map_err(|_| invalid())?;
+            to_json(models_get_operation(operations, args).map_err(model_error_to_api)?)
+        }
+        "models_download" => call_db!(DownloadArgs, models_download),
+        "models_pause" => call!(OperationArgs, models_pause),
+        "models_resume" => call_db!(ResumeArgs, models_resume),
+        "models_cancel" => call!(OperationArgs, models_cancel),
+        "models_accept_license" => call_db!(AcceptLicenseRequest, models_accept_license),
+        "models_remove_plan" => call_db!(AssetArgs, models_remove_plan),
+        "models_remove" => call_db!(TokenArgs, models_remove),
+        "models_cleanup_plan" => call!(CleanupPlanArgs, models_cleanup_plan),
+        "models_cleanup" => call!(TokenArgs, models_cleanup),
+        "models_migrate_root" => call!(MigrateRootArgs, models_migrate_root),
+        "models_import_inspect" => call!(ImportInspectRequest, models_import_inspect),
+        "models_import_offline_inspect" => call!(OfflineInspectRequest, models_import_offline_inspect),
+        "models_import_commit" => call_db!(ImportCommitRequest, models_import_commit),
+        _ => Err(api_error(ErrorCode::InvalidArgument, "command.unknown", false)),
+    }
+}
+
+fn model_error_to_api(error: ModelError) -> ApiError {
+    // The specific install error travels in the operation snapshot the UI
+    // re-reads; at the command boundary it collapses to a classified, generic
+    // model failure so a raw code or source never leaks through the envelope.
+    let code = match error.code() {
+        "MODEL_IN_USE" => ErrorCode::ModelInUse,
+        "PERMISSION_DENIED" | "PATH_DENIED" => ErrorCode::PermissionDenied,
+        "INVALID_ARGUMENT" | "MANIFEST_INVALID" => ErrorCode::InvalidArgument,
+        _ => ErrorCode::ModelUnavailable,
+    };
+    api_error(code, "error.model_operation", error.retryable())
+}
+
+/// `models_list`. Project the bundled catalog onto the WebView row shape. The
+/// runtime machine is not delivered by this ticket, so `runtime` is always
+/// `null` and `capabilities.runtime` is `false`; a row is never invented for a
+/// catalog entry that fails to project.
+pub fn models_list(
+    operations: &ModelOperations,
+    database: &Database,
+) -> Result<ModelListResult, ModelError> {
+    let installed: BTreeMap<String, u64> = operations
+        .manager()
+        .installed()
+        .into_iter()
+        .filter(|model| model.complete)
+        .map(|model| (model.catalog_id.clone(), model.size_bytes))
+        .collect();
+    let operations_by_catalog: BTreeMap<String, OperationSnapshot> = operations
+        .manager()
+        .operations()
+        .into_iter()
+        .filter_map(|snapshot| snapshot.catalog_id.clone().map(|id| (id, snapshot)))
+        .collect();
+    let mut items = Vec::new();
+    for manifest in operations.manager().catalog().manifests() {
+        let installed_bytes = installed.get(&manifest.id).copied().unwrap_or(0);
+        let install = operations_by_catalog
+            .get(&manifest.id)
+            .map(project_install)
+            .or_else(|| (installed_bytes > 0).then(project_installed_snapshot));
+        items.push(ModelEntryProjection {
+            catalog_id: manifest.id.clone(),
+            asset_id: None,
+            name: manifest.family.clone(),
+            size_bytes: manifest.size_bytes,
+            installed_bytes,
+            license: project_license(manifest, database),
+            install,
+            runtime: None,
+        });
+    }
+    Ok(ModelListResult {
+        items,
+        capabilities: ModelCapabilities {
+            runtime: false,
+            import: true,
+        },
+    })
+}
+
+/// `models_get_operation`.
+pub fn models_get_operation(
+    operations: &ModelOperations,
+    request: OperationArgs,
+) -> Result<OperationSnapshot, ModelError> {
+    let operation_id = parse_operation_id(&request.operation_id)?;
+    operations
+        .manager()
+        .operation(operation_id)
+        .ok_or(ModelError::OperationNotFound(operation_id))
+}
+
+#[derive(Serialize)]
+pub struct ModelListResult {
+    pub items: Vec<ModelEntryProjection>,
+    pub capabilities: ModelCapabilities,
+}
+
+#[derive(Serialize)]
+pub struct ModelCapabilities {
+    pub runtime: bool,
+    pub import: bool,
+}
+
+#[derive(Serialize)]
+pub struct ModelEntryProjection {
+    pub catalog_id: String,
+    pub asset_id: Option<String>,
+    pub name: String,
+    pub size_bytes: u64,
+    pub installed_bytes: u64,
+    pub license: Option<LicenseProjection>,
+    pub install: Option<InstallProjection>,
+    pub runtime: Option<RuntimeProjection>,
+}
+
+#[derive(Serialize)]
+pub struct LicenseProjection {
+    pub requires_acceptance: bool,
+    pub accepted: bool,
+    pub text_sha256: Option<String>,
+    pub declaration: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct InstallProjection {
+    pub phase: String,
+    pub operation_id: Option<String>,
+    pub bytes_done: Option<u64>,
+    pub bytes_total: Option<u64>,
+    pub file_index: Option<u32>,
+    pub file_count: Option<u32>,
+    pub partial_retained: bool,
+    pub queue_position: Option<u32>,
+    pub error_code: Option<String>,
+    pub retryable: bool,
+    pub seq: u64,
+}
+
+#[derive(Serialize)]
+pub struct RuntimeProjection {
+    pub state: String,
+    pub detail: Option<String>,
+    pub error_code: Option<String>,
+}
+
+fn project_install(snapshot: &OperationSnapshot) -> InstallProjection {
+    let (bytes_done, bytes_total) = if snapshot.bytes_total > 0 {
+        (Some(snapshot.bytes_done), Some(snapshot.bytes_total))
+    } else {
+        (None, None)
+    };
+    InstallProjection {
+        phase: snapshot.phase.as_str().to_owned(),
+        operation_id: Some(snapshot.operation_id.to_string()),
+        bytes_done,
+        bytes_total,
+        file_index: snapshot.file.as_ref().map(|file| file.index),
+        file_count: snapshot.file.as_ref().map(|file| file.count),
+        partial_retained: snapshot.partial_retained,
+        queue_position: snapshot.queue_position,
+        error_code: snapshot.error.as_ref().map(|error| error.code.clone()),
+        retryable: snapshot.error.as_ref().is_some_and(|error| error.retryable),
+        seq: snapshot.seq,
+    }
+}
+
+fn project_installed_snapshot() -> InstallProjection {
+    InstallProjection {
+        phase: "installed".to_owned(),
+        operation_id: None,
+        bytes_done: None,
+        bytes_total: None,
+        file_index: None,
+        file_count: None,
+        partial_retained: false,
+        queue_position: None,
+        error_code: None,
+        retryable: false,
+        seq: 0,
+    }
+}
+
+fn project_license(manifest: &Manifest, database: &Database) -> Option<LicenseProjection> {
+    if !manifest.license.requires_acceptance {
+        return None;
+    }
+    let accepted = database
+        .license_acceptance(&manifest.id, &manifest.license.text_sha256)
+        .ok()
+        .flatten()
+        .is_some();
+    Some(LicenseProjection {
+        requires_acceptance: true,
+        accepted,
+        text_sha256: Some(manifest.license.text_sha256.as_str()[7..].to_owned()),
+        declaration: None,
+    })
 }
 
 /// Issue grants for files a native picker returned. T22/T31 call this from the

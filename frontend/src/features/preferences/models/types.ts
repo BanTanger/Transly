@@ -1,0 +1,122 @@
+/**
+ * Model install/runtime projection types (`docs/design/16-model-manager.md`
+ * §9 and §10).
+ *
+ * The UI never stores six booleans. A snapshot carries the raw install phase
+ * and runtime state; [`projectUiState`] derives exactly one of the six states
+ * from them. Fields the engine could not measure stay `null` instead of being
+ * rendered as a fake 100 %.
+ */
+
+export type InstallPhase =
+  | "queued"
+  | "downloading"
+  | "paused"
+  | "verifying"
+  | "installed"
+  | "failed"
+  | "cancelled";
+
+export type RuntimeState =
+  | "stopped"
+  | "starting"
+  | "ready"
+  | "busy"
+  | "stopping"
+  | "backoff"
+  | "failed";
+
+/** `null` bytes mean "not measured"; never substitute zero progress. */
+export interface InstallSnapshot {
+  readonly phase: InstallPhase;
+  readonly operation_id: string | null;
+  readonly bytes_done: number | null;
+  readonly bytes_total: number | null;
+  readonly file_index: number | null;
+  readonly file_count: number | null;
+  readonly partial_retained: boolean;
+  readonly queue_position: number | null;
+  readonly error_code: string | null;
+  readonly retryable: boolean;
+  /** `models://progress` sequence; the caller drops events that do not advance. */
+  readonly seq: number;
+}
+
+export interface RuntimeSnapshot {
+  readonly state: RuntimeState;
+  readonly detail: string | null;
+  readonly error_code: string | null;
+}
+
+export interface ModelLicense {
+  readonly requires_acceptance: boolean;
+  readonly accepted: boolean;
+  /** The exact text digest shown to the user; `null` for no-license entries. */
+  readonly text_sha256: string | null;
+  /** The declaration the user already recorded, reused for a download. */
+  readonly declaration: "region_applicable" | "region_restricted" | "private_use" | null;
+}
+
+export interface ModelEntry {
+  readonly catalog_id: string;
+  readonly asset_id: string | null;
+  readonly name: string;
+  readonly size_bytes: number;
+  readonly installed_bytes: number;
+  readonly license: ModelLicense | null;
+  /** `null` when no install operation or receipt exists. */
+  readonly install: InstallSnapshot | null;
+  readonly runtime: RuntimeSnapshot | null;
+}
+
+export interface ModelCapabilities {
+  /** Runtime load/unload commands are delivered; false until T09 lands. */
+  readonly runtime: boolean;
+  /** Native GGUF picker is delivered. */
+  readonly import: boolean;
+}
+
+export interface ModelList {
+  readonly items: readonly ModelEntry[];
+  readonly capabilities: ModelCapabilities;
+}
+
+export type UiState =
+  | "not_downloaded"
+  | "downloading"
+  | "verifying"
+  | "ready"
+  | "running"
+  | "failed";
+
+export const UI_STATE_LABEL: Readonly<Record<UiState, string>> = {
+  not_downloaded: "未下载",
+  downloading: "下载中",
+  verifying: "校验中",
+  ready: "就绪",
+  running: "运行中",
+  failed: "失败",
+};
+
+export type ModelAction =
+  | "download"
+  | "pause"
+  | "resume"
+  | "cancel"
+  | "retry"
+  | "remove"
+  | "accept_license"
+  | "open_system_settings"
+  | "refresh";
+
+export const ACTION_LABEL: Readonly<Record<ModelAction, string>> = {
+  download: "下载",
+  pause: "暂停",
+  resume: "继续",
+  cancel: "取消",
+  retry: "重新获取",
+  remove: "删除",
+  accept_license: "阅读并接受许可",
+  open_system_settings: "打开系统设置",
+  refresh: "重新检测",
+};

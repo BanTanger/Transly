@@ -74,7 +74,10 @@ impl CatalogError {
 }
 
 /// An immutable, validated set of manifests keyed by `manifest.id`.
-#[derive(Debug)]
+///
+/// `Clone` lets an app share the compiled-in catalog as `Arc<Catalog>` with the
+/// model manager without re-parsing the bundled JSON.
+#[derive(Debug, Clone)]
 pub struct Catalog {
     entries: Vec<Manifest>,
     index: BTreeMap<String, usize>,

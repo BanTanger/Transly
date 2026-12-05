@@ -193,6 +193,10 @@ pub(crate) struct Host {
     /// The in-memory quick-result session. It never reaches SQLite; the Job it
     /// points at is canonical and survives the window.
     pub(crate) quick_result: Mutex<crate::quick_result::Session>,
+    /// The resident model service (T22 model manager). `None` means the service
+    /// is not connected this session; `models_*` commands then report a
+    /// classified unavailable instead of a fake ready list.
+    pub(crate) models: Option<crate::model_operations::ModelOperations>,
 }
 
 impl Host {
@@ -370,6 +374,11 @@ impl JobHost {
             None => Arc::new(crate::pipeline_dispatch::PipelineDispatcher::builtin()),
         };
 
+        // The model service is best-effort: a missing catalog or an unwritable
+        // models root leaves `models` `None` and the `models_*` commands report
+        // a classified unavailable instead of blocking the Job host.
+        let models = crate::model_operations::build(&config.data_root.join("models"));
+
         let host = Arc::new(Host {
             data_root: config.data_root,
             db,
@@ -390,6 +399,7 @@ impl JobHost {
             capture: crate::commands::capture::CaptureState::new(config.capture),
             workspace: config.workspace,
             quick_result: Mutex::new(crate::quick_result::Session::default()),
+            models,
         });
 
         recover::interrupt_stale(&host)?;
