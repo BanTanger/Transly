@@ -147,10 +147,10 @@ def test_extraction_failure_is_isolated_per_page(monkeypatch, fixtures_dir: Path
 
     real_extract = pipeline_module.extract_page
 
-    def failing_extract(path, page_index):
+    def failing_extract(path, page_index, mediabox, cropbox, rotation):
         if page_index == 1:
             raise UnsupportedPdfError("page 1 text layer is corrupt")
-        return real_extract(path, page_index)
+        return real_extract(path, page_index, mediabox, cropbox, rotation)
 
     monkeypatch.setattr(pipeline_module, "extract_page", failing_extract)
     result = _render(pdf_path, fixtures_dir / "extract-bad-out")

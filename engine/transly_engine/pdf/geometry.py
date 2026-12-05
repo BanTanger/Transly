@@ -14,6 +14,7 @@ from transly_engine.ocr.types import Bbox, Point, Polygon
 __all__ = [
     "ROTATIONS",
     "bbox_of_polygon",
+    "mediabox_to_cropbox_upright",
     "normalize_rect",
     "rotate_to_upright",
     "upright_dimensions",
@@ -122,6 +123,28 @@ def upright_to_source(
     else:  # 270
         x, y = crop_w - uy, crop_h - ux
     return (x, y)
+
+
+def mediabox_to_cropbox_upright(
+    point: Point,
+    mediabox: Bbox,
+    cropbox: Bbox,
+    rotation: int,
+) -> Point:
+    """Map a point in pdfplumber's upright MediaBox frame to the renderer's
+    upright CropBox frame.
+
+    pdfplumber applies the page ``/Rotate`` about the MediaBox center, while
+    pdfium (and therefore :func:`rotate_to_upright` and ``render.py``) rotates
+    about the CropBox center. The two frames share orientation, so a point is
+    round-tripped through content space: undo the MediaBox-centered rotation and
+    re-apply it about the CropBox. ``point`` and the returned value are both
+    top-left-origin coordinates relative to their box.
+    """
+
+    content = upright_to_source(point, mediabox, rotation)
+    absolute = (content[0] + mediabox[0], content[1] + mediabox[1])
+    return rotate_to_upright(absolute, cropbox, rotation)
 
 
 def bbox_of_polygon(polygon: Polygon) -> Bbox:

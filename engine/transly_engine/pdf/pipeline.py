@@ -98,7 +98,13 @@ def run_render_pages(
             )
             continue
         try:
-            page = extract_page(pdf_path, index)
+            page = extract_page(
+                pdf_path,
+                index,
+                geometry.mediabox,
+                geometry.cropbox,
+                geometry.rotation,
+            )
         except UnsupportedPdfError as error:
             pages.append(
                 _isolated_page(

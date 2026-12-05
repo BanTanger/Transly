@@ -74,6 +74,36 @@ def _cjk_font_name() -> str:
     return _FONT_NAME
 
 
+def _content_run_angle(
+    writing_mode: str,
+    cropbox: tuple[float, float, float, float],
+    rotation: int,
+) -> float:
+    """The reportlab angle that draws the translation along the source run.
+
+    The block's ``writing_mode`` names the rendered orientation, but the overlay
+    is drawn in content space before the page ``/Rotate`` is applied. Mapping the
+    rendered reading direction back through ``upright_to_source`` yields the
+    content-space run; the result is snapped to its orientation (0 for a
+    horizontal run, ±90 for a vertical run) so pdfplumber's reversed-reading
+    quirk on 180°/270° pages never turns a horizontal run upside down.
+    """
+
+    if writing_mode == "horizontal_ltr":
+        upright = (1.0, 0.0)
+    elif writing_mode == "horizontal_rtl":
+        upright = (-1.0, 0.0)
+    else:  # vertical_rl
+        upright = (0.0, 1.0)
+    origin = upright_to_source((0.0, 0.0), cropbox, rotation)
+    tip = upright_to_source(upright, cropbox, rotation)
+    dx = tip[0] - origin[0]
+    dy = tip[1] - origin[1]
+    if abs(dy) > abs(dx):
+        return 90.0 if dy > 0 else -90.0
+    return 0.0
+
+
 def _draw_overlay(
     overlay_path: Path,
     page: PageInfo,
@@ -112,15 +142,41 @@ def _draw_overlay(
             for px, py in ((x0, y0), (x0, y1), (x1, y0), (x1, y1))
         )
         content_x = min(corner[0] for corner in corners)
-        content_y = min(corner[1] for corner in corners) + descent
+        content_y = min(corner[1] for corner in corners)
+        content_right = max(corner[0] for corner in corners)
+        content_top = max(corner[1] for corner in corners)
+        angle = _content_run_angle(block.writing_mode, page.cropbox, page.rotation)
         # The overlay is a full MediaBox page merged at the MediaBox origin, so
         # crop-relative content is shifted to the CropBox origin, preserving a
         # non-zero CropBox origin like the (100, 100) fixture.
-        c.drawString(
-            content_x + page.cropbox[0],
-            content_y + page.cropbox[1],
-            translation,
-        )
+        origin_x = content_x + page.cropbox[0]
+        origin_y = content_y + page.cropbox[1]
+        if angle == 0.0:
+            # Horizontal run: the baseline sits one descent above the lower
+            # edge, matching the source glyphs' descent line.
+            c.drawString(origin_x, origin_y + descent, translation)
+        elif angle > 0.0:
+            # Vertical run reading up: the baseline is a vertical line one
+            # descent left of the right (descent) edge, starting at the bottom.
+            c.saveState()
+            c.translate(
+                origin_x + (content_right - content_x) - descent,
+                origin_y,
+            )
+            c.rotate(angle)
+            c.drawString(0.0, 0.0, translation)
+            c.restoreState()
+        else:
+            # Vertical run reading down: the baseline is a vertical line one
+            # descent right of the left (descent) edge, starting at the top.
+            c.saveState()
+            c.translate(
+                origin_x + descent,
+                origin_y + (content_top - content_y),
+            )
+            c.rotate(angle)
+            c.drawString(0.0, 0.0, translation)
+            c.restoreState()
         drawn = True
     c.showPage()
     c.save()

@@ -38,16 +38,24 @@ def _pypdfium2():
 class PageGeometry:
     """One page's source geometry: CropBox, rotation and upright dimensions."""
 
-    __slots__ = ("cropbox", "rotation", "upright_width", "upright_height")
+    __slots__ = (
+        "cropbox",
+        "mediabox",
+        "rotation",
+        "upright_width",
+        "upright_height",
+    )
 
     def __init__(
         self,
         cropbox: tuple[float, float, float, float],
+        mediabox: tuple[float, float, float, float],
         rotation: int,
         upright_width: float,
         upright_height: float,
     ) -> None:
         self.cropbox = cropbox
+        self.mediabox = mediabox
         self.rotation = rotation
         self.upright_width = upright_width
         self.upright_height = upright_height
@@ -55,12 +63,19 @@ class PageGeometry:
 
 def _page_geometry(page) -> PageGeometry:
     cropbox = page.get_cropbox()
+    mediabox = page.get_mediabox()
     rotation = int(page.get_rotation())
     width, height = page.get_size()
     # get_size returns the rendered (upright) dimensions: pdfium already applies
     # rotation, so a 90/270 page reports swapped width/height.
     return PageGeometry(
         cropbox=(float(cropbox[0]), float(cropbox[1]), float(cropbox[2]), float(cropbox[3])),
+        mediabox=(
+            float(mediabox[0]),
+            float(mediabox[1]),
+            float(mediabox[2]),
+            float(mediabox[3]),
+        ),
         rotation=rotation,
         upright_width=float(width),
         upright_height=float(height),

@@ -3,10 +3,15 @@
 Each page yields its text-layer presence, raster-image presence and a list of
 line fragments. A line's rectangle is normalized to the upright page (top-left
 origin, ``[0, 1]``) over PDF points, so rotation and render DPI never move it.
-pdfplumber reports word coordinates in the upright frame (it applies the page
-rotation) but against the full MediaBox; the CropBox origin and dimensions are
-applied here so a cropped page's stored positions agree with the rendered ink
-and the ``PageInfo`` upright dimensions, never the MediaBox.
+pdfplumber reports word coordinates in the upright frame but applies the page
+``/Rotate`` about the MediaBox center, while pdfium (and therefore the rendered
+ink the OCR stages consume) rotates about the CropBox center. Those frames agree
+only when the CropBox is centered on the rotation axis; an off-center CropBox on
+a rotated page would store positions up to the full page height away. The word
+coordinates are therefore re-projected through content space (see
+``geometry.mediabox_to_cropbox_upright``) so a rotated, cropped page's stored
+positions always agree with the rendered ink and the ``PageInfo`` upright
+dimensions.
 
 Known base-library behaviour, not fixed here: on 180°/270° rotations pdfplumber
 reports words in reversed reading order (``knI`` for ``Ink``), so those pages'
@@ -20,6 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import DependencyError, UnsupportedPdfError
+from .geometry import mediabox_to_cropbox_upright, upright_dimensions
+from .render import read_geometries
 from .types import PdfTextBlock, WritingMode
 
 __all__ = ["ExtractedLine", "ExtractedPage", "extract_page", "extract_pages"]
@@ -62,50 +69,39 @@ def _writing_mode(direction: str, upright: bool) -> WritingMode:
     return "horizontal_ltr"
 
 
-def _crop_frame(page) -> tuple[float, float, float, float]:
-    """The upright CropBox as ``(left, top, width, height)`` in top-left points.
+def _line_bbox(
+    words: list[dict],
+    mediabox: tuple[float, float, float, float],
+    cropbox: tuple[float, float, float, float],
+    rotation: int,
+    upright_width: float,
+    upright_height: float,
+) -> tuple[float, float, float, float]:
+    """One line's rectangle, normalized to the upright CropBox.
 
-    pdfplumber's ``page.cropbox`` is already the upright CropBox in top-left
-    points (``_invert_box`` flips the PDF bottom-left origin before exposing it),
-    so ``cropbox[1]`` is the top edge. The CropBox dimensions are its own size,
-    so a cropped page normalizes against its CropBox rather than the MediaBox.
-    An asymmetric CropBox (top edge differs from ``MediaBox.height - bottom``)
-    must therefore use ``cropbox[1]`` directly.
+    Each word's four corners are re-projected from pdfplumber's upright MediaBox
+    frame into the renderer's upright CropBox frame (rotating about the CropBox
+    center), then their axis-aligned bounds are normalized over the upright
+    dimensions.
     """
 
-    x0, top, x1, bottom = page.cropbox
-    return x0, top, x1 - x0, bottom - top
-
-
-def _line_bbox(
-    words: list[dict], left: float, top: float, width: float, height: float
-) -> tuple[float, float, float, float]:
-    x0 = min(word["x0"] for word in words)
-    line_top = min(word["top"] for word in words)
-    x1 = max(word["x1"] for word in words)
-    bottom = max(word["bottom"] for word in words)
-    return _normalize(x0, line_top, x1, bottom, left, top, width, height)
-
-
-def _normalize(
-    x0: float,
-    top: float,
-    x1: float,
-    bottom: float,
-    left: float,
-    top_edge: float,
-    width: float,
-    height: float,
-) -> tuple[float, float, float, float]:
-    """Normalize a MediaBox top-left rectangle onto the upright CropBox."""
-
-    if width <= 0 or height <= 0:
-        raise ValueError("upright CropBox width/height must be positive")
+    corners = [
+        mediabox_to_cropbox_upright((x, y), mediabox, cropbox, rotation)
+        for word in words
+        for x, y in (
+            (word["x0"], word["top"]),
+            (word["x0"], word["bottom"]),
+            (word["x1"], word["top"]),
+            (word["x1"], word["bottom"]),
+        )
+    ]
+    xs = [point[0] for point in corners]
+    ys = [point[1] for point in corners]
     return (
-        (x0 - left) / width,
-        (top - top_edge) / height,
-        (x1 - left) / width,
-        (bottom - top_edge) / height,
+        min(xs) / upright_width,
+        min(ys) / upright_height,
+        max(xs) / upright_width,
+        max(ys) / upright_height,
     )
 
 
@@ -131,7 +127,13 @@ def _group_into_lines(words: list[dict]) -> list[list[dict]]:
     return lines
 
 
-def _extract_one(page, page_index: int) -> ExtractedPage:
+def _extract_one(
+    page,
+    page_index: int,
+    mediabox: tuple[float, float, float, float],
+    cropbox: tuple[float, float, float, float],
+    rotation: int,
+) -> ExtractedPage:
     """Extract one opened page's signals and line fragments."""
 
     text = page.extract_text() or ""
@@ -140,12 +142,14 @@ def _extract_one(page, page_index: int) -> ExtractedPage:
     words = page.extract_words()
     lines: tuple[ExtractedLine, ...] = ()
     if has_text:
-        left, top, width, height = _crop_frame(page)
+        upright_width, upright_height = upright_dimensions(cropbox, rotation)
         grouped = _group_into_lines(words)
         lines = tuple(
             ExtractedLine(
                 text=" ".join(word["text"] for word in group),
-                bbox=_line_bbox(group, left, top, width, height),
+                bbox=_line_bbox(
+                    group, mediabox, cropbox, rotation, upright_width, upright_height
+                ),
                 writing_mode=_writing_mode(
                     group[0].get("direction", "ltr"), group[0].get("upright", True)
                 ),
@@ -162,7 +166,13 @@ def _extract_one(page, page_index: int) -> ExtractedPage:
     )
 
 
-def extract_page(pdf_path: Path, page_index: int) -> ExtractedPage:
+def extract_page(
+    pdf_path: Path,
+    page_index: int,
+    mediabox: tuple[float, float, float, float],
+    cropbox: tuple[float, float, float, float],
+    rotation: int,
+) -> ExtractedPage:
     """Extract one page's signals and line fragments.
 
     Only the requested page is parsed, so a malformed sibling page never revokes
@@ -189,7 +199,7 @@ def extract_page(pdf_path: Path, page_index: int) -> ExtractedPage:
             raise UnsupportedPdfError(f"page {page_index} is beyond the document")
         parsed = True
         try:
-            return _extract_one(pages[0], page_index)
+            return _extract_one(pages[0], page_index, mediabox, cropbox, rotation)
         except Exception as error:  # noqa: BLE001 - a corrupt page is isolated
             raise UnsupportedPdfError(f"page {page_index}: {error}") from error
     finally:
@@ -207,6 +217,7 @@ def extract_pages(pdf_path: Path) -> tuple[ExtractedPage, ...]:
     ``DependencyError`` when pdfplumber is not importable.
     """
 
+    geometries = read_geometries(pdf_path)
     pdfplumber = _pdfplumber()
     try:
         document = pdfplumber.open(pdf_path)
@@ -216,7 +227,16 @@ def extract_pages(pdf_path: Path) -> tuple[ExtractedPage, ...]:
     try:
         pages = tuple(document.pages)
         parsed = True
-        return tuple(_extract_one(page, page_index) for page_index, page in enumerate(pages))
+        return tuple(
+            _extract_one(
+                page,
+                page_index,
+                geometries[page_index].mediabox,
+                geometries[page_index].cropbox,
+                geometries[page_index].rotation,
+            )
+            for page_index, page in enumerate(pages)
+        )
     except Exception as error:  # noqa: BLE001 - a corrupt page is classified
         raise UnsupportedPdfError(str(error)) from error
     finally:

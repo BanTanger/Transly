@@ -131,6 +131,37 @@ def _build_word_pdf(path: Path, rotation: int, cropbox: tuple | None) -> Path:
     return path
 
 
+def _build_sideways_pdf(path: Path, rotation: int) -> Path:
+    """A page whose text is authored sideways, so it reads upright after /Rotate.
+
+    The content stream rotates the run ``rotation`` degrees and the page carries
+    the same ``/Rotate``, so pdfium renders it upright (horizontal) while the
+    content-space run stays vertical — the realistic scan case that the overlay
+    must follow.
+    """
+
+    from reportlab.pdfgen import canvas
+
+    c = canvas.Canvas(str(path), pagesize=(612, 792))
+    c.setFont("Helvetica", 24)
+    c.saveState()
+    c.translate(200, 400)
+    c.rotate(rotation)
+    c.drawString(0, 0, "Sideways text.")
+    c.restoreState()
+    c.showPage()
+    c.save()
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter()
+    page = PdfReader(str(path)).pages[0]
+    page.rotate(rotation)
+    writer.add_page(page)
+    with path.open("wb") as stream:
+        writer.write(stream)
+    return path
+
+
 def _ink_bbox_upright(
     path: Path, scale: float = 2.0
 ) -> tuple[float, float, float, float]:
@@ -192,3 +223,69 @@ def test_translated_ink_falls_inside_block_region(rotation, cropbox):
     assert ink[1] >= region[1] - 1.0
     assert ink[2] <= region[2] + 1.0
     assert ink[3] <= region[3] + 1.0
+
+
+def _ink_centroid(path: Path) -> tuple[float, float]:
+    """The rendered ink centroid in upright PDF points."""
+
+    ink = _ink_bbox_upright(path)
+    return ((ink[0] + ink[2]) / 2, (ink[1] + ink[3]) / 2)
+
+
+@pytest.mark.parametrize(
+    ("rotation", "cropbox"),
+    [
+        (180, (100, 100, 512, 500)),
+        (270, (100, 100, 512, 500)),
+        (90, (50, 50, 600, 750)),
+    ],
+    ids=["rot180+crop", "rot270+crop", "rot90+off-center-crop"],
+)
+def test_rotated_off_center_cropbox_matches_rendered_ink(rotation, cropbox):
+    directory = Path(tempfile.mkdtemp())
+    pdf_path = _build_word_pdf(directory / "word.pdf", rotation, cropbox)
+    result = run_render_pages(
+        pdf_path,
+        directory / "out",
+        translations={"pdf:page:0:line:0": "World"},
+    )
+    page = result.pages[0]
+    block = page.text_blocks[0]
+    x0, y0, x1, y1 = block.bbox
+    stored = (
+        x0 * page.upright_width,
+        y0 * page.upright_height,
+        x1 * page.upright_width,
+        y1 * page.upright_height,
+    )
+    stored_centroid = ((stored[0] + stored[2]) / 2, (stored[1] + stored[3]) / 2)
+    source_ink = _ink_centroid(pdf_path)
+    overlay_ink = _ink_centroid(Path(result.translated_pdf))
+    # The stored block and the backfilled translation must sit on the rendered
+    # source ink: an off-center CropBox on a rotated page would otherwise land
+    # them a full page dimension away (37-197pt in the three failing probes).
+    # Glyph metrics and antialiasing keep each centroid within a few points of
+    # the rendered ink, so an 8pt tolerance separates correct from regressed.
+    assert stored_centroid == pytest.approx(source_ink, abs=8.0)
+    assert overlay_ink == pytest.approx(source_ink, abs=8.0)
+
+
+@pytest.mark.parametrize("rotation", [90, 270], ids=["rot90", "rot270"])
+def test_sideways_authored_page_draws_overlay_along_source_run(rotation):
+    directory = Path(tempfile.mkdtemp())
+    pdf_path = _build_sideways_pdf(directory / "sideways.pdf", rotation)
+    result = run_render_pages(
+        pdf_path,
+        directory / "out",
+        translations={"pdf:page:0:line:0": "World"},
+    )
+    # The page renders upright (horizontal), but the run is authored sideways.
+    assert result.pages[0].text_blocks[0].writing_mode == "horizontal_ltr"
+    # The overlay PDF is written in content space before /Rotate. Drawn along
+    # the source's vertical content run, its ink is taller than wide; the old
+    # code drew it horizontally, which /Rotate then turned perpendicular to the
+    # horizontal source.
+    overlay = _ink_bbox_upright(directory / "out" / "overlay-0000.pdf")
+    width = overlay[2] - overlay[0]
+    height = overlay[3] - overlay[1]
+    assert height > width
