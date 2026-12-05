@@ -1130,6 +1130,39 @@ def collect_manifests(root: Path) -> tuple:
     return manifests, errors
 
 
+def validate_pdf_bytes(path: Path, layout) -> list:
+    """Structural checks that do not need a PDF library."""
+    errors = []
+    data = path.read_bytes()
+    if not data.startswith(b"%PDF-1."):
+        return [f"{path.parent.parent.name}: not a PDF document"]
+    match = re.search(rb"startxref\n(\d+)\n%%EOF", data)
+    if not match:
+        return [f"{path.parent.parent.name}: missing xref/trailer"]
+    xref_at = int(match.group(1))
+    if data[xref_at:xref_at + 4] != b"xref":
+        return [f"{path.parent.parent.name}: startxref does not point at the table"]
+    lines = data[xref_at:].split(b"\n")
+    size = int(lines[1].split()[1])
+    offsets = [int(line.split()[0]) for line in lines[2:2 + size]]
+    for index, offset in enumerate(offsets[1:], 1):
+        if not data[offset:].startswith(f"{index} 0 obj".encode()):
+            errors.append(f"{path.parent.parent.name}: xref offset {index} is broken")
+            break
+    pages = len(re.findall(rb"/Type /Page\b", data))
+    expected = (layout.get("pdf") or {}).get("page_count")
+    if expected is not None and pages != expected:
+        errors.append(f"{path.parent.parent.name}: PDF has {pages} pages, layout says {expected}")
+    return errors
+
+
+def png_size(path: Path):
+    data = path.read_bytes()[:33]
+    if not data.startswith(b"\x89PNG\r\n\x1a\n") or data[12:16] != b"IHDR":
+        return None
+    return struct.unpack(">II", data[16:24])
+
+
 def validate_sample(root: Path, feature: str, manifest: dict) -> tuple:
     """Validate one sample. Returns (errors, unverified_gaps)."""
     sid = manifest.get("id", "<no-id>")
@@ -1333,6 +1366,16 @@ def validate_sample(root: Path, feature: str, manifest: dict) -> tuple:
         errors.extend(validate_tag_evidence(manifest, content))
     if layout is not None:
         errors.extend(validate_layout(sample_dir, manifest, layout, content))
+        if feature == "pdf" and (sample_dir / "input/document.pdf").is_file():
+            errors.extend(validate_pdf_bytes(sample_dir / "input/document.pdf", layout))
+        elif feature == "comic" and (sample_dir / "input/page.png").is_file():
+            size = png_size(sample_dir / "input/page.png")
+            page = (layout.get("pages") or [{}])[0]
+            if size is None:
+                errors.append(f"{label}: page.png is not a PNG")
+            elif size != (page.get("width_px"), page.get("height_px")):
+                errors.append(f"{label}: page.png size {size} != layout "
+                              f"{(page.get('width_px'), page.get('height_px'))}")
     gaps.extend(check_sample_gaps(manifest))
     return errors, gaps
 

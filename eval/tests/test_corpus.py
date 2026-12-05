@@ -214,6 +214,15 @@ def test_review_must_bind_to_frozen_golden(tmp_path):
     assert any("not bound to the frozen golden" in e for e in errors)
 
 
+def test_corrupted_pdf_structure_is_e_input(tmp_path):
+    eval_root = _copy_eval(tmp_path)
+    pdf = eval_root / "corpus/pdf/pdf-02/input/document.pdf"
+    data = pdf.read_bytes()
+    pdf.write_bytes(data.replace(b"startxref", b"startxrex", 1))
+    errors = _errors(eval_root)
+    assert any("missing xref/trailer" in e or "startxref" in e for e in errors)
+
+
 def test_require_reviewed_returns_e_review_required():
     completed = subprocess.run(
         [sys.executable, str(TOOL), "--validate-only", "--require-reviewed"],
