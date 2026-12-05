@@ -16,6 +16,7 @@
 
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const USAGE = `Usage: node tests/e2e-runner/host.mjs --app <Transly.app> [options]
@@ -152,15 +153,16 @@ async function main() {
   record("H0 bundle", true, app);
   record("H1 codesign", codeSignVerified(), "ad-hoc signature verifies");
 
-  const logPath = join(outDir, "host.log");
-  const log = spawn(executable, [], {
-    env: process.env,
-    stdio: ["ignore", "pipe", "pipe"],
-    detached: false,
-  });
+  // Launch through LaunchServices: a directly spawned executable loses its
+  // bundle context, so the engine layout resolves to "unknown path" and the
+  // app reports `job_host_skip`. The log lives outside TCC-protected folders.
+  try { run("pkill", ["-f", "Contents/MacOS/transly-app"]); } catch { /* none running */ }
+  await new Promise((done) => setTimeout(done, 800));
+  const logPath = join(tmpdir(), `transly-host-${process.pid}.log`);
+  writeFileSync(logPath, "");
+  run("open", ["-n", "--stderr", logPath, "--stdout", `${logPath}.out`, app]);
+  const readLog = () => (existsSync(logPath) ? readFileSync(logPath, "utf8") : "");
   let stderr = "";
-  log.stdout.on("data", (chunk) => { stderr += chunk.toString(); });
-  log.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
   let recorder = null;
   if (options.record) {
     recorder = spawn("ffmpeg", [
@@ -169,13 +171,16 @@ async function main() {
     ], { stdio: ["ignore", "ignore", "inherit"] });
   }
 
-  await new Promise((done) => setTimeout(done, 400));
-  const launched = log.exitCode === null && log.pid !== undefined;
-  record("H2 process", launched, launched ? `pid=${log.pid}` : `exit=${log.exitCode}`);
+  await new Promise((done) => setTimeout(done, 1200));
+  const running = pids(executable);
+  record("H2 process", running.length > 0, running[0] ?? "not running");
 
   // Wait for the host to report ready before capturing; the shell paints right
   // after that line, so the screenshot is not a white first frame.
-  const ready = await waitFor(() => /job_host_ready|job_host_skip/.test(stderr), options.timeout);
+  const ready = await waitFor(() => {
+    stderr = readLog();
+    return /job_host_ready|job_host_skip/.test(stderr);
+  }, options.timeout);
   record(
     "H3 job host",
     /job_host_ready/.test(stderr),
@@ -188,7 +193,21 @@ async function main() {
   record("H4 window", windowId !== null, windowId === null ? "no Transly window" : `id=${windowId}`);
 
   let text = "";
-  for (let attempt = 0; attempt < 4 && !(/Transly/.test(text) && /Ready/.test(text)); attempt += 1) {
+  // tesseract under-reads 12 px CJK, so the window text gate asks for the title
+  // it does read and the launcher surface is proven through accessibility.
+  const driver = join(tmpdir(), "transly-ui-driver");
+  const surfaceCheck = (value) => {
+    if (!/Transly/.test(value)) return false;
+    if (!existsSync(driver)) return /Ready|翻译|历史/.test(value);
+    try {
+      const texts = run(driver, ["texts"]);
+      return /翻译|历史/.test(texts);
+    } catch {
+      return false;
+    }
+  };
+  const surfaceText = (value) => /Transly/.test(value) && /翻译|历史|Ready/.test(value);
+  for (let attempt = 0; attempt < 4 && !surfaceCheck(text); attempt += 1) {
     try {
       run("screencapture", ["-x", ...(windowId === null ? [] : ["-l", windowId]), screenshot]);
     } catch (error) {
@@ -196,7 +215,7 @@ async function main() {
       break;
     }
     text = ocr(screenshot);
-    if (!(/Transly/.test(text) && /Ready/.test(text))) {
+    if (!surfaceCheck(text)) {
       await new Promise((done) => setTimeout(done, 600));
     }
   }
@@ -208,16 +227,18 @@ async function main() {
       luma === null ? "luma unreadable" : `YAVG=${luma.toFixed(1)}`,
     );
     record(
-      "H6 shell text",
-      /Transly/.test(text) && /Ready/.test(text),
+      "H6 surface text",
+      surfaceCheck(text),
       `len=${text.length} ${JSON.stringify(text.replace(/\s+/g, " ").trim().slice(0, 60))}`,
     );
   }
 
   if (!options.keepOpen) {
     try { run("osascript", ["-e", 'quit app "Transly"']); } catch { /* fall through to kill */ }
-    const gone = await waitFor(() => log.exitCode !== null, 5000);
-    if (!gone) log.kill();
+    const gone = await waitFor(() => pids(executable).length === 0, 8000);
+    if (!gone) {
+      try { run("pkill", ["-f", "Contents/MacOS/transly-app"]); } catch { /* gone */ }
+    }
   }
   if (recorder) {
     try { recorder.kill("SIGINT"); } catch { /* already gone */ }
