@@ -137,7 +137,34 @@ Six-theme rendering and instant apply are proven by
 the window gate is structural. A failed write must leave the visible value
 unchanged and show `设置不可用` without a raw exception.
 
-## 7. Matrix
+## 7. Six-mode launcher and a real SRT Job (T21)
+
+Window gate (needs an unlocked console):
+
+```bash
+pnpm --dir frontend test:e2e:launcher -- --app "$APP" --out "$EVID" --record "$EVID/launcher-run.mov"
+```
+
+Pass: the home renders `要翻什么？`, six mode chips (字幕/音频/链接/语音/屏幕/视频),
+the `粘贴要翻译的文本` input and the `翻译` action; a Job shows its progress in
+place, cancel shows `已取消`, and a restart lists the finished row. A black frame
+is a FAIL.
+
+Non-window gate (real engine + smoke provider):
+
+```bash
+TRANSLY_TEST_PYTHON=<python-3.12-with-engine-deps> \
+TRANSLY_SMOKE_PROVIDER_PROFILE=<canonical profile.json> \
+TRANSLY_SMOKE_PROVIDER_TOKEN=<token> \
+cargo test -p transly-app --test subtitle_job -- --nocapture
+```
+
+Pass: the local `.srt` is parsed and split into two segments, both carry a
+selected Chinese translation, and the exported `document.srt` keeps the source
+timecodes `00:00:01,000 --> 00:00:03,000` / `00:00:04,000 --> 00:00:06,000`.
+The provider is a test stand-in (`local=false`), never local inference.
+
+## 8. Matrix
 
 |case|check|
 |---|---|
@@ -155,12 +182,16 @@ unchanged and show `设置不可用` without a raw exception.
 |C12|event subscription + `EVENT_GAP` (step 5c)|
 |C13|real-window host suite (step 5d)|
 |C14|preferences window, five categories, theme grid (step 6)|
+|C15|six-mode launcher window gate (step 7)|
+|C16|SRT Job parse/translate/export through the real engine (step 7)|
 
 Bind every artifact to `$BUILD_ID`. A rebuild invalidates older evidence.
 
 ## Still absent in this build
 
-- Product action surface (T21) and provider sub-view (T24): a WebView-driven
-  Job chain stays `NOT VERIFIED: no product action surface in this build`.
+- Audio/ASR, OCR and image modes need real model weights; without them the Job
+  pauses with a classified error and the mode stays NOT VERIFIED.
+- Web-link extraction needs network and a supported site; a blocked target is a
+  classified pause, not a pass.
 - Tray, hotkeys, floating ball and model-install six-state (T22 remainder).
 - Windows installer matrix (macOS host only here).
