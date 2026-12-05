@@ -21,6 +21,15 @@ APP = "transly-app"
 LAYERS = ("transly-capture", "transly-runtime", "transly-store")
 EXPECTED_CRATES = {APP, CORE, *LAYERS}
 
+# The developer scenario runner is not a product crate. It drives the product
+# command surface (job creation, pipeline dispatch, portable merge) from outside
+# the shipped binary so a scenario exercises the real app assembly instead of a
+# copy. Linking the app crate is the point of the tool; `docs/tech-proposal.md`
+# §2 records it as a non-shipped workspace member. Only that crate is exempt:
+# every other member that links `transly-app` still fails the gate, and nothing
+# may depend on the driver itself.
+APP_DEPENDENT_TOOLS = {"transly-driver"}
+
 CORE_FORBIDDEN = {
     "tauri",
     "tauri-build",
@@ -166,7 +175,7 @@ def check_cargo(direct: dict, closure: dict, lock_graph=None) -> list:
             violations.append(f"{name} must not depend on same-layer crate {dependency}")
 
     for name, dependencies in sorted(direct.items()):
-        if name != APP and APP in dependencies:
+        if name != APP and name not in APP_DEPENDENT_TOOLS and APP in dependencies:
             violations.append(f"{name} must not depend on the app crate {APP}")
     return violations
 
@@ -399,6 +408,29 @@ def self_test() -> int:
 
     direct, closure = _meta()
     _expect(failures, "valid skeleton passes", check_cargo(direct, closure))
+
+    direct, closure = _meta({"transly-runtime": {APP}})
+    _expect(
+        failures,
+        "product crate depending on the app crate is rejected",
+        check_cargo(direct, closure),
+        f"transly-runtime must not depend on the app crate {APP}",
+    )
+
+    direct, closure = _meta({"transly-driver": {APP, CORE, "transly-capture"}})
+    _expect(
+        failures,
+        "developer driver may depend on the app crate",
+        check_cargo(direct, closure),
+    )
+
+    direct, closure = _meta({"another-tool": {APP}})
+    _expect(
+        failures,
+        "another unlisted tool depending on the app crate is rejected",
+        check_cargo(direct, closure),
+        f"another-tool must not depend on the app crate {APP}",
+    )
 
     direct, closure = _meta({CORE: {"tauri"}})
     _expect(
