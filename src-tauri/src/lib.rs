@@ -7,6 +7,7 @@ pub mod desktop_windows;
 pub mod file_grants;
 pub mod jobs;
 pub mod model_operations;
+pub mod package_check;
 mod pipeline_dispatch;
 mod pipeline_handlers;
 mod pipeline_registry;
