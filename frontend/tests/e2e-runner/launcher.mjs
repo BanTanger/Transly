@@ -209,6 +209,11 @@ function windowBounds() {
   return { x, y, width, height };
 }
 
+function tailLog() {
+  if (logPath === null || !existsSync(logPath)) return "no app log";
+  return readFileSync(logPath, "utf8").slice(-400);
+}
+
 function pids(pattern) {
   try {
     return run("pgrep", ["-fl", pattern]).split("\n").filter(Boolean);
@@ -226,24 +231,30 @@ async function waitFor(predicate, timeoutMs = options.timeout, intervalMs = 250)
   return false;
 }
 
-let appProcess = null;
-let stderr = "";
+/**
+ * Launch through LaunchServices, which is how a person opens the app and the
+ * only way the bundle resolves its resource directory. The app's stderr is
+ * redirected to a file we tail for the readiness line.
+ */
+let logPath = null;
+let launchCount = 0;
 
 async function launch() {
-  stderr = "";
-  appProcess = spawn(executable, [], { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
-  appProcess.stdout.on("data", (chunk) => { stderr += chunk.toString(); });
-  appProcess.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
-  const ready = await waitFor(() => /job_host_ready|job_host_skip/.test(stderr), 30000);
-  await new Promise((done) => setTimeout(done, 1200));
+  launchCount += 1;
+  logPath = join(outDir, `launcher-log-${launchCount}.txt`);
+  writeFileSync(logPath, "");
+  tryRun("open", ["--stderr", logPath, "--stdout", `${logPath}.out`, app]);
+  const ready = await waitFor(() => {
+    if (!existsSync(logPath)) return false;
+    const text = readFileSync(logPath, "utf8");
+    return /job_host_ready|job_host_skip/.test(text);
+  }, 30000);
+  await new Promise((done) => setTimeout(done, 1500));
   return ready;
 }
 
 function quit() {
   tryRun("osascript", ["-e", 'quit app "Transly"']);
-  if (appProcess !== null && appProcess.exitCode === null) {
-    try { appProcess.kill("SIGTERM"); } catch { /* already gone */ }
-  }
   tryRun("pkill", ["-f", `${app}/Contents/MacOS`]);
 }
 
@@ -303,7 +314,7 @@ async function main() {
   try {
     // Phase 1: run a translation.
     const ready = await launch();
-    record("L2 job host ready", ready, ready ? "job_host_ready" : stderr.slice(-400));
+    record("L2 job host ready", ready, ready ? "job_host_ready" : tailLog());
     tryRun("osascript", ["-e", 'tell application "Transly" to activate']);
     await new Promise((done) => setTimeout(done, 600));
     const bounds = windowBounds();
@@ -367,7 +378,7 @@ async function main() {
     await new Promise((done) => setTimeout(done, 2500));
     record("L12 no engine after quit", pids(`${app}/Contents/Resources/sidecar`).length === 0, "engine residue count");
     const relaunched = await launch();
-    record("L13 relaunch", relaunched, relaunched ? "job_host_ready after restart" : stderr.slice(-400));
+    record("L13 relaunch", relaunched, relaunched ? "job_host_ready after restart" : tailLog());
     const historyFound = await waitFor(() => {
       const texts = axTexts();
       return texts.split("\n").filter((line) => /已取消|已成功|失败/.test(line)).length >= 2;
