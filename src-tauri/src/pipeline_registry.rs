@@ -42,13 +42,15 @@ pub(crate) use crate::pipeline_handlers as handlers;
 
 /// Closed input-subtype whitelist. `Text` is the `capture` pipeline's text input
 /// (selected text or clipboard); `Page` is an image/comic/PDF page that runs the
-/// OCR stages; `Audio` is a granted media file that runs VAD and ASR. Image,
-/// page, cue and audio inputs arrive with their own tickets.
+/// OCR stages; `Audio` is a granted media file that runs VAD and ASR; `Web` is
+/// a pasted web link that runs the `web_link` stages. Image, page, cue, audio
+/// and web inputs arrive with their own tickets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InputSubtype {
     Text,
     Page,
     Audio,
+    Web,
 }
 
 impl InputSubtype {
@@ -57,6 +59,7 @@ impl InputSubtype {
             Self::Text => "text",
             Self::Page => "page",
             Self::Audio => "audio",
+            Self::Web => "web",
         }
     }
 }
@@ -178,6 +181,22 @@ pub struct ImageDispatch<'a> {
     pub deadline: Duration,
 }
 
+/// One web unit call (`resolve_link`, `extract_web` or `fetch_images`). The
+/// frozen unit contract carries no web payload, so the engine resolves the URL
+/// from the workspace manifest; this dispatch carries only the frozen envelope.
+pub struct WebDispatch<'a> {
+    pub key: RouteKey,
+    pub supervisor: &'a EngineSupervisor,
+    pub job_id: Id,
+    pub generation: u32,
+    pub unit_key: Digest,
+    pub input_fingerprint: Digest,
+    pub execution_fingerprint: Digest,
+    pub input_refs: Vec<InputRef>,
+    pub options: JobOptions,
+    pub deadline: Duration,
+}
+
 pub type SegmentHandler =
     for<'a> fn(SegmentDispatch<'a>) -> Result<SegmentOutput, PipelineDispatchError>;
 pub type TranslateHandler =
@@ -188,6 +207,8 @@ pub type AsrHandler =
     for<'a> fn(AsrDispatch<'a>) -> Result<AsrOutput, PipelineDispatchError>;
 pub type ImageHandler =
     for<'a> fn(ImageDispatch<'a>) -> Result<EmptyPayload, PipelineDispatchError>;
+pub type WebHandler =
+    for<'a> fn(WebDispatch<'a>) -> Result<EmptyPayload, PipelineDispatchError>;
 
 #[derive(Clone, Copy)]
 pub enum StageHandler {
@@ -200,6 +221,9 @@ pub enum StageHandler {
     RepairImage(ImageHandler),
     Typeset(ImageHandler),
     Export(ImageHandler),
+    ResolveLink(WebHandler),
+    ExtractWeb(WebHandler),
+    FetchImages(WebHandler),
 }
 
 impl StageHandler {
@@ -214,6 +238,9 @@ impl StageHandler {
             Self::RepairImage(_) => Stage::RepairImage,
             Self::Typeset(_) => Stage::Typeset,
             Self::Export(_) => Stage::Export,
+            Self::ResolveLink(_) => Stage::ResolveLink,
+            Self::ExtractWeb(_) => Stage::ExtractWeb,
+            Self::FetchImages(_) => Stage::FetchImages,
         }
     }
 }
