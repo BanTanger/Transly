@@ -14,6 +14,7 @@ from transly_engine.pdf.fixtures import (
     build_born_digital_pdf,
     build_mixed_pdf,
     build_scanned_pdf,
+    build_shifted_mediabox_pdf,
     write_ocr_fixture,
 )
 
@@ -268,6 +269,34 @@ def test_rotated_off_center_cropbox_matches_rendered_ink(rotation, cropbox):
     # the rendered ink, so an 8pt tolerance separates correct from regressed.
     assert stored_centroid == pytest.approx(source_ink, abs=8.0)
     assert overlay_ink == pytest.approx(source_ink, abs=8.0)
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+@pytest.mark.parametrize("cropbox", [None, (100, 100, 512, 500)], ids=["full", "crop"])
+def test_shifted_mediabox_stored_and_overlay_match_rendered_ink(rotation, cropbox):
+    directory = Path(tempfile.mkdtemp())
+    pdf_path = build_shifted_mediabox_pdf(
+        directory / "word.pdf", rotation=rotation, cropbox=cropbox
+    )
+    result = run_render_pages(
+        pdf_path,
+        directory / "out",
+        translations={"pdf:page:0:line:0": "World"},
+    )
+    page = result.pages[0]
+    block = page.text_blocks[0]
+    x0, y0, x1, y1 = block.bbox
+    stored_centroid = (
+        (x0 + x1) / 2 * page.upright_width,
+        (y0 + y1) / 2 * page.upright_height,
+    )
+    source_ink = _ink_centroid(pdf_path)
+    overlay_ink = _ink_centroid(Path(result.translated_pdf))
+    # A non-zero MediaBox origin must cancel out of both the stored block and
+    # the backfilled translation: the head re-added the raw origin and shifted
+    # both 28-32pt. Glyph metrics keep each centroid within ~2pt of the ink.
+    assert stored_centroid == pytest.approx(source_ink, abs=2.5)
+    assert overlay_ink == pytest.approx(source_ink, abs=2.5)
 
 
 @pytest.mark.parametrize("rotation", [90, 270], ids=["rot90", "rot270"])

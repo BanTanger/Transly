@@ -16,6 +16,7 @@ from transly_engine.pdf.fixtures import (
     build_mixed_pdf,
     build_rotated_pdf,
     build_scanned_pdf,
+    build_shifted_mediabox_pdf,
     write_ocr_fixture,
 )
 
@@ -256,3 +257,26 @@ def test_cropped_page_normalizes_against_cropbox(fixtures_dir: Path):
     ink_x, ink_y = _cropped_ink_centroid(pdf_path)
     assert (x0 + x1) / 2 == pytest.approx(ink_x / page.upright_width, abs=0.06)
     assert (y0 + y1) / 2 == pytest.approx(ink_y / page.upright_height, abs=0.06)
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+@pytest.mark.parametrize("cropbox", [None, (100, 100, 512, 500)], ids=["full", "crop"])
+def test_shifted_mediabox_matches_rendered_ink(fixtures_dir: Path, rotation, cropbox):
+    # A non-zero MediaBox origin must cancel out of every stored bbox, never
+    # re-add as a raw offset. "full" keeps CropBox = MediaBox; "crop" nests the
+    # CropBox inside the shifted MediaBox, the case that was 28-32pt off.
+    pdf_path = build_shifted_mediabox_pdf(
+        fixtures_dir / f"shift-{rotation}-{cropbox is None}.pdf",
+        rotation=rotation,
+        cropbox=cropbox,
+    )
+    result = _render(
+        pdf_path, fixtures_dir / f"shift-{rotation}-{cropbox is None}-out"
+    )
+    page = result.pages[0]
+    block = page.text_blocks[0]
+    x0, y0, x1, y1 = block.bbox
+    ink_x, ink_y = _cropped_ink_centroid(pdf_path)
+    # The stored centroid must land on the rendered ink within ~2 PDF points.
+    assert (x0 + x1) / 2 * page.upright_width == pytest.approx(ink_x, abs=2.0)
+    assert (y0 + y1) / 2 * page.upright_height == pytest.approx(ink_y, abs=2.0)

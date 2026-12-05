@@ -131,18 +131,29 @@ def mediabox_to_cropbox_upright(
     cropbox: Bbox,
     rotation: int,
 ) -> Point:
-    """Map a point in pdfplumber's upright MediaBox frame to the renderer's
-    upright CropBox frame.
+    """Map a pdfplumber word corner to the renderer's upright CropBox frame.
 
     pdfplumber applies the page ``/Rotate`` about the MediaBox center, while
     pdfium (and therefore :func:`rotate_to_upright` and ``render.py``) rotates
-    about the CropBox center. The two frames share orientation, so a point is
-    round-tripped through content space: undo the MediaBox-centered rotation and
-    re-apply it about the CropBox. ``point`` and the returned value are both
-    top-left-origin coordinates relative to their box.
+    about the CropBox center, so a point is round-tripped through content space
+    to re-apply the rotation about the CropBox. pdfplumber also reports its word
+    corners in an upright frame whose origin is its own MediaBox corner, so that
+    origin is subtracted before the round trip: a non-zero MediaBox origin must
+    cancel exactly rather than re-add as a raw offset (it only cancels by luck at
+    ``(0, 0)``). ``point`` and the returned value are both top-left-origin
+    coordinates.
     """
 
-    content = upright_to_source(point, mediabox, rotation)
+    mx0, my0, _mx1, _my1 = mediabox
+    if rotation % 180 == 90:
+        # pdfplumber swaps the axes for quarter turns, so its upright MediaBox
+        # origin is ``(my0, -mx0)``: the x and y axes trade places and the y axis
+        # is inverted.
+        mb_x0, mb_top = my0, -mx0
+    else:
+        mb_x0, mb_top = mx0, -my0
+    upright = (point[0] - mb_x0, point[1] - mb_top)
+    content = upright_to_source(upright, mediabox, rotation)
     absolute = (content[0] + mediabox[0], content[1] + mediabox[1])
     return rotate_to_upright(absolute, cropbox, rotation)
 

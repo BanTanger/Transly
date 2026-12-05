@@ -21,6 +21,7 @@ __all__ = [
     "build_mixed_pdf",
     "build_rotated_pdf",
     "build_scanned_pdf",
+    "build_shifted_mediabox_pdf",
     "configure_test_fixtures",
     "test_fixtures_dir",
     "write_ocr_fixture",
@@ -252,6 +253,44 @@ def build_cropped_pdf(path: Path) -> Path:
     page = PdfReader(str(path)).pages[0]
     page.cropbox.lower_left = (100, 100)
     page.cropbox.upper_right = (512, 500)
+    writer.add_page(page)
+    with path.open("wb") as stream:
+        writer.write(stream)
+    return path
+
+
+def build_shifted_mediabox_pdf(
+    path: Path,
+    rotation: int = 0,
+    cropbox: tuple[float, float, float, float] | None = None,
+) -> Path:
+    """A one-page PDF whose MediaBox origin is non-zero.
+
+    The MediaBox is ``[20 30 632 822]`` (origin ``(20, 30)``), so a naive
+    origin round-trip that re-adds ``mediabox[:2]`` would shift every stored
+    position by the origin. ``cropbox`` is a CropBox inside that shifted
+    MediaBox and defaults to the MediaBox itself. The word is drawn at content
+    ``(200, 400)``, which stays inside the CropBox for every rotation.
+    """
+
+    canvas = _reportlab()
+    c = canvas.Canvas(str(path), pagesize=(PAGE_WIDTH, PAGE_HEIGHT))
+    c.setFont("Helvetica", 24)
+    c.drawString(200, 400, "Ink")
+    c.showPage()
+    c.save()
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter()
+    page = PdfReader(str(path)).pages[0]
+    page.mediabox.lower_left = (20, 30)
+    page.mediabox.upper_right = (632, 822)
+    if cropbox is None:
+        cropbox = (20, 30, 632, 822)
+    page.cropbox.lower_left = cropbox[:2]
+    page.cropbox.upper_right = cropbox[2:]
+    if rotation:
+        page.rotate(rotation)
     writer.add_page(page)
     with path.open("wb") as stream:
         writer.write(stream)
