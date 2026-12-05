@@ -103,8 +103,10 @@ def test_run_after_release_is_not_ready() -> None:
     harness = Harness().start()
     try:
         _handshake(harness)
+        # T10's dispatcher implements `release_gpu`, so releasing an idle
+        # engine is acknowledged instead of being classified as a crash.
         harness.send(release_frame(generation=3))
-        assert harness.read(2.0)["error"] == {"code": "ENGINE_CRASHED", "retryable": True}
+        assert harness.read(2.0)["result"] == {"accepted": True}
         harness.send(run_frame(generation=3))
         error = harness.read(2.0)
         assert error["error"] == {"code": "ENGINE_NOT_READY", "retryable": True}
