@@ -182,6 +182,64 @@ def test_offline_guard_blocks_socket(tmp_path):
         unblock_network()
 
 
+def test_offline_guard_urllib_socket_attempt_raises_offline_error(tmp_path):
+    # The DeepSeek stand-in POSTs through urllib; under the guard any such
+    # socket attempt must surface as the classified offline EExecutionError,
+    # never as a TypeError from a replaced socket.socket.
+    from adapters.base import EExecutionError, block_network, unblock_network
+
+    block_network()
+    try:
+        import urllib.request
+
+        with pytest.raises(EExecutionError) as info:
+            urllib.request.urlopen("http://127.0.0.1:1", timeout=0.5)
+        assert "network access blocked" in str(info.value)
+    finally:
+        unblock_network()
+
+
+def test_offline_guard_keeps_socket_class_and_trafilatura_imports():
+    # Trafilatura 2.4.0 evaluates `socket.socket | int` in a module-level
+    # annotation at import, so the guard must keep socket.socket a class and
+    # block the connection methods instead. Force a fresh Trafilatura import so
+    # the annotation is re-evaluated under the guard, then run the real offline
+    # web extraction path.
+    from adapters.base import block_network, unblock_network
+
+    for name in list(sys.modules):
+        if name == "trafilatura" or name.startswith("trafilatura."):
+            del sys.modules[name]
+
+    block_network()
+    try:
+        import socket
+
+        assert isinstance(socket.socket, type)  # not replaced by a function
+
+        import trafilatura  # noqa: F401
+
+        from transly_engine.web.errors import BrowserNotFoundError
+        from transly_engine.web.pipeline import FetchedPage, run_extract_web
+
+        html = (EVAL / "corpus" / "web" / "web-01" / "input" / "page.html").read_text(
+            encoding="utf-8"
+        )
+
+        def fetch_html(url):
+            return FetchedPage(url=url, html=html)
+
+        def render(url):
+            raise BrowserNotFoundError("no offline renderer")
+
+        document = run_extract_web(
+            "urn:transly:corpus:web-01", fetch_html=fetch_html, render=render
+        )
+        assert document.units
+    finally:
+        unblock_network()
+
+
 # --------------------------------------------------------------------------
 # Signal handling end-to-end
 # --------------------------------------------------------------------------
@@ -519,6 +577,37 @@ def test_finalize_rerun_stale_hash_clears_rubric_returns_4(runs_root, tmp_path):
     report = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
     assert report["gate"] == "review_required"
     assert report["samples"][0]["metrics"]["rubric"]["missing_human"] is True
+
+
+def test_finalize_persists_human_and_baseline_copies_it(runs_root, tmp_path):
+    run_dir, authoritative = _write_finalizable_run(runs_root, "fin-persist")
+    record = _human_record("fin-persist", authoritative)
+    human = tmp_path / "human.jsonl"
+    human.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    assert run_mod.finalize(run_dir, human) == run_mod.EXIT_OK
+
+    persisted = run_dir / "human.jsonl"
+    assert persisted.is_file()
+    parsed = [
+        json.loads(line)
+        for line in persisted.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert parsed == [record]
+
+    report = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
+    assert report["human"]["records"] == 1
+    assert report["human"]["sha256"] == run_mod._sha256_bytes(persisted.read_bytes())
+
+    assert run_mod.baseline(run_dir, "b1") == run_mod.EXIT_OK
+    baseline_human = run_mod.BASELINES_ROOT / "b1" / "human.jsonl"
+    assert baseline_human.is_file()
+    baseline_parsed = [
+        json.loads(line)
+        for line in baseline_human.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert baseline_parsed == [record]
 
 
 def test_unknown_variant_rejected():

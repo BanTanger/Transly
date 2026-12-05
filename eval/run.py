@@ -713,6 +713,13 @@ def _summary(report: dict) -> str:
         lines.append("## Missing human review")
         for key in missing_human:
             lines.append(f"- {key}")
+    if report.get("human"):
+        lines.append("")
+        lines.append("## Human review")
+        lines.append(
+            f"- records: {report['human'].get('records')} "
+            f"(human.jsonl sha256={report['human'].get('sha256')})"
+        )
     if report.get("samples"):
         lines.append("")
         lines.append("## Samples")
@@ -781,6 +788,7 @@ def finalize(run_dir: Path, human_path: Path) -> int:
     records = _load_human(human_path)
     if isinstance(records, int):
         return records
+    human_sha256 = _persist_human(run_dir, records)
 
     baseline_report = _load_baseline_for(request, policy)
     if isinstance(baseline_report, int):
@@ -793,6 +801,11 @@ def finalize(run_dir: Path, human_path: Path) -> int:
     gate = evaluate_gate(report["samples"], policy, baseline_report)
     report["gate"] = gate["gate"]
     report["groups"] = gate["groups"]
+    report["human"] = {
+        "path": "human.jsonl",
+        "records": len(records),
+        "sha256": human_sha256,
+    }
     exit_code = _resolve_exit_code(
         input_error=False,
         baseline_mismatch=False,
@@ -837,6 +850,23 @@ def _load_human(path: Path):
                 return _fail(EXIT_INPUT, f"human.jsonl line {number}: {axis} must be 1-5")
         records.append(record)
     return records
+
+
+def _persist_human(run_dir: Path, records: list[dict]) -> str:
+    """Write the validated human records into the run dir; return their hash.
+
+    ``human.jsonl`` is the canonical store of the validated records for this run
+    and is re-written on every finalize (empty and stale cases included), so the
+    run dir always reflects the last validated human input. ``baseline`` copies
+    it verbatim, so a promoted baseline keeps its human review.
+    """
+
+    content = "".join(
+        json.dumps(record, sort_keys=True, ensure_ascii=False) + "\n"
+        for record in records
+    )
+    (run_dir / "human.jsonl").write_text(content, encoding="utf-8")
+    return _sha256_bytes(content.encode("utf-8"))
 
 
 def _bind_human(report: dict, records: list[dict], run_id: str, run_dir: Path) -> dict:

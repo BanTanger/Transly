@@ -92,11 +92,16 @@ _saved_socket: tuple | None = None
 
 
 def block_network() -> None:
-    """Block every socket creation so an offline run cannot reach the network.
+    """Block every outbound connection so an offline run cannot reach the network.
 
-    Replaces ``socket.socket`` and ``socket.create_connection`` with a raising
-    stub. ``urllib``/``http.client`` resolve sockets through these entry points,
-    so a declared-offline run cannot secretly POST to a cloud provider.
+    ``socket.socket`` stays the real class; only the *connection* entry points
+    (``socket.socket.connect``/``connect_ex``, ``socket.create_connection`` and
+    ``socket.getaddrinfo``) are replaced with raising stubs. Keeping the class
+    matters: Trafilatura 2.4.0 evaluates ``socket.socket | int`` in a
+    module-level annotation at import, which fails with ``TypeError`` when
+    ``socket.socket`` is a plain function. ``urllib``/``http.client`` resolve
+    sockets through these entry points, so a declared-offline run still cannot
+    secretly POST to a cloud provider.
     """
 
     import socket
@@ -104,29 +109,37 @@ def block_network() -> None:
     global _saved_socket
     if _saved_socket is not None:
         return
-    _saved_socket = (socket.socket, getattr(socket, "create_connection", None))
 
     def _forbidden(*args: Any, **kwargs: Any) -> None:
         raise EExecutionError(
             "network access blocked: run declared offline (runtime.network=none)"
         )
 
-    socket.socket = _forbidden  # type: ignore[assignment]
-    if _saved_socket[1] is not None:
-        socket.create_connection = _forbidden  # type: ignore[assignment]
+    _saved_socket = (
+        socket.socket.connect,
+        socket.socket.connect_ex,
+        socket.create_connection,
+        socket.getaddrinfo,
+    )
+    socket.socket.connect = _forbidden  # type: ignore[method-assign]
+    socket.socket.connect_ex = _forbidden  # type: ignore[method-assign]
+    socket.create_connection = _forbidden  # type: ignore[assignment]
+    socket.getaddrinfo = _forbidden  # type: ignore[assignment]
 
 
 def unblock_network() -> None:
-    """Restore the real socket functions after :func:`block_network`."""
+    """Restore the real socket entry points after :func:`block_network`."""
 
     import socket
 
     global _saved_socket
     if _saved_socket is None:
         return
-    socket.socket, create_connection = _saved_socket
-    if create_connection is not None:
-        socket.create_connection = create_connection
+    connect, connect_ex, create_connection, getaddrinfo = _saved_socket
+    socket.socket.connect = connect  # type: ignore[method-assign]
+    socket.socket.connect_ex = connect_ex  # type: ignore[method-assign]
+    socket.create_connection = create_connection  # type: ignore[assignment]
+    socket.getaddrinfo = getaddrinfo  # type: ignore[assignment]
     _saved_socket = None
 
 
