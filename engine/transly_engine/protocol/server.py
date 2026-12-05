@@ -754,6 +754,7 @@ def _configure_test_fixtures(argv: list[str] | None) -> None:
                 index += 1
         index += 1
     from transly_engine.asr.fixtures import configure_test_fixtures as configure_asr
+    from transly_engine.hardsub.fixtures import configure_test_fixtures as configure_hardsub
     from transly_engine.image.fixtures import (
         configure_test_fixtures as configure_image_fixtures,
     )
@@ -768,6 +769,7 @@ def _configure_test_fixtures(argv: list[str] | None) -> None:
     configure_web(directory)
     configure_pdf_fixtures(directory)
     configure_video(directory)
+    configure_hardsub(directory)
 
 
 def main(

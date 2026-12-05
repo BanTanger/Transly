@@ -274,6 +274,10 @@ pub enum StageHandler {
     ParseSubtitle(VideoHandler),
     ExtractBitmapSubtitle(VideoHandler),
     OcrBitmapSubtitle(VideoHandler),
+    DetectRegion(VideoHandler),
+    SampleFrames(VideoHandler),
+    OcrHardsub(VideoHandler),
+    MergeCues(VideoHandler),
     ExtractAudio(VideoHandler),
     Cleanup(VideoHandler),
 }
@@ -301,6 +305,10 @@ impl StageHandler {
             Self::ParseSubtitle(_) => Stage::ParseSubtitle,
             Self::ExtractBitmapSubtitle(_) => Stage::ExtractBitmapSubtitle,
             Self::OcrBitmapSubtitle(_) => Stage::OcrBitmapSubtitle,
+            Self::DetectRegion(_) => Stage::DetectRegion,
+            Self::SampleFrames(_) => Stage::SampleFrames,
+            Self::OcrHardsub(_) => Stage::OcrHardsub,
+            Self::MergeCues(_) => Stage::MergeCues,
             Self::ExtractAudio(_) => Stage::ExtractAudio,
             Self::Cleanup(_) => Stage::Cleanup,
         }
@@ -743,6 +751,51 @@ mod tests {
         assert!(
             matches!(error, Err(PipelineDispatchError::StageNotInPipeline(_))),
             "probe_media is not in the capture pipeline"
+        );
+    }
+
+    #[test]
+    fn builtin_registry_advertises_hardsub_routes() {
+        let registry = PipelineRegistry::builtin().expect("builtin registry");
+        for stage in [
+            Stage::DetectRegion,
+            Stage::SampleFrames,
+            Stage::OcrHardsub,
+            Stage::MergeCues,
+        ] {
+            let resolved = registry
+                .resolve(RouteKey::new(
+                    Pipeline::VideoLink,
+                    stage,
+                    InputSubtype::Video,
+                    OutputFormat::None,
+                ))
+                .unwrap_or_else(|| panic!("{stage:?} hardsub route missing"));
+            assert!(matches!(
+                resolved,
+                StageHandler::DetectRegion(_)
+                    | StageHandler::SampleFrames(_)
+                    | StageHandler::OcrHardsub(_)
+                    | StageHandler::MergeCues(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn hardsub_stage_outside_video_link_is_rejected() {
+        let route = RouteDescriptor {
+            key: RouteKey::new(
+                Pipeline::Capture,
+                Stage::DetectRegion,
+                InputSubtype::Video,
+                OutputFormat::None,
+            ),
+            handler: StageHandler::DetectRegion(video_stub),
+        };
+        let error = PipelineRegistry::from_groups(&[&[route]]);
+        assert!(
+            matches!(error, Err(PipelineDispatchError::StageNotInPipeline(_))),
+            "detect_region is not in the capture pipeline"
         );
     }
 }

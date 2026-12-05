@@ -5,6 +5,7 @@ Do not edit."""
 from __future__ import annotations
 
 from transly_engine.pipelines.registrations import asr as _asr
+from transly_engine.pipelines.registrations import hardsub as _hardsub
 from transly_engine.pipelines.registrations import image as _image
 from transly_engine.pipelines.registrations import ocr as _ocr
 from transly_engine.pipelines.registrations import pdf as _pdf
@@ -14,4 +15,4 @@ from transly_engine.pipelines.registrations import text as _text
 from transly_engine.pipelines.registrations import video as _video
 from transly_engine.pipelines.registrations import web as _web
 
-REGISTRATIONS = (_asr, _image, _ocr, _pdf, _speech, _subtitle, _text, _video, _web,)
+REGISTRATIONS = (_asr, _hardsub, _image, _ocr, _pdf, _speech, _subtitle, _text, _video, _web,)
