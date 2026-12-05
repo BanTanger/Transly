@@ -195,6 +195,7 @@ pub(crate) fn resolve_options(
         quality,
         target_lang,
         provider_profile_id: Some(profile.id.clone()),
+        source_lang: Some(source_lang.clone()),
         output_format: args.output_format.unwrap_or(OutputFormat::None),
         bilingual: args.bilingual.unwrap_or(false),
         polish: args.polish.unwrap_or(false),
@@ -207,7 +208,6 @@ pub(crate) fn resolve_options(
     options
         .validate()
         .map_err(|_| JobFailure::invalid("options"))?;
-    let _ = source_lang;
     Ok(ResolvedOptions {
         options,
         profile,
@@ -571,6 +571,7 @@ impl ResolvedOptionsCopy {
                 quality: Quality::Standard,
                 target_lang: Lang::try_from("und").expect("unknown language tag"),
                 provider_profile_id: None,
+                source_lang: None,
                 output_format: OutputFormat::None,
                 bilingual: false,
                 polish: false,
@@ -796,6 +797,7 @@ pub(crate) fn export_document(
         quality: Quality::Standard,
         target_lang: document.target_lang.clone(),
         provider_profile_id: None,
+        source_lang: None,
         output_format,
         bilingual: false,
         polish: false,

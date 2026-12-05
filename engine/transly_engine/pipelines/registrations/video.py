@@ -200,11 +200,9 @@ def select_subtitle(context: Any) -> Mapping[str, Any]:
 
     job = _job(context)
     options = getattr(context, "options", None)
-    source_language = (
-        options.get("source_lang", "auto")
-        if isinstance(options, Mapping)
-        else "auto"
-    )
+    source_language = options.get("source_lang") if isinstance(options, Mapping) else None
+    if not source_language:
+        source_language = "auto"
     selection = worker_select_subtitle(job.info, source_language)
     if selection.choice is None and selection.required_languages:
         raise CapabilityUnavailable(

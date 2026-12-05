@@ -600,6 +600,7 @@ fn ocr_options(host: &Host) -> JobOptions {
         quality: Quality::Standard,
         target_lang: settings.target_lang,
         provider_profile_id: None,
+        source_lang: None,
         output_format: OutputFormat::None,
         bilingual: false,
         polish: false,

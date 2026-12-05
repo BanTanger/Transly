@@ -32,12 +32,18 @@ class FakeContext:
     cancel: object = None
 
 
-def video_context(stage: str, *, url: str = "https://fixture.test/single_manual", job_id: str = "test-job") -> FakeContext:
+def video_context(
+    stage: str,
+    *,
+    url: str = "https://fixture.test/single_manual",
+    job_id: str = "test-job",
+    options: dict | None = None,
+) -> FakeContext:
     return FakeContext(
         stage=stage,
         payload={},
         input_refs=({"type": "video", "url": url, "browser": "none", "profile_ref": "p", "media_path": None},),
-        options={"output_format": "none"},
+        options=options if options is not None else {"output_format": "none"},
         job_id=job_id,
     )
 
@@ -131,6 +137,37 @@ def test_dispatcher_manual_subtitle_path_produces_cues(monkeypatch, tmp_path):
     cues = json.loads(artifact.read_text(encoding="utf-8"))["cues"]
     assert cues[0]["text"] == "Hello world"
     assert cues[1]["text"] == "Second line"
+
+
+def test_dispatcher_explicit_source_lang_selects_that_language(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    dispatcher = build_dispatcher()
+    job = "explicit-lang"
+    url = "https://fixture.test/multi_lang"
+    opts = {"output_format": "none", "source_lang": "zh-Hans"}
+    assert dispatcher.dispatch(video_context("probe_media", url=url, job_id=job, options=opts)) == {}
+    assert dispatcher.dispatch(video_context("select_subtitle", url=url, job_id=job, options=opts)) == {}
+    assert dispatcher.dispatch(video_context("download_subtitle", url=url, job_id=job, options=opts)) == {}
+    assert dispatcher.dispatch(video_context("parse_subtitle", url=url, job_id=job, options=opts)) == {}
+
+    artifact = tmp_path / f"parse_subtitle-{job}.json"
+    cues = json.loads(artifact.read_text(encoding="utf-8"))["cues"]
+    assert cues[0]["text"] == "中文第一句"
+
+
+def test_dispatcher_auto_multi_language_requires_choice(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    fixtures.configure_test_fixtures(FIXTURE_ROOT)
+    dispatcher = build_dispatcher()
+    job = "auto-multi"
+    url = "https://fixture.test/multi_lang"
+    assert dispatcher.dispatch(video_context("probe_media", url=url, job_id=job)) == {}
+    # Auto mode with two manual tracks and no reliable original language asks
+    # for an explicit choice instead of picking one arbitrarily.
+    with pytest.raises(CapabilityUnavailable) as exc:
+        dispatcher.dispatch(video_context("select_subtitle", url=url, job_id=job))
+    assert "source language is required" in str(exc.value)
 
 
 def test_dispatcher_no_subtitle_falls_back_to_audio_download(monkeypatch, tmp_path):

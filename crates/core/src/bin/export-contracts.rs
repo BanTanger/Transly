@@ -1609,6 +1609,7 @@ impl Sample {
             quality: Quality::Standard,
             target_lang: self.lang("zh-Hans"),
             provider_profile_id: None,
+            source_lang: None,
             output_format: OutputFormat::Srt,
             bilingual: false,
             polish: false,

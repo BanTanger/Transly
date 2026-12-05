@@ -2900,6 +2900,17 @@ export const contractsSchema: AnySchemaObject =   {
             "maxItems": 100000,
             "type": "array"
           },
+          "source_lang": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Lang"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Explicit source language for media pipelines (video/audio); `None` means auto-detect. Only `video_link` consumes it today."
+          },
           "target_lang": {
             "allOf": [
               {
@@ -2925,6 +2936,7 @@ export const contractsSchema: AnySchemaObject =   {
           "quality",
           "rerun_nonce",
           "selected_segment_ids",
+          "source_lang",
           "target_lang"
         ],
         "type": "object"

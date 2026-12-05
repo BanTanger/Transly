@@ -165,6 +165,10 @@ pub struct JobOptions {
     pub target_lang: Lang,
     #[serde(deserialize_with = "crate::values::required_nullable")]
     pub provider_profile_id: Option<Id>,
+    /// Explicit source language for media pipelines (video/audio); `None` means
+    /// auto-detect. Only `video_link` consumes it today.
+    #[serde(deserialize_with = "crate::values::required_nullable")]
+    pub source_lang: Option<Lang>,
     pub output_format: OutputFormat,
     pub bilingual: bool,
     pub polish: bool,

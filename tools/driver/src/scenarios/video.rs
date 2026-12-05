@@ -177,6 +177,7 @@ fn options() -> JobOptions {
         quality: Quality::Standard,
         target_lang: lang("zh-Hans"),
         provider_profile_id: None,
+        source_lang: None,
         output_format: OutputFormat::None,
         bilingual: false,
         polish: false,
