@@ -331,6 +331,7 @@ pub enum PipelineDispatchError {
     InvalidOutput(&'static str),
     PageManifest(crate::pipeline_handlers::image::PageManifestError),
     WebManifest(crate::pipeline_handlers::web::WebManifestError),
+    PdfManifest(crate::pipeline_handlers::pdf::PdfManifestError),
 }
 
 impl std::fmt::Display for PipelineDispatchError {
@@ -362,6 +363,7 @@ impl std::fmt::Display for PipelineDispatchError {
             Self::InvalidOutput(reason) => write!(formatter, "invalid stage output: {reason}"),
             Self::PageManifest(error) => write!(formatter, "page manifest unavailable: {error}"),
             Self::WebManifest(error) => write!(formatter, "web manifest unavailable: {error}"),
+            Self::PdfManifest(error) => write!(formatter, "pdf manifest unavailable: {error}"),
         }
     }
 }

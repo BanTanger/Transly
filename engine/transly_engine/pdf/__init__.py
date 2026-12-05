@@ -29,6 +29,7 @@ from .geometry import (
     upright_to_source,
 )
 from .pipeline import run_render_pages
+from .ocr import run_page_ocr
 from .types import (
     PageClass,
     PageInfo,
@@ -57,6 +58,7 @@ __all__ = [
     "normalize_rect",
     "rotate_to_upright",
     "run_render_pages",
+    "run_page_ocr",
     "split_sentences",
     "upright_dimensions",
     "upright_to_source",

@@ -2,8 +2,8 @@
 
 Each page is cloned from the source so its CropBox, rotation and MediaBox are
 preserved; the translated glyph layer is drawn with reportlab (a real embedded
-font, readable by every PDF reader) and merged onto the clone with pypdf. A page
-whose blocks have no translation is copied unchanged, never dropped, so a
+CJK font, readable by every PDF reader) and merged onto the clone with pypdf. A
+page whose blocks have no translation is copied unchanged, never dropped, so a
 scanned page keeps its raster content until the OCR/backfill stages replace it.
 """
 
@@ -17,6 +17,10 @@ from .geometry import upright_dimensions, upright_to_source
 from .types import PageInfo
 
 __all__ = ["run_assemble_pdf"]
+
+# The reportlab font the glyph layer draws. Resolved lazily so importing this
+# module never loads a font runtime.
+_FONT_NAME: str | None = None
 
 
 def _pypdf():
@@ -35,6 +39,37 @@ def _reportlab():
     return canvas
 
 
+def _cjk_font_name() -> str:
+    """The reportlab font name with full CJK coverage, resolved once.
+
+    Prefers the bundled T14 font (``assets/fonts``, the same resolver the image
+    pipeline uses) so the PDF glyph layer and the image typeset agree; when the
+    bundled binary is absent (the test environment) it falls back to reportlab's
+    built-in STSong-Light CID font, so a CJK translation never renders as tofu.
+    """
+
+    global _FONT_NAME
+    if _FONT_NAME is not None:
+        return _FONT_NAME
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+    from transly_engine.image.fonts import bundled_font_dir
+
+    font_dir = bundled_font_dir()
+    if font_dir is not None:
+        for pattern in ("*.ttf", "*.ttc", "*.otf"):
+            candidates = sorted(Path(font_dir).glob(pattern))
+            if candidates:
+                from reportlab.pdfbase.ttfonts import TTFont
+
+                pdfmetrics.registerFont(TTFont("TranslyCjk", str(candidates[0])))
+                _FONT_NAME = "TranslyCjk"
+                return _FONT_NAME
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    _FONT_NAME = "STSong-Light"
+    return _FONT_NAME
+
+
 def _draw_overlay(
     overlay_path: Path,
     page: PageInfo,
@@ -48,7 +83,7 @@ def _draw_overlay(
     upright_w, upright_h = upright_dimensions(page.cropbox, page.rotation)
     drawn = False
     c = canvas.Canvas(str(overlay_path), pagesize=(crop_w, crop_h))
-    c.setFont("Helvetica", 10)
+    c.setFont(_cjk_font_name(), 10)
     for block in page.text_blocks:
         translation = translations.get(block.locator)
         if not translation:

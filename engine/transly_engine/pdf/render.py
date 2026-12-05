@@ -12,7 +12,15 @@ from pathlib import Path
 
 from .errors import DependencyError, UnsupportedPdfError
 
-__all__ = ["DEFAULT_SCALE", "PageGeometry", "render_page", "render_pages"]
+__all__ = [
+    "DEFAULT_SCALE",
+    "PageGeometry",
+    "read_geometry",
+    "read_geometries",
+    "read_page_count",
+    "render_page",
+    "render_pages",
+]
 
 # 2x renders at ~144 DPI for the OCR crop, matching the comic pipeline's usable
 # pixel density while staying far below a full-resolution rasterization.
@@ -118,5 +126,42 @@ def read_geometries(pdf_path: Path) -> tuple[PageGeometry, ...]:
         raise UnsupportedPdfError(str(error)) from error
     try:
         return tuple(_page_geometry(document[index]) for index in range(len(document)))
+    finally:
+        document.close()
+
+
+def read_page_count(pdf_path: Path) -> int:
+    """The number of pages, from pdfium."""
+
+    pdfium = _pypdfium2()
+    try:
+        document = pdfium.PdfDocument(str(pdf_path))
+    except Exception as error:  # noqa: BLE001
+        raise UnsupportedPdfError(str(error)) from error
+    try:
+        return len(document)
+    finally:
+        document.close()
+
+
+def read_geometry(pdf_path: Path, page_index: int) -> PageGeometry:
+    """Read one page's CropBox, rotation and upright dimensions.
+
+    Raises ``UnsupportedPdfError`` for an unopenable source, a page beyond the
+    document, or a page whose geometry cannot be decoded.
+    """
+
+    pdfium = _pypdfium2()
+    try:
+        document = pdfium.PdfDocument(str(pdf_path))
+    except Exception as error:  # noqa: BLE001
+        raise UnsupportedPdfError(str(error)) from error
+    try:
+        if page_index >= len(document):
+            raise UnsupportedPdfError(f"page {page_index} is beyond the document")
+        try:
+            return _page_geometry(document[page_index])
+        except Exception as error:  # noqa: BLE001 - a corrupt page is isolated
+            raise UnsupportedPdfError(f"page {page_index}: {error}") from error
     finally:
         document.close()

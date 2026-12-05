@@ -172,14 +172,22 @@ fn input_refs(asset_id: &Id) -> Vec<InputRef> {
 }
 
 /// The fixture translation map, keyed by the deterministic block locators the
-/// text extractor assigns to the committed fixtures.
+/// text extractor and the OCR seam assign to the committed fixtures.
 fn translations_for(case: &str) -> Vec<(&'static str, &'static str)> {
     match case {
         "digital" => vec![
             ("pdf:page:0:line:0", "Translated hello."),
             ("pdf:page:0:line:1", "Translated page."),
         ],
-        "mixed" => vec![("pdf:page:0:line:0", "Translated caption.")],
+        "mixed" => vec![
+            ("pdf:page:0:line:0", "Translated caption."),
+            ("pdf:page:0:ocr:0", "Scanned one."),
+            ("pdf:page:0:ocr:1", "Scanned two."),
+        ],
+        "scan" => vec![
+            ("pdf:page:0:ocr:0", "Scanned one."),
+            ("pdf:page:0:ocr:1", "Scanned two."),
+        ],
         _ => Vec::new(),
     }
 }
@@ -367,9 +375,19 @@ fn assert_case(case: &str, result: &Value) -> Result<(), String> {
                 .and_then(Value::as_array)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
-            if !blocks.is_empty() {
-                return Err("scanned page must have no text blocks".to_owned());
+            if blocks.len() != 2 {
+                return Err(format!(
+                    "scanned page must carry two OCR text blocks, got {}",
+                    blocks.len()
+                ));
             }
+            for block in blocks {
+                let locator = block.get("locator").and_then(Value::as_str).unwrap_or("");
+                if !locator.starts_with("pdf:page:0:ocr:") {
+                    return Err(format!("scanned block has an unexpected locator {locator:?}"));
+                }
+            }
+            assert_translated_pdf(result)?;
         }
         "mixed" => {
             assert_page_class(pages, 0, "mixed")?;

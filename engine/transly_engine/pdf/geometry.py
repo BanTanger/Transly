@@ -81,12 +81,18 @@ def rotate_to_upright(
     if rotation == 0:
         ux, uy = x, crop_h - y
     elif rotation == 90:
-        # 90 clockwise: the crop's left edge becomes the top edge.
-        ux, uy = crop_h - y, x
+        # 90 clockwise: the content x axis becomes the upright y axis and the
+        # content y axis becomes the upright x axis, a pure axis swap. pdfium
+        # and pdfplumber both render a point at this transposed position, so the
+        # translation must be drawn there, not reflected to the opposite side.
+        ux, uy = y, x
     elif rotation == 180:
         ux, uy = crop_w - x, y
     else:  # 270
-        ux, uy = y, crop_w - x
+        # 270 clockwise (90 counter-clockwise): both axes reflect around the
+        # opposite crop edges, so the content top-left lands at the upright
+        # bottom-left, matching the rendered ink.
+        ux, uy = crop_h - y, crop_w - x
     return (ux, uy)
 
 
@@ -110,11 +116,11 @@ def upright_to_source(
     if rotation == 0:
         x, y = ux, crop_h - uy
     elif rotation == 90:
-        x, y = uy, crop_h - ux
+        x, y = uy, ux
     elif rotation == 180:
         x, y = crop_w - ux, uy
     else:  # 270
-        x, y = crop_w - uy, ux
+        x, y = crop_w - uy, crop_h - ux
     return (x, y)
 
 

@@ -26,7 +26,7 @@ from transly_engine.pdf import (
     UnsupportedPdfError,
     run_render_pages,
 )
-from transly_engine.pdf.fixtures import test_fixtures_dir
+from transly_engine.pdf.fixtures import test_fixtures_dir, write_ocr_fixture
 from transly_engine.pipelines.registry import Route
 from transly_engine.protocol.errors import CapabilityUnavailable
 
@@ -83,6 +83,20 @@ def _translations(manifest: Mapping[str, Any]) -> dict[str, str] | None:
     }
 
 
+def _model_assets_root() -> Path:
+    value = _env("TRANSLY_MODEL_ASSETS")
+    return Path(value) if value else Path(".")
+
+
+def _ocr_fixture() -> Path | None:
+    """The synthetic OCR detector fixture, written only under the test seam."""
+
+    directory = test_fixtures_dir()
+    if directory is None:
+        return None
+    return write_ocr_fixture(directory)
+
+
 def _write_result(context: Any, payload: Mapping[str, Any]) -> None:
     workspace = _workspace()
     workspace.mkdir(parents=True, exist_ok=True)
@@ -104,6 +118,8 @@ def render_pages(context: Any) -> Mapping[str, Any]:
             pdf_path,
             workspace,
             translations=_translations(manifest),
+            model_assets_root=_model_assets_root(),
+            ocr_fixture=_ocr_fixture(),
         )
     except MissingModelError as error:
         raise CapabilityUnavailable(str(error)) from error

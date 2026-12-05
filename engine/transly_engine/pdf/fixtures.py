@@ -10,16 +10,19 @@ reproducible.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 __all__ = [
     "build_born_digital_pdf",
     "build_cross_page_pdf",
+    "build_cropped_pdf",
     "build_mixed_pdf",
     "build_rotated_pdf",
     "build_scanned_pdf",
     "configure_test_fixtures",
     "test_fixtures_dir",
+    "write_ocr_fixture",
     "write_scanned_page_image",
 ]
 
@@ -69,6 +72,53 @@ def write_scanned_page_image(directory: Path) -> Path:
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     return _draw_ink_image(directory / "scanned-page.png", 400, 300)
+
+
+# The scanned-page raster is drawn at 400x300 into the page at (72, 400), so its
+# two ink bars land at fixed upright positions. The synthetic OCR detector
+# fixture names those bars in the rendered image's coordinate space (DEFAULT_SCALE
+# 2x of the 612x792 page) with deterministic text, so the scanned and mixed pages
+# recognize reproducible lines without real weights.
+_OCR_PAGE_WIDTH = int(PAGE_WIDTH * 2)
+_OCR_PAGE_HEIGHT = int(PAGE_HEIGHT * 2)
+
+
+def write_ocr_fixture(directory: Path) -> Path:
+    """Write the synthetic OCR detector fixture for the scanned/mixed pages.
+
+    The fixture carries two horizontal ink bars (the bars ``_draw_ink_image``
+    paints) with deterministic English text, so the OCR bridge produces
+    ``pdf:page:<n>:ocr:0`` and ``pdf:page:<n>:ocr:1`` blocks.
+    """
+
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    data = {
+        "page": {"width": _OCR_PAGE_WIDTH, "height": _OCR_PAGE_HEIGHT},
+        "reading_direction": "ltr",
+        "source_lang": "en",
+        "regions": [
+            {
+                "panel": 0,
+                "bubble": 0,
+                "line": 0,
+                "polygon": [[144, 264], [944, 264], [944, 304], [144, 304]],
+                "confidence": 0.98,
+                "text": "Scanned line one.",
+            },
+            {
+                "panel": 0,
+                "bubble": 0,
+                "line": 1,
+                "polygon": [[144, 584], [944, 584], [944, 624], [144, 624]],
+                "confidence": 0.98,
+                "text": "Scanned line two.",
+            },
+        ],
+    }
+    path = directory / "ocr-scanned.detector.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
 
 
 def build_born_digital_pdf(path: Path) -> Path:
@@ -142,4 +192,30 @@ def build_cross_page_pdf(path: Path) -> Path:
     c.drawString(72, 720, "across the two pages.")
     c.showPage()
     c.save()
+    return path
+
+
+def build_cropped_pdf(path: Path) -> Path:
+    """A one-page born-digital PDF with a non-zero CropBox.
+
+    The text sits at content (200, 400), inside the CropBox (100, 100, 512, 692),
+    so a stored position must normalize against the CropBox origin and size, not
+    the MediaBox (612 x 792).
+    """
+
+    canvas = _reportlab()
+    c = canvas.Canvas(str(path), pagesize=(PAGE_WIDTH, PAGE_HEIGHT))
+    c.setFont("Helvetica", 24)
+    c.drawString(200, 400, "Cropped text.")
+    c.showPage()
+    c.save()
+    from pypdf import PdfReader, PdfWriter
+
+    writer = PdfWriter()
+    page = PdfReader(str(path)).pages[0]
+    page.cropbox.lower_left = (100, 100)
+    page.cropbox.upper_right = (512, 692)
+    writer.add_page(page)
+    with path.open("wb") as stream:
+        writer.write(stream)
     return path
