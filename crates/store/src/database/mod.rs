@@ -68,6 +68,8 @@ pub enum StoreError {
     },
     #[error("storage is full")]
     StorageFull,
+    #[error("backup is incomplete or partial")]
+    BackupIncomplete,
     #[error("writer thread stopped")]
     WriterStopped,
     #[error("lock error: {0}")]
@@ -85,6 +87,7 @@ impl StoreError {
             }
             StoreError::StorageFull => ErrorCode::StorageFull,
             StoreError::DatabaseTooNew { .. }
+            | StoreError::BackupIncomplete
             | StoreError::Sqlite(_)
             | StoreError::Io(_)
             | StoreError::Json(_)
@@ -267,6 +270,16 @@ impl Database {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Open a dedicated read-only connection for online-backup copies. The
+    /// SQLite backup API needs its source open for the whole copy; a pooled
+    /// reader would hold one of the four shared connections for that duration.
+    pub(crate) fn open_read_connection(&self) -> Result<Connection, StoreError> {
+        let connection =
+            Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        configure_reader(&connection)?;
+        Ok(connection)
     }
 
     pub fn open_report(&self) -> &OpenReport {

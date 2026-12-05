@@ -15,6 +15,7 @@
 //! their own writable connection.
 
 pub mod assets;
+pub mod backup;
 pub mod database;
 pub mod model_license;
 pub mod portable;
@@ -32,6 +33,11 @@ pub use assets::{
 };
 pub use units::{AssetContent, CommitOutcome, UnitAsset, UnitCommit};
 pub use model_license::{LicenseDeclaration, ModelLicenseAcceptance};
+pub use backup::{
+    injected_backup_fault, list_backups, restore_backup, verify_backup, BackupAsset,
+    BackupFaultHook, BackupFaultPoint, BackupManifest, BackupReport, BackupSummary, RestoreReport,
+    VerifyReport,
+};
 pub use portable::{
     delete_glossary_term, export_glossary, export_history, export_settings, history_snapshot_digest,
     import_glossary, import_history, import_settings, list_glossary_terms, list_history,
