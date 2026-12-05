@@ -85,6 +85,15 @@ impl Validate for VideoLinkSettings {
     }
 }
 
+/// The single fixed video-link compliance declaration
+/// (``docs/design/18-video-link.md`` §合规边界落地). The panel renders exactly
+/// this text and records the accepted version in
+/// ``Settings.video_link.declaration_version``. Bump the version whenever the
+/// text changes so a changed declaration is never silently treated as accepted.
+pub const VIDEO_LINK_DECLARATION_VERSION: u32 = 1;
+
+pub const VIDEO_LINK_DECLARATION_TEXT: &str = "仅处理你本人有权访问并允许下载或转换的单条内容。登录态只在本机用于本次解析，不代表网站授权下载。译界不绕过 DRM、付费墙或地域限制，不导出、不上传会话凭据，不处理合集或频道。个人使用也必须遵守来源网站条款及适用法律。";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DesktopSettings {
