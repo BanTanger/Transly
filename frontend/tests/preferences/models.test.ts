@@ -318,6 +318,32 @@ describe("model section", () => {
     unmount();
   });
 
+  it("offers a download for a missing model and a retry for a corrupt one", async () => {
+    const failed = (code: string, id: string) =>
+      entry({
+        catalog_id: id,
+        install: { phase: "failed", operation_id: `op-${id}`, bytes_done: 0, bytes_total: 10, file_index: null, file_count: null, partial_retained: false, queue_position: null, error_code: code, retryable: true, seq: 1 },
+      });
+    const client = fakeClient({
+      list: vi.fn(async () =>
+        list([failed("MODEL_MISSING", "missing"), failed("MODEL_CORRUPT", "corrupt")]),
+      ),
+    });
+    const { container, unmount } = mount(client);
+    await settled(container);
+    const rows = [...container.querySelectorAll<HTMLElement>('[data-testid="model-row"]')];
+    const missing = rows.find((row) => row.dataset["catalogId"] === "missing")!;
+    const corrupt = rows.find((row) => row.dataset["catalogId"] === "corrupt")!;
+    expect(missing.textContent).toContain("模型文件缺失");
+    expect(missing.querySelector('[data-action="download"]')).not.toBeNull();
+    expect(corrupt.textContent).toContain("模型文件损坏");
+    expect(corrupt.querySelector('[data-action="retry"]')).not.toBeNull();
+    for (const row of [missing, corrupt]) {
+      expect(row.textContent).not.toMatch(/MODEL_MISSING|MODEL_CORRUPT|\/Users\/|sk-/);
+    }
+    unmount();
+  });
+
   it("explains an empty catalog with a rescan action", async () => {
     const { container, unmount } = mount(fakeClient());
     await settled(container);
