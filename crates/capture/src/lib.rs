@@ -8,6 +8,7 @@
 //! the [`fixture::FakePlatform`]). Everything else is platform-independent logic
 //! with deterministic behaviour.
 
+pub mod audio;
 pub mod clipboard;
 pub mod fixture;
 pub mod geometry;
@@ -23,6 +24,10 @@ mod macos;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub use audio::{
+    AudioCaptureError, AudioDevice, AudioPlatform, AudioSource, AudioStream, PcmFrame,
+    PCM_FRAME_BYTES, PCM_FRAME_MILLIS, PCM_SAMPLE_RATE,
+};
 pub use clipboard::{
     assist, should_restore, ClipboardPlatform, ClipboardSnapshot,
 };
@@ -75,7 +80,7 @@ pub trait Clock: Send + Sync {
 /// One implementation backs the shipped app; [`fixture::FakePlatform`] backs
 /// tests and the non-interactive driver scenario with synthetic displays and
 /// scripted answers.
-pub trait Platform: ClipboardPlatform + PermissionPlatform + ShortcutPlatform {
+pub trait Platform: ClipboardPlatform + PermissionPlatform + ShortcutPlatform + AudioPlatform {
     /// The physical displays in their global logical layout.
     fn displays(&self) -> DisplayLayout;
 

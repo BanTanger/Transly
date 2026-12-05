@@ -5,6 +5,7 @@
 
 use transly_core::Accelerator;
 
+use crate::audio::{AudioCaptureError, AudioDevice, AudioPlatform, AudioSource, AudioStream};
 use crate::clipboard::{ClipboardPlatform, ClipboardSnapshot};
 use crate::geometry::DisplayLayout;
 use crate::permissions::{Capability, PermissionPlatform, PermissionStatus};
@@ -73,4 +74,18 @@ impl ShortcutPlatform for UnsupportedPlatform {
     }
 
     fn unregister(&self, _action: ShortcutAction, _binding: &Accelerator) {}
+}
+
+impl AudioPlatform for UnsupportedPlatform {
+    fn audio_devices(&self, _source: AudioSource) -> Vec<AudioDevice> {
+        Vec::new()
+    }
+
+    fn start_capture(
+        &self,
+        _source: AudioSource,
+        _device_id: Option<&str>,
+    ) -> Result<Box<dyn AudioStream>, AudioCaptureError> {
+        Err(AudioCaptureError::Unsupported)
+    }
 }

@@ -190,6 +190,7 @@ pub(crate) struct Host {
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) capture: crate::commands::capture::CaptureState,
     pub(crate) workspace: Option<PathBuf>,
+    pub(crate) speech: crate::speech::SpeechState,
     /// The in-memory quick-result session. It never reaches SQLite; the Job it
     /// points at is canonical and survives the window.
     pub(crate) quick_result: Mutex<crate::quick_result::Session>,
@@ -428,6 +429,7 @@ impl JobHost {
             secrets: config.secrets,
             capture: crate::commands::capture::CaptureState::new(config.capture),
             workspace: config.workspace,
+            speech: crate::speech::SpeechState::default(),
             quick_result: Mutex::new(crate::quick_result::Session::default()),
             video_refs: Mutex::new(HashMap::new()),
             models,

@@ -47,6 +47,12 @@ pub(crate) fn run(host: &Arc<Host>) {
             finish(host, &mut job, JobState::Cancelled, None);
             continue;
         }
+        // Only the `capture` pipeline executes here today. A `speech` Job
+        // (recording already captured its `capture_audio` stage) stays queued
+        // until the audio/speech stage runner lands; T20 only enqueues it.
+        if job.pipeline != Pipeline::Capture {
+            continue;
+        }
         job.state = JobState::Running;
         job.event_seq = job.event_seq.saturating_add(1);
         job.updated_at = now();

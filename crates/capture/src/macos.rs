@@ -18,6 +18,7 @@ use std::sync::Mutex;
 
 use transly_core::Accelerator;
 
+use crate::audio::{AudioCaptureError, AudioDevice, AudioPlatform, AudioSource, AudioStream};
 use crate::clipboard::{ClipboardPlatform, ClipboardSnapshot};
 use crate::geometry::{Display, DisplayId, DisplayLayout, Rect, Region};
 use crate::permissions::{Capability, PermissionPlatform, PermissionStatus};
@@ -557,6 +558,24 @@ impl ShortcutPlatform for MacosPlatform {
         if let Some(hot_key) = ref_ptr {
             unsafe { UnregisterEventHotKey(hot_key as EventHotKeyRef) };
         }
+    }
+}
+
+// Real Screen Capture Kit / CoreAudio capture is NOT VERIFIED here: this build
+// is exercised without audio devices, and the SCK/CoreAudio FFI arrives with
+// the OS capture layer (T33/T35). The seam classifies audio as `Unsupported`
+// rather than fabricating frames, exactly like the visual `UnsupportedPlatform`.
+impl AudioPlatform for MacosPlatform {
+    fn audio_devices(&self, _source: AudioSource) -> Vec<AudioDevice> {
+        Vec::new()
+    }
+
+    fn start_capture(
+        &self,
+        _source: AudioSource,
+        _device_id: Option<&str>,
+    ) -> Result<Box<dyn AudioStream>, AudioCaptureError> {
+        Err(AudioCaptureError::Unsupported)
     }
 }
 
