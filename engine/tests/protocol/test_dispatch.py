@@ -17,7 +17,19 @@ from transly_engine.protocol.dispatch import (
 )
 
 
-def test_default_without_registry_is_classified_unavailable() -> None:
+def test_default_without_registry_is_classified_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T10 delivered the registry, so absence must be simulated.
+
+    The contract is unchanged: a build without the pipeline package answers
+    `CapabilityUnavailable` instead of pretending the unit succeeded.
+    """
+
+    def _absent(name: str) -> types.ModuleType:
+        raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+
+    monkeypatch.setattr(dispatch_module.importlib, "import_module", _absent)
     dispatcher = resolve_default_dispatcher()
     assert isinstance(dispatcher, UnavailableDispatcher)
     with pytest.raises(CapabilityUnavailable):

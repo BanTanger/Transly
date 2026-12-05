@@ -10,6 +10,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -26,6 +27,7 @@ use transly_core::{
 };
 use transly_runtime::engine::EngineLaunch;
 use transly_runtime::llm::ProviderCredential;
+use transly_runtime::secrets::default_store;
 use transly_store::{Assets, CommitOutcome, Database, StoreError, UnitCommit};
 use uuid::Uuid;
 
@@ -274,6 +276,7 @@ impl Host {
             dispatcher: None,
             local_runtime: None,
             supervisor: None,
+            secrets: Arc::from(default_store()),
         };
         let inner = JobHost::open(config).map_err(|error| format!("open job host: {error:?}"))?;
         let events = inner.subscribe();
