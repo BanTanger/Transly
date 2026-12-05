@@ -1,0 +1,14 @@
+{
+  "chunks": [
+    {
+      "start_ms": 500,
+      "end_ms": 1500,
+      "text": "hello world"
+    },
+    {
+      "start_ms": 1800,
+      "end_ms": 2800,
+      "text": "this is the second sentence"
+    }
+  ]
+}

@@ -737,6 +737,12 @@ pub(crate) fn create_video_job(
     options_args: OptionsArgs,
     video: InputVideoRef,
 ) -> Result<JobSummary, JobFailure> {
+    // The backend re-validates the IPC input before any Job row exists: the URL
+    // bound, newline and userinfo rules are enforced here, never after the Job
+    // is already persisted (design §输入 rule 1).
+    video
+        .validate()
+        .map_err(|_| JobFailure::invalid("input_ref.video"))?;
     let record = host.db.get_settings().map_err(JobFailure::from)?;
     let settings = record
         .as_ref()

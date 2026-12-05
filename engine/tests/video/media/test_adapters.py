@@ -76,6 +76,32 @@ def test_classify_ytdlp_unknown_is_extraction_failed():
     assert classified.code is VideoLinkError.EXTRACTION_FAILED
 
 
+def test_classify_ytdlp_mapping_matrix():
+    from yt_dlp.utils import DownloadError, GeoRestrictedError, UnavailableVideoError
+
+    cases = [
+        # (error, expected code)
+        (GeoRestrictedError("not available in your region"), VideoLinkError.REGION_RESTRICTED),
+        (UnavailableVideoError("this video is private"), VideoLinkError.EXTRACTION_FAILED),
+        (DownloadError("Video unavailable"), VideoLinkError.EXTRACTION_FAILED),
+        (DownloadError("Sign in to confirm you're not a bot"), VideoLinkError.LOGIN_REQUIRED),
+        (DownloadError("Join this channel to get access to members-only content"), VideoLinkError.LOGIN_REQUIRED),
+        (DownloadError("This video is age-restricted"), VideoLinkError.LOGIN_REQUIRED),
+        (DownloadError("HTTP Error 429: Too Many Requests"), VideoLinkError.RATE_LIMITED),
+        (DownloadError("The download rate limited the request"), VideoLinkError.RATE_LIMITED),
+        (DownloadError("read timed out"), VideoLinkError.TIMEOUT),
+        (DownloadError("socket timeout"), VideoLinkError.TIMEOUT),
+        # A 5xx/503 network error mentions "webpage" (which contains "age") and
+        # must never be classified as a login wall.
+        (DownloadError("ERROR: Unable to download webpage: HTTP Error 503: Service Unavailable"), VideoLinkError.NETWORK),
+        (DownloadError("connection refused"), VideoLinkError.NETWORK),
+        (RuntimeError("something else broke"), VideoLinkError.EXTRACTION_FAILED),
+    ]
+    for error, expected in cases:
+        classified = adapters._classify_ytdlp(error)
+        assert classified.code is expected, f"{error!r} classified {classified.code!r}, expected {expected!r}"
+
+
 def test_real_ffmpeg_uses_the_audio_budget_as_the_total_run_bound(monkeypatch, tmp_path):
     captured = {}
 

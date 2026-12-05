@@ -384,7 +384,7 @@ fn check_no_subtitle_falls_back_to_audio(
         .map(|entries| {
             entries
                 .flatten()
-                .any(|entry| entry.file_name().to_string_lossy().contains(".m4a"))
+                .any(|entry| entry.file_name().to_string_lossy().contains(".wav"))
         })
         .unwrap_or(false);
     if !audio_present {

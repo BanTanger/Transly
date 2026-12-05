@@ -60,6 +60,50 @@ fn create_args(url: &str) -> serde_json::Value {
     })
 }
 
+/// A host wired to the real engine + fixture server, or `None` without Python.
+/// The returned `TempDir` keeps the data root alive for the host's lifetime.
+fn open_fixture_host(workspace: &tempfile::TempDir) -> Option<(JobHost, tempfile::TempDir)> {
+    let python = resolve_python()?;
+    let engine = repo_root().join("engine");
+    let entry = engine.join("entry.py");
+    let fixtures = repo_root().join("tests").join("fixtures").join("video");
+    let launch = EngineLaunch::new(&python)
+        .arg(&entry)
+        .cwd(engine.clone())
+        .env("PYTHONPATH", engine.clone())
+        .env("TRANSLY_WORKSPACE", workspace.path())
+        .resource(&entry)
+        .arg("--test-fixtures")
+        .arg(&fixtures)
+        .resource(&fixtures);
+    let root = tempfile::tempdir().expect("data root");
+    let config = JobHostConfig::new(root.path().to_path_buf(), launch);
+    let host = JobHost::open(config).expect("job host");
+    Some((host, root))
+}
+
+fn wait_terminal(host: &JobHost, job_id: &str) -> serde_json::Value {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let summary = host
+            .invoke("get_job", json!({ "job_id": job_id }))
+            .expect("get_job");
+        match summary["state"].as_str() {
+            Some("succeeded") | Some("failed") | Some("cancelled") => return summary,
+            _ if Instant::now() >= deadline => return summary,
+            _ => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+}
+
+fn workspace_media_files(workspace: &std::path::Path) -> usize {
+    let media = workspace.join("media");
+    media
+        .read_dir()
+        .map(|entries| entries.flatten().count())
+        .unwrap_or(0)
+}
+
 #[test]
 fn video_link_declaration_exposes_the_fixed_declaration() {
     let root = tempfile::tempdir().expect("data root");
@@ -161,5 +205,109 @@ fn a_video_stage_failure_reaches_job_error_domain_code() {
         "domain_code is the region rejection: {summary}"
     );
 
+    let _ = host.shutdown();
+}
+
+#[test]
+fn no_subtitle_link_transcribes_cues_and_cleans_up() {
+    let Some(_python) = resolve_python() else {
+        eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
+        return;
+    };
+    let workspace = tempfile::tempdir().expect("workspace");
+    let (host, _root) = open_fixture_host(&workspace).expect("fixture host");
+
+    let created = host
+        .invoke("create_job", create_args("https://fixture.test/no_subtitle"))
+        .expect("video job");
+    let job_id = created["id"].as_str().expect("job id").to_owned();
+    let document_id = created["document_id"].as_str().expect("document id").to_owned();
+
+    let summary = wait_terminal(&host, &job_id);
+    assert_eq!(summary["state"], "succeeded", "no-subtitle job: {summary}");
+
+    // Transcription must have produced cues, not a success with zero segments.
+    let page = host
+        .invoke(
+            "list_segments",
+            json!({ "document_id": document_id, "limit": 10 }),
+        )
+        .expect("list_segments");
+    let count = page["items"].as_array().expect("segments").len();
+    assert!(count > 0, "no-subtitle transcription produced no segments");
+
+    // Cleanup deleted the temp media and the transient video ref was dropped.
+    assert_eq!(
+        workspace_media_files(workspace.path()),
+        0,
+        "temp media leaked after success"
+    );
+    let _ = host.shutdown();
+}
+
+#[test]
+fn a_failed_video_job_cleans_up() {
+    let Some(_python) = resolve_python() else {
+        eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
+        return;
+    };
+    let workspace = tempfile::tempdir().expect("workspace");
+    let (host, _root) = open_fixture_host(&workspace).expect("fixture host");
+
+    let created = host
+        .invoke("create_job", create_args("https://fixture.test/region_restricted"))
+        .expect("video job");
+    let job_id = created["id"].as_str().expect("job id").to_owned();
+
+    let summary = wait_terminal(&host, &job_id);
+    assert_eq!(summary["state"], "failed", "region job: {summary}");
+    assert_eq!(
+        workspace_media_files(workspace.path()),
+        0,
+        "temp media leaked after failure"
+    );
+    let _ = host.shutdown();
+}
+
+#[test]
+fn an_auto_multi_language_job_waits_then_cancels() {
+    let Some(_python) = resolve_python() else {
+        eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
+        return;
+    };
+    let workspace = tempfile::tempdir().expect("workspace");
+    let (host, _root) = open_fixture_host(&workspace).expect("fixture host");
+
+    let created = host
+        .invoke("create_job", create_args("https://fixture.test/multi_lang"))
+        .expect("video job");
+    let job_id = created["id"].as_str().expect("job id").to_owned();
+
+    // Auto multi-language asks for a source-language choice: the Job must wait
+    // (stay non-terminal) instead of failing on the first refusal.
+    std::thread::sleep(Duration::from_millis(1500));
+    let waiting = host
+        .invoke("get_job", json!({ "job_id": job_id }))
+        .expect("get_job");
+    assert!(
+        !matches!(
+            waiting["state"].as_str(),
+            Some("failed") | Some("succeeded") | Some("cancelled")
+        ),
+        "auto multi-language did not wait: {waiting}"
+    );
+
+    let cancelled = host
+        .invoke("cancel_job", json!({ "job_id": job_id }))
+        .expect("cancel_job");
+    assert_eq!(cancelled["state"], "cancelling", "cancel left {cancelled}");
+
+    let summary = wait_terminal(&host, &job_id);
+    assert_eq!(summary["state"], "cancelled", "cancelled job: {summary}");
+    assert_eq!(
+        workspace_media_files(workspace.path()),
+        0,
+        "temp media leaked after cancel"
+    );
     let _ = host.shutdown();
 }

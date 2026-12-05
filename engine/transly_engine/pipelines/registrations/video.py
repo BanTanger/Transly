@@ -451,10 +451,13 @@ def download_audio(context: Any) -> Mapping[str, Any]:
 def extract_audio(context: Any) -> Mapping[str, Any]:
     """Extract a local container's audio into a WAV."""
 
+    job = _job(context)
     adapters = _adapters()
     work_dir = _workspace() / "media"
     try:
-        worker_extract_audio(_media_path(context), work_dir, adapters["ffmpeg"])
+        job.audio_path = worker_extract_audio(
+            _media_path(context), work_dir, adapters["ffmpeg"]
+        )
     except (MediaError, VideoDependencyError) as error:
         _failure(error)
     return {}

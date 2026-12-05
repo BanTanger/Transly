@@ -15,7 +15,7 @@ use std::sync::Mutex;
 
 use transly_core::{
     transport_job_error, AsrOutput, EmptyPayload, ErrorCode, Id, OcrOutput, Stage, TranslateOutput,
-    UnitOutput, UnitPayload,
+    UnitOutput, UnitPayload, VideoLinkError,
 };
 use transly_runtime::engine::EngineError;
 use transly_runtime::llm::{Backend, FailureClass, LlmError};
@@ -506,6 +506,27 @@ fn failure(error: PipelineDispatchError) -> StageFailure {
     }
 }
 
+/// The coarse `ErrorCode` a closed `VL_*` rejection maps to. `domain_code`
+/// already names the precise reason; this only stops every video failure from
+/// collapsing into `MODEL_UNAVAILABLE`. Genuine model absence stays the
+/// `EngineNotReady` transport case (no domain code).
+fn video_link_error_code(code: VideoLinkError) -> ErrorCode {
+    use VideoLinkError::*;
+    match code {
+        LoginRequired | RegionRestricted | NoAudioFormat | NoAudioTrack => {
+            ErrorCode::SourceUnavailable
+        }
+        CookieAbe | SafariPermission | KeychainDenied => ErrorCode::PermissionDenied,
+        DiskFull => ErrorCode::StorageFull,
+        CleanupFailed | CookieSnapshotBusy | CookieDatabaseTooLarge => ErrorCode::StorageError,
+        AsrFailed => ErrorCode::LocalInferenceFailed,
+        NotSingleMedia | MediaTooLarge | HardsubRegionInvalid | CookieFileInvalid
+        | CookieFileNoMatch | BrowserNotFound | BrowserUnsupported => ErrorCode::InvalidArgument,
+        YtdlpOutdated => ErrorCode::CheckpointIncompatible,
+        RateLimited | Timeout | Network | ExtractionFailed => ErrorCode::InternalError,
+    }
+}
+
 fn engine_failure(error: EngineError) -> StageFailure {
     match error {
         EngineError::Cancelled => cancelled(),
@@ -520,7 +541,13 @@ fn engine_failure(error: EngineError) -> StageFailure {
         }
         EngineError::Transport { code, retryable, domain_code } => {
             let failure = StageFailure {
-                code: transport_job_error(code).unwrap_or(ErrorCode::InternalError),
+                code: match domain_code {
+                    // A classified VL_* rejection carries its own coarse bucket
+                    // so `Job.error.code` is not MODEL_UNAVAILABLE for every
+                    // video-link failure; `domain_code` keeps the precise reason.
+                    Some(domain) => video_link_error_code(domain),
+                    None => transport_job_error(code).unwrap_or(ErrorCode::InternalError),
+                },
                 message_key: "stage.engine_transport",
                 retryable,
                 domain_code: None,
@@ -573,5 +600,29 @@ fn invalid_argument(message_key: &'static str) -> StageFailure {
         message_key,
         retryable: false,
         domain_code: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn video_link_errors_map_to_specific_coarse_codes() {
+        use VideoLinkError::*;
+        assert_eq!(video_link_error_code(LoginRequired), ErrorCode::SourceUnavailable);
+        assert_eq!(video_link_error_code(RegionRestricted), ErrorCode::SourceUnavailable);
+        assert_eq!(video_link_error_code(KeychainDenied), ErrorCode::PermissionDenied);
+        assert_eq!(video_link_error_code(DiskFull), ErrorCode::StorageFull);
+        assert_eq!(video_link_error_code(CleanupFailed), ErrorCode::StorageError);
+        assert_eq!(video_link_error_code(AsrFailed), ErrorCode::LocalInferenceFailed);
+        assert_eq!(video_link_error_code(NotSingleMedia), ErrorCode::InvalidArgument);
+        assert_eq!(video_link_error_code(YtdlpOutdated), ErrorCode::CheckpointIncompatible);
+        assert_eq!(video_link_error_code(Timeout), ErrorCode::InternalError);
+        assert_eq!(video_link_error_code(ExtractionFailed), ErrorCode::InternalError);
+        // No domain code is ever MODEL_UNAVAILABLE for a video rejection.
+        for code in [LoginRequired, RegionRestricted, DiskFull, AsrFailed, Timeout] {
+            assert_ne!(video_link_error_code(code), ErrorCode::ModelUnavailable);
+        }
     }
 }

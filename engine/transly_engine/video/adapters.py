@@ -254,24 +254,47 @@ def real_downloader() -> Callable[[str, Path], Path]:
     return download
 
 
+# Explicit login/age/membership evidence only. A bare ``age`` substring must
+# never match: yt-dlp's own "webpage" text contains it and would misroute a
+# 5xx or a timeout into a login wall.
+_LOGIN_MARKERS = (
+    "sign in",
+    "log in",
+    "login",
+    "members-only",
+    "members only",
+    "premium",
+    "age-restricted",
+    "age restricted",
+    "age verification",
+    "age gate",
+)
+
+
 def _classify_ytdlp(error: BaseException) -> MediaError:
     """Map one locked yt-dlp failure onto a closed ``VL_*`` code.
 
     Only the closed vocabulary may leave this module; an unknown failure is
-    ``VL_EXTRACTION_FAILED`` and never a guessed login/region reason.
+    ``VL_EXTRACTION_FAILED`` and never a guessed login/region reason. A login
+    verdict requires explicit sign-in/age/membership evidence, so the common
+    "webpage"/timeout/5xx network text is never mistaken for an auth wall.
     """
 
     name = type(error).__name__
     text = str(error).lower()
     if name == "GeoRestrictedError":
         return MediaError(VideoLinkError.REGION_RESTRICTED, detail="region restricted")
-    if "login" in text or "members-only" in text or "age" in text:
+    if name == "UnavailableVideoError" or "video unavailable" in text:
+        # A known-unavailable video is a deterministic extraction outcome, not
+        # a network failure and not a login wall.
+        return MediaError(VideoLinkError.EXTRACTION_FAILED, detail="video unavailable")
+    if any(marker in text for marker in _LOGIN_MARKERS):
         return MediaError(VideoLinkError.LOGIN_REQUIRED, detail="login required")
-    if "429" in text or "rate" in text:
+    if "429" in text or "rate limited" in text or "rate-limited" in text or "too many requests" in text:
         return MediaError(VideoLinkError.RATE_LIMITED, detail="rate limited")
     if "timed out" in text or "timeout" in text:
         return MediaError(VideoLinkError.TIMEOUT, detail="extraction timed out")
-    if name == "DownloadError" or "network" in text:
+    if name == "DownloadError" or "network" in text or "http error 5" in text or "connection" in text:
         return MediaError(VideoLinkError.NETWORK, detail="extraction network error")
     return MediaError(VideoLinkError.EXTRACTION_FAILED, detail="extraction failed")
 

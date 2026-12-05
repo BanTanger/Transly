@@ -295,6 +295,15 @@ impl Host {
             .cloned()
     }
 
+    /// Drop the transient video input ref (signed URL / media path) once the Job
+    /// reaches its terminal path; the signed media identity never outlives a run.
+    pub(crate) fn forget_video_ref(&self, job_id: &Id) {
+        self.video_refs
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(job_id.as_str());
+    }
+
     pub(crate) fn shutting_down(&self) -> bool {
         self.stopping.load(Ordering::SeqCst)
     }

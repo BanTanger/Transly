@@ -1320,16 +1320,40 @@ impl Validate for InputVideoRef {
                     Ok(())
                 }
             }
-            // A link input: a single http(s) URL.
-            None => {
-                if self.url.starts_with("https://") || self.url.starts_with("http://") {
-                    Ok(())
-                } else {
-                    Err("INVALID_ARGUMENT")
-                }
-            }
+            // A link input: one http(s) URL bounded and sanitized at the IPC
+            // boundary (design §输入 rule 1), never trusted from the WebView.
+            None => validate_video_link_url(&self.url),
         }
     }
+}
+
+/// The fixed byte bound for one pasted video URL (docs/design/18-video-link.md).
+const MAX_VIDEO_URL_BYTES: usize = 8192;
+
+/// Reject a video-link URL that is not a single, bounded, sanitized `http(s)`
+/// URL: too long, multi-line, carrying userinfo, or any other scheme. The
+/// backend repeats this check on every IPC input and never trusts the WebView.
+fn validate_video_link_url(url: &str) -> Validation {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("INVALID_ARGUMENT");
+    }
+    if url.len() > MAX_VIDEO_URL_BYTES {
+        return Err("INVALID_ARGUMENT");
+    }
+    if url.contains('\n') || url.contains('\r') {
+        return Err("INVALID_ARGUMENT");
+    }
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url);
+    let authority_end = rest
+        .find(['/', '?', '#'])
+        .unwrap_or(rest.len());
+    if rest[..authority_end].contains('@') {
+        return Err("INVALID_ARGUMENT");
+    }
+    Ok(())
 }
 
 impl Validate for EngineHelloParams {
