@@ -6,6 +6,7 @@ mod commands;
 pub mod desktop_windows;
 pub mod file_grants;
 pub mod jobs;
+mod logging;
 pub mod model_operations;
 pub mod package_check;
 mod pipeline_dispatch;
@@ -72,6 +73,20 @@ pub fn run() {
             speech_window::speech_bar_save_position
         ])
         .setup(|app| {
+            // §6 diagnostics must be live before bootstrap and any other
+            // logging, so a packaged run always writes rotated logs and a
+            // stack-only crash record on panic. `tauri dev` and unpackaged
+            // runs fall back to stderr-only when the data root is unavailable.
+            let data_root = app.path().app_local_data_dir().ok();
+            let build_id = app
+                .path()
+                .resource_dir()
+                .ok()
+                .and_then(|resources| std::fs::read_to_string(resources.join("build-manifest.json")).ok())
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                .and_then(|value| value.get("build_id").and_then(|id| id.as_str()).map(str::to_owned))
+                .unwrap_or_else(|| "dev".to_owned());
+            logging::install(data_root.as_deref(), &build_id);
             bootstrap::install(&app.handle());
             install_job_host(&app.handle());
             install_resident_entry(&app.handle());
@@ -231,10 +246,16 @@ fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>) {
     match crate::jobs::JobHost::open(config) {
         Ok(host) => {
             eprintln!("transly-app info job_host_ready");
+            logging::log_event(crate::logging::LogEvent::new("info", "job_host", "ready"));
             app.manage(UiHost::new(Some(host)));
         }
         Err(error) => {
             eprintln!("transly-app error job_host_open={}", error.message_key);
+            logging::log_event(crate::logging::LogEvent::new(
+                "error",
+                "job_host",
+                "open_failed",
+            ));
             app.manage(UiHost::new(None));
         }
     }
