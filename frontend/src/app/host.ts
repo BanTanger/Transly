@@ -8,13 +8,15 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { createIpc } from "../ipc/adapter";
+import { createGlossaryClient } from "../ipc/glossary-client";
+import { createHistoryClient } from "../ipc/history-client";
+import { createPortableClient } from "../ipc/portable-client";
 import { createProviderClient } from "../ipc/provider-client";
 import { createSettingsClient } from "../ipc/settings-client";
 import type { IpcChannel, IpcTransport } from "../ipc/subscription";
 import launcher from "../features/launcher/mount";
 import preferences from "../features/preferences/mount";
 import { MountRegistry } from "./mount-registry";
-import type { MountContext } from "./mount-contract";
 
 /** Label of the real preferences window (T22). */
 export const PREFERENCES_LABEL = "preferences";
@@ -64,6 +66,9 @@ export async function startHost(
   const ipc = createIpc(transport);
   const settings = createSettingsClient(transport);
   const providers = createProviderClient(transport);
+  const glossary = createGlossaryClient(transport);
+  const history = createHistoryClient(transport);
+  const portable = createPortableClient(transport);
   let status: HostHandle["status"] = "unknown";
   try {
     const reported = await invoke<string>("ui_status");
@@ -80,7 +85,10 @@ export async function startHost(
   const openPreferences = async (): Promise<void> => {
     await invoke("open_preferences");
   };
-  const context: MountContext = {
+  // The frozen v1 context plus the T23 transport-primitive clients. The
+  // launcher reads `glossary` / `history` / `portable` through its widened
+  // context type; the preferences surface ignores the extra fields.
+  const context = {
     root,
     ipc,
     settings,
@@ -88,6 +96,9 @@ export async function startHost(
     openPreferences,
     windowLabel,
     title: "Transly",
+    glossary,
+    history,
+    portable,
   };
   registry.mountAll(context);
   return {

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { mountLauncher } from "../../src/features/launcher/mount";
+import { mountLauncher, type LauncherMountContext } from "../../src/features/launcher/mount";
 import type { MountContext, Unmount } from "../../src/app/mount-contract";
 import type { Settings } from "../../src/generated/types";
 import type { SettingsClient } from "../../src/ipc/settings-client";
 import type { ProviderClient } from "../../src/ipc/provider-client";
+import { createGlossaryClient } from "../../src/ipc/glossary-client";
+import { createHistoryClient } from "../../src/ipc/history-client";
 import { createIpc } from "../../src/ipc/adapter";
 import { ok } from "../../src/ipc/envelope";
 import { FakeTransport } from "../ipc/fake-transport";
@@ -309,6 +311,49 @@ describe("launcher surface", () => {
     await expect.poll(() => error.hidden).toBe(false);
     expect(error.textContent).toContain("请输入");
     expect(transport.commands()).not.toContain("create_text_job");
+
+    unmount();
+  });
+
+  it("offers the glossary and history overlays only when their clients are wired", async () => {
+    const transport = new FakeTransport()
+      .on("list_jobs", () => ok({ items: [], next_cursor: null }))
+      .on("glossary_list", () => ok({ items: [] }))
+      .on("history_list", () => ok({ items: [] }));
+    const root = document.createElement("div");
+    const ipc = createIpc(transport);
+    const settings: SettingsClient = {
+      get: async () => defaultSettings as Settings,
+      set: async (value) => value,
+      reset: async () => defaultSettings as Settings,
+    };
+    const launcherContext: LauncherMountContext = {
+      ...context(root, ipc, settings),
+      glossary: createGlossaryClient(transport),
+      history: createHistoryClient(transport),
+    };
+    const unmount = mountLauncher(launcherContext);
+
+    const glossaryToggle = query<HTMLButtonElement>(
+      root,
+      '[data-testid="launcher-glossary-toggle"]',
+    );
+    const historyToggle = query<HTMLButtonElement>(
+      root,
+      '[data-testid="launcher-history-toggle"]',
+    );
+    const glossarySection = query<HTMLElement>(root, '[data-testid="launcher-glossary"]');
+    const historySection = query<HTMLElement>(root, '[data-testid="launcher-history-panel"]');
+    expect(glossarySection.hidden).toBe(true);
+    expect(historySection.hidden).toBe(true);
+
+    glossaryToggle.click();
+    expect(glossarySection.hidden).toBe(false);
+    expect(historySection.hidden).toBe(true);
+
+    historyToggle.click();
+    expect(historySection.hidden).toBe(false);
+    expect(glossarySection.hidden).toBe(true);
 
     unmount();
   });

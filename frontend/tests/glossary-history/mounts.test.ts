@@ -23,6 +23,27 @@ function base(root: HTMLElement): MountContext {
       set: async (value: Settings) => value,
       reset: async () => ({} as Settings),
     },
+    providers: {
+      list: async () => {
+        throw new Error("unused");
+      },
+      get: async () => {
+        throw new Error("unused");
+      },
+      upsert: async () => {
+        throw new Error("unused");
+      },
+      setSecret: async () => {
+        throw new Error("unused");
+      },
+      clearSecret: async () => {
+        throw new Error("unused");
+      },
+      test: async () => {
+        throw new Error("unused");
+      },
+    },
+    openPreferences: async () => {},
     windowLabel: "launcher",
     title: "Transly",
   };
