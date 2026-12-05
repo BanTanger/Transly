@@ -982,6 +982,11 @@ def check_corpus_gaps(repo_root: Path) -> list[dict]:
 # Desktop (T28) evidence
 # --------------------------------------------------------------------------
 
+# ``tools/driver/src/scenarios/desktop.rs`` always emits the full D01-D18
+# matrix; a shorter one is not a release matrix.
+DESKTOP_SCENARIOS = tuple(f"D{index:02d}" for index in range(1, 19))
+
+
 def check_desktop_evidence(evidence_dir: Path, manifest: dict) -> list[dict]:
     """Bind the T28 frozen-package evidence to the current freeze.
 
@@ -989,8 +994,9 @@ def check_desktop_evidence(evidence_dir: Path, manifest: dict) -> list[dict]:
     T21-T23 ``e2e/`` suites are UI smoke, not release evidence). Each set must be
     bound to the frozen manifest's ``source_commit``, every frozen variant must
     report ``ok: true`` and carry the frozen ``build_id``, and every scenario must
-    be ``pass``: ``not-verified``, ``fail`` or any other status is a refusal. A
-    release never substitutes a driver/terminal run for a real device.
+    be ``pass``: a missing or empty matrix, a scenario absent from D01-D18,
+    ``not-verified``, ``fail`` or any other status is a refusal. A release never
+    substitutes a driver/terminal run for a real device.
     """
     refusals: list[dict] = []
     device_evidences = sorted(evidence_dir.glob("*/evidence.json"))
@@ -1103,11 +1109,36 @@ def check_desktop_evidence(evidence_dir: Path, manifest: dict) -> list[dict]:
                     }
                 )
 
-        scenarios = evidence.get("scenarios") or {}
-        for name, cell in scenarios.items():
-            if name.startswith("_"):
-                # ``_meta`` is the matrix's own metadata row, not a scenario.
-                continue
+        scenarios = evidence.get("scenarios")
+        if not isinstance(scenarios, dict):
+            scenarios = {}
+        matrix = {
+            # ``_meta`` is the matrix's own metadata row, not a scenario.
+            name: cell
+            for name, cell in scenarios.items()
+            if not name.startswith("_")
+        }
+        if not matrix:
+            refusals.append(
+                {
+                    "category": "desktop_evidence",
+                    "item": f"{evidence_path.parent.name}/scenarios",
+                    "reason": "evidence has no scenario matrix; release needs the "
+                    "D01-D18 device results, not an empty set",
+                }
+            )
+            continue
+        missing = [name for name in DESKTOP_SCENARIOS if name not in matrix]
+        if missing:
+            refusals.append(
+                {
+                    "category": "desktop_evidence",
+                    "item": f"{evidence_path.parent.name}/scenarios",
+                    "reason": f"scenario matrix is incomplete; missing "
+                    f"{', '.join(missing)}",
+                }
+            )
+        for name, cell in matrix.items():
             status = cell.get("status") if isinstance(cell, dict) else None
             if status != "pass":
                 reason = (

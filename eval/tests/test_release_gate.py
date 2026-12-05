@@ -621,9 +621,16 @@ def _write_release_run(repo_root, run_id, *, gate="pass", status="complete",
     return run, samples
 
 
+def _full_scenario_matrix():
+    return {
+        f"D{index:02d}": {"status": "pass", "detail": "verified on device"}
+        for index in range(1, 19)
+    }
+
+
 def _write_t28_evidence(repo_root, manifest, *, commit=None, scenarios=None,
                         device="darwin-aarch64", build_id=None,
-                        drop_build_id=False):
+                        drop_build_id=False, drop_scenarios=False):
     commit = commit if commit is not None else manifest.get("source_commit", "test-commit")
     device_dir = repo_root / "verification" / "desktop" / device
     device_dir.mkdir(parents=True, exist_ok=True)
@@ -648,7 +655,7 @@ def _write_t28_evidence(repo_root, manifest, *, commit=None, scenarios=None,
             }
     if scenarios is None:
         scenarios = {
-            "D01": {"status": "pass", "detail": "verified on device"},
+            **_full_scenario_matrix(),
             "_meta": {"host": "test-host", "note": "matrix metadata, not a scenario"},
         }
     evidence = {
@@ -657,6 +664,8 @@ def _write_t28_evidence(repo_root, manifest, *, commit=None, scenarios=None,
         "packages": packages,
         "scenarios": scenarios,
     }
+    if drop_scenarios:
+        del evidence["scenarios"]
     (device_dir / "evidence.json").write_text(json.dumps(evidence), encoding="utf-8")
     return device_dir / "evidence.json"
 
@@ -743,6 +752,7 @@ def test_check_desktop_evidence_refuses_stale(tmp_path):
 def test_check_desktop_evidence_refuses_not_verified_scenario(tmp_path):
     manifest, frozen, _, _ = _write_frozen_manifest(tmp_path, windows="frozen")
     _write_t28_evidence(tmp_path, manifest, scenarios={
+        **_full_scenario_matrix(),
         "D01": {"status": "not-verified", "reason": "no real device"},
     })
     refusals = gate_mod.check_desktop_evidence(
@@ -757,6 +767,7 @@ def test_check_desktop_evidence_refuses_failed_scenario(tmp_path):
     # just like not-verified.
     manifest, frozen, _, _ = _write_frozen_manifest(tmp_path, windows="frozen")
     _write_t28_evidence(tmp_path, manifest, scenarios={
+        **_full_scenario_matrix(),
         "D01": {"status": "fail", "reason": "app crashed on launch"},
     })
     refusals = gate_mod.check_desktop_evidence(
@@ -764,6 +775,51 @@ def test_check_desktop_evidence_refuses_failed_scenario(tmp_path):
     )
     assert any(r["category"] == "desktop_evidence" and r["item"] == "scenario D01"
                and "'fail'" in r["reason"] for r in refusals)
+
+
+def test_check_desktop_evidence_refuses_empty_scenarios(tmp_path):
+    # An empty matrix would make every scenario vacuously pass, so it is refused
+    # rather than silently authorizing a release.
+    manifest, frozen, _, _ = _write_frozen_manifest(tmp_path, windows="frozen")
+    _write_t28_evidence(tmp_path, manifest, scenarios={})
+    refusals = gate_mod.check_desktop_evidence(
+        tmp_path / "verification" / "desktop", manifest
+    )
+    assert any(r["category"] == "desktop_evidence" and "no scenario matrix" in r["reason"]
+               for r in refusals)
+
+
+def test_check_desktop_evidence_refuses_missing_scenarios(tmp_path):
+    manifest, frozen, _, _ = _write_frozen_manifest(tmp_path, windows="frozen")
+    _write_t28_evidence(tmp_path, manifest, drop_scenarios=True)
+    refusals = gate_mod.check_desktop_evidence(
+        tmp_path / "verification" / "desktop", manifest
+    )
+    assert any(r["category"] == "desktop_evidence" and "no scenario matrix" in r["reason"]
+               for r in refusals)
+
+
+def test_check_desktop_evidence_refuses_incomplete_scenarios(tmp_path):
+    # A matrix that drops D02-D18 must not pass on the strength of D01 alone.
+    manifest, frozen, _, _ = _write_frozen_manifest(tmp_path, windows="frozen")
+    _write_t28_evidence(tmp_path, manifest, scenarios={
+        "D01": {"status": "pass", "detail": "verified on device"},
+        "_meta": {"host": "test-host"},
+    })
+    refusals = gate_mod.check_desktop_evidence(
+        tmp_path / "verification" / "desktop", manifest
+    )
+    assert any(r["category"] == "desktop_evidence" and "incomplete" in r["reason"]
+               and "D02" in r["reason"] and "D18" in r["reason"]
+               for r in refusals)
+
+
+def test_check_desktop_evidence_accepts_complete_matrix(tmp_path):
+    manifest, frozen, _, _ = _write_frozen_manifest(tmp_path, windows="frozen")
+    _write_t28_evidence(tmp_path, manifest)
+    assert gate_mod.check_desktop_evidence(
+        tmp_path / "verification" / "desktop", manifest
+    ) == []
 
 
 def test_check_desktop_evidence_refuses_missing_build_id(tmp_path):
