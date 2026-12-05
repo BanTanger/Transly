@@ -1424,9 +1424,9 @@ def freeze_package(
             frozen = {}
     else:
         frozen = {}
-    frozen.setdefault("schema_version", 1)
-    frozen.setdefault("source_commit", source_commit)
-    frozen.setdefault("frozen_at", datetime.now(timezone.utc).isoformat() + "Z")
+    frozen["schema_version"] = 1
+    frozen["source_commit"] = source_commit
+    frozen["frozen_at"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "") + "Z"
     frozen.setdefault("packages", {})
     entry = frozen["packages"].setdefault(key, {})
     if entry.get("status") == "not-verified":
