@@ -22,6 +22,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "desktop_subscribe", surface: "host" },
     CommandSpec { name: "desktop_ack", surface: "host" },
     CommandSpec { name: "create_text_job", surface: "host" },
+    CommandSpec { name: "create_pdf_job", surface: "host" },
     CommandSpec { name: "create_job", surface: "host" },
     CommandSpec { name: "get_job", surface: "host" },
     CommandSpec { name: "cancel_job", surface: "host" },

@@ -22,6 +22,10 @@ __all__ = ["run_assemble_pdf"]
 # module never loads a font runtime.
 _FONT_NAME: str | None = None
 
+# Point size the translated glyph layer draws at. The source text-layer block is
+# typically 24pt, so a 10pt translation always fits inside its upright box.
+_FONT_SIZE = 10.0
+
 
 def _pypdf():
     try:
@@ -74,31 +78,49 @@ def _draw_overlay(
     overlay_path: Path,
     page: PageInfo,
     translations: Mapping[str, str],
+    mediabox: tuple[float, float, float, float],
 ) -> bool:
     """Write one page's translated glyph overlay; return whether it has ink."""
 
     canvas = _reportlab()
-    crop_w = page.cropbox[2] - page.cropbox[0]
-    crop_h = page.cropbox[3] - page.cropbox[1]
+    mb_w = mediabox[2] - mediabox[0]
+    mb_h = mediabox[3] - mediabox[1]
     upright_w, upright_h = upright_dimensions(page.cropbox, page.rotation)
+    font_name = _cjk_font_name()
+    from reportlab.pdfbase import pdfmetrics
+
+    _, descent = pdfmetrics.getAscentDescent(font_name, _FONT_SIZE)
+    descent = abs(descent)
     drawn = False
-    c = canvas.Canvas(str(overlay_path), pagesize=(crop_w, crop_h))
-    c.setFont(_cjk_font_name(), 10)
+    c = canvas.Canvas(str(overlay_path), pagesize=(mb_w, mb_h))
+    c.setFont(font_name, _FONT_SIZE)
     for block in page.text_blocks:
         translation = translations.get(block.locator)
         if not translation:
             continue
         x0, y0, x1, y1 = block.bbox
-        # Top-left of the block in upright points, then back into content space.
-        upright_x = x0 * upright_w
-        upright_y = y0 * upright_h
-        content_x, content_y = upright_to_source(
-            (upright_x, upright_y), page.cropbox, page.rotation
+        # The block bbox is normalized to the upright page. Map its four
+        # corners back into the content stream's bottom-left space and take the
+        # axis-aligned bounds; the baseline sits the font's descent above that
+        # lower edge. Doing the descent offset in content space keeps it
+        # perpendicular to the text run for every rotation, instead of pushing
+        # a 90/270 column sideways along the run direction.
+        corners = (
+            upright_to_source((x0 * upright_w, y0 * upright_h), page.cropbox, page.rotation),
+            upright_to_source((x0 * upright_w, y1 * upright_h), page.cropbox, page.rotation),
+            upright_to_source((x1 * upright_w, y0 * upright_h), page.cropbox, page.rotation),
+            upright_to_source((x1 * upright_w, y1 * upright_h), page.cropbox, page.rotation),
         )
-        # Baseline sits near the bottom of the block's upright box.
-        block_height = (y1 - y0) * upright_h
-        baseline = content_y + max(block_height - 10.0, 2.0)
-        c.drawString(content_x, baseline, translation)
+        content_x = min(corner[0] for corner in corners)
+        content_y = min(corner[1] for corner in corners) + descent
+        # The overlay is a full MediaBox page merged at the MediaBox origin, so
+        # crop-relative content is shifted to the CropBox origin, preserving a
+        # non-zero CropBox origin like the (100, 100) fixture.
+        c.drawString(
+            content_x + page.cropbox[0],
+            content_y + page.cropbox[1],
+            translation,
+        )
         drawn = True
     c.showPage()
     c.save()
@@ -130,9 +152,16 @@ def run_assemble_pdf(
     for page in pages:
         if page.page_index >= len(reader.pages):
             raise UnsupportedPdfError(f"page {page.page_index} is beyond the source")
-        cloned = writer.add_page(reader.pages[page.page_index])
+        source_page = reader.pages[page.page_index]
+        mediabox = (
+            float(source_page.mediabox.left),
+            float(source_page.mediabox.bottom),
+            float(source_page.mediabox.right),
+            float(source_page.mediabox.top),
+        )
+        cloned = writer.add_page(source_page)
         overlay_path = output_dir / f"overlay-{page.page_index:04d}.pdf"
-        if _draw_overlay(overlay_path, page, translations):
+        if _draw_overlay(overlay_path, page, translations, mediabox):
             overlay_reader = PdfReader(str(overlay_path))
             cloned.merge_page(overlay_reader.pages[0])
     output = output_dir / "translated.pdf"

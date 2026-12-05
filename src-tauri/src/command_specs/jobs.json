@@ -3,6 +3,7 @@
   "surface": "host",
   "commands": [
     {"name": "create_text_job", "implementation": "transly_app::commands::jobs::invoke"},
+    {"name": "create_pdf_job", "implementation": "transly_app::commands::jobs::invoke"},
     {"name": "create_job", "implementation": "transly_app::commands::jobs::invoke"},
     {"name": "get_job", "implementation": "transly_app::commands::jobs::invoke"},
     {"name": "cancel_job", "implementation": "transly_app::commands::jobs::invoke"},

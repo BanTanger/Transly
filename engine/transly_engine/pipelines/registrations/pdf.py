@@ -113,10 +113,16 @@ def render_pages(context: Any) -> Mapping[str, Any]:
     workspace = _workspace()
     manifest = _read_manifest(workspace, context.job_id)
     pdf_path = _pdf_path(manifest)
+    # Each Job gets its own output directory: several PDF Jobs share one
+    # workspace in the developer driver, and a fixed `translated.pdf` (plus the
+    # per-page renders and overlays) would otherwise overwrite the previous
+    # Job's artifacts. The result artifact stays at the workspace root, keyed by
+    # Job id.
+    output_dir = workspace / f"pdf-{context.job_id}"
     try:
         result = run_render_pages(
             pdf_path,
-            workspace,
+            output_dir,
             translations=_translations(manifest),
             model_assets_root=_model_assets_root(),
             ocr_fixture=_ocr_fixture(),
