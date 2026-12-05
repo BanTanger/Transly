@@ -1,0 +1,641 @@
+#!/usr/bin/env python3
+"""Eval run orchestration (T27): run / finalize / baseline.
+
+Implements docs/design/17-eval.md §运行请求、adapter 与退出码. Exit codes:
+    0  pass (finalize) / baseline accepted
+    1  E_GATE_FAILED
+    2  E_INPUT
+    3  E_EXECUTION
+    4  E_REVIEW_REQUIRED
+    5  E_BASELINE_MISMATCH
+    130 E_CANCELLED
+
+``run`` executes the adapters and automatic metrics; ``finalize`` binds the
+human records and recomputes the gate without re-running inference; ``baseline``
+promotes a completed, pass-gated report. Human records are never substituted by
+a model score.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+EVAL_ROOT = Path(__file__).resolve().parent
+REPO_ROOT = EVAL_ROOT.parent
+for path in (str(EVAL_ROOT), str(REPO_ROOT / "engine")):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+from corpus import FIXTURES, EVAL_ROOT as _EVAL_ROOT  # noqa: E402
+from policy import PolicyError, load_policy  # noqa: E402
+from adapters import (  # noqa: E402
+    ADAPTERS,
+    EXIT_BASELINE_MISMATCH,
+    EXIT_CANCELLED,
+    EXIT_EXECUTION,
+    EXIT_GATE_FAILED,
+    EXIT_INPUT,
+    EXIT_OK,
+    EXIT_REVIEW_REQUIRED,
+    EvalError,
+)
+from metrics import compute_sample_metrics, evaluate_gate  # noqa: E402
+
+CORPUS_ROOT = EVAL_ROOT / "corpus"
+RUNS_ROOT = EVAL_ROOT / "eval-runs"
+BASELINES_ROOT = EVAL_ROOT / "baselines"
+
+FEATURES = ("subtitle", "comic", "web", "pdf")
+PURPOSES = ("diagnostic", "release", "bootstrap")
+QUALITIES = ("fast", "standard", "refined")
+SUITES = ("core", "full")
+
+BANNED_REVIEWER = re.compile(
+    r"(?i)\b(tts|synthetic|model|judge|llm|gpt|claude|qwen|gemma|deepseek|machine|auto)\b"
+)
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _canonical(obj) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+# --------------------------------------------------------------------------
+# Request validation
+# --------------------------------------------------------------------------
+
+REQUIRED_REQUEST_FIELDS = (
+    "version",
+    "run_id",
+    "purpose",
+    "suite",
+    "features",
+    "qualities",
+    "policy",
+    "candidate",
+    "runtime",
+)
+
+
+def validate_request(request: dict) -> list[str]:
+    errors: list[str] = []
+    if request.get("version") != 1:
+        errors.append("request.version must be 1")
+    run_id = request.get("run_id")
+    if not isinstance(run_id, str) or not re.fullmatch(r"[a-z0-9-]+", run_id):
+        errors.append("request.run_id must match [a-z0-9-]+")
+    if request.get("purpose") not in PURPOSES:
+        errors.append(f"request.purpose must be one of {PURPOSES}")
+    if request.get("suite") not in SUITES:
+        errors.append(f"request.suite must be one of {SUITES}")
+    features = request.get("features")
+    if not isinstance(features, list) or not features:
+        errors.append("request.features must be a non-empty list")
+    else:
+        unknown = [f for f in features if f not in FEATURES]
+        if unknown:
+            errors.append(f"unknown features: {unknown}")
+        if request.get("purpose") in ("release", "bootstrap") and set(features) != set(FEATURES):
+            errors.append("release/bootstrap must select all four features")
+    qualities = request.get("qualities")
+    if not isinstance(qualities, list) or not qualities:
+        errors.append("request.qualities must be a non-empty list")
+    else:
+        unknown = [q for q in qualities if q not in QUALITIES]
+        if unknown:
+            errors.append(f"unknown qualities: {unknown}")
+    policy = request.get("policy")
+    if not isinstance(policy, dict) or not isinstance(policy.get("path"), str):
+        errors.append("request.policy.path is required")
+    candidate = request.get("candidate")
+    if not isinstance(candidate, dict):
+        errors.append("request.candidate must be an object")
+    runtime = request.get("runtime")
+    if not isinstance(runtime, dict):
+        errors.append("request.runtime must be an object")
+    return errors
+
+
+def load_request(path: Path) -> dict:
+    if not path.is_file():
+        raise SystemExit(_fail(EXIT_INPUT, f"request file missing: {path}"))
+    try:
+        request = json.loads(path.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise SystemExit(_fail(EXIT_INPUT, f"request not valid UTF-8 JSON: {error}"))
+    errors = validate_request(request)
+    if errors:
+        raise SystemExit(_fail(EXIT_INPUT, "request invalid: " + "; ".join(errors)))
+    return request
+
+
+def _policy_path(request: dict) -> Path:
+    raw = request["policy"]["path"]
+    path = Path(raw)
+    if not path.is_absolute():
+        path = REPO_ROOT / path
+    return path
+
+
+def load_policy_for(request: dict) -> dict:
+    path = _policy_path(request)
+    policy = load_policy(path)
+    expected = request["policy"].get("sha256")
+    if expected and policy["_sha256"] != expected:
+        raise SystemExit(
+            _fail(EXIT_INPUT, f"policy sha256 mismatch: expected {expected}")
+        )
+    return policy
+
+
+# --------------------------------------------------------------------------
+# Sample resolution
+# --------------------------------------------------------------------------
+
+def resolve_manifests(request: dict) -> dict[str, list[dict]]:
+    manifests, errors = FIXTURES.collect_manifests(CORPUS_ROOT)
+    if errors:
+        raise SystemExit(_fail(EXIT_INPUT, "corpus invalid: " + "; ".join(errors)))
+    selected: dict[str, list[dict]] = {}
+    for feature in request["features"]:
+        for manifest in manifests.get(feature, []):
+            if request["suite"] == "core" and "core" not in manifest.get("suite", []):
+                continue
+            selected.setdefault(feature, []).append(manifest)
+    if "samples" in request and request["samples"]:
+        wanted = set(request["samples"])
+        selected = {
+            feature: [m for m in items if m["id"] in wanted]
+            for feature, items in selected.items()
+        }
+        selected = {f: m for f, m in selected.items() if m}
+    return selected
+
+
+# --------------------------------------------------------------------------
+# Run
+# --------------------------------------------------------------------------
+
+def run(request_path: Path) -> int:
+    request = load_request(request_path)
+    policy = load_policy_for(request)
+    run_dir = RUNS_ROOT / request["run_id"]
+    if run_dir.exists():
+        return _fail(EXIT_INPUT, f"run dir already exists: {run_dir}")
+
+    corpus_errors, _gaps, _manifests = FIXTURES.validate_corpus(CORPUS_ROOT)
+    if corpus_errors:
+        return _fail(EXIT_INPUT, "corpus invalid: " + "; ".join(corpus_errors[:5]))
+
+    selected = resolve_manifests(request)
+    run_dir.mkdir(parents=True, exist_ok=False)
+    (run_dir / "request.json").write_text(
+        json.dumps(request, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+    samples: list[dict] = []
+    errors: list[dict] = []
+    execution_failed = False
+    cancelled = False
+
+    variants = request.get("variants") or ["end_to_end"]
+    for feature, manifests in selected.items():
+        adapter = ADAPTERS[feature]
+        for manifest in manifests:
+            for variant in variants:
+                for quality in request["qualities"]:
+                    sample_key = f"{feature}/{manifest['id']}/{quality}"
+                    work_dir = run_dir / "samples" / feature / manifest["id"] / quality
+                    work_dir.mkdir(parents=True, exist_ok=True)
+                    try:
+                        prepared = adapter.prepare(manifest, work_dir)
+                        if variant in ("gold_text", "gold_translation"):
+                            prepared["injected_segments"] = _inject_gold(
+                                manifest, variant, work_dir
+                            )
+                        execution = adapter.execute(
+                            prepared, request["candidate"], quality, variant, work_dir
+                        )
+                        actual = adapter.project(execution, work_dir)
+                    except EvalError as error:
+                        if error.exit_code == EXIT_CANCELLED:
+                            cancelled = True
+                            break
+                        if error.exit_code == EXIT_EXECUTION:
+                            execution_failed = True
+                        errors.append(
+                            {
+                                "sample": sample_key,
+                                "code": error.exit_code,
+                                "reason": error.reason,
+                            }
+                        )
+                        samples.append(
+                            {
+                                "feature": feature,
+                                "sample_id": manifest["id"],
+                                "quality": quality,
+                                "language": manifest["source_language"],
+                                "status": "incomplete",
+                                "error": error.reason,
+                                "metrics": {},
+                                "routes": [],
+                            }
+                        )
+                        continue
+                    except Exception as error:  # noqa: BLE001 - adapter crash
+                        execution_failed = True
+                        errors.append(
+                            {
+                                "sample": sample_key,
+                                "code": EXIT_EXECUTION,
+                                "reason": f"adapter crashed: {type(error).__name__}: {error}",
+                            }
+                        )
+                        samples.append(
+                            {
+                                "feature": feature,
+                                "sample_id": manifest["id"],
+                                "quality": quality,
+                                "language": manifest["source_language"],
+                                "status": "incomplete",
+                                "error": str(error),
+                                "metrics": {},
+                                "routes": [],
+                            }
+                        )
+                        continue
+
+                    actual_path = work_dir / "actual.json"
+                    actual_path.write_text(
+                        json.dumps(actual, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8",
+                    )
+                    golden = _load_golden(manifest, work_dir)
+                    metrics = compute_sample_metrics(
+                        manifest,
+                        actual,
+                        golden["content"],
+                        golden["layout"],
+                        policy,
+                        work_dir,
+                    )
+                    samples.append(
+                        {
+                            "feature": feature,
+                            "sample_id": manifest["id"],
+                            "quality": quality,
+                            "language": manifest["source_language"],
+                            "status": "complete",
+                            "actual_sha256": _sha256_bytes(actual_path.read_bytes()),
+                            "routes": actual.get("routes", []),
+                            "metrics": metrics,
+                        }
+                    )
+            if cancelled:
+                break
+        if cancelled:
+            break
+
+    if cancelled:
+        _write_report(run_dir, request, policy, samples, errors, "incomplete", "invalid", EXIT_CANCELLED, [])
+        return EXIT_CANCELLED
+
+    gate = evaluate_gate(samples, policy, None)
+    status = "complete" if not execution_failed and not errors else "incomplete"
+    report_gate = gate["gate"] if not execution_failed else "invalid"
+    exit_code = _resolve_exit_code(
+        input_error=False,
+        baseline_mismatch=False,
+        execution_failed=execution_failed,
+        gate=report_gate,
+    )
+    _write_report(run_dir, request, policy, samples, errors, status, report_gate, exit_code, gate["groups"])
+    return exit_code
+
+
+def _resolve_exit_code(
+    *,
+    input_error: bool,
+    baseline_mismatch: bool,
+    execution_failed: bool,
+    gate: str,
+) -> int:
+    if input_error:
+        return EXIT_INPUT
+    if baseline_mismatch:
+        return EXIT_BASELINE_MISMATCH
+    if execution_failed:
+        return EXIT_EXECUTION
+    if gate == "fail":
+        return EXIT_GATE_FAILED
+    if gate == "review_required":
+        return EXIT_REVIEW_REQUIRED
+    return EXIT_OK
+
+
+# --------------------------------------------------------------------------
+# Golden access (eval phase only)
+# --------------------------------------------------------------------------
+
+def _golden_paths(manifest: dict, work_dir: Path) -> tuple[Path, Path]:
+    sample_dir = CORPUS_ROOT / manifest["feature"] / manifest["id"]
+    content = sample_dir / manifest["golden"]["content"]
+    layout = sample_dir / manifest["golden"]["layout"]
+    return content, layout
+
+
+def _load_golden(manifest: dict, work_dir: Path) -> dict:
+    content_path, layout_path = _golden_paths(manifest, work_dir)
+    try:
+        content = json.loads(content_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise EvalError(f"golden content unreadable: {error}")
+    try:
+        layout = json.loads(layout_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise EvalError(f"golden layout unreadable: {error}")
+    return {"content": content, "layout": layout}
+
+
+def _inject_gold(manifest: dict, variant: str, work_dir: Path) -> list[dict]:
+    """Inject golden text for diagnostic variants. Read by the eval phase only."""
+
+    golden = _load_golden(manifest, work_dir)
+    segments = []
+    for segment in golden["content"].get("segments", []):
+        if variant == "gold_translation":
+            source_text = segment.get("source_text", "")
+        else:
+            source_text = segment.get("source_text", "")
+        segments.append(
+            {"segment_id": segment.get("segment_id"), "source_text": source_text}
+        )
+    return segments
+
+
+# --------------------------------------------------------------------------
+# Report writing
+# --------------------------------------------------------------------------
+
+def _write_report(
+    run_dir: Path,
+    request: dict,
+    policy: dict,
+    samples: list[dict],
+    errors: list[dict],
+    status: str,
+    gate: str,
+    exit_code: int,
+    groups: list[dict],
+) -> None:
+    counts = {
+        "required_samples": len(samples),
+        "completed_samples": sum(1 for s in samples if s["status"] == "complete"),
+        "missing_human": sum(
+            1
+            for s in samples
+            if s.get("metrics", {}).get("rubric", {}).get("missing_human")
+        ),
+    }
+    report = {
+        "schema_version": 1,
+        "run_id": request["run_id"],
+        "status": status,
+        "gate": gate,
+        "exit_code": exit_code,
+        "suite": request["suite"],
+        "purpose": request["purpose"],
+        "corpus_sha256": FIXTURES.corpus_fingerprint(CORPUS_ROOT),
+        "policy_sha256": policy["_sha256"],
+        "candidate_sha256": _sha256_bytes(_canonical(request["candidate"])),
+        "baseline_id": request.get("baseline_id"),
+        "platform": {"os": "macos", "arch": "arm64", "backend": "metal"},
+        "counts": counts,
+        "groups": groups,
+        "samples": samples,
+        "errors": errors,
+        "artifacts": [],
+        "provider_override": _provider_override(request),
+    }
+    (run_dir / "report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    (run_dir / "summary.md").write_text(_summary(report), encoding="utf-8")
+
+
+def _provider_override(request: dict) -> dict | None:
+    provider = request.get("candidate", {}).get("provider_profile_snapshot") or {}
+    if not provider.get("local", True):
+        return {
+            "provider": provider.get("provider", "unknown"),
+            "local": False,
+            "test_override": bool(provider.get("test_override", False)),
+        }
+    return None
+
+
+def _summary(report: dict) -> str:
+    lines = [
+        f"# Eval run {report['run_id']}",
+        "",
+        f"- status: {report['status']}",
+        f"- gate: {report['gate']}",
+        f"- exit_code: {report['exit_code']}",
+        f"- suite: {report['suite']}",
+        f"- counts: {report['counts']}",
+    ]
+    if report.get("provider_override"):
+        lines.append(f"- provider override: {report['provider_override']}")
+    if report["errors"]:
+        lines.append("")
+        lines.append("## Errors")
+        for error in report["errors"]:
+            lines.append(f"- `{error.get('sample')}`: {error.get('reason')}")
+    if report["samples"]:
+        lines.append("")
+        lines.append("## Samples")
+        for sample in report["samples"]:
+            lines.append(
+                f"- {sample['feature']}/{sample['sample_id']}/{sample['quality']}: {sample['status']}"
+            )
+    return "\n".join(lines) + "\n"
+
+
+def _fail(exit_code: int, message: str) -> int:
+    print(json.dumps({"status": "error", "exit_code": exit_code, "errors": [message]}, ensure_ascii=False, indent=2))
+    return exit_code
+
+
+# --------------------------------------------------------------------------
+# Finalize
+# --------------------------------------------------------------------------
+
+HUMAN_FIELDS = (
+    "run_id",
+    "feature",
+    "sample_id",
+    "quality",
+    "actual_sha256",
+    "reviewer",
+    "reviewed_at",
+    "adequacy",
+    "fluency",
+    "terminology",
+    "defects",
+)
+
+
+def finalize(run_dir: Path, human_path: Path) -> int:
+    if not run_dir.is_dir():
+        return _fail(EXIT_INPUT, f"run dir missing: {run_dir}")
+    try:
+        request = json.loads((run_dir / "request.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        return _fail(EXIT_INPUT, f"request.json unreadable: {error}")
+    policy = load_policy_for(request)
+
+    try:
+        report = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        return _fail(EXIT_INPUT, f"report.json unreadable: {error}")
+
+    if report.get("status") == "incomplete":
+        return _fail(EXIT_EXECUTION, "run is incomplete; finalize cannot re-run inference")
+
+    records = _load_human(human_path)
+    if isinstance(records, int):
+        return records
+
+    # Bind human records to samples and recompute rubric.
+    report = _bind_human(report, records, request["run_id"])
+
+    gate = evaluate_gate(report["samples"], policy, None)
+    report["gate"] = gate["gate"]
+    report["groups"] = gate["groups"]
+    exit_code = _resolve_exit_code(
+        input_error=False,
+        baseline_mismatch=False,
+        execution_failed=False,
+        gate=gate["gate"],
+    )
+    report["exit_code"] = exit_code
+    report["status"] = "complete"
+    (run_dir / "report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    (run_dir / "summary.md").write_text(_summary(report), encoding="utf-8")
+    return exit_code
+
+
+def _load_human(path: Path):
+    if not path.is_file():
+        return _fail(EXIT_INPUT, f"human file missing: {path}")
+    records = []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as error:
+        return _fail(EXIT_INPUT, f"human file unreadable: {error}")
+    for number, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as error:
+            return _fail(EXIT_INPUT, f"human.jsonl line {number} not JSON: {error}")
+        missing = [field for field in HUMAN_FIELDS if field not in record]
+        if missing:
+            return _fail(EXIT_INPUT, f"human.jsonl line {number} missing: {missing}")
+        if BANNED_REVIEWER.search(record.get("reviewer", "")):
+            return _fail(
+                EXIT_INPUT,
+                f"human.jsonl line {number}: reviewer looks like a model judge",
+            )
+        for axis in ("adequacy", "fluency", "terminology"):
+            value = record.get(axis)
+            if value is not None and (not isinstance(value, (int, float)) or not 1 <= value <= 5):
+                return _fail(EXIT_INPUT, f"human.jsonl line {number}: {axis} must be 1-5")
+        records.append(record)
+    return records
+
+
+def _bind_human(report: dict, records: list[dict], run_id: str) -> dict:
+    by_key: dict[tuple, list[dict]] = {}
+    for record in records:
+        if record["run_id"] != run_id:
+            continue
+        key = (record["feature"], record["sample_id"], record["quality"])
+        by_key.setdefault(key, []).append(record)
+    for sample in report["samples"]:
+        key = (sample["feature"], sample["sample_id"], sample["quality"])
+        matching = by_key.get(key, [])
+        valid = [r for r in matching if r["actual_sha256"] == sample.get("actual_sha256")]
+        if not valid:
+            continue
+        from metrics import rubric
+
+        sample["metrics"]["rubric"] = rubric.rubric_metrics(valid)
+    return report
+
+
+# --------------------------------------------------------------------------
+# Baseline
+# --------------------------------------------------------------------------
+
+def baseline(run_dir: Path, baseline_id: str) -> int:
+    if not run_dir.is_dir():
+        return _fail(EXIT_INPUT, f"run dir missing: {run_dir}")
+    try:
+        report = json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        return _fail(EXIT_INPUT, f"report.json unreadable: {error}")
+
+    if report.get("gate") != "pass" or report.get("status") != "complete":
+        reason = report.get("gate", "unknown")
+        return _fail(EXIT_BASELINE_MISMATCH, f"report is not pass-gated (gate={reason})")
+
+    target = BASELINES_ROOT / baseline_id
+    if target.exists():
+        return _fail(EXIT_BASELINE_MISMATCH, f"baseline already exists: {baseline_id}")
+    target.mkdir(parents=True, exist_ok=False)
+    for name in ("report.json", "summary.md", "request.json"):
+        source = run_dir / name
+        if source.is_file():
+            (target / name).write_bytes(source.read_bytes())
+    return EXIT_OK
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+USAGE = """usage:
+  eval/run.py run --request <request.json>
+  eval/run.py finalize --run-dir <run_dir> --human <human.jsonl>
+  eval/run.py baseline --run-dir <run_dir> --baseline-id <id>
+"""
+
+
+def main(argv: list[str]) -> int:
+    command = argv[0] if argv else ""
+    rest = argv[1:]
+    args = dict(zip(rest[::2], rest[1::2]))
+    if command == "run" and "--request" in argv:
+        return run(Path(args["--request"]))
+    if command == "finalize" and "--run-dir" in argv and "--human" in argv:
+        return finalize(Path(args["--run-dir"]), Path(args["--human"]))
+    if command == "baseline" and "--run-dir" in argv and "--baseline-id" in argv:
+        return baseline(Path(args["--run-dir"]), args["--baseline-id"])
+    print(USAGE, file=sys.stderr)
+    return EXIT_INPUT
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
