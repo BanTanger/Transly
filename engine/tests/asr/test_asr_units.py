@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 from pathlib import Path
 
@@ -9,6 +11,7 @@ import pytest
 
 from transly_engine.asr import (
     AsrRun,
+    DependencyError,
     EmptyMediaError,
     MissingModelError,
     NoAudioTrackError,
@@ -19,7 +22,16 @@ from transly_engine.asr import (
     run_transcribe_stage,
     run_vad_stage,
 )
+from transly_engine.asr.transcribe import run_transcribe
 from transly_engine.asr.fixtures import configure_test_fixtures
+from transly_engine.asr.model_assets import (
+    SILERO_VAD,
+    SILERO_VAD_GGML,
+    TURBO_CT2,
+    TURBO_GGML,
+    ModelAssets,
+    ModelRequirement,
+)
 
 FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures"
 
@@ -161,12 +173,18 @@ def test_silence_produces_no_cues():
     assert result["cues"] == []
 
 
-def test_sidecar_subtitle_produces_zero_cues():
-    media = FIXTURE_ROOT / "zh.wav"
-    # The zh.wav fixture has no sidecar .srt, so this asserts the subtitle
-    # precedence path directly through normalize_media (see above); transcription
-    # of a subtitle-carrying media never reaches the adapter.
-    assert not normalize_media(media).has_text_subtitle
+def test_sidecar_subtitle_produces_zero_cues(tmp_path):
+    # A media that really carries a sidecar text subtitle must short-circuit the
+    # audio path: no VAD/ASR adapter runs, so the cues are empty even when the
+    # models root is missing (any adapter call would raise MissingModelError).
+    media = tmp_path / "clip.wav"
+    shutil.copyfile(FIXTURE_ROOT / "zh.wav", media)
+    (tmp_path / "clip.srt").write_text(
+        "1\n00:00:00,000 --> 00:00:01,000\nhello\n", encoding="utf-8"
+    )
+    run = AsrRun(model_assets=resolve_model_assets(Path("/nonexistent-models")))
+    assert normalize_media(media).has_text_subtitle
+    assert run_transcribe_stage(run, media, "zh") == {"cues": []}
 
 
 # --- resume -----------------------------------------------------------------
@@ -187,6 +205,19 @@ def test_resume_emits_only_chunks_after_the_boundary():
     assert resumed_locators[0] not in locators[:-1]
 
 
+def test_resume_at_a_chunk_start_keeps_that_chunk():
+    # VAD chunks are non-overlapping absolute-time segments, so the commit
+    # boundary is a direct filter: a chunk that starts exactly at the boundary is
+    # not yet committed and is re-emitted, never dropped with the earlier chunk.
+    resumed = run_transcribe_stage(
+        run("zh.wav", "zh"), FIXTURE_ROOT / "zh.wav", "zh", resume_from_ms=500
+    )
+    assert [cue["locator"] for cue in resumed["cues"]] == [
+        "asr:v1:500-1500",
+        "asr:v1:1800-2800",
+    ]
+
+
 # --- model assets -----------------------------------------------------------
 
 
@@ -198,6 +229,79 @@ def test_missing_model_is_a_classified_pause():
         assets.require_turbo()
     with pytest.raises(MissingModelError):
         assets.require_vad()
+
+
+_FAKE_MEMBERS: dict[str, dict[str, bytes]] = {
+    "silero-vad-onnx": {"onnx/model_int8.onnx": b"onnx-vad"},
+    "silero-vad-ggml": {"ggml-silero-v5.1.2.bin": b"ggml-vad"},
+    "whisper-turbo-ct2": {
+        "model.bin": b"ct2-model",
+        "config.json": b"{}",
+        "tokenizer.json": b"{}",
+        "vocabulary.json": b"{}",
+    },
+    "whisper-turbo-ggml": {"ggml-large-v3-turbo.bin": b"ggml-turbo"},
+}
+
+
+def _granted_assets(tmp_path: Path, present: set[str]) -> ModelAssets:
+    """A fake catalog-consistent install with content-derived hashes.
+
+    Only the named model ids are installed; their receipts carry the fake bytes'
+    SHA-256 so ``_verify`` passes without real weights. Absent ids fall back to
+    the real catalog constants and simply never resolve.
+    """
+
+    root = tmp_path / "models"
+    requirements: dict[str, ModelRequirement] = {}
+    for model_id in present:
+        asset_dir = root / "installed" / model_id
+        files_dir = asset_dir / "files"
+        files: list[tuple[str, str]] = []
+        for relative, content in _FAKE_MEMBERS[model_id].items():
+            path = files_dir / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            files.append((relative, hashlib.sha256(content).hexdigest()))
+        asset_dir.mkdir(parents=True, exist_ok=True)
+        (asset_dir / "manifest.json").write_text(
+            json.dumps({"id": model_id}), encoding="utf-8"
+        )
+        requirements[model_id] = ModelRequirement(model_id, tuple(files))
+    return ModelAssets(
+        root=root,
+        silero_vad=requirements.get("silero-vad-onnx", SILERO_VAD),
+        silero_vad_ggml=requirements.get("silero-vad-ggml", SILERO_VAD_GGML),
+        turbo_ct2=requirements.get("whisper-turbo-ct2", TURBO_CT2),
+        turbo_ggml=requirements.get("whisper-turbo-ggml", TURBO_GGML),
+    )
+
+
+def test_ct2_variant_resolves_onnx_vad(tmp_path):
+    assets = _granted_assets(tmp_path, {"silero-vad-onnx", "whisper-turbo-ct2"})
+    turbo = assets.require_turbo()
+    assert turbo.variant == "ct2"
+    assert (turbo.model_dir / "model.bin").is_file()
+    assert (turbo.vad_dir / "onnx" / "model_int8.onnx").is_file()
+
+
+def test_ggml_variant_resolves_ggml_vad(tmp_path):
+    # A catalog-consistent ggml install (ggml VAD + ggml turbo) must not pause on
+    # a missing onnx VAD; it resolves the ggml variant with its own VAD.
+    assets = _granted_assets(tmp_path, {"silero-vad-ggml", "whisper-turbo-ggml"})
+    turbo = assets.require_turbo()
+    assert turbo.variant == "ggml"
+    assert (turbo.model_dir / "ggml-large-v3-turbo.bin").is_file()
+    assert (turbo.vad_dir / "ggml-silero-v5.1.2.bin").is_file()
+
+
+def test_ggml_only_install_is_a_missing_runtime(tmp_path):
+    # The ggml weights are granted but the whisper.cpp CLI is not bundled, so a
+    # ggml-only install is a DependencyError, never a ggml dir handed to CT2.
+    assets = _granted_assets(tmp_path, {"silero-vad-ggml", "whisper-turbo-ggml"})
+    normalized = normalize_media(FIXTURE_ROOT / "zh.wav")
+    with pytest.raises(DependencyError, match="whisper-cli"):
+        run_transcribe(normalized, [], assets, FIXTURE_ROOT / "zh.wav", None, "en")
 
 
 def test_real_path_without_fixture_and_without_weights_is_a_pause():

@@ -3,9 +3,12 @@
 Mirrors ``transly_engine.ocr.model_assets``: the adapter only proves the granted
 bytes match the admitted catalog. Silero VAD splits the audio; zh/yue run
 ``sensevoice-small-int8`` on CPU and every other language runs the platform
-``whisper-turbo`` variant (ggml or CT2). Real weights are not redistributed, so a
-missing model raises ``MissingModelError`` here and the driver classifies the
-pause instead of fabricating a transcript.
+``whisper-turbo`` variant. Only the CT2 variant has a Python runtime here
+(faster-whisper); the ggml variant needs the whisper.cpp ``whisper-cli`` binary,
+which the engine does not bundle, so a ggml-only install is a missing runtime.
+Real weights are not redistributed, so a missing model raises
+``MissingModelError`` here and the driver classifies the pause instead of
+fabricating a transcript.
 """
 
 from __future__ import annotations
@@ -21,10 +24,12 @@ __all__ = [
     "MODEL_IDS",
     "SENSEVOICE",
     "SILERO_VAD",
+    "SILERO_VAD_GGML",
     "TURBO_CT2",
     "TURBO_GGML",
     "ModelAssets",
     "ModelRequirement",
+    "TurboAssets",
     "resolve_model_assets",
 ]
 
@@ -97,6 +102,15 @@ SILERO_VAD = ModelRequirement(
         ),
     ),
 )
+SILERO_VAD_GGML = ModelRequirement(
+    model_id="silero-vad-ggml",
+    files=(
+        (
+            "ggml-silero-v5.1.2.bin",
+            "29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf",
+        ),
+    ),
+)
 SENSEVOICE = ModelRequirement(
     model_id="sensevoice-small-int8",
     files=(
@@ -142,8 +156,29 @@ TURBO_CT2 = ModelRequirement(
 )
 
 MODEL_IDS = frozenset(
-    {SILERO_VAD.model_id, SENSEVOICE.model_id, TURBO_GGML.model_id, TURBO_CT2.model_id}
+    {
+        SILERO_VAD.model_id,
+        SILERO_VAD_GGML.model_id,
+        SENSEVOICE.model_id,
+        TURBO_GGML.model_id,
+        TURBO_CT2.model_id,
+    }
 )
+
+
+@dataclass(frozen=True, slots=True)
+class TurboAssets:
+    """One resolved turbo variant: the runtime kind and its verified members.
+
+    ``variant`` is ``"ct2"`` (runs through faster-whisper) or ``"ggml"`` (needs
+    the whisper.cpp ``whisper-cli`` binary, which the engine does not bundle).
+    ``vad_dir`` is the Silero VAD dependency the variant declares in the catalog:
+    onnx for CT2, ggml for ggml.
+    """
+
+    variant: str
+    model_dir: Path
+    vad_dir: Path
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,28 +186,49 @@ class ModelAssets:
     """The verified asset set for one ASR run."""
 
     root: Path
+    silero_vad: ModelRequirement = SILERO_VAD
+    silero_vad_ggml: ModelRequirement = SILERO_VAD_GGML
+    sensevoice: ModelRequirement = SENSEVOICE
+    turbo_ggml: ModelRequirement = TURBO_GGML
+    turbo_ct2: ModelRequirement = TURBO_CT2
 
     def require_vad(self) -> Path:
-        return _verify(SILERO_VAD, self.root)
+        return _verify(self.silero_vad, self.root)
 
     def require_sensevoice(self) -> Path:
-        _verify(SILERO_VAD, self.root)
-        return _verify(SENSEVOICE, self.root)
+        _verify(self.silero_vad, self.root)
+        return _verify(self.sensevoice, self.root)
 
-    def require_turbo(self) -> Path:
-        """Return the platform turbo variant, preferring ggml then CT2.
+    def require_turbo(self) -> TurboAssets:
+        """Resolve the turbo variant the engine runtime can actually run.
 
-        A missing platform variant is a ``MissingModelError``, never a silent
-        switch to the other engine or to the cloud.
+        Only the CT2 variant has a runtime here (faster-whisper). The ggml
+        variant needs the whisper.cpp ``whisper-cli`` binary, which the engine
+        does not bundle, so a ggml-only install is classified as a missing
+        runtime by the transcribe adapter, never handed to CTranslate2. The VAD
+        dependency follows the catalog per variant: CT2 pairs with the ONNX
+        Silero VAD, ggml with the ggml Silero VAD.
         """
 
-        _verify(SILERO_VAD, self.root)
-        for requirement in (TURBO_GGML, TURBO_CT2):
-            try:
-                return _verify(requirement, self.root)
-            except MissingModelError:
-                continue
-        raise MissingModelError(TURBO_GGML.model_id)
+        try:
+            ct2_dir = _verify(self.turbo_ct2, self.root)
+        except MissingModelError:
+            ct2_dir = None
+        if ct2_dir is not None:
+            return TurboAssets(
+                variant="ct2",
+                model_dir=ct2_dir,
+                vad_dir=_verify(self.silero_vad, self.root),
+            )
+        try:
+            ggml_dir = _verify(self.turbo_ggml, self.root)
+        except MissingModelError:
+            raise MissingModelError(self.turbo_ct2.model_id)
+        return TurboAssets(
+            variant="ggml",
+            model_dir=ggml_dir,
+            vad_dir=_verify(self.silero_vad_ggml, self.root),
+        )
 
 
 def resolve_model_assets(root: Path) -> ModelAssets:

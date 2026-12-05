@@ -19,7 +19,6 @@ from .vad import SpeechChunk, run_vad
 
 __all__ = [
     "AsrRun",
-    "OVERLAP_MS",
     "SpeechChunk",
     "Transcription",
     "adapter_for",
@@ -27,19 +26,16 @@ __all__ = [
     "run_vad_stage",
 ]
 
-# A resumed run re-examines this much audio before the committed boundary so a
-# sentence that spans the boundary is still detected; the dedup filter below
-# drops any chunk already committed.
-OVERLAP_MS = 500
-
 
 def _resume_chunks(chunks: list[SpeechChunk], resume_from_ms: int) -> list[SpeechChunk]:
     """Drop chunks already committed; a chunk at the boundary is re-emitted once.
 
-    The locator is derived from the absolute source time, so a chunk can only be
-    committed once. Re-running VAD from ``resume_from_ms - OVERLAP_MS`` still
-    yields the same deterministic chunks; the filter removes every chunk that
-    starts before the committed boundary.
+    VAD chunks are deterministic, non-overlapping absolute-time segments: VAD
+    runs over the full normalized audio every time, so a resumed run yields the
+    same boundaries as the original and the commit boundary can be applied by a
+    direct filter. A chunk whose start is at or after the boundary is kept; a
+    chunk that starts before it is already committed and is dropped, so the same
+    sentence is never emitted twice.
     """
 
     return [chunk for chunk in chunks if chunk.start_ms >= resume_from_ms]

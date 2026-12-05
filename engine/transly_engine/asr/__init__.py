@@ -22,7 +22,7 @@ from .errors import (
 )
 from .model_assets import ModelAssets, resolve_model_assets
 from .normalize import NormalizedAudio, normalize_media, sidecar_subtitle
-from .pipeline import AsrRun, OVERLAP_MS, run_transcribe_stage, run_vad_stage
+from .pipeline import AsrRun, run_transcribe_stage, run_vad_stage
 from .transcribe import SENSEVOICE, TURBO, Transcription, adapter_for
 from .vad import SpeechChunk
 
@@ -35,7 +35,6 @@ __all__ = [
     "ModelAssets",
     "NoAudioTrackError",
     "NormalizedAudio",
-    "OVERLAP_MS",
     "SENSEVOICE",
     "SpeechChunk",
     "TURBO",

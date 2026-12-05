@@ -1,11 +1,12 @@
 """Language-routed ASR transcription (SenseVoice CPU / turbo) with a seam.
 
 zh/yue run ``sensevoice-small-int8`` on CPU; every other language runs the
-installed ``whisper-turbo`` platform variant. The route is a pure function of the
-BCP47 source language, so a wrong adapter for a language is a unit failure, not a
-runtime heuristic. The synthetic seam reads text and the adapter name from the
-same per-media fixture JSON the VAD seam uses, and is enabled only by the
-explicit ``--test-fixtures`` engine argument.
+installed ``whisper-turbo`` platform variant (CT2 through faster-whisper; the
+ggml variant is not bundled and classifies as a missing runtime). The route is a
+pure function of the BCP47 source language, so a wrong adapter for a language is
+a unit failure, not a runtime heuristic. The synthetic seam reads text and the
+adapter name from the same per-media fixture JSON the VAD seam uses, and is
+enabled only by the explicit ``--test-fixtures`` engine argument.
 """
 
 from __future__ import annotations
@@ -144,19 +145,26 @@ def _real_sensevoice(
 
 
 def _real_turbo(
-    normalized: NormalizedAudio, model_dir: Path, chunks: list[SpeechChunk]
+    normalized: NormalizedAudio, turbo: object, chunks: list[SpeechChunk]
 ) -> list[Transcription]:
-    """Run the turbo platform variant (faster-whisper over CT2).
+    """Run the resolved turbo platform variant.
+
+    The CT2 variant runs through faster-whisper. The ggml variant's weights are
+    granted but the whisper.cpp ``whisper-cli`` binary is not bundled with the
+    engine, so it is classified as a missing runtime, never a ggml directory
+    handed to CTranslate2.
 
     Real inference is exercised only when the granted weights are installed; the
     correctness of this path is NOT VERIFIED in this worktree.
     """
 
+    if turbo.variant == "ggml":  # type: ignore[attr-defined]
+        raise DependencyError("whisper-cli")
     try:
         from faster_whisper import WhisperModel
     except ImportError as error:  # pragma: no cover - dependency seam
         raise DependencyError("faster-whisper") from error
-    model = WhisperModel(str(model_dir), device="cpu", compute_type="int8")
+    model = WhisperModel(str(turbo.model_dir), device="cpu", compute_type="int8")  # type: ignore[attr-defined]
     transcriptions: list[Transcription] = []
     for chunk in chunks:
         segments, _info = model.transcribe(
@@ -197,5 +205,5 @@ def run_transcribe(
     if adapter == SENSEVOICE:
         model_dir = model_assets.require_sensevoice()  # raises MissingModelError
         return _real_sensevoice(normalized, model_dir, chunks)
-    model_dir = model_assets.require_turbo()  # raises MissingModelError
-    return _real_turbo(normalized, model_dir, chunks)
+    turbo = model_assets.require_turbo()  # raises MissingModelError
+    return _real_turbo(normalized, turbo, chunks)
