@@ -1,0 +1,4 @@
+# Generated device evidence (driver scenario transcripts) is never committed;
+# the files here are reproduced by the verification command at run time.
+*
+!.gitignore
