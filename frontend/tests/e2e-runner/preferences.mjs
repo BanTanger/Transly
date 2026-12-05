@@ -200,22 +200,23 @@ async function main() {
     await new Promise((done) => setTimeout(done, 600));
   }
 
-  if (captureError !== null) {
+  if (locked) {
+    const reason =
+      captureError === null
+        ? "NOT VERIFIED: session locked; the screen was captured but the Preferences window is not composited"
+        : `NOT VERIFIED: session locked; ${bounds === null ? captureError : `screencapture -l ${bounds.id} failed: ${captureError}`}`;
+    record("H3 screenshot", null, reason);
+    record("H4 five categories", null, reason);
+    record("H5 theme heading", null, reason);
+    record("H5 theme grid", null, reason);
+    record("H6 general controls", null, reason);
+  } else if (captureError !== null) {
     const exact = bounds === null ? captureError : `screencapture -l ${bounds.id} failed: ${captureError}`;
-    if (locked) {
-      const reason = `NOT VERIFIED: session locked; ${exact}`;
-      record("H3 screenshot", null, reason);
-      record("H4 five categories", null, reason);
-      record("H5 theme heading", null, reason);
-      record("H5 theme grid", null, reason);
-      record("H6 general controls", null, reason);
-    } else {
-      record("H3 screenshot", false, exact);
-      record("H4 five categories", null, `NOT VERIFIED: no window screenshot (${exact})`);
-      record("H5 theme heading", null, `NOT VERIFIED: no window screenshot (${exact})`);
-      record("H5 theme grid", null, `NOT VERIFIED: no window screenshot (${exact})`);
-      record("H6 general controls", null, `NOT VERIFIED: no window screenshot (${exact})`);
-    }
+    record("H3 screenshot", false, exact);
+    record("H4 five categories", null, `NOT VERIFIED: no window screenshot (${exact})`);
+    record("H5 theme heading", null, `NOT VERIFIED: no window screenshot (${exact})`);
+    record("H5 theme grid", null, `NOT VERIFIED: no window screenshot (${exact})`);
+    record("H6 general controls", null, `NOT VERIFIED: no window screenshot (${exact})`);
   } else if (existsSync(screenshot)) {
     const luma = averageLuma(screenshot);
     record("H3 screenshot", luma !== null && luma > 8, luma === null ? "luma unreadable" : `YAVG=${luma.toFixed(1)}`);

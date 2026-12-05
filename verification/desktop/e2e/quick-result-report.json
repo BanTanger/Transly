@@ -1,7 +1,7 @@
 {
   "build_id": "964ef3005e4c-release-20261205T195513Z",
   "suite": "quick-result",
-  "started_at": "2026-12-05T20:32:01.632Z",
+  "started_at": "2026-12-05T20:35:03.519Z",
   "results": [
     {
       "name": "Q0 registry in sync",
@@ -30,18 +30,18 @@
     },
     {
       "name": "Q5 overlay text",
-      "ok": null,
-      "detail": "NOT VERIFIED: session locked; AX driver failed: Error: spawnSync /var/folders/lq/6zwjcw7j78n4x1kv164fbszw0000ks/T/transly-ui-driver ETIMEDOUT"
+      "ok": true,
+      "detail": "原文=true 今日は晴れです=true"
     },
     {
       "name": "Q6 screenshot OCR overlay",
       "ok": null,
-      "detail": "NOT VERIFIED: no OCR model and no real screen region; session locked"
+      "detail": "NOT VERIFIED: no OCR model and no calibrated screen region"
     },
     {
       "name": "Q7 cancel then late result",
       "ok": null,
-      "detail": "NOT VERIFIED: session locked; no window interaction to cancel a late result"
+      "detail": "NOT VERIFIED: this suite drives no cancel/late-result window interaction"
     },
     {
       "name": "Q8 no engine residue",

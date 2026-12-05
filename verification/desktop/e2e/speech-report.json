@@ -1,7 +1,7 @@
 {
   "build_id": "964ef3005e4c-release-20261205T195513Z",
   "suite": "speech",
-  "started_at": "2026-12-05T20:32:04.330Z",
+  "started_at": "2026-12-05T20:35:03.630Z",
   "results": [
     {
       "name": "S0 registry in sync",
@@ -31,12 +31,12 @@
     {
       "name": "S5 subtitle bar real window",
       "ok": null,
-      "detail": "NOT VERIFIED: session locked; no subtitle-bar window to observe"
+      "detail": "NOT VERIFIED: no recording session drives a subtitle-bar window"
     },
     {
       "name": "S6 screen calibration (region + OCR match)",
       "ok": null,
-      "detail": "NOT VERIFIED: no OCR model and no real screen region; session locked"
+      "detail": "NOT VERIFIED: no OCR model and no calibrated screen region"
     },
     {
       "name": "S7 unsaved recording leaves no history/audio",

@@ -44,17 +44,18 @@ SHA-256 与 `frozen-packages.json` 均未变。
 ## E2E（964ef30，variant-A）
 
 五个套件的机器可读报告在 `e2e/`，由 `frontend/tests/e2e-runner/host.mjs`
-在冻结包 A 上生成。报告里 `ok` 是三态：`true` = PASS，`false` = FAIL，
-`null` = NOT VERIFIED（环境阻止观测，不是产品失败）。套件整体结论为
-UNVERIFIED 时仍可能有 FAIL 门；下表逐门列出。
+在冻结包 A 上、解锁的桌面会话（`IOConsoleLocked=No`）生成。报告里 `ok` 是
+三态：`true` = PASS，`false` = FAIL，`null` = NOT VERIFIED（环境阻止观测，
+不是产品失败）。会话锁定时窗口截图 / AX 门会记为 `not_verified` 并写明
+`screencapture -l` 或 AX 的确切失败原因；更早的锁定会话记录已被本次重跑取代。
 
 | 套件 | 报告 | PASS | FAIL | NOT VERIFIED |
 |---|---|---|---|---|
-| host | `e2e/host-report.json` | H0–H4, H7 | — | H5, H6（会话锁定；`screencapture -l <window>` 报 `could not create image from window`） |
-| preferences | `e2e/preferences-report.json` | H0, H0b, H1, H7 | H2（实测 648×470，期望 720×520） | H3, H4, H5 theme heading, H5 theme grid, H6（会话锁定） |
-| glossary-history | `e2e/glossary-history-report.json` | G0–G4, G6 | — | G5（会话锁定；AX `list-buttons` 无 术语/历史） |
-| quick-result | `e2e/quick-result-report.json` | Q0–Q4, Q8 | — | Q5（会话锁定；AX `texts` 超时）, Q6（无 OCR 模型/真实屏幕区域）, Q7（无窗口交互） |
-| speech | `e2e/speech-report.json` | S0–S2 | — | S3–S7（无真实音频设备/OCR 模型或窗口观测） |
+| host | `e2e/host-report.json` | H0–H7 | — | — |
+| preferences | `e2e/preferences-report.json` | H0, H0b, H1–H7（含 720×521 尺寸） | — | — |
+| glossary-history | `e2e/glossary-history-report.json` | G0–G6 | — | — |
+| quick-result | `e2e/quick-result-report.json` | Q0–Q5, Q8 | — | Q6（无 OCR 模型/校准屏幕区域）, Q7（套件未驱动取消+迟到结果窗口交互） |
+| speech | `e2e/speech-report.json` | S0–S2 | — | S3–S7（无真实音频设备/录音会话/OCR 模型/屏幕区域） |
 
 在 `frontend/` 下复跑（`--out` 指向本目录的 `e2e/`）：
 

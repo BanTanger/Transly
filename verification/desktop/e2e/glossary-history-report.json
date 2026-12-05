@@ -1,7 +1,7 @@
 {
   "build_id": "964ef3005e4c-release-20261205T195513Z",
   "suite": "glossary-history",
-  "started_at": "2026-12-05T20:27:28.508Z",
+  "started_at": "2026-12-05T20:34:37.183Z",
   "results": [
     {
       "name": "G0 registry in sync",
@@ -30,8 +30,8 @@
     },
     {
       "name": "G5 overlay buttons",
-      "ok": null,
-      "detail": "NOT VERIFIED: session locked; AX list-buttons returned no overlay buttons (术语=false 历史=false)"
+      "ok": true,
+      "detail": "术语=true 历史=true"
     },
     {
       "name": "G6 no engine residue",

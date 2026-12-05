@@ -333,16 +333,18 @@ async function main() {
     }
   }
   const locked = sessionLocked();
-  if (captureError !== null) {
+  if (locked) {
+    const reason =
+      captureError === null
+        ? "NOT VERIFIED: session locked; the screen was captured but the app window is not composited"
+        : `NOT VERIFIED: session locked; ${windowId === null ? "screencapture the screen" : `screencapture -l ${windowId}`} failed: ${captureError}`;
+    record("H5 screenshot", null, reason);
+    record("H6 surface text", null, reason);
+  } else if (captureError !== null) {
     const target = windowId === null ? "the screen" : `-l ${windowId}`;
     const exact = `screencapture ${target} failed: ${captureError}`;
-    if (locked) {
-      record("H5 screenshot", null, `NOT VERIFIED: session locked; ${exact}`);
-      record("H6 surface text", null, `NOT VERIFIED: session locked; no window screenshot (${exact})`);
-    } else {
-      record("H5 screenshot", false, exact);
-      record("H6 surface text", null, `NOT VERIFIED: no window screenshot (${exact})`);
-    }
+    record("H5 screenshot", false, exact);
+    record("H6 surface text", null, `NOT VERIFIED: no window screenshot (${exact})`);
   } else if (existsSync(screenshot)) {
     const luma = averageLuma(screenshot);
     record(
@@ -571,8 +573,8 @@ async function runQuickResult() {
     }
   }
 
-  record("Q6 screenshot OCR overlay", null, "NOT VERIFIED: no OCR model and no real screen region; session locked");
-  record("Q7 cancel then late result", null, "NOT VERIFIED: session locked; no window interaction to cancel a late result");
+  record("Q6 screenshot OCR overlay", null, "NOT VERIFIED: no OCR model and no calibrated screen region");
+  record("Q7 cancel then late result", null, "NOT VERIFIED: this suite drives no cancel/late-result window interaction");
 
   if (!options.keepOpen) {
     try { run("osascript", ["-e", 'quit app "Transly"']); } catch { /* fall through to kill */ }
@@ -654,12 +656,12 @@ async function runSpeech() {
   record(
     "S5 subtitle bar real window",
     null,
-    "NOT VERIFIED: session locked; no subtitle-bar window to observe",
+    "NOT VERIFIED: no recording session drives a subtitle-bar window",
   );
   record(
     "S6 screen calibration (region + OCR match)",
     null,
-    "NOT VERIFIED: no OCR model and no real screen region; session locked",
+    "NOT VERIFIED: no OCR model and no calibrated screen region",
   );
   record(
     "S7 unsaved recording leaves no history/audio",
