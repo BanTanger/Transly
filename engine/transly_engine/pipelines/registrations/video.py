@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +36,8 @@ from transly_engine.video.adapters import DependencyError as VideoDependencyErro
 from transly_engine.video.cookies.errors import VideoLinkError
 from transly_engine.video.resolve import MediaError, MediaInfo, SubtitleChoice, probe_local_file, resolve_link
 from transly_engine.video.worker import (
+    SUBTITLE_CANDIDATE_TIMEOUT_SECONDS,
+    SUBTITLE_TOTAL_TIMEOUT_SECONDS,
     cleanup as worker_cleanup,
     download_audio as worker_download_audio,
     download_subtitle as worker_download_subtitle,
@@ -298,6 +301,7 @@ def parse_subtitle(context: Any) -> Mapping[str, Any]:
 
     candidates = list(job.candidates) or ([job.choice] if job.choice is not None else [])
     start = 0
+    started = time.monotonic()
     if job.subtitle_path is not None:
         try:
             cues = _parse_cues(job.subtitle_path, job.choice.language if job.choice else None)
@@ -309,6 +313,9 @@ def parse_subtitle(context: Any) -> Mapping[str, Any]:
         start = 1
 
     for candidate in candidates[start:]:
+        if time.monotonic() - started > SUBTITLE_TOTAL_TIMEOUT_SECONDS:
+            _failure(MediaError(VideoLinkError.TIMEOUT, detail="subtitle fetch timed out"))
+        candidate_started = time.monotonic()
         try:
             path = worker_download_subtitle(
                 candidate, work_dir, cancel, adapters["downloader"]
@@ -324,7 +331,9 @@ def parse_subtitle(context: Any) -> Mapping[str, Any]:
         try:
             cues = _parse_cues(path, candidate.language)
         except (OSError, ValueError):
-            continue
+            cues = []
+        if time.monotonic() - candidate_started > SUBTITLE_CANDIDATE_TIMEOUT_SECONDS:
+            _failure(MediaError(VideoLinkError.TIMEOUT, detail="subtitle candidate timed out"))
         if cues:
             _write_cues(context, "parse_subtitle", cues)
             return {}

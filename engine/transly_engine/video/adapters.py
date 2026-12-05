@@ -37,6 +37,8 @@ from transly_engine.video.resolve import (
     assert_public_target,
 )
 from transly_engine.video.worker import (
+    AUDIO_TIMEOUT_SECONDS,
+    METADATA_TIMEOUT_SECONDS,
     MIN_FREE_SPACE,
     SOCKET_TIMEOUT_SECONDS,
     STALL_TIMEOUT_SECONDS,
@@ -210,7 +212,8 @@ def real_downloader() -> Callable[[str, Path], Path]:
         target = work_dir / _download_name(url)
         request = urllib.request.Request(url, headers={"User-Agent": "transly-video/1"})
         written = 0
-        last_byte_at = time.monotonic()
+        started = time.monotonic()
+        last_byte_at = started
         try:
             with urllib.request.urlopen(request, timeout=SOCKET_TIMEOUT_SECONDS) as response:
                 with open(target, "wb") as out:
@@ -221,6 +224,8 @@ def real_downloader() -> Callable[[str, Path], Path]:
                         out.write(chunk)
                         written += len(chunk)
                         now = time.monotonic()
+                        if now - started > AUDIO_TIMEOUT_SECONDS:
+                            raise MediaError(VideoLinkError.TIMEOUT, detail="download wall clock exceeded")
                         if now - last_byte_at > STALL_TIMEOUT_SECONDS:
                             raise MediaError(VideoLinkError.TIMEOUT, detail="download stalled")
                         last_byte_at = now
@@ -373,11 +378,14 @@ def real_extractor() -> Callable[[str, str], MediaInfo]:
             options["cookiesfrombrowser"] = (browser, None, None, None)
 
         assert_public_target(_host(url) or url)
+        started = time.monotonic()
         try:
             with YoutubeDL(options) as ydl:
                 current_url, ie_key = url, None
                 info: Mapping | None = None
                 for _hop in range(_MAX_REDIRECT_HOPS):
+                    if time.monotonic() - started > METADATA_TIMEOUT_SECONDS:
+                        raise MediaError(VideoLinkError.TIMEOUT, detail="metadata extraction timed out")
                     info = ydl.extract_info(current_url, download=False, ie_key=ie_key, process=False)
                     kind = info.get("_type", "video") if isinstance(info, Mapping) else "video"
                     if kind in ("playlist", "multi_video") or (isinstance(info, Mapping) and "entries" in info):
