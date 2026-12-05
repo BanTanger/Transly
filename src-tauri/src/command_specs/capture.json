@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "surface": "host",
+  "commands": [
+    {"name": "capture_get_state", "implementation": "transly_app::commands::capture::invoke"},
+    {"name": "capture_request_permission", "implementation": "transly_app::commands::capture::invoke"},
+    {"name": "capture_bind_shortcut", "implementation": "transly_app::commands::capture::invoke"},
+    {"name": "capture_screenshot", "implementation": "transly_app::commands::capture::invoke"},
+    {"name": "capture_read_selection", "implementation": "transly_app::commands::capture::invoke"},
+    {"name": "capture_translate_clipboard", "implementation": "transly_app::commands::capture::invoke"}
+  ]
+}

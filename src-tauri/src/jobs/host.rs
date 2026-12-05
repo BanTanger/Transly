@@ -56,6 +56,9 @@ pub struct JobHostConfig {
     /// OS credential store for BYOK provider keys. The key never reaches the
     /// database or the WebView; only this store holds it.
     pub secrets: Arc<dyn SecretStore>,
+    /// The native-capture seam (T12). The shipped app injects the real FFI
+    /// platform; tests and the driver inject [`transly_capture::FakePlatform`].
+    pub capture: Arc<dyn transly_capture::Platform>,
 }
 
 impl JobHostConfig {
@@ -70,6 +73,7 @@ impl JobHostConfig {
             dispatcher: None,
             supervisor: None,
             secrets: Arc::from(default_store()),
+            capture: Arc::new(transly_capture::FakePlatform::new()),
         }
     }
 
@@ -105,6 +109,11 @@ impl JobHostConfig {
 
     pub fn with_dispatcher(mut self, dispatcher: Arc<dyn StageDispatch>) -> Self {
         self.dispatcher = Some(dispatcher);
+        self
+    }
+
+    pub fn with_capture(mut self, capture: Arc<dyn transly_capture::Platform>) -> Self {
+        self.capture = capture;
         self
     }
 }
@@ -167,6 +176,7 @@ pub(crate) struct Host {
     pub(crate) observations: Mutex<Vec<ModelCallObservation>>,
     pub(crate) stopping: AtomicBool,
     pub(crate) secrets: Arc<dyn SecretStore>,
+    pub(crate) capture: crate::commands::capture::CaptureState,
 }
 
 impl Host {
@@ -354,6 +364,7 @@ impl JobHost {
             observations: Mutex::new(Vec::new()),
             stopping: AtomicBool::new(false),
             secrets: config.secrets,
+            capture: crate::commands::capture::CaptureState::new(config.capture),
         });
 
         recover::interrupt_stale(&host)?;
