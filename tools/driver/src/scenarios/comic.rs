@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use transly_app::jobs::{
     InputSubtype, StageCall, StageDispatch, StageFailure, StageObserver,
 };
-use transly_app::PipelineDispatcher;
+use transly_app::{produce_page_manifest, PipelineDispatcher};
 use transly_core::{
     Digest, EmptyPayload, ErrorCode, Id, InputAssetRef, InputAssetTag, InputRef, JobOptions,
     Label, Lang, OutputFormat, Pipeline, Quality, Stage, UnitOutput, UnitPayload, UnitSpec,
@@ -263,6 +263,61 @@ fn write_manifest(workspace: &Path, job_id: &Id, kind: &str) -> Result<(), Strin
     .map_err(|error| format!("write page manifest {}: {error}", path.display()))
 }
 
+/// Write a real 64x64 checkerboard page the engine reads as a textured bubble.
+fn write_textured_probe_image(workspace: &Path) -> Result<PathBuf, String> {
+    let path = workspace.join("probe-textured.ppm");
+    let (width, height) = (64usize, 64usize);
+    let mut bytes = format!("P6\n{width} {height}\n255\n").into_bytes();
+    for y in 0..height {
+        for x in 0..width {
+            let value = if ((x / 8) + (y / 8)) % 2 == 0 {
+                200u8
+            } else {
+                60u8
+            };
+            bytes.extend_from_slice(&[value, value, value]);
+        }
+    }
+    std::fs::write(&path, bytes)
+        .map_err(|error| format!("write textured probe image: {error}"))?;
+    Ok(path)
+}
+
+/// Materialize a valid product manifest for one textured block from T13 OCR
+/// output, so a missing LaMa weight is the only pause (never a manifest error).
+fn write_probe_manifest(workspace: &Path, job_id: &Id) -> Result<(), String> {
+    let image = write_textured_probe_image(workspace)?;
+    let ocr = json!({
+        "width": 64,
+        "height": 64,
+        "blocks": [
+            {
+                "locator": "image:v1:block:0",
+                "source_text": "こんにちは",
+                "polygon": [[0.125, 0.125], [0.875, 0.125], [0.875, 0.875], [0.125, 0.875]],
+                "bbox": [0.125, 0.125, 0.875, 0.875],
+                "writing_mode": "horizontal_ltr"
+            }
+        ]
+    });
+    let ocr_path = workspace.join(format!("ocr-{job_id}.json"));
+    std::fs::write(
+        &ocr_path,
+        serde_json::to_vec_pretty(&ocr)
+            .map_err(|error| format!("encode probe OCR output: {error}"))?,
+    )
+    .map_err(|error| format!("write probe OCR output: {error}"))?;
+    produce_page_manifest(
+        workspace,
+        job_id,
+        &image.to_string_lossy(),
+        &[("image:v1:block:0".to_owned(), "你好".to_owned())],
+        &[],
+    )
+    .map_err(|error| format!("produce the probe page manifest: {error}"))?;
+    Ok(())
+}
+
 fn execute(config: &Config) -> Result<(), String> {
     let workspace = match &config.workspace {
         Some(path) => path.clone(),
@@ -349,7 +404,7 @@ fn execute(config: &Config) -> Result<(), String> {
     )
     .map_err(|error| format!("start engine: {error}"))?;
     let missing_job = id();
-    write_manifest(&workspace, &missing_job, "textured")?;
+    write_probe_manifest(&workspace, &missing_job)?;
     let missing_unit = unit_spec(Stage::RepairImage);
     let missing_refs = input_refs(&asset_id);
     let missing_options = options(OutputFormat::None);
@@ -451,13 +506,28 @@ fn assert_qa(result: &Value) -> Result<(), String> {
         .iter()
         .filter_map(|issue| issue.get("code").and_then(Value::as_str))
         .collect();
-    if !codes.contains(&"OVERFLOW") {
-        return Err(format!("expected an OVERFLOW diagnostic, got {codes:?}"));
+    for expected in ["OVERFLOW", "VERTICAL_PUNCTUATION", "MISSING_GLYPH"] {
+        if !codes.contains(&expected) {
+            return Err(format!("expected a {expected} diagnostic, got {codes:?}"));
+        }
     }
-    if !codes.contains(&"VERTICAL_PUNCTUATION") {
-        return Err(format!(
-            "expected a VERTICAL_PUNCTUATION diagnostic, got {codes:?}"
-        ));
+    // Rendered-pixel presence: the uncropped glyph mask must have recorded ink,
+    // so a blank synthetic-font success (tofu) cannot pass.
+    let ink_pixels = result
+        .get("ink_pixels")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    if ink_pixels == 0 {
+        return Err("typeset drew no ink; rendered-pixel presence is missing".to_owned());
+    }
+    // The uncropped glyph mask artifact itself must exist and be non-empty.
+    let mask_path = result
+        .get("mask_path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "typeset artifact has no mask_path".to_owned())?;
+    let path = Path::new(mask_path);
+    if !path.is_file() || path.metadata().map(|m| m.len()).unwrap_or(0) == 0 {
+        return Err(format!("uncropped glyph mask was not written at {mask_path}"));
     }
     Ok(())
 }

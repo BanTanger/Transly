@@ -240,6 +240,7 @@ pub enum PipelineDispatchError {
     Engine(transly_runtime::engine::EngineError),
     Llm(transly_runtime::llm::LlmError),
     InvalidOutput(&'static str),
+    PageManifest(crate::pipeline_handlers::image::PageManifestError),
 }
 
 impl std::fmt::Display for PipelineDispatchError {
@@ -269,6 +270,7 @@ impl std::fmt::Display for PipelineDispatchError {
             Self::Engine(error) => write!(formatter, "engine segment failed: {error}"),
             Self::Llm(error) => write!(formatter, "translation failed: {error}"),
             Self::InvalidOutput(reason) => write!(formatter, "invalid stage output: {reason}"),
+            Self::PageManifest(error) => write!(formatter, "page manifest unavailable: {error}"),
         }
     }
 }
