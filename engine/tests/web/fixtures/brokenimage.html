@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Broken image fixture</title>
+</head>
+<body>
+  <article>
+    <h1>An article with a broken image</h1>
+    <p>This article body carries enough real prose to be a substantial static page, so the extractor accepts it without rendering, and the failure of one image never undoes the translatable text.</p>
+    <p>A second paragraph continues the point: the missing image is recorded as an asset warning while the heading and these paragraphs survive intact.</p>
+    <p>A third paragraph guarantees the body clears the extraction threshold even after boilerplate removal.</p>
+    <img src="/images/good.png" alt="a good image">
+    <img src="/images/broken-missing.png" alt="an image whose download fails">
+  </article>
+</body>
+</html>

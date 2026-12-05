@@ -17,3 +17,6 @@ pub(crate) mod subtitle;
 
 #[path = "pipeline_handlers/text.rs"]
 pub(crate) mod text;
+
+#[path = "pipeline_handlers/web.rs"]
+pub(crate) mod web;

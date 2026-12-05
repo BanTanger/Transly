@@ -9,5 +9,6 @@ from transly_engine.pipelines.registrations import image as _image
 from transly_engine.pipelines.registrations import ocr as _ocr
 from transly_engine.pipelines.registrations import subtitle as _subtitle
 from transly_engine.pipelines.registrations import text as _text
+from transly_engine.pipelines.registrations import web as _web
 
-REGISTRATIONS = (_asr, _image, _ocr, _subtitle, _text,)
+REGISTRATIONS = (_asr, _image, _ocr, _subtitle, _text, _web,)

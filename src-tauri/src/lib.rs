@@ -27,6 +27,10 @@ pub use pipeline_dispatch::PipelineDispatcher;
 pub use pipeline_handlers::image::{
     produce_page_manifest, PageManifest, PageManifestError,
 };
+pub use pipeline_handlers::web::{
+    produce_web_manifest, read_fetch_images_outcome, FetchImagesOutcome, WebManifest,
+    WebManifestError,
+};
 
 use tauri::{Emitter, Manager, Runtime};
 

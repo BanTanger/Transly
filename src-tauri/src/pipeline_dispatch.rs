@@ -25,7 +25,7 @@ use crate::jobs::{
 };
 use crate::pipeline_registry::{
     AsrDispatch, ImageDispatch, InputSubtype, OcrDispatch, PipelineDispatchError, PipelineRegistry,
-    RouteKey, SegmentDispatch, StageHandler, TranslateDispatch,
+    RouteKey, SegmentDispatch, StageHandler, TranslateDispatch, WebDispatch,
 };
 
 /// Facade over one validated registry. Construction is infallible so the
@@ -172,6 +172,15 @@ impl StageDispatch for PipelineDispatcher {
             }
             (StageHandler::Export(handler), Stage::Export) => {
                 dispatch_image(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::ResolveLink(handler), Stage::ResolveLink) => {
+                dispatch_web(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::ExtractWeb(handler), Stage::ExtractWeb) => {
+                dispatch_web(handler, call, key).map(UnitOutput::Empty)
+            }
+            (StageHandler::FetchImages(handler), Stage::FetchImages) => {
+                dispatch_web(handler, call, key).map(UnitOutput::Empty)
             }
             (handler, _) => Err(failure(PipelineDispatchError::HandlerStageMismatch {
                 key,
@@ -335,11 +344,40 @@ fn dispatch_image(
     .map_err(failure)
 }
 
+/// The web stages run the Python adapter on the workspace URL state; 300 s
+/// matches the segment budget so a slow render does not time out a page mid-run.
+const WEB_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn dispatch_web(
+    handler: crate::pipeline_registry::WebHandler,
+    call: StageCall<'_>,
+    key: RouteKey,
+) -> Result<EmptyPayload, StageFailure> {
+    let unit = call.unit;
+    if !matches!(unit.payload, UnitPayload::Empty(_)) {
+        return Err(invalid_argument("stage.payload"));
+    }
+    handler(WebDispatch {
+        key,
+        supervisor: call.supervisor,
+        job_id: call.job_id.clone(),
+        generation: call.generation,
+        unit_key: unit.unit_key.clone(),
+        input_fingerprint: unit.input_fingerprint.clone(),
+        execution_fingerprint: unit.execution_fingerprint.clone(),
+        input_refs: call.input_refs.to_vec(),
+        options: call.options.clone(),
+        deadline: WEB_DEADLINE,
+    })
+    .map_err(failure)
+}
+
 fn registry_subtype(subtype: &JobInputSubtype) -> InputSubtype {
     match subtype {
         JobInputSubtype::Text => InputSubtype::Text,
         JobInputSubtype::Page => InputSubtype::Page,
         JobInputSubtype::Audio => InputSubtype::Audio,
+        JobInputSubtype::Web => InputSubtype::Web,
     }
 }
 
@@ -392,6 +430,11 @@ fn failure(error: PipelineDispatchError) -> StageFailure {
         PipelineDispatchError::PageManifest(_) => StageFailure {
             code: ErrorCode::SourceUnavailable,
             message_key: "stage.page_manifest_unavailable",
+            retryable: false,
+        },
+        PipelineDispatchError::WebManifest(_) => StageFailure {
+            code: ErrorCode::SourceUnavailable,
+            message_key: "stage.web_manifest_unavailable",
             retryable: false,
         },
     }
