@@ -7,3 +7,5 @@ description = "Screenshot, selection, clipboard, audio and display geometry for 
 
 [dependencies]
 transly-core = { path = "../core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
