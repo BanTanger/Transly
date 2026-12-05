@@ -41,7 +41,7 @@ from transly_engine.web.pipeline import (
     run_fetch_images,
     run_resolve_link,
 )
-from transly_engine.web.types import WebDocument
+from transly_engine.web.types import WebDocument, redact_query
 
 __all__ = ["ROUTES", "extract_web", "fetch_images", "resolve_link"]
 
@@ -179,15 +179,16 @@ def fetch_images(context: Any) -> Mapping[str, Any]:
         {
             "downloaded": [
                 {
-                    "src": image.src,
+                    "src": redact_query(image.src),
                     "content_type": image.content_type,
                     "byte_size": len(image.bytes),
                 }
                 for image in downloaded
             ],
-            "failed": failed,
+            "failed": [redact_query(source) for source in failed],
             "warnings": [
-                {"code": "ASSET_MISSING", "message": source} for source in failed
+                {"code": "ASSET_MISSING", "message": redact_query(source)}
+                for source in failed
             ],
         },
     )

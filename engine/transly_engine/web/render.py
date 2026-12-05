@@ -3,7 +3,7 @@
 A static extraction that comes back empty or near-empty is the SPA signal: the
 content is populated by JavaScript, so the page must be rendered first. The
 renderer launches a *new* browser context through Playwright, reusing an
-installed supported system browser (Chrome, Edge or Safari) and never attaching
+installed supported system browser (Chrome or Edge) and never attaching
 a user profile, storage state or cookie jar. The rendered DOM is then handed
 back to the extractor; no original script runs outside that throwaway context.
 
@@ -20,10 +20,13 @@ from .errors import BrowserNotFoundError, DependencyError
 
 __all__ = ["detect_supported_browser", "render_spa"]
 
+# Only Chromium channels are driven: Playwright launches Chrome/Edge over CDP,
+# which is the real system browser. Safari has no supported CDP channel, so it
+# is deliberately absent rather than silently launching Playwright's bundled
+# WebKit (a different engine from the user's Safari).
 _BROWSER_CANDIDATES = (
     ("chrome", "google-chrome", "chrome", "Google Chrome"),
     ("edge", "msedge", "microsoft-edge", "Microsoft Edge"),
-    ("safari", "safari", "Safari", "Safari"),
 )
 
 
@@ -34,8 +37,8 @@ def _macos_app_bundle(name: str) -> Path:
 def detect_supported_browser() -> str | None:
     """Return the channel name of a supported system browser, or ``None``.
 
-    Chromium channels (Chrome, Edge) are preferred because Playwright drives
-    them headless over CDP; Safari is accepted only as a last resort.
+    Chromium channels (Chrome, Edge) are supported because Playwright drives
+    them headless over CDP; a system with neither returns ``None``.
     """
 
     for channel, command, _alt, app in _BROWSER_CANDIDATES:
@@ -46,7 +49,7 @@ def detect_supported_browser() -> str | None:
     return None
 
 
-_SUPPORTED_CHANNELS = frozenset({"chrome", "edge", "safari"})
+_SUPPORTED_CHANNELS = frozenset({"chrome", "edge"})
 
 
 def render_spa(url: str, *, channel: str | None = None) -> str:
@@ -66,12 +69,9 @@ def render_spa(url: str, *, channel: str | None = None) -> str:
         raise DependencyError("playwright is not installed") from error
     try:
         with sync_playwright() as playwright:
-            if browser in ("chrome", "edge"):
-                context = playwright.chromium.launch(
-                    channel=browser, headless=True
-                ).new_context()
-            else:
-                context = playwright.webkit.launch().new_context()
+            context = playwright.chromium.launch(
+                channel=browser, headless=True
+            ).new_context()
             try:
                 page = context.new_page()
                 page.goto(url, wait_until="networkidle", timeout=30_000)

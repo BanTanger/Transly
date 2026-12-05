@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from transly_engine.web.extract import parse_blocks
+from transly_engine.web.extract import extract_body, parse_blocks, struct_to_document
+from transly_engine.web.types import redact_query, WebUnit
 
 
 HTML = """\
@@ -65,3 +66,56 @@ def test_heading_levels_and_list_ordering():
 def test_empty_html_yields_no_units():
     assert parse_blocks("") == ()
     assert parse_blocks("<html><body></body></html>") == ()
+
+
+REAL_HTML = """\
+<html><head><title>Real Article</title></head><body><article>
+<h1>Real Heading One</h1>
+<p>This is a real paragraph with enough words that the extractor keeps it.</p>
+<h2>Second section</h2>
+<p>Another paragraph that survives boilerplate removal.</p>
+<table><tr><th>Term</th><th>Meaning</th></tr><tr><td>alpha</td><td>beta</td></tr></table>
+<ul><li>first item</li><li>second item</li></ul>
+<img src="/images/cover.png" alt="the cover image">
+</article></body></html>
+"""
+
+
+def test_real_extract_body_preserves_headings_tables_lists_images():
+    # The real Trafilatura extractor returns an lxml body in its own tag shape
+    # (<head rend>, <row>/<cell>, <list>/<item>, <graphic>); extract_body must
+    # serialize it and struct_to_document must map every one of those tags back
+    # to the ordered structural units.
+    body, metadata = extract_body(REAL_HTML, "https://article.test/real")
+    assert isinstance(body, str)
+    assert metadata["title"] == "Real Heading One"
+    document = struct_to_document(
+        body, url="https://article.test/real", title=metadata["title"] or ""
+    )
+    kinds = [unit.kind for unit in document.units]
+    assert "heading" in kinds and "paragraph" in kinds
+    assert kinds.count("table_cell") == 4
+    assert kinds.count("list_item") == 2
+    assert kinds.count("image") == 1
+    headings = [unit for unit in document.units if unit.kind == "heading"]
+    assert [unit.level for unit in headings] == [1, 2]
+    cells = [unit for unit in document.units if unit.kind == "table_cell"]
+    assert [(unit.row, unit.column) for unit in cells] == [
+        (0, 0), (0, 1), (1, 0), (1, 1),
+    ]
+    image = next(unit for unit in document.units if unit.kind == "image")
+    assert image.image_src == "https://article.test/images/cover.png"
+    assert image.image_alt == "the cover image"
+
+
+def test_query_bearing_image_url_is_redacted_when_serialized():
+    unit = WebUnit(
+        ordinal=0,
+        kind="image",
+        text="",
+        dom_path="body/article/img[0]",
+        image_src="https://cdn.test/i.png?x-expires=123&x-signature=abc",
+    )
+    assert unit.as_dict()["image_src"] == "https://cdn.test/i.png"
+    assert redact_query("https://cdn.test/i.png#frag") == "https://cdn.test/i.png"
+    assert redact_query("") == ""

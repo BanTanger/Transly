@@ -10,6 +10,7 @@ the engine was launched with ``--test-fixtures``.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Callable
 
@@ -71,16 +72,23 @@ def _body_text_length(html: str) -> int:
 
 
 def _real_fetch_html(url: str) -> str:
-    import urllib.error
-    import urllib.request
+    import urllib.parse
 
-    request = urllib.request.Request(url, method="GET")
-    request.add_header("User-Agent", "transly-web/1.0")
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            return response.read().decode("utf-8", errors="replace")
-    except (urllib.error.URLError, OSError, ValueError) as error:
-        raise ExtractionError(f"page fetch failed: {error}") from error
+    from .urls import fetch_pinned, is_public_ip, resolve_host
+
+    parts = urllib.parse.urlsplit(url)
+    host = parts.hostname or ""
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    addresses = resolve_host(host, port)
+    if not addresses:
+        raise ExtractionError(f"host {host!r} does not resolve")
+    for address in addresses:
+        if not is_public_ip(address):
+            raise PrivateTargetError(f"host {host!r} resolves to a non-public address")
+    body, status, _headers = fetch_pinned(url, addresses)
+    if not 200 <= status < 300:
+        raise ExtractionError(f"page fetch returned HTTP {status}")
+    return body.decode("utf-8", errors="replace")
 
 
 def _real_extract(html: str, url: str, rendered: bool) -> WebDocument:
@@ -137,7 +145,7 @@ def run_extract_web(
         document = extract(html, url, False)
     except ExtractionError:
         document = None
-    if document is not None and len(document.units) >= _minimum_units(document):
+    if document is not None and _is_substantial(document):
         return document
     rendered_html = render(url)
     if detect_login_wall(rendered_html):
@@ -145,10 +153,13 @@ def run_extract_web(
     return extract(rendered_html, url, True)
 
 
-def _minimum_units(document: WebDocument) -> int:
-    # A non-empty document with at least one text unit is usable; images alone
-    # are not enough to skip rendering.
-    return 1
+def _is_substantial(document: WebDocument) -> bool:
+    # A static body only suppresses rendering when it carries a real article: at
+    # least MIN_OUTPUT_SIZE characters of visible text. A "Loading…" shell (or a
+    # page of images alone) falls below that and is rendered instead of being
+    # returned as a fake article.
+    visible = "".join(unit.text for unit in document.units)
+    return len(re.sub(r"\s+", "", visible)) >= MIN_OUTPUT_SIZE
 
 
 def run_fetch_images(

@@ -432,6 +432,11 @@ fn failure(error: PipelineDispatchError) -> StageFailure {
             message_key: "stage.page_manifest_unavailable",
             retryable: false,
         },
+        PipelineDispatchError::WebManifest(_) => StageFailure {
+            code: ErrorCode::SourceUnavailable,
+            message_key: "stage.web_manifest_unavailable",
+            retryable: false,
+        },
     }
 }
 

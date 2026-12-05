@@ -9,6 +9,12 @@ dependencies = [
     # §发布与更新). The cookie adapters reuse its bundled AES and CookieJar;
     # the version must never be bumped without re-running the cookie audit.
     "yt-dlp==2026.3.17",
+    # The web link pipeline's real extractor and SPA renderer. Trafilatura
+    # >= 1.8 is Apache-2.0 (earlier releases are GPLv3+); Playwright drives a
+    # system Chrome/Edge over CDP and never bundles a browser itself. Both are
+    # imported lazily so a stripped engine still classifies a missing runtime.
+    "trafilatura>=1.8,<3",
+    "playwright>=1.40,<2",
 ]
 
 [project.optional-dependencies]

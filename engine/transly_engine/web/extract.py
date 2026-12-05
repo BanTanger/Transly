@@ -26,7 +26,10 @@ __all__ = ["MIN_OUTPUT_SIZE", "extract_body", "parse_blocks", "struct_to_documen
 
 MIN_OUTPUT_SIZE = 200
 
-# Block tags map to a unit kind and, for headings, a level.
+# Block tags map to a unit kind and, for headings, a level. ``cell`` and
+# ``item`` are the Trafilatura spellings of a table cell and a list item; the
+# parser also accepts the standard ``td``/``th`` and ``li`` spellings so the
+# fixture seam and the real extractor feed one parser.
 _BLOCK = {
     "h1": ("heading", 1),
     "h2": ("heading", 2),
@@ -36,11 +39,17 @@ _BLOCK = {
     "h6": ("heading", 6),
     "p": ("paragraph", None),
     "li": ("list_item", None),
+    "item": ("list_item", None),
     "blockquote": ("quote", None),
     "pre": ("code", None),
     "td": ("table_cell", None),
     "th": ("table_cell", None),
+    "cell": ("table_cell", None),
 }
+
+# Trafilatura spells a heading ``<head rend="h1">``; the level comes from the
+# ``rend`` attribute, not the tag name.
+_HEADING_REND = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
 
 _SKIP = frozenset(
     {
@@ -71,11 +80,13 @@ _CONTAINER = frozenset(
         "div",
         "ul",
         "ol",
+        "list",
         "table",
         "thead",
         "tbody",
         "tfoot",
         "tr",
+        "row",
         "figure",
         "figcaption",
         "span",
@@ -159,7 +170,7 @@ class _BlockParser(HTMLParser):
             self._skip += 1
             return
         attributes = dict(attrs)
-        if tag == "img":
+        if tag in ("img", "graphic"):
             self._emit_image(attributes)
             return
         if tag == "a":
@@ -168,31 +179,44 @@ class _BlockParser(HTMLParser):
                 frame.open_href = attributes.get("href")
                 frame.open_anchor = []
             return
-        if tag in ("td", "th"):
+        if tag in ("td", "th", "cell"):
             self._col += 1
-        if tag == "tr":
+        if tag in ("tr", "row"):
             self._row += 1
             self._col = 0
-        if tag not in _BLOCK and tag not in _CONTAINER:
+        if tag == "head" and attributes.get("rend") in _HEADING_REND:
+            kind, level = "heading", _HEADING_REND[attributes["rend"]]
+        elif tag in _BLOCK:
+            kind, level = _BLOCK[tag]
+        elif tag in _CONTAINER:
+            kind, level = None, None
+        else:
             return
-        kind, level = _BLOCK.get(tag, (None, None))
+        is_list_item = tag in ("li", "item")
+        is_list = tag in ("ul", "ol", "list")
+        if is_list_item:
+            ordered = self._in_ordered_list()
+        elif is_list:
+            ordered = tag == "ol" or (tag == "list" and attributes.get("rend") == "ol")
+        else:
+            ordered = None
         index = self._index(tag)
         frame = _Frame(
             tag=tag,
             path=self._path(tag, index),
             kind=kind,
             level=level,
-            ordered=self._in_ordered_list() if tag == "li" else None,
+            ordered=ordered,
             index=index,
-            row=self._row if tag in ("td", "th") else None,
-            column=self._col - 1 if tag in ("td", "th") else None,
+            row=self._row if tag in ("td", "th", "cell") else None,
+            column=self._col - 1 if tag in ("td", "th", "cell") else None,
         )
         self._frames.append(frame)
 
     def _in_ordered_list(self) -> bool:
         for frame in reversed(self._frames):
-            if frame.tag in ("ul", "ol"):
-                return frame.tag == "ol"
+            if frame.tag in ("ul", "ol", "list"):
+                return bool(frame.ordered)
         return False
 
     # -- end tags -------------------------------------------------------------
@@ -209,7 +233,7 @@ class _BlockParser(HTMLParser):
                 frame.open_href = None
                 frame.open_anchor = []
             return
-        if tag not in _BLOCK and tag not in _CONTAINER:
+        if tag not in _BLOCK and tag not in _CONTAINER and tag != "head":
             return
         if not self._frames or self._frames[-1].tag != tag:
             return
@@ -300,13 +324,18 @@ def _resolved(html: str, base: str) -> tuple[WebUnit, ...]:
     )
 
 
-def extract_body(html: str, url: str) -> tuple[str, dict]:
+def extract_body(html: str, url: str) -> tuple[str, dict[str, str | None]]:
     """Extract the main body and metadata with Trafilatura.
 
     Returns ``(body_html, metadata)`` where ``metadata`` carries title, author,
-    sitename, date, language and description. Trafilatura is imported lazily; a
-    missing dependency raises :class:`DependencyError`. The caller keeps the
-    canonical ``url`` so relative image sources can be resolved afterwards.
+    sitename, date, language and description. ``body_html`` is the serialized
+    body element: Trafilatura returns its ``body`` as an ``lxml`` element in the
+    XML/TEI shape (``<head rend>``/``<row>``/``<cell>``/``<list>``/``<item>``/
+    ``<graphic>``), so it is stringified here before ``parse_blocks`` maps those
+    tags back to headings, table cells, list items and images. Trafilatura is
+    imported lazily; a missing dependency raises :class:`DependencyError`. The
+    caller keeps the canonical ``url`` so relative image sources can be resolved
+    afterwards.
     """
 
     try:
@@ -326,8 +355,18 @@ def extract_body(html: str, url: str) -> tuple[str, dict]:
         raise ExtractionError(f"trafilatura failed: {error}") from error
     if document is None:
         raise ExtractionError("trafilatura returned no document")
-    body = getattr(document, "body", "") or ""
-    metadata = {
+    body_element = getattr(document, "body", None)
+    if body_element is None:
+        raise ExtractionError("trafilatura returned no body")
+    if isinstance(body_element, str):
+        body = body_element
+    else:
+        try:
+            from lxml import etree  # type: ignore[import-not-found]
+        except ImportError as error:
+            raise DependencyError("lxml is not installed") from error
+        body = etree.tostring(body_element, encoding="unicode")
+    metadata: dict[str, str | None] = {
         "title": getattr(document, "title", "") or "",
         "author": getattr(document, "author", None),
         "site_name": getattr(document, "sitename", None),

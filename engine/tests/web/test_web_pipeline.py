@@ -69,6 +69,24 @@ def test_spa_renders_instead_of_injecting_the_result():
     assert "only exists after JavaScript" in texts
 
 
+def test_loading_shell_triggers_render():
+    # A "Loading…" shell is not a usable article: its visible text is far below
+    # the extraction threshold, so the renderer must run instead of returning
+    # the placeholder as the body.
+    shell = (FIXTURES / "loading.html").read_text(encoding="utf-8")
+    assert "only appears after" not in shell
+    s = seams("loading")
+    document = run_extract_web(
+        "https://article.test/loading",
+        fetch_html=s["fetch_html"],
+        extract=s["extract"],
+        render=s["render"],
+    )
+    assert document.rendered is True
+    texts = " ".join(unit.text for unit in document.units)
+    assert "only appears after" in texts
+
+
 def test_table_list_and_images_keep_order_and_position():
     s = seams("images")
     document = run_extract_web(

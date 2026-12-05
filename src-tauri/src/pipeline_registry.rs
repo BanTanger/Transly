@@ -268,6 +268,7 @@ pub enum PipelineDispatchError {
     Llm(transly_runtime::llm::LlmError),
     InvalidOutput(&'static str),
     PageManifest(crate::pipeline_handlers::image::PageManifestError),
+    WebManifest(crate::pipeline_handlers::web::WebManifestError),
 }
 
 impl std::fmt::Display for PipelineDispatchError {
@@ -298,6 +299,7 @@ impl std::fmt::Display for PipelineDispatchError {
             Self::Llm(error) => write!(formatter, "translation failed: {error}"),
             Self::InvalidOutput(reason) => write!(formatter, "invalid stage output: {reason}"),
             Self::PageManifest(error) => write!(formatter, "page manifest unavailable: {error}"),
+            Self::WebManifest(error) => write!(formatter, "web manifest unavailable: {error}"),
         }
     }
 }

@@ -18,8 +18,11 @@ uses the real ``socket`` resolver and an ``urllib`` fetcher.
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import socket
+import ssl
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -30,6 +33,7 @@ from .errors import PrivateTargetError, UrlValidationError
 __all__ = [
     "CanonicalUrl",
     "check_redirects",
+    "fetch_pinned",
     "is_public_ip",
     "resolve_host",
     "validate_public_url",
@@ -179,9 +183,12 @@ def check_redirects(
 ) -> CanonicalUrl:
     """Validate every hop of a redirect chain and return the final URL.
 
-    A ``fetcher`` returns ``(final_url, status)`` for a request that does not
-    follow redirects; the default uses ``urllib`` with redirects disabled. Each
-    hop is re-validated so a chain that ends on a private address is refused.
+    A ``fetcher`` returns ``(location, status)`` for a request that does not
+    follow redirects; the default uses ``urllib`` with redirects disabled via
+    :class:`_NoRedirect`, so a 3xx response is reported with its ``Location``
+    header and the hop is never contacted. Each ``Location`` is re-validated
+    through :func:`validate_public_url` before the next probe, so a chain that
+    bounces to a private address is refused before that address is contacted.
     """
 
     current = validate_public_url(url, resolver=resolver)
@@ -197,10 +204,139 @@ def check_redirects(
     raise UrlValidationError(f"redirect chain exceeds {max_hops} hops")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: a 3xx is reported, not chased.
+
+    ``redirect_request`` returning ``None`` makes ``urllib`` surface the 3xx as
+    an :class:`urllib.error.HTTPError`, whose ``Location`` header names the next
+    hop. The hop itself is therefore never contacted here.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        return None
+
+
 def _urllib_fetch(url: str) -> tuple[str, str]:
+    """Probe one URL with a HEAD request that never follows a redirect.
+
+    Returns ``(location, status)`` where ``location`` is the ``Location`` header
+    on a 3xx response (empty otherwise) and ``status`` is the status code as a
+    string. A 3xx target is returned to the caller for re-validation instead of
+    being contacted here.
+    """
+
+    opener = urllib.request.build_opener(_NoRedirect())
     request = urllib.request.Request(url, method="HEAD")
+    request.add_header("User-Agent", "transly-web/1.0")
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
-            return response.geturl(), str(response.status)
+        with opener.open(request, timeout=10) as response:
+            return "", str(response.status)
+    except urllib.error.HTTPError as error:
+        status = str(error.code)
+        if status.startswith("3"):
+            return error.headers.get("Location", ""), status
+        return "", status
     except Exception as error:  # noqa: BLE001 - classified by the caller
         raise UrlValidationError(f"redirect probe failed: {error}") from error
+
+
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    """An HTTP connection that dials a fixed address for the URL's hostname."""
+
+    def __init__(self, address: str, host: str, timeout: object = socket._GLOBAL_DEFAULT_TIMEOUT):
+        self._pinned_address = address
+        super().__init__(host, timeout=timeout)
+
+    def connect(self) -> None:
+        self.sock = socket.create_connection(
+            (self._pinned_address, self.port), self.timeout, self.source_address
+        )
+        if self._tunnel_host:
+            self._tunnel()
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """An HTTPS connection dialing a fixed address but sending the real SNI."""
+
+    def __init__(self, address: str, host: str, timeout: object = socket._GLOBAL_DEFAULT_TIMEOUT):
+        self._pinned_address = address
+        super().__init__(host, timeout=timeout)
+
+    def connect(self) -> None:
+        self.sock = socket.create_connection(
+            (self._pinned_address, self.port), self.timeout, self.source_address
+        )
+        if self._tunnel_host:
+            self._tunnel()
+        context = self._context or ssl._create_default_https_context()
+        self.sock = context.wrap_socket(self.sock, server_hostname=self.host)
+
+
+class _PinnedHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, address: str):
+        self._address = address
+        super().__init__()
+
+    def http_open(self, req):
+        return self.do_open(
+            lambda host, timeout=None, **kw: _PinnedHTTPConnection(
+                self._address, host, timeout=timeout, **kw
+            ),
+            req,
+        )
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, address: str):
+        self._address = address
+        super().__init__()
+
+    def https_open(self, req):
+        return self.do_open(
+            lambda host, timeout=None, **kw: _PinnedHTTPSConnection(
+                self._address, host, timeout=timeout, **kw
+            ),
+            req,
+        )
+
+
+def fetch_pinned(
+    url: str,
+    addresses: Iterable[str],
+    *,
+    method: str = "GET",
+    timeout: float = 20.0,
+) -> tuple[bytes, int, dict[str, str]]:
+    """Fetch ``url`` connecting to a validated address, never a re-resolution.
+
+    The request dials one of ``addresses`` while the ``Host`` header and TLS SNI
+    keep the URL's hostname, so a DNS rebind between validation and fetch cannot
+    steer the request to a private target. Redirects are not followed: the
+    caller re-validates every hop through :func:`check_redirects`. A connection
+    failure on one address falls through to the next validated address; an HTTP
+    response (including an error status) is returned as-is.
+    """
+
+    parts = urllib.parse.urlsplit(url)
+    addresses = list(addresses)
+    if not addresses:
+        raise UrlValidationError("no validated address to pin the fetch to")
+    if parts.scheme not in _ALLOWED_SCHEMES:
+        raise UrlValidationError("only http and https links are accepted")
+    last_error: Exception | None = None
+    for address in addresses:
+        handler = _PinnedHTTPSHandler if parts.scheme == "https" else _PinnedHTTPHandler
+        opener = urllib.request.build_opener(handler(address), _NoRedirect())
+        request = urllib.request.Request(url, method=method)
+        request.add_header("User-Agent", "transly-web/1.0")
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                status = int(response.status)
+                headers = {key: value for key, value in response.headers.items()}
+                return response.read(), status, headers
+        except urllib.error.HTTPError as error:
+            headers = {key: value for key, value in error.headers.items()}
+            return error.read(), int(error.code), headers
+        except Exception as error:  # noqa: BLE001 - classified by the caller
+            last_error = error
+    raise UrlValidationError(f"pinned fetch failed: {last_error}") from last_error

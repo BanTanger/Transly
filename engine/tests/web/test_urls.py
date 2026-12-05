@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import http.server
+import threading
+
 import pytest
 
 from transly_engine.web.errors import PrivateTargetError, UrlValidationError
 from transly_engine.web.urls import (
+    _urllib_fetch,
     check_redirects,
     is_public_ip,
     resolve_host,
@@ -94,3 +98,54 @@ def test_real_resolver_resolves_localhost_to_private():
     addresses = resolve_host("localhost", 443)
     assert addresses
     assert all(not is_public_ip(address) for address in addresses)
+
+
+class _Redirector(http.server.BaseHTTPRequestHandler):
+    target = ""
+
+    def do_HEAD(self):
+        self.send_response(302)
+        self.send_header("Location", self.target)
+        self.end_headers()
+
+    def log_message(self, *args):  # noqa: D102
+        pass
+
+
+class _PrivateTarget(http.server.BaseHTTPRequestHandler):
+    contacted = 0
+
+    def do_HEAD(self):
+        type(self).contacted += 1
+        self.send_response(200)
+        self.end_headers()
+
+    def do_GET(self):
+        type(self).contacted += 1
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *args):  # noqa: D102
+        pass
+
+
+def test_redirect_is_reported_never_contacted():
+    # The real probe disables redirects: it reports the 302 Location and never
+    # contacts the hop, so a redirect to a private address is refused by
+    # check_redirects *before* that address is dialed.
+    redirector = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Redirector)
+    private = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _PrivateTarget)
+    _Redirector.target = f"http://127.0.0.1:{private.server_address[1]}/private"
+    _PrivateTarget.contacted = 0
+    for server in (redirector, private):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        location, status = _urllib_fetch(
+            f"http://127.0.0.1:{redirector.server_address[1]}/start"
+        )
+        assert status == "302"
+        assert location == f"http://127.0.0.1:{private.server_address[1]}/private"
+        assert _PrivateTarget.contacted == 0
+    finally:
+        redirector.shutdown()
+        private.shutdown()

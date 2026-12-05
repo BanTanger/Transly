@@ -4,19 +4,37 @@ The extraction produces a flat, ordered list of :class:`WebUnit` values; each
 unit is one translatable or structural item (heading, sentence/paragraph, list
 item, quote, code block, table cell or image) with a stable ``dom_path`` that
 locates it in the source DOM. The order is the reading order and the image
-position is the unit's ordinal in that order, matching the ``web_units`` and
-``DocumentExportItem`` projections in `docs/design/15-data-model.md`.
+position is the unit's ordinal in that order, matching the ``DocumentExport``
+shape in `docs/design/15-data-model.md`.
 """
 
 from __future__ import annotations
 
+import urllib.parse
 from dataclasses import dataclass, field
 
 __all__ = [
     "WebDocument",
     "WebLink",
     "WebUnit",
+    "redact_query",
 ]
+
+
+def redact_query(url: str) -> str:
+    """Return ``url`` with its query and fragment removed.
+
+    A signed or session-token image URL carries a query that is only valid for
+    the page's own fetch; persisting it verbatim would store an expiring
+    credential. The download uses the full URL, but every persisted form
+    (``image_src``, the ``fetch_images`` ``src``) keeps only the durable base.
+    """
+
+    if not url:
+        return url
+    parts = urllib.parse.urlsplit(url)
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
 
 # Closed unit kinds; the same set as SegmentKind minus `bubble`.
 KINDS = frozenset(
@@ -81,7 +99,7 @@ class WebUnit:
         if self.column is not None:
             payload["column"] = self.column
         if self.image_src is not None:
-            payload["image_src"] = self.image_src
+            payload["image_src"] = redact_query(self.image_src)
         if self.image_alt is not None:
             payload["image_alt"] = self.image_alt
         if self.image_title is not None:

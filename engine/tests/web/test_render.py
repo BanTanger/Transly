@@ -22,8 +22,16 @@ def test_unknown_channel_is_classified():
         render_spa("https://article.test/spa", channel="not-a-browser")
 
 
+def test_safari_is_classified_as_unsupported():
+    # Playwright has no system-Safari channel; accepting "safari" would launch
+    # its bundled WebKit, a different engine from the user's Safari, so it is
+    # refused instead of mislabeled.
+    with pytest.raises(BrowserNotFoundError):
+        render_spa("https://article.test/spa", channel="safari")
+
+
 def test_detection_returns_none_without_a_browser(monkeypatch):
     monkeypatch.setattr("shutil.which", lambda _command: None)
-    # On a machine without Chrome/Edge/Safari the detection reports none.
+    # On a machine without Chrome/Edge the detection reports none.
     result = detect_supported_browser()
-    assert result is None or result in ("chrome", "edge", "safari")
+    assert result is None or result in ("chrome", "edge")
