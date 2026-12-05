@@ -48,16 +48,41 @@ for (let index = 2; index < process.argv.length; index += 1) {
   }
 }
 
-const SUITES = new Set(["host", "glossary-history", "quick-result"]);
+const SUITES = new Set(["host", "glossary-history", "quick-result", "preferences-desktop"]);
 if (!SUITES.has(options.suite)) {
   console.error(
-    `unknown suite ${JSON.stringify(options.suite)}; expected "host", "glossary-history" or "quick-result"`,
+    `unknown suite ${JSON.stringify(options.suite)}; expected "host", "glossary-history", "quick-result" or "preferences-desktop"`,
   );
   process.exit(2);
 }
 if (options.suite === "host" && !options.app) {
   console.error(`--app is required for the host suite\n${USAGE}`);
   process.exit(2);
+}
+
+// The preferences suite needs a real window. Without an installed app every
+// gate is NOT VERIFIED, never a pass: the UI unit suite is the only evidence
+// that exists in a headless run.
+if (options.suite === "preferences-desktop" && !options.app) {
+  const report = {
+    build_id: "unknown",
+    suite: "preferences-desktop",
+    started_at: new Date().toISOString(),
+    results: [
+      { name: "P14 window 720x520 and five categories", ok: null, detail: "no installed app" },
+      { name: "P14/P17 instant apply survives reopen", ok: null, detail: "no installed app" },
+      { name: "P16 six themes preserve input, job and focus order", ok: null, detail: "no installed app" },
+      { name: "P16 reduced-motion at the window", ok: null, detail: "no installed app" },
+      { name: "P15 tray/hotkey/floating-ball real runs", ok: null, detail: "no installed app" },
+      { name: "P25 model/permission remedies in the app", ok: null, detail: "no installed app" },
+    ],
+  };
+  const out = join(tmpdir(), "transly-evidence", "preferences-desktop");
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, "preferences-desktop-report.json"), `${JSON.stringify(report, null, 2)}\n`);
+  for (const result of report.results) console.log(`UNVERIFIED ${result.name} — ${result.detail}`);
+  console.log(`\nUNVERIFIED preferences-desktop suite — ${join(out, "preferences-desktop-report.json")}`);
+  process.exit(0);
 }
 
 function findExecutable(bundle) {
@@ -87,6 +112,17 @@ function run(command, args, opts = {}) {
 
 // App-dependent state. `glossary-history` treats a missing or unreachable app
 // as a NOT VERIFIED gate, never a hard exit, so `app` may stay null.
+if (options.suite === "preferences-desktop" && options.app) {
+  // The real-window checks live in the dedicated preferences runner; this
+  // entry only supplies the uniform `--suite` surface the ticket names.
+  const args = [join(dirname(new URL(import.meta.url).pathname), "preferences.mjs"), "--app", options.app];
+  if (options.out) args.push("--out", options.out);
+  if (options.record) args.push("--record", options.record);
+  args.push("--timeout", String(options.timeout));
+  const child = spawnSync(process.execPath, args, { stdio: "inherit" });
+  process.exit(child.status ?? 1);
+}
+
 const app = options.app ? resolve(options.app) : null;
 const executable = app === null ? null : findExecutable(app);
 const manifestPath = app === null ? null : join(app, "Contents", "Resources", "build-manifest.json");

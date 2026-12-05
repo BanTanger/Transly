@@ -44,3 +44,16 @@ body {
   flex: 1;
   min-height: 0;
 }
+
+/* Catch-all for any transition that predates the token rule: a reduced-motion
+   user never gets a 200 ms fade or a looping animation. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}

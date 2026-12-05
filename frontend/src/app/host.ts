@@ -8,6 +8,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { createIpc } from "../ipc/adapter";
+import { createDesktopClient } from "../ipc/desktop-client";
 import { createBackupClient } from "../ipc/backup-client";
 import { createGlossaryClient } from "../ipc/glossary-client";
 import { createHistoryClient } from "../ipc/history-client";
@@ -17,6 +18,8 @@ import { createQuickResultClient } from "../ipc/quick-result-client";
 import { createSettingsClient } from "../ipc/settings-client";
 import type { IpcChannel, IpcTransport } from "../ipc/subscription";
 import backup from "../features/backup/mount";
+import { createModelsClient } from "../ipc/models-client";
+import { mountFloatingBall } from "../features/preferences/desktop/ball";
 import launcher from "../features/launcher/mount";
 import preferences from "../features/preferences/mount";
 import quickResult from "../features/quick-result/mount";
@@ -29,11 +32,18 @@ export const PREFERENCES_LABEL = "preferences";
 /** Label of the quick-result overlay window (T32). */
 export const QUICK_RESULT_LABEL = "quick-result";
 
+/** Label of the floating-ball window (T22). Default off. */
+export const FLOATING_BALL_LABEL = "floating-ball";
+
 /** Transport primitives that are their own Tauri commands. */
 const DIRECT_COMMANDS: ReadonlySet<string> = new Set([
   "desktop_subscribe",
   "desktop_ack",
   "open_preferences",
+  "desktop_sync",
+  "desktop_show_launcher",
+  "desktop_open_privacy",
+  "tray_status",
   "quick_result_trigger",
   "quick_result_close_window",
   "ui_status",
@@ -75,6 +85,8 @@ export async function startHost(
   const transport = tauriTransport();
   const ipc = createIpc(transport);
   const settings = createSettingsClient(transport);
+  const desktop = createDesktopClient(transport);
+  const models = createModelsClient(transport);
   const providers = createProviderClient(transport);
   const glossary = createGlossaryClient(transport);
   const quick = createQuickResultClient(transport);
@@ -106,6 +118,18 @@ export async function startHost(
     });
   } else if (windowLabel === QUICK_RESULT_LABEL) {
     registry.register(quickResult);
+  } else if (windowLabel === FLOATING_BALL_LABEL) {
+    // The ball is its own tiny surface, not the launcher. It exists only when
+    // Rust created the window from Settings; nothing here creates one.
+    registry.register({
+      id: "floating_ball",
+      version: 1,
+      mount: (mountContext) =>
+        mountFloatingBall(mountContext.root, {
+          showLauncher: () => desktop.showLauncher(),
+          startDragging: () => getCurrentWindow().startDragging(),
+        }),
+    });
   } else {
     registry.register(launcher);
   }
@@ -126,6 +150,8 @@ export async function startHost(
     title: "Transly",
     quickResult: quick,
     overlays: launcherOverlays({ glossary, history, portable }),
+    desktop,
+    models,
   };
   registry.mountAll(context);
   return {

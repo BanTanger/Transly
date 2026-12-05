@@ -1,0 +1,162 @@
+/* Model and runtime section. All colour, radius and duration come from tokens. */
+
+.models {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.models-title {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-h2);
+}
+
+.models-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.models-row {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--sunk);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.models-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.models-name {
+  flex: 1;
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.models-state {
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+.models-badge {
+  font-size: var(--text-micro);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: var(--radius-pill);
+  padding: 2px 8px;
+}
+
+.models-size {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--muted);
+}
+
+.models-progress {
+  height: 4px;
+  background: var(--chip);
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+}
+
+.models-progress-fill {
+  display: block;
+  block-size: 100%;
+  background: var(--accent);
+}
+
+.models-actions,
+.models-remedy-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.models-action {
+  appearance: none;
+  font: inherit;
+  font-size: var(--text-small);
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+  transition: transform var(--dur-press) var(--ease-out);
+}
+
+.models-action:active {
+  transform: scale(.98);
+}
+
+.models-action.is-quiet {
+  background: transparent;
+  color: var(--ink-2);
+  border-color: var(--line-strong);
+}
+
+.models-action:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+.models-action:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.models-select {
+  font: inherit;
+  font-size: var(--text-small);
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  padding: var(--space-1) var(--space-2);
+}
+
+.models-remedy {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.models-remedy-title {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.models-remedy-detail {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+.models-license {
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-control);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .models-action {
+    transition: none;
+  }
+}

@@ -140,3 +140,13 @@
   --shadow-window: 0 30px 70px -40px rgba(30, 25, 60, .45);
   --focus-ring: 0 0 0 4px rgba(16, 185, 129, .20);
 }
+
+/* Reduced motion is a token decision, not a per-component one. Durations go to
+   zero so every surface that uses a token honours the system preference. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-press: 0ms;
+    --dur-enter: 0ms;
+    --dur-sheet: 0ms;
+  }
+}

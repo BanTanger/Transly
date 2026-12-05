@@ -124,3 +124,65 @@
     transition: none;
   }
 }
+
+/* Inline, persistent failure. Not a toast: it stays until the next success. */
+.prefs-inline-error {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--sunk);
+  padding: var(--space-3);
+  margin-bottom: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.prefs-inline-title {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.prefs-inline-detail {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+.prefs-dismiss {
+  appearance: none;
+  align-self: flex-start;
+  font: inherit;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+}
+
+.prefs-note {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--muted);
+}
+
+.prefs-shortcut {
+  display: grid;
+  grid-template-columns: 1fr 200px 140px;
+  align-items: center;
+}
+
+.prefs-shortcut .prefs-input {
+  min-width: 0;
+  inline-size: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prefs-inline-error,
+  .prefs-shortcut {
+    transition: none;
+  }
+}
