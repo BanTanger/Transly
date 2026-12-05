@@ -270,7 +270,6 @@ async function launch() {
     if (!existsSync(logPath)) return false;
     return /job_host_ready|job_host_skip/.test(readFileSync(logPath, "utf8"));
   }, 40000);
-  record("L2 job host ready", ready, ready ? "job_host_ready" : tailLog());
   await new Promise((done) => setTimeout(done, 1500));
   return ready;
 }
