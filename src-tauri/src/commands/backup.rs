@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 use transly_core::{ApiError, ErrorCode};
 use transly_runtime::engine::PROTOCOL_VERSION;
-use transly_store::{list_backups, verify_backup, StoreError};
+use transly_store::{list_backups, verify_backup, PendingRestore, StoreError, write_pending_restore};
 
 use crate::jobs::error::api_error;
 use crate::jobs::host::Host;
@@ -34,6 +34,8 @@ struct BackupNameArgs {
 #[serde(deny_unknown_fields)]
 struct PackageCheckArgs {
     content: String,
+    #[serde(default)]
+    artifact_path: Option<String>,
 }
 
 pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, ApiError> {
@@ -60,7 +62,7 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
         }
         "package_check" => {
             let args: PackageCheckArgs = parse(arguments)?;
-            check_candidate(host, &args.content)
+            check_candidate(host, &args.content, args.artifact_path.as_deref())
         }
         _ => Err(api_error(
             ErrorCode::InvalidArgument,
@@ -98,6 +100,17 @@ fn restore(host: &Host, name: &str) -> Result<Value, ApiError> {
             false,
         ));
     }
+    // Record the stop-write restore so the next startup applies it before the
+    // database opens. The verified database hash is recorded so a backup
+    // swapped after this request is rejected on startup.
+    let backup_path = backup_dir(host, name);
+    let pending = PendingRestore {
+        backup_path: backup_path.to_string_lossy().into_owned(),
+        database_sha256: report.database_sha256,
+        data_schema_version: report.data_schema_version,
+        asset_count: report.asset_count,
+    };
+    write_pending_restore(&host.data_root, &pending).map_err(store_error)?;
     to_value(json!({
         "name": name,
         "verified": true,
@@ -107,7 +120,11 @@ fn restore(host: &Host, name: &str) -> Result<Value, ApiError> {
     }))
 }
 
-fn check_candidate(host: &Host, content: &str) -> Result<Value, ApiError> {
+fn check_candidate(
+    host: &Host,
+    content: &str,
+    artifact_path: Option<&str>,
+) -> Result<Value, ApiError> {
     let candidate = parse_package_manifest(content.as_bytes())
         .map_err(|_| api_error(ErrorCode::InvalidArgument, "package.manifest", false))?;
     let schema = host
@@ -122,7 +139,18 @@ fn check_candidate(host: &Host, content: &str) -> Result<Value, ApiError> {
         PROTOCOL_VERSION,
         schema,
     );
-    let report = check_package(&current, &candidate);
+    // When the user names the archive, hash its bytes and compare against the
+    // manifest, so a corrupted or swapped archive cannot pass on a well-formed
+    // hash string alone. The check stays offline: local read, no network.
+    let actual = match artifact_path {
+        Some(path) => Some(
+            crate::package_check::hash_artifact(std::path::Path::new(path)).map_err(|_error| {
+                api_error(ErrorCode::InvalidArgument, "package.artifact", false)
+            })?,
+        ),
+        None => None,
+    };
+    let report = check_package(&current, &candidate, actual.as_deref());
     to_value(report)
 }
 

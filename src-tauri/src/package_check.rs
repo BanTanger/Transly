@@ -17,6 +17,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::bootstrap::BuildManifest;
 
+use sha2::{Digest as _, Sha256};
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
 /// The identity of the package that is currently running. Derived from the
 /// bundled `build-manifest.json` in a packaged build, or from compile-time
 /// constants in a development build (where no manifest is bundled).
@@ -133,11 +138,33 @@ pub fn parse_package_manifest(bytes: &[u8]) -> Result<PackageManifest, String> {
     serde_json::from_slice::<PackageManifest>(bytes).map_err(|error| error.to_string())
 }
 
+/// Hash an archive's bytes as lowercase SHA-256 hex, offline and side-effect
+/// free. Used by the command surface to compare the selected package artifact
+/// against the manifest's recorded hash.
+pub fn hash_artifact(path: &Path) -> Result<String, String> {
+    let mut file = File::open(path).map_err(|error| error.to_string())?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|error| error.to_string())?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
 /// Compare a candidate package against the running package and the live data
 /// schema. This is the entire version check: pure, local, side-effect free.
+///
+/// `actual_artifact_sha256` is the hash measured from the selected archive when
+/// the caller can read it; `None` degrades to the well-formedness check used by
+/// the pure driver scenario, which has no file to read.
 pub fn check_package(
     current: &CurrentPackage,
     candidate: &PackageManifest,
+    actual_artifact_sha256: Option<&str>,
 ) -> PackageCheckReport {
     let manifest = &candidate.manifest;
     let mut checks = Vec::new();
@@ -211,37 +238,57 @@ pub fn check_package(
         )
     });
 
-    // The archive hash only attests transport integrity; it must be present and
-    // well-formed whenever the package names an artifact.
-    let hash_ok = match &candidate.artifact_sha256 {
-        Some(hash) if valid_sha256(hash) => true,
-        Some(hash) => {
+    // The archive hash attests transport integrity: it must be present and
+    // well-formed whenever the package names an artifact, and when the actual
+    // archive bytes are available it must match them exactly.
+    let hash_ok;
+    match &candidate.artifact_sha256 {
+        Some(hash) if !valid_sha256(hash) => {
             checks.push(PackageCheck::fail(
                 "hash",
                 format!("malformed artifact sha256: {hash}"),
             ));
-            false
+            hash_ok = false;
         }
+        Some(hash) => match actual_artifact_sha256 {
+            Some(actual) if normalize_sha256(actual) != normalize_sha256(hash) => {
+                checks.push(PackageCheck::fail(
+                    "hash",
+                    format!(
+                        "artifact sha256 mismatch: manifest {hash}, archive {actual}"
+                    ),
+                ));
+                hash_ok = false;
+            }
+            Some(actual) => {
+                checks.push(PackageCheck::pass(
+                    "hash",
+                    format!("artifact sha256 verified: {actual}"),
+                ));
+                hash_ok = true;
+            }
+            None => {
+                checks.push(PackageCheck::pass(
+                    "hash",
+                    format!("artifact sha256 well-formed: {hash}"),
+                ));
+                hash_ok = true;
+            }
+        },
         None if candidate.artifact_name.is_some() => {
             checks.push(PackageCheck::fail(
                 "hash",
                 "artifact name present but sha256 missing".to_owned(),
             ));
-            false
+            hash_ok = false;
         }
         None => {
             checks.push(PackageCheck::fail(
                 "hash",
                 "no artifact sha256 (a package manifest must carry one)".to_owned(),
             ));
-            false
+            hash_ok = false;
         }
-    };
-    if hash_ok {
-        checks.push(PackageCheck::pass(
-            "hash",
-            candidate.artifact_sha256.as_deref().unwrap_or_default(),
-        ));
     }
 
     let version_ok = is_semver(&manifest.version);
@@ -289,6 +336,12 @@ fn valid_sha256(value: &str) -> bool {
         && hex
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Normalize a SHA-256 value to bare lowercase hex so the manifest form
+/// (`sha256:`-prefixed or not) compares equal to a measured archive digest.
+fn normalize_sha256(value: &str) -> &str {
+    value.strip_prefix("sha256:").unwrap_or(value)
 }
 
 fn is_semver(value: &str) -> bool {
@@ -340,6 +393,12 @@ mod tests {
         CurrentPackage::development("0.1.0", "darwin", "aarch64", 1, 2)
     }
 
+    /// Run the pure check with no measured archive hash (the unit tests assert
+    /// comparison logic, not file hashing).
+    fn check(overrides: &str) -> PackageCheckReport {
+        check_package(&current(), &manifest_json(overrides), None)
+    }
+
     fn manifest_json(overrides: &str) -> PackageManifest {
         // Build the full manifest, then splice field overrides on top.
         let base = r#"{
@@ -378,7 +437,7 @@ mod tests {
 
     #[test]
     fn accepts_a_compatible_newer_package() {
-        let report = check_package(&current(), &manifest_json("{}"));
+        let report = check("{}");
         assert!(report.compatible);
         assert_eq!(report.action, PackageAction::Replace);
         assert!(report.checks.iter().all(|check| check.passed));
@@ -386,7 +445,7 @@ mod tests {
 
     #[test]
     fn rejects_wrong_arch() {
-        let report = check_package(&current(), &manifest_json(r#"{"arch":"x86_64"}"#));
+        let report = check(r#"{"arch":"x86_64"}"#);
         assert!(!report.compatible);
         assert_eq!(report.action, PackageAction::Incompatible);
         assert!(!report.checks.iter().any(|c| c.name == "arch" && c.passed));
@@ -394,14 +453,14 @@ mod tests {
 
     #[test]
     fn rejects_wrong_platform() {
-        let report = check_package(&current(), &manifest_json(r#"{"platform":"windows"}"#));
+        let report = check(r#"{"platform":"windows"}"#);
         assert!(!report.compatible);
         assert_eq!(report.action, PackageAction::Incompatible);
     }
 
     #[test]
     fn rejects_protocol_mismatch() {
-        let report = check_package(&current(), &manifest_json(r#"{"protocol_version":9}"#));
+        let report = check(r#"{"protocol_version":9}"#);
         assert!(!report.compatible);
         assert_eq!(report.action, PackageAction::Incompatible);
     }
@@ -410,9 +469,8 @@ mod tests {
     fn rejects_schema_that_cannot_read_current_data() {
         // The candidate can read schema 1 only; the live database is at 2, so
         // the candidate would refuse writes.
-        let report = check_package(
-            &current(),
-            &manifest_json(r#"{"data_schema_version":1,"readable_schema_min":1,"readable_schema_max":1}"#),
+        let report = check(
+            r#"{"data_schema_version":1,"readable_schema_min":1,"readable_schema_max":1}"#,
         );
         assert!(!report.compatible);
         assert_eq!(report.action, PackageAction::Incompatible);
@@ -421,27 +479,18 @@ mod tests {
 
     #[test]
     fn rejects_malformed_or_missing_hash() {
-        let malformed = check_package(
-            &current(),
-            &manifest_json(r#"{"artifact_sha256":"not-a-hash"}"#),
-        );
+        let malformed = check(r#"{"artifact_sha256":"not-a-hash"}"#);
         assert!(!malformed.compatible);
         assert_eq!(malformed.action, PackageAction::Incompatible);
 
-        let missing = check_package(
-            &current(),
-            &manifest_json(r#"{"artifact_name":null,"artifact_sha256":null}"#),
-        );
+        let missing = check(r#"{"artifact_name":null,"artifact_sha256":null}"#);
         assert!(!missing.compatible);
         assert_eq!(missing.action, PackageAction::Incompatible);
     }
 
     #[test]
     fn same_version_different_build_is_a_rebuild() {
-        let report = check_package(
-            &current(),
-            &manifest_json(r#"{"version":"0.1.0","build_id":"other"}"#),
-        );
+        let report = check(r#"{"version":"0.1.0","build_id":"other"}"#);
         assert!(report.compatible);
         assert_eq!(report.action, PackageAction::Rebuild);
     }
@@ -461,6 +510,7 @@ mod tests {
         let report = check_package(
             &current,
             &manifest_json(r#"{"version":"0.1.0","build_id":"abc"}"#),
+            None,
         );
         assert!(report.compatible);
         assert_eq!(report.action, PackageAction::Replace);
@@ -480,10 +530,7 @@ mod tests {
 
     #[test]
     fn older_version_is_a_downgrade_not_a_block() {
-        let report = check_package(
-            &current(),
-            &manifest_json(r#"{"version":"0.0.9"}"#),
-        );
+        let report = check(r#"{"version":"0.0.9"}"#);
         assert!(report.compatible);
         assert_eq!(report.action, PackageAction::Downgrade);
     }

@@ -13,8 +13,8 @@ use std::path::Path;
 use tempfile::TempDir;
 use transly_core::*;
 use transly_store::backup::{
-    injected_backup_fault, list_backups, restore_backup, verify_backup, BackupFaultPoint,
-    BackupManifest,
+    injected_backup_fault, injected_restore_fault, list_backups, restore_backup,
+    restore_backup_with_fault, verify_backup, BackupFaultPoint, BackupManifest, RestoreFaultPoint,
 };
 use transly_store::{Assets, Database};
 use uuid::Uuid;
@@ -431,4 +431,123 @@ fn restore_rejects_a_newer_schema() {
         error,
         transly_store::StoreError::DatabaseTooNew { .. }
     ));
+}
+
+#[test]
+fn a_partial_directory_is_never_a_restore_source() {
+    let (source, database, assets) = open();
+    let document = document();
+    database.insert_document(document.clone()).expect("insert document");
+    database
+        .backup_to(&assets, &backup_dir(source.path()), None)
+        .expect("backup");
+    let name = list_backups(&backup_dir(source.path())).expect("list")[0]
+        .name
+        .clone();
+    drop(database);
+
+    // Rename the complete backup to a `.partial` directory. It still holds a
+    // valid manifest and database, so only the `.partial` rejection can stop it.
+    let backup = source.path().join("backups").join(&name);
+    let partial = source.path().join("backups").join(format!("{name}.partial"));
+    fs::rename(&backup, &partial).expect("rename to partial");
+
+    let target = tempfile::tempdir().expect("target");
+    let error =
+        restore_backup(&partial, target.path()).expect_err("a partial must be rejected");
+    assert!(matches!(error, transly_store::StoreError::BackupIncomplete));
+    assert!(
+        verify_backup(&partial).is_err(),
+        "verify also rejects a .partial directory"
+    );
+}
+
+#[test]
+fn restore_rejects_a_manifest_that_disagrees_with_the_embedded_schema() {
+    let (source, database, assets) = open();
+    let document = document();
+    database.insert_document(document.clone()).expect("insert document");
+    write_persistent_asset(&database, &assets, &document.id, "kept.bin", b"kept");
+    database
+        .backup_to(&assets, &backup_dir(source.path()), None)
+        .expect("backup");
+
+    // Forge the manifest to claim a compatible but wrong schema. The database
+    // file is untouched, so its hash still matches the manifest; only the
+    // declared schema disagrees with the embedded `user_version`.
+    let backup = source.path().join("backups");
+    let name = &list_backups(&backup).expect("list")[0].name;
+    let manifest_path = backup.join(name).join("manifest.json");
+    let mut manifest: BackupManifest =
+        serde_json::from_slice(&fs::read(&manifest_path).expect("read")).expect("parse");
+    manifest.data_schema_version = manifest.data_schema_version.saturating_sub(1);
+    fs::write(
+        &manifest_path,
+        serde_json::to_vec_pretty(&manifest).expect("serialize"),
+    )
+    .expect("write manifest");
+
+    drop(database);
+    let target = tempfile::tempdir().expect("target");
+    let error = restore_backup(&backup.join(name), target.path())
+        .expect_err("restore must reject a manifest that disagrees with the database");
+    assert!(matches!(error, transly_store::StoreError::Corrupt(_)));
+}
+
+#[test]
+fn a_post_swap_failure_restores_the_original_data() {
+    // Source: a backup carrying one document, one segment and one Asset.
+    let (source, database, assets) = open();
+    let source_doc = document();
+    database.insert_document(source_doc.clone()).expect("insert document");
+    database
+        .insert_segment(segment(&source_doc.id, 0, "backup text"))
+        .expect("insert segment");
+    write_persistent_asset(&database, &assets, &source_doc.id, "kept.bin", b"backup-asset");
+    database
+        .backup_to(&assets, &backup_dir(source.path()), None)
+        .expect("backup");
+    let name = list_backups(&backup_dir(source.path())).expect("list")[0]
+        .name
+        .clone();
+    let backup_path = source.path().join("backups").join(&name);
+    drop(database);
+
+    // Target: an existing data root with its own committed content, which a
+    // failed restore must leave intact.
+    let target = tempfile::tempdir().expect("target");
+    {
+        let target_db = Database::open(target.path()).expect("open target");
+        let target_doc = document();
+        target_db
+            .insert_document(target_doc.clone())
+            .expect("insert target document");
+        target_db
+            .insert_segment(segment(&target_doc.id, 0, "original text"))
+            .expect("insert target segment");
+    }
+
+    let mut hook = |point: RestoreFaultPoint| {
+        if point == RestoreFaultPoint::AfterDatabaseSwap {
+            Err(injected_restore_fault(point))
+        } else {
+            Ok(())
+        }
+    };
+    let result = restore_backup_with_fault(&backup_path, target.path(), Some(&mut hook));
+    assert!(result.is_err(), "a post-swap fault must fail the restore");
+
+    // The original data is intact and no staging or rollback file remains.
+    let reopened = Database::open(target.path()).expect("reopen target");
+    assert_eq!(document_count(&reopened), 1, "original document preserved");
+    assert_eq!(segment_count(&reopened), 1, "original segment preserved");
+    let target_root = target.path();
+    assert!(
+        !target_root.join("transly.sqlite3.pre-restore").exists(),
+        "rollback sibling must be cleared"
+    );
+    assert!(
+        !target_root.join("transly.sqlite3.restore-partial").exists(),
+        "staging database must be cleared"
+    );
 }

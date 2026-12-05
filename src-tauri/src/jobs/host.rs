@@ -345,6 +345,13 @@ impl JobHost {
         std::fs::create_dir_all(&config.data_root).map_err(|_| {
             api_error(ErrorCode::StorageError, "error.storage_error", false)
         })?;
+        // Apply a user-requested stop-write restore before the database opens.
+        // A failure keeps the old data intact (the restore rolls back) and
+        // surfaces a classified error; the marker stays for a later retry.
+        transly_store::apply_pending_restore(&config.data_root).map_err(|error| {
+            let failure: crate::jobs::JobFailure = error.into();
+            failure.to_api()
+        })?;
         let db = Arc::new(Database::open(&config.data_root).map_err(|error| {
             let failure: crate::jobs::JobFailure = error.into();
             failure.to_api()

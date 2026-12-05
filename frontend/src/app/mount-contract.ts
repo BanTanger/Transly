@@ -13,6 +13,7 @@
 import type { DocumentIpc } from "../ipc/subscription";
 import type { ProviderClient } from "../ipc/provider-client";
 import type { SettingsClient } from "../ipc/settings-client";
+import type { BackupClient } from "../ipc/backup-client";
 
 export interface MountContext {
   readonly root: HTMLElement;
@@ -25,6 +26,9 @@ export interface MountContext {
   readonly windowLabel: string;
   /** Accessible title slot for the feature's own surface. */
   readonly title: string;
+  /** T25 backup/package surface; the preferences window injects it, the
+   *  launcher surface never reads it. */
+  readonly backup?: BackupClient;
 }
 
 export type Unmount = () => void;

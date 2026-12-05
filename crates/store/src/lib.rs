@@ -34,9 +34,11 @@ pub use assets::{
 pub use units::{AssetContent, CommitOutcome, UnitAsset, UnitCommit};
 pub use model_license::{LicenseDeclaration, ModelLicenseAcceptance};
 pub use backup::{
-    injected_backup_fault, list_backups, restore_backup, verify_backup, BackupAsset,
-    BackupFaultHook, BackupFaultPoint, BackupManifest, BackupReport, BackupSummary, RestoreReport,
-    VerifyReport,
+    apply_pending_restore, clear_pending_restore, injected_backup_fault, injected_restore_fault,
+    list_backups, read_pending_restore, restore_backup, restore_backup_with_fault,
+    verify_backup, write_pending_restore, BackupAsset, BackupFaultHook, BackupFaultPoint,
+    BackupManifest, BackupReport, BackupSummary, PendingRestore, RestoreFaultHook,
+    RestoreFaultPoint, RestoreReport, VerifyReport, PENDING_RESTORE_FILE,
 };
 pub use portable::{
     delete_glossary_term, export_glossary, export_history, export_settings, history_snapshot_digest,

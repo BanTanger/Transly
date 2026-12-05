@@ -63,7 +63,7 @@ export interface BackupClient {
   create(): Promise<BackupReport>;
   verify(name: string): Promise<VerifyReport>;
   restore(name: string): Promise<RestoreReport>;
-  checkPackage(content: string): Promise<PackageCheckReport>;
+  checkPackage(content: string, artifactPath?: string): Promise<PackageCheckReport>;
 }
 
 async function call<T>(
@@ -90,8 +90,10 @@ export function createBackupClient(transport: IpcTransport): BackupClient {
     restore(name) {
       return call<RestoreReport>(transport, "backup_restore", { name });
     },
-    checkPackage(content) {
-      return call<PackageCheckReport>(transport, "package_check", { content });
+    checkPackage(content, artifactPath) {
+      const args: Record<string, unknown> = { content };
+      if (artifactPath !== undefined) args.artifact_path = artifactPath;
+      return call<PackageCheckReport>(transport, "package_check", args);
     },
   };
 }

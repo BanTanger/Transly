@@ -42,6 +42,10 @@ use crate::StoreError;
 const MANIFEST_FILE: &str = "manifest.json";
 const DATABASE_FILE: &str = "transly.sqlite3";
 const FORMAT_VERSION: u32 = 1;
+/// The data-root marker recording a user-requested stop-write restore that the
+/// next startup applies before the database opens. Written by the
+/// `backup_restore` command, applied and cleared by [`apply_pending_restore`].
+pub const PENDING_RESTORE_FILE: &str = "restore.pending.json";
 /// The backup of a database is one copy; SQLite's online backup API pages in
 /// this many frames per step so a large database yields the writer between
 /// batches.
@@ -108,6 +112,7 @@ pub struct BackupSummary {
 pub struct VerifyReport {
     pub name: String,
     pub data_schema_version: SchemaVersion,
+    pub database_sha256: String,
     pub asset_count: usize,
     pub total_byte_size: u64,
     pub compatible: bool,
@@ -116,6 +121,17 @@ pub struct VerifyReport {
 /// Result of [`restore_backup`].
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct RestoreReport {
+    pub data_schema_version: SchemaVersion,
+    pub asset_count: usize,
+}
+
+/// A pending stop-write restore: the backup to apply on next startup plus the
+/// database hash verified when the request was made, so a swapped backup is
+/// rejected before the swap.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PendingRestore {
+    pub backup_path: String,
+    pub database_sha256: String,
     pub data_schema_version: SchemaVersion,
     pub asset_count: usize,
 }
@@ -164,6 +180,50 @@ pub fn injected_backup_fault(_point: BackupFaultPoint) -> StoreError {
 fn call_fault(
     fault: &mut Option<&mut BackupFaultHook<'_>>,
     point: BackupFaultPoint,
+) -> Result<(), StoreError> {
+    match fault.as_deref_mut() {
+        Some(hook) => hook(point),
+        None => Ok(()),
+    }
+}
+
+/// Observable seams in [`restore_backup`] so tests can abort a stop-write
+/// restore after the failure-prone copy (asset staging) and after the database
+/// swap, proving the original data is restored on failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestoreFaultPoint {
+    /// Every asset is staged and hashed, the database is not yet swapped.
+    AfterAssetStage,
+    /// The database was swapped into place, assets are not yet moved.
+    AfterDatabaseSwap,
+}
+
+impl RestoreFaultPoint {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RestoreFaultPoint::AfterAssetStage => "after_asset_stage",
+            RestoreFaultPoint::AfterDatabaseSwap => "after_database_swap",
+        }
+    }
+
+    pub const ALL: [RestoreFaultPoint; 2] = [
+        RestoreFaultPoint::AfterAssetStage,
+        RestoreFaultPoint::AfterDatabaseSwap,
+    ];
+}
+
+pub type RestoreFaultHook<'a> = dyn FnMut(RestoreFaultPoint) -> Result<(), StoreError> + 'a;
+
+/// A restore fault is a storage failure the caller cannot retry past, so the
+/// seam reports `STORAGE_FULL` (the class ENOSPC maps onto at the SQLite
+/// boundary), mirroring [`injected_backup_fault`].
+pub fn injected_restore_fault(_point: RestoreFaultPoint) -> StoreError {
+    StoreError::StorageFull
+}
+
+fn call_restore_fault(
+    fault: &mut Option<&mut RestoreFaultHook<'_>>,
+    point: RestoreFaultPoint,
 ) -> Result<(), StoreError> {
     match fault.as_deref_mut() {
         Some(hook) => hook(point),
@@ -430,8 +490,12 @@ pub fn list_backups(backup_root: &Path) -> Result<Vec<BackupSummary>, StoreError
 }
 
 /// Verify one backup directory: the manifest parses, every declared file exists
-/// with the recorded hash, and the database itself passes `quick_check`.
+/// with the recorded hash, the embedded database `user_version` matches the
+/// manifest, and the database itself passes `quick_check`.
 pub fn verify_backup(backup_dir: &Path) -> Result<VerifyReport, StoreError> {
+    if is_partial(backup_dir) {
+        return Err(StoreError::BackupIncomplete);
+    }
     let manifest = read_manifest(backup_dir)?;
     if manifest.format_version != FORMAT_VERSION {
         return Err(StoreError::BackupIncomplete);
@@ -441,6 +505,15 @@ pub fn verify_backup(backup_dir: &Path) -> Result<VerifyReport, StoreError> {
     let (database_sha256, _) = hash_file(&database_path)?;
     if database_sha256.as_str() != manifest.database_sha256 {
         return Err(StoreError::Corrupt("database hash mismatch".into()));
+    }
+    // The manifest is a declared claim; the committed database is the truth.
+    // A forged manifest over a future database must never pass verification.
+    let embedded_schema = snapshot_schema_version(&database_path)?;
+    if embedded_schema != manifest.data_schema_version {
+        return Err(StoreError::Corrupt(format!(
+            "manifest schema {} does not match database user_version {embedded_schema}",
+            manifest.data_schema_version
+        )));
     }
     quick_check(&database_path)?;
 
@@ -464,6 +537,7 @@ pub fn verify_backup(backup_dir: &Path) -> Result<VerifyReport, StoreError> {
             .unwrap_or("backup")
             .to_owned(),
         data_schema_version: manifest.data_schema_version,
+        database_sha256: manifest.database_sha256,
         asset_count: manifest.assets.len(),
         total_byte_size: total,
         compatible: manifest.data_schema_version <= CURRENT_SCHEMA_VERSION as SchemaVersion,
@@ -474,14 +548,40 @@ pub fn verify_backup(backup_dir: &Path) -> Result<VerifyReport, StoreError> {
 // Restore
 // ---------------------------------------------------------------------------
 
+/// Whether `directory` is a staging `.partial` directory, which is never a
+/// restore source: the rename into the final name is the commit point.
+fn is_partial(directory: &Path) -> bool {
+    directory
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(".partial"))
+}
+
 /// Replace the data root's database and referenced Assets with a backup. The
 /// caller must have stopped every writer: no live [`Database`] may be open on
 /// `data_root` and the engine must be stopped.
 ///
-/// The backup is fully verified (schema + every hash) before any target byte is
-/// touched. A backup whose schema is newer than this store is rejected, so a
-/// future database is never silently downgraded.
+/// The backup is fully verified (schema, every hash, embedded `user_version`)
+/// before any target byte is touched. Asset copies and hashing run entirely
+/// into staging siblings before the database swap, so a failure (ENOSPC, IO,
+/// hash mismatch) leaves the old database and Assets untouched. The old
+/// database is preserved in a rollback sibling until the full swap succeeds
+/// and is restored on any post-swap failure. A `.partial` directory or a
+/// backup without a manifest is never a restore source, and a backup whose
+/// schema is newer than this store is rejected.
 pub fn restore_backup(backup_dir: &Path, data_root: &Path) -> Result<RestoreReport, StoreError> {
+    restore_backup_with_fault(backup_dir, data_root, None)
+}
+
+/// [`restore_backup`] with the fault seam tests and the developer driver use.
+pub fn restore_backup_with_fault(
+    backup_dir: &Path,
+    data_root: &Path,
+    mut fault: Option<&mut RestoreFaultHook<'_>>,
+) -> Result<RestoreReport, StoreError> {
+    if is_partial(backup_dir) {
+        return Err(StoreError::BackupIncomplete);
+    }
     let manifest = read_manifest(backup_dir)?;
     if manifest.format_version != FORMAT_VERSION {
         return Err(StoreError::BackupIncomplete);
@@ -492,48 +592,168 @@ pub fn restore_backup(backup_dir: &Path, data_root: &Path) -> Result<RestoreRepo
             supported: CURRENT_SCHEMA_VERSION,
         });
     }
-    // Verify every hash before touching the target.
+    // Verify every hash, the embedded user_version and quick_check before any
+    // target byte is touched.
     let verify = verify_backup(backup_dir)?;
     let assets = Assets::new(data_root)?;
     let _gate = PublishGate::exclusive(&assets)?;
     fs::create_dir_all(data_root)?;
 
-    // Swap the database atomically: copy to a sibling, fsync, then rename over
-    // the canonical name. Stale WAL/SHM belong to the previous writer and must
-    // not be replayed onto the restored image.
     let database_source = backup_dir.join(&manifest.database_file);
     let database_target = data_root.join(DATABASE_FILE);
     let database_staging = data_root.join(format!("{DATABASE_FILE}.restore-partial"));
-    let (_, _) = copy_and_hash(&database_source, &database_staging)?;
-    let _ = fs::remove_file(data_root.join(format!("{DATABASE_FILE}-wal")));
-    let _ = fs::remove_file(data_root.join(format!("{DATABASE_FILE}-shm")));
-    fs::rename(&database_staging, &database_target)?;
-    sync_parent_chain(&database_target, data_root)?;
+    let database_rollback = data_root.join(format!("{DATABASE_FILE}.pre-restore"));
 
-    // Copy each referenced Asset into place. Every file is written and hashed
-    // through a sibling and renamed, so a partial restore never leaves a
-    // half-written Asset at its canonical path.
-    for asset in &manifest.assets {
-        let source = backup_dir.join(&asset.relative_path);
-        let target = data_root.join(&asset.relative_path);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
+    // Stage every Asset first: the failure-prone copy and hash run before any
+    // canonical byte changes, so an ENOSPC or a bad hash leaves the old data
+    // untouched. Any failure inside the loop drops every staged sibling.
+    let mut staged: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let staging_result = (|| -> Result<(), StoreError> {
+        for asset in &manifest.assets {
+            let source = backup_dir.join(&asset.relative_path);
+            let target = data_root.join(&asset.relative_path);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let staging = target.with_extension("restore-partial");
+            let (digest, _) = copy_and_hash(&source, &staging)?;
+            if digest.as_str() != asset.sha256 {
+                let _ = fs::remove_file(&staging);
+                return Err(StoreError::Corrupt(format!(
+                    "asset {} hash mismatch during restore",
+                    asset.relative_path
+                )));
+            }
+            staged.push((staging, target));
         }
-        let staging = target.with_extension("restore-partial");
-        let (digest, _) = copy_and_hash(&source, &staging)?;
-        if digest.as_str() != asset.sha256 {
-            return Err(StoreError::Corrupt(format!(
-                "asset {} hash mismatch during restore",
-                asset.relative_path
-            )));
-        }
-        fs::rename(&staging, &target)?;
+        Ok(())
+    })();
+    if let Err(error) = staging_result {
+        remove_staged(&staged);
+        return Err(error);
     }
+    if let Err(error) = call_restore_fault(&mut fault, RestoreFaultPoint::AfterAssetStage) {
+        remove_staged(&staged);
+        return Err(error);
+    }
+
+    // Preserve the old database so any later failure can roll back.
+    let had_old = database_target.exists();
+    if had_old {
+        fs::rename(&database_target, &database_rollback)?;
+    }
+
+    let outcome = (|| -> Result<(), StoreError> {
+        let (_, _) = copy_and_hash(&database_source, &database_staging)?;
+        // Stale WAL/SHM belong to the previous writer and must not be replayed
+        // onto the restored image.
+        let _ = fs::remove_file(data_root.join(format!("{DATABASE_FILE}-wal")));
+        let _ = fs::remove_file(data_root.join(format!("{DATABASE_FILE}-shm")));
+        fs::rename(&database_staging, &database_target)?;
+        call_restore_fault(&mut fault, RestoreFaultPoint::AfterDatabaseSwap)?;
+        // Move the staged Assets into place with atomic renames. No more bytes
+        // are copied, so this is the commit rather than another fallible copy.
+        for (staging, target) in &staged {
+            fs::rename(staging, target)?;
+        }
+        Ok(())
+    })();
+
+    if let Err(error) = outcome {
+        // Roll back: restore the old database and drop every staged file. The
+        // old Assets are still at their canonical paths (never renamed away).
+        if had_old && database_rollback.exists() {
+            let _ = fs::rename(&database_rollback, &database_target);
+        }
+        let _ = fs::remove_file(&database_staging);
+        remove_staged(&staged);
+        return Err(error);
+    }
+
+    if had_old {
+        let _ = fs::remove_file(&database_rollback);
+    }
+    sync_parent_chain(&database_target, data_root)?;
 
     Ok(RestoreReport {
         data_schema_version: verify.data_schema_version,
         asset_count: verify.asset_count,
     })
+}
+
+fn remove_staged(staged: &[(PathBuf, PathBuf)]) {
+    for (staging, _) in staged {
+        let _ = fs::remove_file(staging);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pending restore
+// ---------------------------------------------------------------------------
+
+fn pending_restore_path(data_root: &Path) -> PathBuf {
+    data_root.join(PENDING_RESTORE_FILE)
+}
+
+/// Record a stop-write restore the next startup must apply before the database
+/// opens. The database hash is the value verified when the request was made, so
+/// [`apply_pending_restore`] can reject a backup swapped in the meantime.
+pub fn write_pending_restore(
+    data_root: &Path,
+    pending: &PendingRestore,
+) -> Result<(), StoreError> {
+    let path = pending_restore_path(data_root);
+    let bytes = serde_json::to_vec_pretty(pending)?;
+    let mut file = File::create(&path)?;
+    file.write_all(&bytes)?;
+    file.write_all(b"\n")?;
+    file.sync_all()?;
+    Ok(())
+}
+
+/// Read the pending restore, if one was recorded.
+pub fn read_pending_restore(data_root: &Path) -> Result<Option<PendingRestore>, StoreError> {
+    let path = pending_restore_path(data_root);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(StoreError::Io(error)),
+    };
+    Ok(Some(serde_json::from_slice(&bytes)?))
+}
+
+/// Remove the pending-restore marker. Called only after the restore succeeded.
+pub fn clear_pending_restore(data_root: &Path) -> Result<(), StoreError> {
+    let path = pending_restore_path(data_root);
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(StoreError::Io(error)),
+    }
+}
+
+/// Apply a pending restore, if one is recorded, before the database opens. The
+/// marker is only cleared on success, so a failure (ENOSPC, hash, schema) keeps
+/// the old data intact and the request retryable on the next startup.
+///
+/// Returns `Ok(None)` when nothing is pending and `Ok(Some(report))` when the
+/// restore was applied. On failure the caller surfaces a classified error.
+pub fn apply_pending_restore(data_root: &Path) -> Result<Option<RestoreReport>, StoreError> {
+    let Some(pending) = read_pending_restore(data_root)? else {
+        return Ok(None);
+    };
+    let backup_dir = PathBuf::from(&pending.backup_path);
+    // Re-verify the recorded database hash so a backup swapped after the marker
+    // was written is rejected before the swap.
+    let manifest = read_manifest(&backup_dir)?;
+    if manifest.database_sha256 != pending.database_sha256 {
+        return Err(StoreError::Corrupt(
+            "pending restore backup changed since it was requested".into(),
+        ));
+    }
+    let report = restore_backup(&backup_dir, data_root)?;
+    clear_pending_restore(data_root)?;
+    Ok(Some(report))
 }
 
 // ---------------------------------------------------------------------------

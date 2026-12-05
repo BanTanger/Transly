@@ -32,7 +32,7 @@ fn run(arguments: &[String]) -> Result<(), String> {
         let bytes = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         let candidate =
             parse_package_manifest(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
-        let report = check_package(&current, &candidate);
+        let report = check_package(&current, &candidate, None);
         checked += 1;
         if report.action == expected {
             println!(

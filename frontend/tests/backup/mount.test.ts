@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { MountContext } from "../../src/app/mount-contract";
-import { mountBackup, type BackupMountContext } from "../../src/features/backup/mount";
+import { mountBackup } from "../../src/features/backup/mount";
 import type {
   BackupClient,
   BackupSummary,
@@ -107,7 +107,7 @@ function client(overrides: Partial<BackupClient> = {}): BackupClient {
 describe("backup view", () => {
   it("lists backups and unmounts cleanly", async () => {
     const root = document.createElement("div");
-    const context: BackupMountContext = { ...base(root), backup: client() };
+    const context: MountContext = { ...base(root), backup: client() };
     const unmount = mountBackup(context);
 
     await vi.waitFor(() =>
@@ -130,7 +130,7 @@ describe("backup view", () => {
       total_byte_size: 128,
     }));
     const root = document.createElement("div");
-    const context: BackupMountContext = { ...base(root), backup: client({ list, create }) };
+    const context: MountContext = { ...base(root), backup: client({ list, create }) };
     mountBackup(context);
 
     await vi.waitFor(() =>
@@ -155,7 +155,7 @@ describe("backup view", () => {
       ],
     }));
     const root = document.createElement("div");
-    const context: BackupMountContext = { ...base(root), backup: client({ checkPackage }) };
+    const context: MountContext = { ...base(root), backup: client({ checkPackage }) };
     mountBackup(context);
 
     const input = root.querySelector<HTMLTextAreaElement>(".backup-check-input")!;

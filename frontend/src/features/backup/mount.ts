@@ -19,10 +19,6 @@ import type {
 
 import "./backup.css";
 
-export interface BackupMountContext extends MountContext {
-  readonly backup?: BackupClient;
-}
-
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className?: string,
@@ -34,12 +30,12 @@ function element<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-export function mountBackup(context: BackupMountContext): Unmount {
+export function mountBackup(context: MountContext): Unmount {
   const { root, backup: client } = context;
   if (!client) {
     return () => {};
   }
-  const backup = client;
+  const backup: BackupClient = client;
   let disposed = false;
   const disposers: Unmount[] = [];
   root.textContent = "";
@@ -192,7 +188,7 @@ const backup: FeatureMount = {
   id: "backup",
   version: 1,
   mount(context: MountContext) {
-    return mountBackup(context as BackupMountContext);
+    return mountBackup(context);
   },
 };
 
