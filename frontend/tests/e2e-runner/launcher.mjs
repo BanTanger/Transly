@@ -17,6 +17,7 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 
 const USAGE = `Usage: node tests/e2e-runner/launcher.mjs --app <Transly.app> [options]
 
@@ -61,7 +62,9 @@ if (!options.app) {
   process.exit(2);
 }
 
-const app = resolve(options.app);
+// `/tmp` is a symlink to `/private/tmp`; the process table shows the resolved
+// path, so kill patterns and the accessibility identity both need it.
+const app = realpathSync(resolve(options.app));
 const executable = findExecutable(app);
 if (!existsSync(app) || executable === null) {
   console.error(`FAIL: ${app} is not a Transly.app bundle`);
@@ -100,15 +103,21 @@ function findExecutable(bundle) {
   return null;
 }
 
-/** The accessibility driver is compiled next to the evidence, not shipped. */
+/**
+ * The accessibility driver is compiled once into a stable path. macOS grants
+ * accessibility per binary, so compiling it into each evidence directory would
+ * make every run ask for the permission again.
+ */
 function compileDriver() {
   const source = join(dirname(new URL(import.meta.url).pathname), "ui-driver.swift");
-  const binary = join(outDir, "ui-driver");
+  const binary = join(tmpdir(), "transly-ui-driver");
   if (!existsSync(source)) {
     console.error(`FAIL: missing ${source}`);
     process.exit(1);
   }
-  execFileSync("swiftc", ["-O", source, "-o", binary], { stdio: "inherit" });
+  const fresh = existsSync(binary)
+    && statSync(binary).mtimeMs >= statSync(source).mtimeMs;
+  if (!fresh) execFileSync("swiftc", ["-O", source, "-o", binary], { stdio: "inherit" });
   return binary;
 }
 
