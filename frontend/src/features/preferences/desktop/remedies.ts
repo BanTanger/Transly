@@ -12,6 +12,8 @@
 export type PrivacyPane = "screen" | "accessibility" | "microphone" | "input";
 
 export type RemedyAction =
+  | { readonly kind: "install"; readonly label: string }
+  | { readonly kind: "import"; readonly label: string }
   | { readonly kind: "download"; readonly label: string }
   | { readonly kind: "resume"; readonly label: string }
   | { readonly kind: "retry"; readonly label: string }
@@ -119,8 +121,12 @@ const TABLE: Readonly<Record<string, Remedy>> = {
   },
   [EMPTY_LIST]: {
     title: "还没有可用的模型",
-    detail: "把 GGUF 放进模型目录后重新检测；内置模型也可以直接下载。",
-    actions: [REFRESH],
+    detail: "导入一个 GGUF 权重，或下载一个内置模型；之后回到这里重新检测。",
+    actions: [
+      { kind: "install", label: "下载内置模型" },
+      { kind: "import", label: "导入 GGUF" },
+      REFRESH,
+    ],
   },
 };
 

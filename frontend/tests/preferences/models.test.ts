@@ -157,16 +157,16 @@ describe("six-state projection", () => {
   it("grants only actions the delivered commands can execute", () => {
     const downloading = entry({ install: { phase: "downloading", operation_id: "op", bytes_done: 1, bytes_total: 2, file_index: null, file_count: null, partial_retained: true, queue_position: null, error_code: null, retryable: true, seq: 1 } });
     const downloadingSnapshot = downloading.install!;
-    expect(actionsFor("downloading", downloading, { runtime: false })).toEqual(["pause", "cancel"]);
-    expect(actionsFor("verifying", downloading, { runtime: false })).toEqual(["cancel"]);
-    expect(actionsFor("ready", entry({ installed_bytes: 10 }), { runtime: false })).toEqual(["remove"]);
-    expect(actionsFor("ready", entry({ installed_bytes: 10 }), { runtime: true })).toEqual(["unload"]);
-    // Runtime load/unload is not offered before the commands exist.
-    expect(actionsFor("running", entry({ runtime: { state: "ready", detail: null, error_code: null } }), { runtime: false })).toEqual([]);
-    expect(actionsFor("failed", entry({ install: { ...downloadingSnapshot, phase: "failed" } }), { runtime: false })).toEqual(["retry", "open_system_settings", "refresh"]);
+    expect(actionsFor("downloading", downloading)).toEqual(["pause", "cancel"]);
+    expect(actionsFor("verifying", downloading)).toEqual(["cancel"]);
+    expect(actionsFor("ready", entry({ installed_bytes: 10 }))).toEqual(["remove"]);
+    // Runtime load/unload is not delivered by this ticket, so a ready or
+    // running model never offers an "unload" button.
+    expect(actionsFor("running", entry({ runtime: { state: "ready", detail: null, error_code: null } }))).toEqual([]);
+    expect(actionsFor("failed", entry({ install: { ...downloadingSnapshot, phase: "failed" } }))).toEqual(["retry", "open_system_settings", "refresh"]);
     const partial = entry({ install: { ...downloadingSnapshot, phase: "paused" } });
-    expect(actionsFor("not_downloaded", partial, { runtime: false })).toEqual(["resume", "remove"]);
-    expect(actionsFor("not_downloaded", entry({ license: { ...LICENSE } }), { runtime: false })).toEqual([
+    expect(actionsFor("not_downloaded", partial)).toEqual(["resume", "remove"]);
+    expect(actionsFor("not_downloaded", entry({ license: { ...LICENSE } }))).toEqual([
       "accept_license",
       "download",
     ]);
@@ -344,12 +344,14 @@ describe("model section", () => {
     unmount();
   });
 
-  it("explains an empty catalog with a rescan action", async () => {
+  it("explains an empty catalog with install, import and rescan actions", async () => {
     const { container, unmount } = mount(fakeClient());
     await settled(container);
     const remedy = container.querySelector('[data-testid="model-remedy"]');
     expect(remedy?.textContent).toContain("还没有可用的模型");
     expect(remedy?.querySelector('[data-action="refresh"]')).not.toBeNull();
+    expect(remedy?.querySelector('[data-action="install"]')).not.toBeNull();
+    expect(remedy?.querySelector('[data-action="import"]')).not.toBeNull();
     unmount();
   });
 

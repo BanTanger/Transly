@@ -6,6 +6,9 @@
   background: var(--panel);
   color: var(--ink);
   font-family: var(--font-sans);
+  /* Floating panel surface per docs/ui/components.md §7: 14 px radius. */
+  border-radius: 14px;
+  overflow: hidden;
 }
 
 .prefs-categories {

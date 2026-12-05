@@ -160,7 +160,6 @@ export function mountModelsSection(
           if (host !== undefined) await host.openPrivacy(pane);
           break;
         case "refresh":
-        case "unload":
           break;
       }
       state = { ...state, errorCode: null };
@@ -197,7 +196,8 @@ export function mountModelsSection(
       button.dataset["action"] = remedyAction.kind;
       button.dataset["catalogId"] = catalogId;
       button.addEventListener("click", () => {
-        if (remedyAction.kind === "refresh") void reload();
+        if (remedyAction.kind === "refresh" || remedyAction.kind === "import") void reload();
+        else if (remedyAction.kind === "install") void run(catalogId, "download");
         else if (remedyAction.kind === "open_system_settings")
           void run(catalogId, "open_system_settings", remedyAction.pane);
         else void run(catalogId, remedyAction.kind as ModelAction);
@@ -323,7 +323,7 @@ export function mountModelsSection(
     }
 
     const actions = element("div", "models-actions");
-    for (const action of actionsFor(uiState, entry, state.capabilities)) {
+    for (const action of actionsFor(uiState, entry)) {
       const button = element("button", "models-action", ACTION_LABEL[action]);
       button.type = "button";
       button.dataset["action"] = action;

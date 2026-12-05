@@ -40,6 +40,25 @@ describe("floating ball surface", () => {
     expect(showLauncher).not.toHaveBeenCalled();
     unmount();
   });
+
+  it("persists the position after a drag and reuses the tray menu on right-click", async () => {
+    const root = document.createElement("div");
+    const startDragging = vi.fn(async () => {});
+    const savePosition = vi.fn(async () => {});
+    const showMenu = vi.fn(async () => {});
+    const unmount = mountFloatingBall(root, { startDragging, savePosition, showMenu });
+    const button = root.querySelector<HTMLButtonElement>('[data-testid="floating-ball"]')!;
+
+    button.dispatchEvent(
+      new MouseEvent("pointerdown", { bubbles: true, button: 0, screenX: 10, screenY: 10 }),
+    );
+    window.dispatchEvent(new MouseEvent("pointermove", { screenX: 30, screenY: 30 }));
+    await vi.waitFor(() => expect(savePosition).toHaveBeenCalledTimes(1));
+
+    button.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    expect(showMenu).toHaveBeenCalledTimes(1);
+    unmount();
+  });
 });
 
 describe("shortcut editing", () => {

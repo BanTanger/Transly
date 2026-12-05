@@ -105,7 +105,6 @@ export type ModelAction =
   | "cancel"
   | "retry"
   | "remove"
-  | "unload"
   | "accept_license"
   | "open_system_settings"
   | "refresh";
@@ -117,7 +116,6 @@ export const ACTION_LABEL: Readonly<Record<ModelAction, string>> = {
   cancel: "取消",
   retry: "重新获取",
   remove: "删除",
-  unload: "卸载",
   accept_license: "阅读并接受许可",
   open_system_settings: "打开系统设置",
   refresh: "重新检测",

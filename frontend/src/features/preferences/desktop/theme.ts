@@ -9,8 +9,8 @@ import type { Theme } from "../../../generated/types";
 export const THEMES: readonly { readonly id: Theme; readonly label: string }[] = [
   { id: "quiet", label: "静默" },
   { id: "liquid", label: "液态玻璃" },
-  { id: "paper", label: "纸感" },
-  { id: "swiss", label: "瑞士" },
+  { id: "paper", label: "纸面" },
+  { id: "swiss", label: "瑞士网格" },
   { id: "terminal", label: "终端" },
   { id: "bento", label: "便当" },
 ];

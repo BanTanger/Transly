@@ -35,6 +35,10 @@ export interface DesktopClient {
   /** Bring the user to the matching System Settings privacy pane. */
   openPrivacy(pane: PrivacyPane): Promise<void>;
   showLauncher(): Promise<void>;
+  /** Open the resident tray menu on the floating ball. */
+  showBallMenu(): Promise<void>;
+  /** Persist the floating ball's current position. */
+  saveBallPosition(): Promise<void>;
   /** Which accelerators the OS actually registered this session. */
   state(): Promise<DesktopState>;
 }
@@ -56,6 +60,12 @@ export function createDesktopClient(transport: IpcTransport): DesktopClient {
     },
     showLauncher: async () => {
       await read<null>(transport, "desktop_show_launcher", {});
+    },
+    showBallMenu: async () => {
+      await read<null>(transport, "desktop_show_ball_menu", {});
+    },
+    saveBallPosition: async () => {
+      await read<null>(transport, "desktop_save_ball_position", {});
     },
     state: () => read<DesktopState>(transport, "desktop_get_state", {}),
   };

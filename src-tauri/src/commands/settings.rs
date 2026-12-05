@@ -50,6 +50,13 @@ fn get_from(db: &Database) -> Result<Settings, ApiError> {
 
 /// Validate, bind the shortcuts, then persist. Kept separate from
 /// [`set_into`] so the tray and the startup sync reuse the same order.
+///
+/// A set is atomic across the two systems: the store write is the commit
+/// point. The store can still refuse a value the field-level [`Validate`]
+/// accepted (a quality override naming a profile that does not exist), so a
+/// failed write rolls the just-bound shortcuts back to the previous binding.
+/// Either both the live OS registration and the stored row change, or neither
+/// does.
 pub(crate) fn write(host: &Host, value: Settings) -> Result<Settings, ApiError> {
     value
         .validate()
@@ -58,10 +65,23 @@ pub(crate) fn write(host: &Host, value: Settings) -> Result<Settings, ApiError> 
     // unrelated preference must not depend on the platform being able to bind
     // (a headless run, or a key another app already owns).
     let previous = get_from(host.db.as_ref())?;
-    if previous.desktop.shortcuts != value.desktop.shortcuts {
+    let shortcuts_changed = previous.desktop.shortcuts != value.desktop.shortcuts;
+    if shortcuts_changed {
         apply_shortcuts(host, &value.desktop.shortcuts)?;
     }
-    set_into(host.db.as_ref(), value)
+    match set_into(host.db.as_ref(), value) {
+        Ok(written) => Ok(written),
+        Err(error) => {
+            // Restore the live registration so it never diverges from the
+            // canonical row. A rollback failure leaves the OS holding the new
+            // binding while the store keeps the old one, so the divergence is
+            // surfaced on the next startup sync instead of being silent.
+            if shortcuts_changed {
+                let _ = apply_shortcuts(host, &previous.desktop.shortcuts);
+            }
+            Err(error)
+        }
+    }
 }
 
 /// Register the four Settings bindings transactionally.

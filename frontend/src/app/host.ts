@@ -43,6 +43,8 @@ const DIRECT_COMMANDS: ReadonlySet<string> = new Set([
   "desktop_sync",
   "desktop_show_launcher",
   "desktop_open_privacy",
+  "desktop_show_ball_menu",
+  "desktop_save_ball_position",
   "tray_status",
   "quick_result_trigger",
   "quick_result_close_window",
@@ -128,6 +130,8 @@ export async function startHost(
         mountFloatingBall(mountContext.root, {
           showLauncher: () => desktop.showLauncher(),
           startDragging: () => getCurrentWindow().startDragging(),
+          showMenu: () => desktop.showBallMenu(),
+          savePosition: () => desktop.saveBallPosition(),
         }),
     });
   } else {

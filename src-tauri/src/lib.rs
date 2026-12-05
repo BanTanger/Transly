@@ -50,6 +50,8 @@ pub fn run() {
             desktop_windows::desktop_sync,
             desktop_windows::desktop_show_launcher,
             desktop_windows::desktop_open_privacy,
+            desktop_windows::desktop_show_ball_menu,
+            desktop_windows::desktop_save_ball_position,
             tray::tray_status,
             quick_result::quick_result_trigger,
             quick_result::quick_result_close_window

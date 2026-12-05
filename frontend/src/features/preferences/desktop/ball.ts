@@ -15,6 +15,10 @@ export interface BallHost {
   readonly showLauncher?: () => Promise<void>;
   /** Begin an OS window drag; injected by the app. */
   readonly startDragging?: () => Promise<void>;
+  /** Open the resident tray menu as a context menu; injected by the app. */
+  readonly showMenu?: () => Promise<void>;
+  /** Persist the moved position; called once after a drag ends. */
+  readonly savePosition?: () => Promise<void>;
 }
 
 export type BallUnmount = () => void;
@@ -56,7 +60,12 @@ export function mountFloatingBall(root: HTMLElement, host: BallHost = {}): BallU
       if (Math.abs(move.screenX - startX) > 3 || Math.abs(move.screenY - startY) > 3) {
         dragged = true;
         window.removeEventListener("pointermove", onMove);
-        void host.startDragging?.();
+        // The OS moves the window; when it stops, persist the new position so
+        // the next launch restores it.
+        void (async () => {
+          await host.startDragging?.();
+          await host.savePosition?.();
+        })();
       }
     };
     window.addEventListener("pointermove", onMove, { once: false });
@@ -73,8 +82,15 @@ export function mountFloatingBall(root: HTMLElement, host: BallHost = {}): BallU
     }
     void host.showLauncher?.();
   };
+  const onContextMenu = (event: MouseEvent): void => {
+    // Right-click reuses the resident tray menu; the WebView must not show its
+    // own default menu.
+    event.preventDefault();
+    void host.showMenu?.();
+  };
   button.addEventListener("pointerdown", onPointerDown);
   button.addEventListener("click", onClick);
+  button.addEventListener("contextmenu", onContextMenu);
 
   shell.append(button);
   root.append(shell);
@@ -82,6 +98,7 @@ export function mountFloatingBall(root: HTMLElement, host: BallHost = {}): BallU
   return () => {
     button.removeEventListener("pointerdown", onPointerDown);
     button.removeEventListener("click", onClick);
+    button.removeEventListener("contextmenu", onContextMenu);
     root.textContent = "";
     delete document.documentElement.dataset["window"];
   };

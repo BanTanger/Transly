@@ -48,15 +48,11 @@ export function projectUiState(entry: ModelEntry): UiState {
 }
 
 /**
- * Actions a state may offer. Runtime load/unload only appear when the runtime
- * commands exist (`capabilities.runtime`): a button for an undelivered command
- * would be a fake capability.
+ * Actions a state may offer. Runtime load/unload commands are not delivered by
+ * this ticket, so no state offers them; a ready model only offers removal and
+ * a running model offers no action rather than a dead button.
  */
-export function actionsFor(
-  state: UiState,
-  entry: ModelEntry,
-  capabilities: { readonly runtime: boolean },
-): ModelAction[] {
+export function actionsFor(state: UiState, entry: ModelEntry): ModelAction[] {
   const partial = entry.install?.partial_retained === true;
   switch (state) {
     case "not_downloaded": {
@@ -73,9 +69,9 @@ export function actionsFor(
     case "verifying":
       return ["cancel"];
     case "ready":
-      return capabilities.runtime ? ["unload"] : ["remove"];
+      return ["remove"];
     case "running":
-      return capabilities.runtime ? ["unload"] : [];
+      return [];
     case "failed":
       return ["retry", "open_system_settings", "refresh"];
   }

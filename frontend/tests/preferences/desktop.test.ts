@@ -24,6 +24,8 @@ function fakeDesktop(overrides: Partial<DesktopClient> = {}): DesktopClient {
     trayStatus: vi.fn(async () => ({ available: true, message_key: null })),
     openPrivacy: vi.fn(async () => {}),
     showLauncher: vi.fn(async () => {}),
+    showBallMenu: vi.fn(async () => {}),
+    saveBallPosition: vi.fn(async () => {}),
     state: vi.fn(async () => ({
       permissions: {},
       shortcuts: {

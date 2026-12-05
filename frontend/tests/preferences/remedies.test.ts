@@ -35,7 +35,10 @@ describe("error remedies", () => {
     expect(remedyFor("PERMISSION_DENIED").actions).toContainEqual(
       expect.objectContaining({ kind: "open_system_settings", pane: "screen" }),
     );
-    expect(remedyFor(EMPTY_LIST).actions.map((action) => action.kind)).toContain("refresh");
+    const emptyKinds = remedyFor(EMPTY_LIST).actions.map((action) => action.kind);
+    expect(emptyKinds).toContain("refresh");
+    expect(emptyKinds).toContain("install");
+    expect(emptyKinds).toContain("import");
     expect(remedyFor("INVALID_ARGUMENT").actions.map((action) => action.kind)).toContain("refresh");
     expect(remedyFor("LICENSE_REQUIRED").actions.map((action) => action.kind)).toContain(
       "accept_license",

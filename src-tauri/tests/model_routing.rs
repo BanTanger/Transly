@@ -1,0 +1,49 @@
+//! T22 model command routing (F10).
+//!
+//! `models_*` must reach the delivered operations through the one checked
+//! entry, never fall through to `jobs::invoke` and report `command.unknown`.
+//! The resident model service loads the embedded catalog in a hermetic host, so
+//! `models_list` returns the real projection; an operation that names a missing
+//! id returns a classified model error, not an unrouted command.
+
+use serde_json::json;
+use transly_app::jobs::{JobHost, JobHostConfig};
+use transly_app::ui_dispatch::{invoke_checked, UiHost};
+use transly_runtime::engine::EngineLaunch;
+
+fn host() -> (tempfile::TempDir, UiHost) {
+    let root = tempfile::tempdir().expect("data root");
+    let config = JobHostConfig::new(root.path().to_path_buf(), EngineLaunch::new("python3"));
+    let host = JobHost::open_hermetic(config).expect("hermetic job host");
+    (root, UiHost::new(Some(host)))
+}
+
+#[test]
+fn models_list_reaches_the_operations_and_is_registered() {
+    let (_root, ui) = host();
+    let result = invoke_checked(&ui, "models_list", Some(json!({}))).expect("models_list");
+    let items = result["items"].as_array().expect("projected items");
+    assert!(!items.is_empty(), "the bundled catalog projects non-empty rows");
+    let capabilities = &result["capabilities"];
+    assert_eq!(capabilities["runtime"], false, "runtime commands are not delivered");
+    assert_eq!(capabilities["import"], true, "the GGUF import surface is delivered");
+    ui.shutdown();
+}
+
+#[test]
+fn an_unknown_operation_is_a_classified_model_error_not_command_unknown() {
+    let (_root, ui) = host();
+    let error = invoke_checked(
+        &ui,
+        "models_get_operation",
+        Some(json!({ "operation_id": "019ba100-0000-7000-8000-0000000000ff" })),
+    )
+    .expect_err("missing operation is an error");
+    assert_ne!(
+        error.message_key.as_str(),
+        "command.unknown",
+        "models_get_operation is routed to the model operations"
+    );
+    assert_ne!(error.message_key.as_str(), "error.host_unavailable");
+    ui.shutdown();
+}

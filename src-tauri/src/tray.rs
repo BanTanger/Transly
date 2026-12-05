@@ -13,7 +13,7 @@
 //!   no visible entry.
 
 use serde_json::{json, Value};
-use tauri::menu::MenuBuilder;
+use tauri::menu::{ContextMenu, Menu, MenuBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
@@ -82,33 +82,56 @@ impl TrayState {
     }
 }
 
-/// Install the tray. A failure is recorded, not fatal: the close handler reads
-/// [`TrayState`] and keeps a real exit entry.
+/// Install the tray and register the one resident menu-event handler.
+///
+/// The handler is global so the tray menu and the floating-ball context menu
+/// share it: both are built from [`MENU`], and a menu event carries only the
+/// item id, so one dispatcher serves both surfaces without a second copy.
+/// A tray that failed to build is recorded as unavailable, but the global
+/// handler still installs so a ball context menu (which is a window operation,
+/// not a tray operation) keeps working.
 pub fn install<R: Runtime>(app: &AppHandle<R>) -> TrayState {
-    match build(app) {
+    let tray = match build(app) {
         Ok(()) => TrayState::available(),
         Err(error) => {
             eprintln!("transly-app warn tray_unavailable {error}");
             TrayState::unavailable()
         }
-    }
+    };
+    app.on_menu_event(|app, event| {
+        if let Some(action) = action_for_id(event.id().0.as_str()) {
+            handle(app, action);
+        }
+    });
+    tray
 }
 
-fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+/// Build the one resident menu from [`MENU`], shared by the tray and the
+/// floating-ball right-click.
+fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let mut menu = MenuBuilder::new(app);
     for (_, id, label) in MENU {
         menu = menu.text(*id, *label);
     }
-    let menu = menu.build()?;
+    menu.build()
+}
+
+/// Show the resident menu as a context menu on the floating ball. The menu is
+/// the same table the tray uses; only the host window differs.
+pub fn popup_ball_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let webview_window = app
+        .get_webview_window(desktop_windows::FLOATING_BALL_LABEL)
+        .ok_or(tauri::Error::WindowNotFound)?;
+    let window = webview_window.as_ref().window();
+    build_menu(app)?.popup(window)
+}
+
+fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let menu = build_menu(app)?;
     let tray = TrayIconBuilder::with_id("main")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .tooltip("Transly")
-        .on_menu_event(|app, event| {
-            if let Some(action) = action_for_id(event.id().0.as_str()) {
-                handle(app, action);
-            }
-        })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,

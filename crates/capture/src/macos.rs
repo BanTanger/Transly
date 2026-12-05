@@ -297,8 +297,13 @@ impl Platform for MacosPlatform {
     }
 
     fn overlays(&self) -> Vec<OverlayWindow> {
-        // The floating ball and speech bar are later tickets (T22/T33); until
-        // then there are no app-owned overlay windows to exclude.
+        // Real overlay exclusion for the T22 floating ball rests on
+        // `content_protected`, not on this list: the Tauri window sets
+        // `NSWindowSharingNone`, so CoreGraphics and ScreenCaptureKit already
+        // blank it from any frame. This crate never holds a Tauri window handle,
+        // so it cannot enumerate the ball's bounds; the plan-level `hide` list
+        // stays for windows that are *not* content-protected (the quick-result
+        // overlay hides itself before capture). NOT VERIFIED on a real device.
         Vec::new()
     }
 
