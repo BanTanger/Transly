@@ -14,7 +14,7 @@
 use std::sync::Mutex;
 
 use transly_core::{
-    transport_job_error, ErrorCode, Id, OcrOutput, Stage, TranslateOutput, UnitOutput,
+    transport_job_error, AsrOutput, ErrorCode, Id, OcrOutput, Stage, TranslateOutput, UnitOutput,
     UnitPayload,
 };
 use transly_runtime::engine::EngineError;
@@ -24,8 +24,8 @@ use crate::jobs::{
     InputSubtype as JobInputSubtype, StageCall, StageDispatch, StageFailure,
 };
 use crate::pipeline_registry::{
-    InputSubtype, OcrDispatch, PipelineDispatchError, PipelineRegistry, RouteKey, SegmentDispatch,
-    StageHandler, TranslateDispatch,
+    AsrDispatch, InputSubtype, OcrDispatch, PipelineDispatchError, PipelineRegistry, RouteKey,
+    SegmentDispatch, StageHandler, TranslateDispatch,
 };
 
 /// Facade over one validated registry. Construction is infallible so the
@@ -158,6 +158,12 @@ impl StageDispatch for PipelineDispatcher {
             (StageHandler::Ocr(handler), Stage::Ocr) => {
                 dispatch_ocr(handler, call, key).map(UnitOutput::Ocr)
             }
+            (StageHandler::Vad(handler), Stage::Vad) => {
+                dispatch_asr(handler, call, key).map(UnitOutput::Asr)
+            }
+            (StageHandler::Transcribe(handler), Stage::Transcribe) => {
+                dispatch_asr(handler, call, key).map(UnitOutput::Asr)
+            }
             (handler, _) => Err(failure(PipelineDispatchError::HandlerStageMismatch {
                 key,
                 handler_stage: handler.stage(),
@@ -260,10 +266,43 @@ fn dispatch_ocr(
     .map_err(failure)
 }
 
+/// The ASR stages run the Python adapter; 300 s matches the segment budget so a
+/// slow first inference does not time out a long media file mid-run.
+const ASR_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn dispatch_asr(
+    handler: crate::pipeline_registry::AsrHandler,
+    call: StageCall<'_>,
+    key: RouteKey,
+) -> Result<AsrOutput, StageFailure> {
+    let unit = call.unit;
+    let payload = match &unit.payload {
+        UnitPayload::Asr(payload) => payload,
+        _ => return Err(invalid_argument("stage.payload")),
+    };
+    handler(AsrDispatch {
+        key,
+        supervisor: call.supervisor,
+        job_id: call.job_id.clone(),
+        generation: call.generation,
+        unit_key: unit.unit_key.clone(),
+        input_fingerprint: unit.input_fingerprint.clone(),
+        execution_fingerprint: unit.execution_fingerprint.clone(),
+        input_refs: call.input_refs.to_vec(),
+        options: call.options.clone(),
+        media_path: payload.media_path.clone(),
+        source_lang: payload.source_lang.clone(),
+        resume_from_ms: payload.resume_from_ms,
+        deadline: ASR_DEADLINE,
+    })
+    .map_err(failure)
+}
+
 fn registry_subtype(subtype: &JobInputSubtype) -> InputSubtype {
     match subtype {
         JobInputSubtype::Text => InputSubtype::Text,
         JobInputSubtype::Page => InputSubtype::Page,
+        JobInputSubtype::Audio => InputSubtype::Audio,
     }
 }
 

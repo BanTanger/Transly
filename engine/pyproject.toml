@@ -36,6 +36,17 @@ ocr = [
     "fugashi>=1.2.2",
     "unidic-lite>=1.0.8",
 ]
+# The real ASR inference runtimes. Optional because the heavy runtimes
+# (onnxruntime, sherpa-onnx, faster-whisper) are only needed for real inference;
+# the adapters import these lazily and raise a classified DependencyError when
+# the extra is not installed. Weights are never downloaded: the runtime grants
+# the verified assets, and a missing weight is a classified pause, not an import.
+asr = [
+    "numpy>=1.26,<3",
+    "onnxruntime>=1.19,<2",
+    "sherpa-onnx>=1.10",
+    "faster-whisper>=1.0,<2",
+]
 
 [build-system]
 requires = ["hatchling"]

@@ -26,6 +26,7 @@ use transly_runtime::llm::{
 pub enum InputSubtype {
     Text,
     Page,
+    Audio,
 }
 
 impl InputSubtype {
@@ -33,6 +34,7 @@ impl InputSubtype {
         match self {
             InputSubtype::Text => "text",
             InputSubtype::Page => "page",
+            InputSubtype::Audio => "audio",
         }
     }
 }

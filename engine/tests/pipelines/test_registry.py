@@ -48,6 +48,8 @@ def test_builtin_registry_advertises_delivered_routes():
         ("capture", "detect_text", "page", "none"),
         ("capture", "ocr", "page", "none"),
         ("subtitle", "segment", "cue", "none"),
+        ("audio", "vad", "audio", "none"),
+        ("audio", "transcribe", "audio", "none"),
     }
     match = registry.resolve(
         pipeline="capture",

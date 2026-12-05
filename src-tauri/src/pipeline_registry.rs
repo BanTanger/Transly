@@ -25,8 +25,8 @@
 use std::time::Duration;
 
 use transly_core::{
-    stage_in_pipeline, Digest, Id, InputRef, JobOptions, Lang, OcrOutput, OutputFormat,
-    Pipeline, ProviderProfile, SegmentOutput, Stage, TranslateOutput,
+    stage_in_pipeline, AsrOutput, Digest, Id, InputRef, JobOptions, Lang, OcrOutput,
+    OutputFormat, Pipeline, ProviderProfile, SegmentOutput, Stage, TranslateOutput,
 };
 use transly_runtime::engine::EngineSupervisor;
 use transly_runtime::llm::{Backend, CancelToken, ProviderGate, TranslationRequest};
@@ -42,11 +42,13 @@ pub(crate) use crate::pipeline_handlers as handlers;
 
 /// Closed input-subtype whitelist. `Text` is the `capture` pipeline's text input
 /// (selected text or clipboard); `Page` is an image/comic/PDF page that runs the
-/// OCR stages. Image, page and cue inputs arrive with their own tickets.
+/// OCR stages; `Audio` is a granted media file that runs VAD and ASR. Image,
+/// page, cue and audio inputs arrive with their own tickets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum InputSubtype {
     Text,
     Page,
+    Audio,
 }
 
 impl InputSubtype {
@@ -54,6 +56,7 @@ impl InputSubtype {
         match self {
             Self::Text => "text",
             Self::Page => "page",
+            Self::Audio => "audio",
         }
     }
 }
@@ -140,12 +143,33 @@ pub struct OcrDispatch<'a> {
     pub deadline: Duration,
 }
 
+/// One ASR unit call (`vad` or `transcribe`). The granted media path and source
+/// language are resolved by the caller from the per-Job file grant and carried
+/// here; the engine resolves model assets from its runtime-granted resources.
+pub struct AsrDispatch<'a> {
+    pub key: RouteKey,
+    pub supervisor: &'a EngineSupervisor,
+    pub job_id: Id,
+    pub generation: u32,
+    pub unit_key: Digest,
+    pub input_fingerprint: Digest,
+    pub execution_fingerprint: Digest,
+    pub input_refs: Vec<InputRef>,
+    pub options: JobOptions,
+    pub media_path: String,
+    pub source_lang: Lang,
+    pub resume_from_ms: u64,
+    pub deadline: Duration,
+}
+
 pub type SegmentHandler =
     for<'a> fn(SegmentDispatch<'a>) -> Result<SegmentOutput, PipelineDispatchError>;
 pub type TranslateHandler =
     for<'a> fn(TranslateDispatch<'a>) -> Result<TranslateOutput, PipelineDispatchError>;
 pub type OcrHandler =
     for<'a> fn(OcrDispatch<'a>) -> Result<OcrOutput, PipelineDispatchError>;
+pub type AsrHandler =
+    for<'a> fn(AsrDispatch<'a>) -> Result<AsrOutput, PipelineDispatchError>;
 
 #[derive(Clone, Copy)]
 pub enum StageHandler {
@@ -153,6 +177,8 @@ pub enum StageHandler {
     Translate(TranslateHandler),
     DetectText(OcrHandler),
     Ocr(OcrHandler),
+    Vad(AsrHandler),
+    Transcribe(AsrHandler),
 }
 
 impl StageHandler {
@@ -162,6 +188,8 @@ impl StageHandler {
             Self::Translate(_) => Stage::Translate,
             Self::DetectText(_) => Stage::DetectText,
             Self::Ocr(_) => Stage::Ocr,
+            Self::Vad(_) => Stage::Vad,
+            Self::Transcribe(_) => Stage::Transcribe,
         }
     }
 }
@@ -380,5 +408,69 @@ mod tests {
             OutputFormat::Png,
         ));
         assert!(missing.is_none(), "an unknown output format must not resolve");
+    }
+
+    fn asr_stub(_call: AsrDispatch<'_>) -> Result<AsrOutput, PipelineDispatchError> {
+        Ok(AsrOutput { cues: Vec::new() })
+    }
+
+    #[test]
+    fn builtin_registry_advertises_asr_routes() {
+        let registry = PipelineRegistry::builtin().expect("builtin registry");
+        let vad = registry
+            .resolve(RouteKey::new(
+                Pipeline::Audio,
+                Stage::Vad,
+                InputSubtype::Audio,
+                OutputFormat::None,
+            ))
+            .expect("vad audio route");
+        assert!(matches!(vad, StageHandler::Vad(_)));
+        let transcribe = registry
+            .resolve(RouteKey::new(
+                Pipeline::Audio,
+                Stage::Transcribe,
+                InputSubtype::Audio,
+                OutputFormat::None,
+            ))
+            .expect("transcribe audio route");
+        assert!(matches!(transcribe, StageHandler::Transcribe(_)));
+    }
+
+    #[test]
+    fn asr_stage_outside_audio_is_rejected() {
+        let route = RouteDescriptor {
+            key: RouteKey::new(
+                Pipeline::Capture,
+                Stage::Transcribe,
+                InputSubtype::Audio,
+                OutputFormat::None,
+            ),
+            handler: StageHandler::Transcribe(asr_stub),
+        };
+        let error = PipelineRegistry::from_groups(&[&[route]]);
+        assert!(
+            matches!(error, Err(PipelineDispatchError::StageNotInPipeline(_))),
+            "transcribe is not in the capture pipeline"
+        );
+    }
+
+    #[test]
+    fn asr_handler_stage_mismatch_is_rejected() {
+        let route = RouteDescriptor {
+            key: RouteKey::new(
+                Pipeline::Audio,
+                Stage::Vad,
+                InputSubtype::Audio,
+                OutputFormat::None,
+            ),
+            // A transcribe handler answering a vad key.
+            handler: StageHandler::Transcribe(asr_stub),
+        };
+        let error = PipelineRegistry::from_groups(&[&[route]]);
+        assert!(
+            matches!(error, Err(PipelineDispatchError::HandlerStageMismatch { .. })),
+            "vad/transcribe mismatch must be rejected"
+        );
     }
 }

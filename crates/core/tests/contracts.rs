@@ -429,6 +429,54 @@ fn unit_stage_payload_and_output_coupling_is_exclusive() {
 }
 
 #[test]
+fn asr_stage_requires_the_asr_payload_and_output() {
+    let spec = UnitSpec {
+        stage: Stage::Transcribe,
+        unit_key: digest('d'),
+        input_fingerprint: digest('1'),
+        execution_fingerprint: digest('2'),
+        payload: UnitPayload::Asr(AsrUnit {
+            media_path: "/granted/audio.wav".to_string(),
+            source_lang: lang("zh"),
+            resume_from_ms: 0,
+        }),
+    };
+    assert!(spec.validate().is_ok());
+    let mut wrong_payload = spec.clone();
+    wrong_payload.payload = UnitPayload::Empty(EmptyPayload::default());
+    assert_eq!(wrong_payload.validate(), Err("INVALID_ARGUMENT"));
+
+    let result = UnitResult {
+        schema_version: 1,
+        kind: UnitResultKind::UnitResult,
+        request_id: id(4),
+        job_id: id(3),
+        generation: 1,
+        unit_key: digest('d'),
+        stage: Stage::Transcribe,
+        result: UnitOutput::Asr(AsrOutput {
+            cues: vec![AsrCue {
+                text: "你好".to_string(),
+                start_ms: 500,
+                end_ms: 1500,
+                locator: "asr:v1:500-1500".to_string(),
+                adapter: "sensevoice".to_string(),
+            }],
+        }),
+    };
+    assert!(result.validate().is_ok());
+    let mut wrong_output = result.clone();
+    wrong_output.result = UnitOutput::Empty(EmptyPayload::default());
+    assert_eq!(wrong_output.validate(), Err("INVALID_ARGUMENT"));
+    let mut wrong_adapter = result.clone();
+    match &mut wrong_adapter.result {
+        UnitOutput::Asr(output) => output.cues[0].adapter = "whisper".to_string(),
+        _ => unreachable!("asr output"),
+    }
+    assert_eq!(wrong_adapter.validate(), Err("INVALID_ARGUMENT"));
+}
+
+#[test]
 fn default_settings_match_the_canonical_defaults() {
     let defaults = read_json("default-settings.json");
     let typed = Settings::default();

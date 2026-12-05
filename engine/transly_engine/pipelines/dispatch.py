@@ -128,6 +128,9 @@ def _pipeline_of(context: Any) -> str | None:
                 return mapped
     if _subtitle_job(context):
         return "subtitle"
+    payload = getattr(context, "payload", None)
+    if isinstance(payload, Mapping) and "media_path" in payload:
+        return "audio"
     return None
 
 
@@ -140,6 +143,8 @@ def _input_subtype_of(context: Any) -> str | None:
             return "text"
         if "segments" in payload:
             return "text"
+        if "media_path" in payload:
+            return "audio"
     refs = getattr(context, "input_refs", ())
     if refs and isinstance(refs[0], Mapping):
         tag = refs[0].get("type")
