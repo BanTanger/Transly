@@ -82,8 +82,10 @@ static DIAGNOSTICS: OnceLock<Mutex<Diagnostics>> = OnceLock::new();
 /// install a panic hook that writes a stack-only crash record. Called once, at
 /// the top of the Tauri setup hook, before any other logging or bootstrap work.
 ///
-/// A missing `data_root` leaves the sink unset: `tauri dev` and unpackaged runs
-/// keep their stderr-only behaviour and never create a logs/ directory.
+/// A missing `data_root` (path-resolution failure) leaves the sink unset and
+/// the process keeps its stderr-only diagnostics. When the data root resolves,
+/// stderr (`eprintln!`) stays the developer surface and the file sink is
+/// additive, so packaged and dev runs both keep working the same way.
 pub fn install(data_root: Option<&Path>, build_id: &str) {
     let Some(root) = data_root else { return };
     match Diagnostics::open(root, build_id) {
