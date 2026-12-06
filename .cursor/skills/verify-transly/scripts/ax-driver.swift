@@ -8,11 +8,18 @@
 // launched, verifies the executable, and refuses to type or click while another
 // process owns the frontmost window.
 //
-//   TRANSLY_VERIFY_PID=<pid> [TRANSLY_VERIFY_APP=<abs path>] ax-driver <cmd> [args]
+//   TRANSLY_VERIFY_PID=<pid> [TRANSLY_VERIFY_APP=<abs path>]
+//   [TRANSLY_VERIFY_WINDOW=<title substring>] ax-driver <cmd> [args]
+//
+//   TRANSLY_VERIFY_WINDOW selects the window every command acts on. Unset means
+//   the main (largest) window. With it set, actions raise that window and refuse
+//   unless it, not merely the pid, owns the front. Use it to drive a second
+//   window such as Preferences; an unmatched title is exit 2, never a fallback.
 //
 //   frontmost            print "pid=<n> ours=<true|false>" for the frontmost layer-0 window
 //   path                 print the target executable path
-//   window               print "<id> <x> <y> <w> <h>" of the target's main window
+//   window               print "<id> <x> <y> <w> <h>" of the target window
+//   windows              print "<title> | <x>,<y> | <w>x<h> | <cgid>" for every window
 //   move <x> <y>         move that window (keeps a shared desktop legible)
 //   dump                 print "role | title | description | placeholder | value"
 //   texts                print every AXStaticText value, one per line
@@ -82,6 +89,15 @@ func collect(_ element: AXUIElement, depth: Int = 0, into hits: inout [Found]) {
 
 func elements(_ app: NSRunningApplication) -> [Found] {
     var hits: [Found] = []
+    // When the caller named a window, read only that window's subtree: two
+    // windows of one app can both expose a control with the same label, and a
+    // coordinate from the wrong window clicks the wrong thing.
+    if let needle = ProcessInfo.processInfo.environment["TRANSLY_VERIFY_WINDOW"],
+       !needle.isEmpty,
+       let window = appWindows(app).first(where: { windowTitle($0).contains(needle) }) {
+        collect(window, into: &hits)
+        return hits
+    }
     collect(AXUIElementCreateApplication(app.processIdentifier), into: &hits)
     return hits
 }
@@ -121,14 +137,15 @@ func frame(_ element: AXUIElement) -> (CGPoint, CGSize) {
     return (position, size)
 }
 
-func mainWindow(_ app: NSRunningApplication) -> AXUIElement? {
+func appWindows(_ app: NSRunningApplication) -> [AXUIElement] {
     let appElement = AXUIElementCreateApplication(app.processIdentifier)
-    guard let windows = attribute(appElement, kAXWindowsAttribute) as? [AXUIElement] else {
-        return nil
-    }
+    return (attribute(appElement, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+}
+
+func mainWindow(_ app: NSRunningApplication) -> AXUIElement? {
     var best: AXUIElement?
     var bestArea: CGFloat = 0
-    for window in windows {
+    for window in appWindows(app) {
         let (_, size) = frame(window)
         let area = size.width * size.height
         if area > bestArea {
@@ -137,6 +154,42 @@ func mainWindow(_ app: NSRunningApplication) -> AXUIElement? {
         }
     }
     return best
+}
+
+/// The window the caller asked for, by title substring. Unset means the main
+/// (largest) window, which is what single-window journeys expect. A
+/// `TRANSLY_VERIFY_WINDOW` that matches nothing is an error, never a silent
+/// fallback: acting on the wrong window is worse than refusing.
+func windowTitle(_ window: AXUIElement) -> String {
+    text(window, kAXTitleAttribute)
+}
+
+func targetWindow(_ app: NSRunningApplication) -> AXUIElement? {
+    guard let needle = ProcessInfo.processInfo.environment["TRANSLY_VERIFY_WINDOW"],
+          !needle.isEmpty else {
+        return mainWindow(app)
+    }
+    return appWindows(app).first { windowTitle($0).contains(needle) }
+}
+
+/// The CGWindow number for the target window, so `screencapture -l` captures
+/// that window and not whichever one the window server lists first.
+func cgWindowNumber(_ app: NSRunningApplication, _ window: AXUIElement) -> Int {
+    let (position, size) = frame(window)
+    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+    for entry in list {
+        guard (entry[kCGWindowOwnerPID as String] as? pid_t) == app.processIdentifier,
+              (entry[kCGWindowLayer as String] as? Int) == 0,
+              let raw = entry[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+        if abs((raw["X"] ?? 0) - position.x) <= 2,
+           abs((raw["Y"] ?? 0) - position.y) <= 2,
+           abs((raw["Width"] ?? 0) - size.width) <= 2,
+           abs((raw["Height"] ?? 0) - size.height) <= 2 {
+            return entry[kCGWindowNumber as String] as? Int ?? 0
+        }
+    }
+    return 0
 }
 
 /// The frontmost normal window on screen, whoever owns it.
@@ -167,12 +220,25 @@ func oursIsFrontmost(_ pid: pid_t) -> Bool {
     return front.pid == pid
 }
 
+/// True when the frontmost window is this pid's *target* window. With several
+/// windows open (launcher plus Preferences) the pid alone proves nothing.
+func targetIsFrontmost(_ app: NSRunningApplication) -> Bool {
+    guard let front = frontmostWindow(), front.pid == app.processIdentifier else { return false }
+    guard let window = targetWindow(app) else { return true }
+    let (position, size) = frame(window)
+    return abs(front.bounds.minX - position.x) <= 2
+        && abs(front.bounds.minY - position.y) <= 2
+        && abs(front.bounds.width - size.width) <= 2
+        && abs(front.bounds.height - size.height) <= 2
+}
+
 func appElement(_ app: NSRunningApplication) -> AXUIElement {
     AXUIElementCreateApplication(app.processIdentifier)
 }
 
 /// Bring the target to the front and prove the window server agrees. Two
-/// processes can share one bundle id, so activation alone is not proof.
+/// processes can share one bundle id, so activation alone is not proof; with
+/// two windows of one process, the pid alone is not proof either.
 @discardableResult
 func ensureFrontmost(_ app: NSRunningApplication) -> Bool {
     let element = appElement(app)
@@ -180,18 +246,18 @@ func ensureFrontmost(_ app: NSRunningApplication) -> Bool {
     for _ in 0..<40 {
         // Raise the window itself first: another process can share this bundle
         // id, and `activate` alone may leave both windows where they were.
-        if let window = mainWindow(app) {
+        if let window = targetWindow(app) {
             AXUIElementPerformAction(window, kAXRaiseAction as CFString)
         }
         NSRunningApplication(processIdentifier: app.processIdentifier)?.activate(options: options)
         AXUIElementSetAttributeValue(element, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-        if oursIsFrontmost(app.processIdentifier) {
+        if targetIsFrontmost(app) {
             usleep(150_000)
             return true
         }
         usleep(150_000)
     }
-    return oursIsFrontmost(app.processIdentifier)
+    return targetIsFrontmost(app)
 }
 
 func refuseForeignWindow(_ app: NSRunningApplication) -> Never {
@@ -201,6 +267,53 @@ func refuseForeignWindow(_ app: NSRunningApplication) -> Never {
         Data("frontmost window belongs to pid \(owner), not \(app.processIdentifier); refused\n".utf8)
     )
     exit(4)
+}
+
+/// The target window, or exit 2. A caller that named a window gets an error
+/// instead of a silent fallback onto the main window.
+func requireTargetWindow(_ app: NSRunningApplication) -> AXUIElement {
+    guard let window = targetWindow(app) else {
+        let needle = ProcessInfo.processInfo.environment["TRANSLY_VERIFY_WINDOW"] ?? ""
+        FileHandle.standardError.write(
+            Data("no window of pid \(app.processIdentifier) matches \"\(needle)\"\n".utf8))
+        exit(2)
+    }
+    return window
+}
+
+/// The process that owns the topmost on-screen window at this point, or -1.
+/// CGWindowList is front-to-back, so the first hit is the window that will
+/// receive a click there.
+func ownerAt(_ point: CGPoint) -> pid_t {
+    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+    for entry in list {
+        guard (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0.01,
+              let raw = entry[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+        let rect = CGRect(
+            x: raw["X"] ?? 0,
+            y: raw["Y"] ?? 0,
+            width: raw["Width"] ?? 0,
+            height: raw["Height"] ?? 0
+        )
+        if rect.contains(point) {
+            return entry[kCGWindowOwnerPID as String] as? pid_t ?? -1
+        }
+    }
+    return -1
+}
+
+/// Refuse a click that some other process's window would receive. Two Transly
+/// instances (and their floating panels) can overlap, and the frontmost-window
+/// guard above only proves one window of ours is in front; the point can still
+/// be covered by someone else's.
+func ensurePointIsOurs(_ point: CGPoint, _ pid: pid_t) {
+    let owner = ownerAt(point)
+    if owner != pid {
+        FileHandle.standardError.write(
+            Data("pid \(owner) owns the window at \(Int(point.x)),\(Int(point.y)); refused (another app or Transly instance covers it)\n".utf8))
+        exit(4)
+    }
 }
 
 func moveMouse(_ point: CGPoint) {
@@ -382,19 +495,19 @@ case "frontmost":
 case "path":
     print(app.executableURL?.path ?? "unknown")
 case "window":
-    guard let window = mainWindow(app) else {
-        FileHandle.standardError.write(Data("no window for pid \(pid)\n".utf8))
-        exit(2)
-    }
-    let number = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-        .flatMap { $0 as? [[String: Any]] }?
-        .first { ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }
-        .flatMap { $0[kCGWindowNumber as String] as? Int } ?? 0
+    let window = requireTargetWindow(app)
+    let number = cgWindowNumber(app, window)
     let (position, size) = frame(window)
     print("\(number) \(Int(position.x)) \(Int(position.y)) \(Int(size.width)) \(Int(size.height))")
+case "windows":
+    for window in appWindows(app) {
+        let (position, size) = frame(window)
+        let number = cgWindowNumber(app, window)
+        print("\(windowTitle(window)) | \(Int(position.x)),\(Int(position.y)) | \(Int(size.width))x\(Int(size.height)) | \(number)")
+    }
 case "move":
     guard arguments.count >= 4, let x = Double(arguments[2]), let y = Double(arguments[3]) else { exit(64) }
-    guard let window = mainWindow(app) else { exit(2) }
+    let window = requireTargetWindow(app)
     var point = CGPoint(x: x, y: y)
     guard let value = AXValueCreate(.cgPoint, &point) else { exit(2) }
     let status = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value)
@@ -436,9 +549,25 @@ case "click":
         exit(2)
     }
     let (position, size) = frame(first.element)
-    click(CGPoint(x: position.x + size.width / 2, y: position.y + size.height / 2))
+    let point = CGPoint(x: position.x + size.width / 2, y: position.y + size.height / 2)
+    // A control can sit below the window's visible area (a tall panel in a fixed
+    // window). Its AX frame is still reported, so a click at those coordinates
+    // would hit whatever is behind the window. Refuse instead of mis-clicking.
+    if let window = targetWindow(app) {
+        let (origin, extent) = frame(window)
+        let inside = point.x >= origin.x && point.x <= origin.x + extent.width
+            && point.y >= origin.y && point.y <= origin.y + extent.height
+        if !inside {
+            FileHandle.standardError.write(
+                Data("\"\(needle)\" is at \(Int(point.x)),\(Int(point.y)), outside the window \(Int(origin.x)),\(Int(origin.y)) \(Int(extent.width))x\(Int(extent.height)); scroll it into view first\n".utf8))
+            exit(5)
+        }
+    }
+    ensurePointIsOurs(point, pid)
+    click(point)
 case "clickat":
     guard arguments.count >= 4, let x = Double(arguments[2]), let y = Double(arguments[3]) else { exit(64) }
+    ensurePointIsOurs(CGPoint(x: x, y: y), pid)
     click(CGPoint(x: x, y: y))
 case "hover":
     guard arguments.count >= 4, let x = Double(arguments[2]), let y = Double(arguments[3]) else { exit(64) }

@@ -297,7 +297,7 @@ mock server, a Vite process or a half-built window.
 
 | path | invocation | what it is |
 |---|---|---|
-| `scripts/verify.mjs` | `node .cursor/skills/verify-transly/scripts/verify.mjs <command>` | launch, doctor, journey, ax wrapper, screenshot, db query, status, stop |
+| `scripts/verify.mjs` | `node .cursor/skills/verify-transly/scripts/verify.mjs <command>` | launch, doctor, journey, ax wrapper, `window <title>`, screenshot, db query, status, stop |
 | `scripts/ax-driver.swift` | compiled by `verify.mjs` to `/tmp/transly-verify-ax-driver` | pid-targeted accessibility driver (dump/click/type/window) |
 | `scripts/mock-llm.mjs` | `node scripts/mock-llm.mjs --port <p> --log <file>` | loopback `anthropic-messages` stand-in; answers `【验证】<source>` |
 
@@ -322,5 +322,11 @@ mock server, a Vite process or a half-built window.
   both, and the real-root check always reads the product identifier
   `com.transly.app`.
 - Not covered here: Windows, TCC-gated capture/OCR modes, real model weights,
-  network links, the 设置 window, overlays and the floating ball. See
-  `features/README.md` for the map and what is still unmapped.
+  network links, overlays and the floating ball. The `Preferences` window is a
+  second window of this pid and has its own skill
+  (`.omp/skills/verify-transly-settings/`); aim at it with
+  `verify.mjs window Preferences`. See `features/README.md` for the map and what
+  is still unmapped.
+- A `click` whose element sits outside the target window is refused (exit 5):
+  the point would land on whatever is behind the window. Scroll the control into
+  view, or record it as unreachable.

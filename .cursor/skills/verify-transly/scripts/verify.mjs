@@ -14,7 +14,10 @@
  *   journey home-text-translation   drive one mapped feature end to end and
  *                                   write the proof into runs/<id>/.
  *   ax <driver args...>             run the pid-targeted accessibility driver.
- *   shot <name>                     capture the app window (not the whole screen).
+ *   window <title>                  aim every later ax/shot command at that
+ *                                   window (e.g. `Preferences`); `window --clear`
+ *                                   returns to the main window.
+ *   shot <name>                     capture the target window (not the whole screen).
  *   db <sql>                        read-only query against the isolated DB.
  *   status                          print the recorded instance and liveness.
  *   stop [--purge-data]             terminate only what this run started, keep
@@ -345,9 +348,13 @@ function ensureDriver() {
 }
 
 function driver(instance, args, allowFailure = false) {
-  const result = tryRun(DRIVER_BIN, args, {
-    env: { ...process.env, TRANSLY_VERIFY_PID: String(instance.pid), TRANSLY_VERIFY_APP: instance.appBin },
-  });
+  const env = {
+    ...process.env,
+    TRANSLY_VERIFY_PID: String(instance.pid),
+    TRANSLY_VERIFY_APP: instance.appBin,
+  };
+  if (instance.windowTitle) env.TRANSLY_VERIFY_WINDOW = instance.windowTitle;
+  const result = tryRun(DRIVER_BIN, args, { env });
   if (!result.ok && !allowFailure) {
     const error = new Error(`driver ${args.join(" ")} failed: ${result.stderr.trim() || result.stdout.trim()}`);
     error.exitCode = result.status ?? 1;
@@ -601,6 +608,15 @@ function cmdDoctor(options) {
     front.ok ? (/ours=true/.test(front.stdout) ? true : null) : false,
     front.ok ? front.stdout.trim() : "driver cannot read the window server",
   );
+
+  if (instance.windowTitle) {
+    const list = driver(instance, ["windows"], true);
+    record(
+      "target-window",
+      list.ok && list.stdout.split("\n").some((line) => line.includes(instance.windowTitle)),
+      `window "${instance.windowTitle}"`,
+    );
+  }
 
   const stale = tryRun("find", [
     join(REPO_ROOT, "src-tauri", "src"),
@@ -858,6 +874,16 @@ async function main() {
     case "shot": {
       const instance = loadInstance(options.run ?? currentRunId());
       console.log(screenshot(instance, options.positional[0] ?? "shot"));
+      break;
+    }
+    case "window": {
+      const instance = loadInstance(options.run ?? currentRunId());
+      const title = options.positional[0];
+      const next = { ...instance };
+      if (title === undefined || title === "--clear" || title === "") delete next.windowTitle;
+      else next.windowTitle = title;
+      saveInstance(next);
+      console.log(driver(next, ["window"]).stdout.trim());
       break;
     }
     case "db": {

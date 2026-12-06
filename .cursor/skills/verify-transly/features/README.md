@@ -75,6 +75,10 @@ user-visible behavior. It then uses exactly four H2 sections in this order.
 - [Document inspector](./document-inspector.md) covers 检查器, per-segment inline
   correction, 重译全文 and 导出.
 
-Not mapped yet: 历史 (⌘J) and 词汇表 overlays, the 设置 window (⌘,), the floating
+Not mapped yet: 历史 (⌘J) and 词汇表 overlays, the floating
 ball, tray, hotkeys and the speech/OCR modes that need model weights. Add a file
 here before claiming one of them verified.
+
+The 设置 window (⌘,) is a separate `Preferences` window of the same pid and is
+mapped by its own skill: `.omp/skills/verify-transly-settings/` (target it with
+`verify.mjs window Preferences`). Do not claim it verified from this map.
