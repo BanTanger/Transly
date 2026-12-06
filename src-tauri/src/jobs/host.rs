@@ -353,6 +353,14 @@ impl Host {
         &self,
         profile: &ProviderProfile,
     ) -> Option<ProviderCredential> {
+        // Validation seam: the operator's env file supplies the provider key,
+        // so a test run never opens the OS keychain (and its password prompt).
+        if let Ok(secret) = std::env::var("TRANSLY_PROVIDER_API_KEY") {
+            let secret = secret.trim();
+            if !secret.is_empty() {
+                return Some(ProviderCredential::new(secret.to_owned()));
+            }
+        }
         if let Some(credential) = &self.credential {
             return Some(credential.clone());
         }

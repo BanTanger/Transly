@@ -371,6 +371,7 @@ pub fn vision_text(
         "model": model,
         "max_tokens": 8192,
         "temperature": 0.0,
+        "thinking": { "type": "disabled" },
         "messages": [{
             "role": "user",
             "content": [
