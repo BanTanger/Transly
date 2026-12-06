@@ -1614,7 +1614,11 @@ fn video_origin(video: &InputVideoRef) -> String {
 
 fn video_title(video: &InputVideoRef) -> String {
     let origin = video_origin(video);
-    let fallback = origin
+    // The query string and fragment are not part of the identity. Without this
+    // cut a bilibili link whose path ends in `/` titled the document
+    // "?spm_id_from=…", which is what the launcher list showed.
+    let path = origin.split(['?', '#']).next().unwrap_or(&origin);
+    let fallback = path
         .rsplit('/')
         .find(|segment| !segment.is_empty())
         .unwrap_or("Video");
@@ -2164,6 +2168,19 @@ mod tests {
     use super::*;
 
     use transly_runtime::engine::EngineLaunch;
+
+    #[test]
+    fn a_link_title_ignores_the_query_string() {
+        let video: InputVideoRef = serde_json::from_value(serde_json::json!({
+            "type": "video",
+            "url": "https://www.bilibili.com/video/BV1Wb1czGEh2/?spm_id_from=333.1387.homepage.video_card.click",
+            "browser": "none",
+            "profile_ref": "none",
+            "media_path": null,
+        }))
+        .expect("video ref");
+        assert_eq!(video_title(&video), "BV1Wb1czGEh2");
+    }
 
     fn cloud_profile() -> ProviderProfile {
         serde_json::from_value(serde_json::json!({
