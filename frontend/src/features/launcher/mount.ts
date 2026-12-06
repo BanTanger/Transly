@@ -97,6 +97,34 @@ const MODE_PIPELINE: Record<ModeId, Pipeline> = {
   video: "video_link",
 };
 
+/** Dropped files map to the same Job creators as the pickers. */
+type DroppedKind = "subtitle" | "audio" | "video" | "image" | "pdf";
+
+const DROP_KIND: Readonly<Record<string, DroppedKind>> = {
+  srt: "subtitle",
+  mp3: "audio",
+  wav: "audio",
+  m4a: "audio",
+  aac: "audio",
+  flac: "audio",
+  ogg: "audio",
+  opus: "audio",
+  mp4: "video",
+  mov: "video",
+  m4v: "video",
+  mkv: "video",
+  webm: "video",
+  avi: "video",
+  png: "image",
+  jpg: "image",
+  jpeg: "image",
+  webp: "image",
+  bmp: "image",
+  tif: "image",
+  tiff: "image",
+  pdf: "pdf",
+};
+
 const KIND_MODE: Partial<Record<DocumentKind, ModeId>> = {
   subtitle: "subtitle",
   audio: "audio",
@@ -1383,6 +1411,64 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     return currentSettings?.target_lang ?? "zh-Hans";
   }
 
+  function droppedKind(path: string): DroppedKind | null {
+    const dot = path.lastIndexOf(".");
+    if (dot < 0) return null;
+    return DROP_KIND[path.slice(dot + 1).toLowerCase()] ?? null;
+  }
+
+  function showDropMessage(message: string): void {
+    inputError.hidden = false;
+    inputError.textContent = message;
+    if (view === "workspace") langStatus.textContent = message;
+  }
+
+  /** A native drop uses the same Job creators as the file pickers. */
+  async function onDroppedPaths(paths: readonly string[]): Promise<void> {
+    if (disposed || sources === undefined) return;
+    const path = paths.find((candidate) => droppedKind(candidate) !== null);
+    const kind = path === undefined ? null : droppedKind(path);
+    if (path === undefined || kind === null) {
+      showDropMessage("拖入的文件类型不支持。支持 SRT、音频、视频、图片或 PDF。");
+      return;
+    }
+    inputError.hidden = true;
+    const request = {
+      client_request_id: newId(),
+      source_lang: activeSourceLang(),
+      options: { target_lang: activeTargetLang() },
+    };
+    try {
+      let summary: JobSummary;
+      switch (kind) {
+        case "subtitle":
+          summary = await sources.createSubtitleJob({ ...request, srt_path: path });
+          break;
+        case "audio":
+          summary = await sources.createAudioJob({ ...request, audio_path: path });
+          break;
+        case "video":
+          summary = await sources.createVideoJob({
+            client_request_id: request.client_request_id,
+            url: "",
+            source_lang: request.source_lang,
+            media_path: path,
+            options: request.options,
+          });
+          break;
+        case "image":
+          summary = await sources.createImageJob({ ...request, image_path: path });
+          break;
+        case "pdf":
+          summary = await sources.createPdfJob({ ...request, pdf_path: path });
+          break;
+      }
+      await startJob(summary);
+    } catch (error) {
+      showDropMessage(`未能创建拖入文件的任务：${errorText(error)}`);
+    }
+  }
+
   async function onRun(): Promise<void> {
     if (disposed) return;
     const text = textarea.value;
@@ -2023,6 +2109,36 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   };
   document.addEventListener("keydown", onKeydown);
   disposers.push(() => document.removeEventListener("keydown", onKeydown));
+
+  // The native drag-drop event is the only path that carries image paths. The
+  // document capture phase stops the WebView from navigating to the file; the
+  // shell-level bubble listener alone was too late.
+  const preventDrop = (event: DragEvent): void => {
+    event.preventDefault();
+  };
+  document.addEventListener("dragenter", preventDrop, true);
+  document.addEventListener("dragover", preventDrop, true);
+  document.addEventListener("drop", preventDrop, true);
+  disposers.push(() => document.removeEventListener("dragenter", preventDrop, true));
+  disposers.push(() => document.removeEventListener("dragover", preventDrop, true));
+  disposers.push(() => document.removeEventListener("drop", preventDrop, true));
+
+  let dragUnlisten: (() => void) | null = null;
+  void import("@tauri-apps/api/webview")
+    .then(async ({ getCurrentWebview }) => {
+      const unlisten = await getCurrentWebview().onDragDropEvent((event) => {
+        if (event.payload.type === "drop") void onDroppedPaths(event.payload.paths);
+      });
+      if (disposed) unlisten();
+      else dragUnlisten = unlisten;
+    })
+    .catch(() => {
+      /* Browser/test mounts have no native drag-drop. */
+    });
+  disposers.push(() => {
+    dragUnlisten?.();
+    dragUnlisten = null;
+  });
 
   // The theme lives in Settings, but this window is mounted before the
   // preferences window opens. Re-read it when this window regains focus so a

@@ -9,20 +9,6 @@
     "beforeBuildCommand": "pnpm build"
   },
   "app": {
-    "windows": [
-      {
-        "label": "launcher",
-        "title": "Transly",
-        "width": 1180,
-        "height": 708,
-        "minWidth": 900,
-        "minHeight": 560,
-        "center": true,
-        "resizable": true,
-        "titleBarStyle": "Overlay",
-        "hiddenTitle": true
-      }
-    ],
     "security": {
       "csp": "default-src 'self'; img-src 'self' transly:; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
     }

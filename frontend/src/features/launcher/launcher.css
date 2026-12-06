@@ -263,8 +263,9 @@
   font-size: 15px;
   line-height: 22px;
   resize: none;
-  /* The home composer's text sits between the "+" and the ⌘↵ edges. */
-  text-align: center;
+  /* The text sits on the field's left edge, next to the plus. Centring inside
+     the textarea put it left of the composer's visual centre. */
+  text-align: left;
 }
 
 /* The ring belongs to the 62px composer, never to the inner field. A second

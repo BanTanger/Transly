@@ -7,10 +7,24 @@ import type { Settings } from "../../src/generated/types";
 import { createSettingsClient } from "../../src/ipc/settings-client";
 import type { ProviderClient } from "../../src/ipc/provider-client";
 import { createIpc } from "../../src/ipc/adapter";
+import { createSourceClient, type SourceClient } from "../../src/ipc/source-client";
 import { ok } from "../../src/ipc/envelope";
 import { FakeTransport } from "../ipc/fake-transport";
 import { DOCUMENT_ID, JOB_ID, makeDocumentSummary, makeJobSummary } from "../ipc/fixtures";
 import { defaultSettings } from "../contracts/default-settings.generated";
+
+const drag = vi.hoisted(() => ({
+  handler: null as ((event: any) => void) | null,
+}));
+
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({
+    onDragDropEvent: async (handler: (event: any) => void) => {
+      drag.handler = handler;
+      return () => {};
+    },
+  }),
+}));
 
 function query<T extends Element>(root: ParentNode, selector: string): T {
   const node = root.querySelector<T>(selector);
@@ -50,6 +64,7 @@ function context(
   ipc: MountContext["ipc"],
   settings: MountContext["settings"],
   editClient: DocumentEditClient,
+  sources?: SourceClient,
 ): LauncherMountContext {
   return {
     root,
@@ -60,6 +75,7 @@ function context(
     windowLabel: "launcher",
     title: "Transly",
     edits: editClient,
+    sources,
   };
 }
 
@@ -190,6 +206,39 @@ describe("launcher rail and view gestures", () => {
     expect(query<HTMLElement>(root, '[data-testid="features-overlay"]').hidden).toBe(false);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "p", metaKey: true }));
     expect(query<HTMLElement>(root, '[data-testid="features-overlay"]').hidden).toBe(true);
+    unmount();
+  });
+
+  it("routes a dropped image to create_image_job", async () => {
+    drag.handler = null;
+    const transport = new FakeTransport();
+    script(transport, () => []);
+    transport.on("create_image_job", () =>
+      ok(makeJobSummary({ id: "image-job", state: "queued" })),
+    );
+    const root = document.createElement("div");
+    const sources = createSourceClient(transport, async () => null);
+    const unmount = mountLauncher(
+      context(
+        root,
+        createIpc(transport),
+        createSettingsClient(transport),
+        edits(() => {}),
+        sources,
+      ),
+    );
+
+    await expect.poll(() => drag.handler).not.toBeNull();
+    const fire = drag.handler as unknown as (event: any) => void;
+    fire({
+      payload: { type: "drop", paths: ["/tmp/page.png"], position: { x: 0, y: 0 } },
+    });
+
+    await expect.poll(() => transport.commands().includes("create_image_job")).toBe(true);
+    const call = transport.calls.find((entry) => entry.command === "create_image_job");
+    expect(call?.args["image_path"]).toBe("/tmp/page.png");
+    expect(call?.args["source_lang"]).toBe("auto");
+    expect(call?.args["options"]).toEqual({ target_lang: "zh-Hans" });
     unmount();
   });
 

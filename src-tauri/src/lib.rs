@@ -39,7 +39,9 @@ pub use pipeline_handlers::pdf::{
     produce_pdf_manifest, PdfManifest, PdfManifestError,
 };
 
-use tauri::{Emitter, Manager, Runtime};
+use tauri::{Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
+#[cfg(target_os = "macos")]
+use tauri::TitleBarStyle;
 
 use crate::ui_dispatch::UiHost;
 
@@ -92,6 +94,27 @@ pub fn run() {
             logging::install(data_root.as_deref(), &build_id);
             bootstrap::install(&app.handle());
             install_job_host(&app.handle());
+            // The launcher is built here rather than in tauri.conf.json so a
+            // native file drop cannot navigate the WebView to file://. The
+            // Tauri drag-drop event still hands the image path to the page.
+            let mut launcher = WebviewWindowBuilder::new(
+                app,
+                desktop_windows::LAUNCHER_LABEL,
+                WebviewUrl::App("index.html".into()),
+            )
+            .title("Transly")
+            .inner_size(1180.0, 708.0)
+            .min_inner_size(900.0, 560.0)
+            .center()
+            .resizable(true)
+            .on_navigation(|url| url.scheme() != "file");
+            #[cfg(target_os = "macos")]
+            {
+                launcher = launcher
+                    .title_bar_style(TitleBarStyle::Overlay)
+                    .hidden_title(true);
+            }
+            launcher.build()?;
             install_resident_entry(&app.handle());
             // Smoke hook: open the preferences window on launch so the host
             // suite can capture it without a launcher entry (T21).
