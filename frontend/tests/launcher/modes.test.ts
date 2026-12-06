@@ -156,28 +156,41 @@ describe("launcher modes", () => {
     unmount();
   });
 
-  it("keeps the packaged E2E affordances: the paste placeholder and a 翻译 button", () => {
+  it("keeps the composer affordances: placeholder and the ⌘↵ submit", () => {
     const { root, unmount } = mountWithSources(async () => null);
     const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
-    expect(textarea.placeholder).toBe("粘贴要翻译的文本");
+    expect(textarea.placeholder).toBe("粘贴链接、拖入文件，或按住说话");
     const run = query<HTMLButtonElement>(root, '[data-testid="launcher-run"]');
-    expect(run.textContent).toBe("翻译");
+    expect(run.textContent).toBe("⌘↵");
     unmount();
   });
 
-  it("requests the recent three", async () => {
+  it("requests the canonical job list for the dock and the mode queues", async () => {
     const { transport, unmount } = mountWithSources(async () => null);
     await expect.poll(() => transport.commands().includes("list_jobs")).toBe(true);
-    expect(callArgs(transport, "list_jobs")).toEqual({ limit: 3 });
+    expect(callArgs(transport, "list_jobs")).toEqual({ limit: 20 });
     unmount();
   });
 
-  it("picks a subtitle file, then creates the subtitle Job with that path", async () => {
+  it("picks a subtitle file, then creates the subtitle Job only after submit", async () => {
     const { transport, root, picks, unmount } = mountWithSources(async () => "/media/剧集.srt");
     query<HTMLSelectElement>(root, '[data-testid="launcher-source-lang"]').value = "ja";
     query<HTMLButtonElement>(root, '[data-testid="mode-subtitle"]').click();
 
+    // Opening the mode never starts a task or opens a native picker.
+    expect(picks).toEqual([]);
+    expect(transport.commands()).not.toContain("create_subtitle_job");
+    const run = query<HTMLButtonElement>(root, '[data-testid="subtitle-run"]');
+    expect(run.disabled).toBe(true);
+
+    query<HTMLButtonElement>(root, '[data-testid="subtitle-pick"]').click();
     await expect.poll(() => picks).toEqual(["subtitle"]);
+    await expect
+      .poll(() => query<HTMLElement>(root, '[data-testid="subtitle-source"]').textContent ?? "")
+      .toContain("剧集.srt");
+    expect(transport.commands()).not.toContain("create_subtitle_job");
+
+    run.click();
     await expect.poll(() => transport.commands().includes("create_subtitle_job")).toBe(true);
 
     const args = callArgs(transport, "create_subtitle_job");
@@ -194,12 +207,19 @@ describe("launcher modes", () => {
     unmount();
   });
 
-  it("picks an audio file, then creates the audio Job with that path", async () => {
+  it("picks an audio file, then creates the audio Job only after submit", async () => {
     const { transport, root, picks, unmount } = mountWithSources(async () => "/media/录音.mp3");
     query<HTMLSelectElement>(root, '[data-testid="launcher-source-lang"]').value = "en";
     query<HTMLButtonElement>(root, '[data-testid="mode-audio"]').click();
+    expect(picks).toEqual([]);
+    expect(transport.commands()).not.toContain("create_audio_job");
 
+    query<HTMLButtonElement>(root, '[data-testid="audio-pick"]').click();
     await expect.poll(() => picks).toEqual(["audio"]);
+    const run = query<HTMLButtonElement>(root, '[data-testid="audio-run"]');
+    expect(run.disabled).toBe(false);
+
+    run.click();
     await expect.poll(() => transport.commands().includes("create_audio_job")).toBe(true);
 
     const args = callArgs(transport, "create_audio_job");
@@ -314,6 +334,50 @@ describe("launcher modes", () => {
       .toBe(2);
     const calls = transport.calls.filter((call) => call.command === "desktop_quick_result_start");
     expect(calls[calls.length - 1]?.args).toEqual({ kind: "selection" });
+    unmount();
+  });
+
+  it("expands a mode into its own queue and keeps the dock in sync", async () => {
+    const transport = new FakeTransport();
+    scriptCommands(transport);
+    transport.on("list_jobs", () =>
+      ok({
+        items: [
+          makeJobSummary({ id: "job-sub", document_id: "doc-sub", state: "running", pipeline: "subtitle" }),
+          makeJobSummary({ id: "job-web", document_id: "doc-web", state: "succeeded", pipeline: "web_link" }),
+        ],
+        next_cursor: null,
+      }),
+    );
+    transport.on("get_document", (args) =>
+      ok(
+        makeDocumentSummary({
+          id: String(args["document_id"]),
+          revision: 4,
+          kind: args["document_id"] === "doc-sub" ? "subtitle" : "web",
+          title: args["document_id"] === "doc-sub" ? "harbor-morning.srt" : "示例文章",
+        }),
+      ),
+    );
+    const root = document.createElement("div");
+    const ipc = createIpc(transport);
+    const context: LauncherMountContext = {
+      ...baseContext(root, ipc, settingsClient),
+      sources: createSourceClient(transport, async () => null),
+    };
+    const unmount = mountLauncher(context);
+
+    await expect
+      .poll(() => root.querySelectorAll('[data-testid="history-item"]').length)
+      .toBe(2);
+
+    query<HTMLButtonElement>(root, '[data-testid="mode-subtitle"]').click();
+    const subtitleQueue = root.querySelectorAll('[data-testid="mode-queue-subtitle"] [data-testid="mode-queue-item"]');
+    expect(subtitleQueue.length).toBe(1);
+    expect(subtitleQueue[0]?.querySelector(".launcher-task-title")?.textContent).toBe("harbor-morning.srt");
+
+    const webQueue = root.querySelectorAll('[data-testid="mode-queue-link"] [data-testid="mode-queue-item"]');
+    expect(webQueue.length).toBe(1);
     unmount();
   });
 

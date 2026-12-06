@@ -9,7 +9,7 @@ import type { Settings, Theme } from "../../src/generated/types";
 import { IpcCallError } from "../../src/ipc/envelope";
 import type { DesktopClient } from "../../src/ipc/desktop-client";
 import type { SettingsClient } from "../../src/ipc/settings-client";
-import { THEMES } from "../../src/features/preferences/desktop/theme";
+import { THEMES } from "../../src/app/theme";
 import { defaultSettings } from "../contracts/default-settings.generated";
 
 const SIX_THEMES: readonly Theme[] = ["quiet", "liquid", "paper", "swiss", "terminal", "bento"];

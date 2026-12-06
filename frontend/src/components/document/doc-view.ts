@@ -124,26 +124,41 @@ export function mountDocumentView(options: DocumentViewOptions): Unmount {
   section.setAttribute("data-testid", "document-view");
   section.className = "document-surface";
 
-  const body = document.createElement("div");
-  body.className = "document-body";
-
-  const header = document.createElement("header");
-  header.className = "document-header";
+  // Top bar: title + language on the left, inspector toggle + export on the right.
+  const topbar = document.createElement("header");
+  topbar.className = "doc-topbar";
+  const heading = document.createElement("div");
+  heading.className = "doc-heading";
   const title = document.createElement("h2");
   title.setAttribute("data-testid", "document-title");
-  const meta = document.createElement("p");
+  const meta = document.createElement("span");
   meta.setAttribute("data-testid", "document-meta");
-  meta.className = "document-meta";
-  const status = document.createElement("p");
-  status.setAttribute("data-testid", "document-status");
-  status.className = "document-status";
+  meta.className = "doc-lang";
+  heading.append(title, meta);
+  const topActions = document.createElement("div");
+  topActions.className = "doc-actions";
   const inspectorToggle = document.createElement("button");
   inspectorToggle.type = "button";
   inspectorToggle.setAttribute("data-testid", "document-inspector-toggle");
   inspectorToggle.textContent = "检查器";
-  inspectorToggle.className = "document-inspector-toggle";
-  header.append(title, meta, status, inspectorToggle);
+  inspectorToggle.className = "doc-ghost";
+  inspectorToggle.setAttribute("aria-expanded", "false");
+  inspectorToggle.setAttribute("aria-controls", "document-inspector");
+  const exportButton = document.createElement("button");
+  exportButton.type = "button";
+  exportButton.setAttribute("data-testid", "document-export");
+  exportButton.textContent = "导出";
+  exportButton.className = "doc-primary";
+  topActions.append(inspectorToggle, exportButton);
+  topbar.append(heading, topActions);
 
+  // Body: the scrolling cue list and the docked inspector share a flex row.
+  const body = document.createElement("div");
+  body.className = "doc-body";
+  const scroll = document.createElement("div");
+  scroll.className = "doc-scroll";
+  const content = document.createElement("article");
+  content.className = "doc-content";
   const list = document.createElement("ol");
   list.className = "document-segments";
   const more = document.createElement("button");
@@ -153,14 +168,25 @@ export function mountDocumentView(options: DocumentViewOptions): Unmount {
   const moreRow = document.createElement("div");
   moreRow.className = "document-more-row";
   moreRow.append(more);
-  body.append(list, moreRow);
+  content.append(list, moreRow);
+  scroll.append(content);
 
   const inspector = document.createElement("aside");
   inspector.setAttribute("data-testid", "document-inspector");
   inspector.className = "document-inspector";
   inspector.hidden = true;
+  const inspectorHead = document.createElement("div");
+  inspectorHead.className = "inspector-head";
   const inspectorTitle = document.createElement("h3");
   inspectorTitle.textContent = "检查器";
+  const inspectorClose = document.createElement("button");
+  inspectorClose.type = "button";
+  inspectorClose.className = "inspector-close";
+  inspectorClose.textContent = "×";
+  inspectorClose.setAttribute("aria-label", "关闭检查器");
+  inspectorHead.append(inspectorTitle, inspectorClose);
+  const inspectorBody = document.createElement("div");
+  inspectorBody.className = "inspector-body";
   const inspectorMeta = document.createElement("dl");
   inspectorMeta.className = "document-inspector-meta";
   const formatLabel = document.createElement("label");
@@ -169,10 +195,6 @@ export function mountDocumentView(options: DocumentViewOptions): Unmount {
   const formatSelect = document.createElement("select");
   formatSelect.setAttribute("data-testid", "document-export-format");
   formatLabel.append(formatSelect);
-  const exportButton = document.createElement("button");
-  exportButton.type = "button";
-  exportButton.setAttribute("data-testid", "document-export");
-  exportButton.textContent = "导出";
   const exportStatus = document.createElement("span");
   exportStatus.setAttribute("data-testid", "export-status");
   exportStatus.className = "export-status";
@@ -181,6 +203,9 @@ export function mountDocumentView(options: DocumentViewOptions): Unmount {
   retry.setAttribute("data-testid", "export-retry");
   retry.textContent = "重试";
   retry.hidden = true;
+  const exportAction = document.createElement("div");
+  exportAction.className = "document-action-row";
+  exportAction.append(exportStatus, retry);
   const retranslate = document.createElement("button");
   retranslate.type = "button";
   retranslate.setAttribute("data-testid", "document-retranslate");
@@ -192,18 +217,20 @@ export function mountDocumentView(options: DocumentViewOptions): Unmount {
   const retranslateAction = document.createElement("div");
   retranslateAction.className = "document-action-row";
   retranslateAction.append(retranslate, retranslateStatus);
-  const exportAction = document.createElement("div");
-  exportAction.className = "document-action-row";
-  exportAction.append(exportButton, exportStatus, retry);
-  inspector.append(inspectorTitle, inspectorMeta, formatLabel, exportAction, retranslateAction);
-  for (const child of [inspectorTitle, inspectorMeta, formatLabel, exportAction, retranslateAction]) {
-    child.hidden = false;
-  }
+  inspectorBody.append(inspectorMeta, formatLabel, exportAction, retranslateAction);
+  inspector.append(inspectorHead, inspectorBody);
+  body.append(scroll, inspector);
 
-  const surface = document.createElement("div");
-  surface.className = "document-main";
-  surface.append(header, body);
-  section.append(surface, inspector);
+  // Status bar: translated count on the left, completion state on the right.
+  const statusbar = document.createElement("footer");
+  statusbar.className = "doc-statusbar";
+  const status = document.createElement("span");
+  status.setAttribute("data-testid", "document-status");
+  const complete = document.createElement("span");
+  complete.className = "doc-complete";
+  statusbar.append(status, complete);
+
+  section.append(topbar, body, statusbar);
   root.append(section);
 
   const rows = new Map<string, SegmentRow>();
@@ -218,14 +245,22 @@ export function mountDocumentView(options: DocumentViewOptions): Unmount {
     meta.textContent =
       current === null
         ? ""
-        : `${KIND_LABELS[current.kind] ?? current.kind} · ${langLabel(current.source_lang)} → ${langLabel(current.target_lang)}`;
+        : `${langLabel(current.source_lang)} → ${langLabel(current.target_lang)}`;
     if (current === null) {
       status.textContent = "";
+      complete.textContent = "";
     } else {
-      const parts = [`已译 ${current.translated_count}/${current.segment_count}`];
+      const parts = [
+        `来源：${KIND_LABELS[current.kind] ?? current.kind}`,
+        `已译 ${current.translated_count}/${current.segment_count}`,
+      ];
       if (current.flags.keyword_blocked) parts.push(`拦截 ${current.flags.blocked_count} 条`);
       if (current.stale_count > 0) parts.push(`待更新 ${current.stale_count} 条`);
       status.textContent = parts.join(" · ");
+      complete.textContent =
+        current.translated_count >= current.segment_count && current.stale_count === 0
+          ? "完整"
+          : "进行中";
     }
     const formats = exportFormats(current?.kind);
     const previous = formatSelect.value;
@@ -549,7 +584,7 @@ export function mountDocumentView(options: DocumentViewOptions): Unmount {
 
   function toggleInspector(): void {
     inspector.hidden = !inspector.hidden;
-    inspectorToggle.dataset["active"] = inspector.hidden ? "false" : "true";
+    inspectorToggle.setAttribute("aria-expanded", inspector.hidden ? "false" : "true");
   }
 
   const unsubscribe = store.subscribe(onPatch);
@@ -569,6 +604,7 @@ export function mountDocumentView(options: DocumentViewOptions): Unmount {
   retry.addEventListener("click", retryListener);
   retranslate.addEventListener("click", retranslateListener);
   inspectorToggle.addEventListener("click", inspectorListener);
+  inspectorClose.addEventListener("click", inspectorListener);
 
   return () => {
     disposed = true;
@@ -582,6 +618,7 @@ export function mountDocumentView(options: DocumentViewOptions): Unmount {
     retry.removeEventListener("click", retryListener);
     retranslate.removeEventListener("click", retranslateListener);
     inspectorToggle.removeEventListener("click", inspectorListener);
+    inspectorClose.removeEventListener("click", inspectorListener);
     for (const row of rows.values()) {
       row.li.dispatchEvent(new Event("transly:unmount"));
     }

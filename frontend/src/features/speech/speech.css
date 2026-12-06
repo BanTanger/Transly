@@ -1,3 +1,4 @@
+/* design-allow-hardcoded: fixed subtitle colour presets are explicit user choices. */
 /* Speech recording view and subtitle bar (T33). */
 
 .speech-recorder {
@@ -18,11 +19,11 @@
 }
 
 .speech-recorder-error {
-  color: var(--color-danger, #d64545);
+  color: var(--ink);
 }
 
 .speech-recorder-indicator {
-  color: var(--color-accent, #2f6fed);
+  color: var(--accent);
   font-weight: 600;
 }
 
@@ -33,7 +34,7 @@
 }
 
 .speech-recorder-task {
-  border: 1px solid var(--color-border, #d8d8d8);
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
   padding: 12px;
 }
@@ -43,7 +44,7 @@
 }
 
 .speech-recorder-saved {
-  color: var(--color-success, #2e8b57);
+  color: var(--accent);
 }
 
 .speech-recorder button {
@@ -72,8 +73,8 @@
   padding: 8px;
   box-sizing: border-box;
   border-radius: 10px;
-  background: rgba(18, 18, 18, 0.85);
-  color: #ffffff;
+  background: var(--ink);
+  color: var(--bg);
   font-size: calc(17px * var(--speech-font-scale, 1));
   user-select: none;
 }

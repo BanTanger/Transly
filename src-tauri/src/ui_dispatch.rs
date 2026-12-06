@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 use transly_core::{ApiError, ErrorCode, Id};
 
@@ -204,11 +204,21 @@ pub fn invoke_envelope(host: &UiHost, command: &str, args: Option<Value>) -> Val
 
 #[tauri::command]
 pub fn ui_invoke(
+    app: AppHandle,
     state: State<'_, UiHost>,
     command: String,
     args: Option<Value>,
 ) -> Value {
-    invoke_envelope(&state, &command, args)
+    let envelope = invoke_envelope(&state, &command, args);
+    // Settings are written by the preferences window but every open window
+    // paints from them. Broadcast the canonical theme after a successful write
+    // so the launcher repaints immediately instead of waiting for focus.
+    if (command == "settings_set" || command == "settings_reset") && envelope["ok"] == true {
+        if let Some(theme) = envelope.pointer("/data/theme").cloned() {
+            let _ = app.emit("transly:settings-changed", json!({ "theme": theme }));
+        }
+    }
+    envelope
 }
 
 #[tauri::command]

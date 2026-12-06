@@ -23,13 +23,9 @@ describe("launcher overlay composition", () => {
     expect(launcherOverlays({})).toEqual([]);
   });
 
-  it("maps each wired client to the launcher's toggle and panel", () => {
+  it("maps each wired client to its launcher panel", () => {
     const overlays = launcherOverlays({ glossary, history });
-    expect(overlays.map((overlay) => overlay.label)).toEqual(["术语", "历史"]);
-    expect(overlays.map((overlay) => overlay.toggleTestId)).toEqual([
-      "launcher-glossary-toggle",
-      "launcher-history-toggle",
-    ]);
+    expect(overlays.map((overlay) => overlay.id)).toEqual(["glossary", "history"]);
     expect(overlays.map((overlay) => overlay.panelTestId)).toEqual([
       "launcher-glossary",
       "launcher-history-panel",

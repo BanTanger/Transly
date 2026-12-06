@@ -1,3 +1,4 @@
+/* design-allow-hardcoded: this file is the token source itself. */
 /* Transly design tokens. Semantic names only.
    Components MUST use var(--*). Never hardcode a hex, radius or duration outside this file. */
 

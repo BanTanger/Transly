@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { mountLauncher, type LauncherMountContext } from "../../src/features/launcher/mount";
 import { launcherOverlays } from "../../src/app/launcher-overlays";
 import type { MountContext, Unmount } from "../../src/app/mount-contract";
-import type { Settings } from "../../src/generated/types";
+import type { Settings, Theme } from "../../src/generated/types";
 import type { SettingsClient } from "../../src/ipc/settings-client";
 import type { ProviderClient } from "../../src/ipc/provider-client";
 import { createGlossaryClient } from "../../src/ipc/glossary-client";
@@ -96,6 +96,10 @@ function runJobArgs(transport: FakeTransport): Readonly<Record<string, unknown>>
   if (call === undefined) throw new Error("create_text_job was not called");
   return call.args;
 }
+
+afterEach(() => {
+  delete document.documentElement.dataset.theme;
+});
 
 describe("launcher surface", () => {
   it("creates a text job with the exact argument shape and paints progress from snapshot and events", async () => {
@@ -251,7 +255,7 @@ describe("launcher surface", () => {
     unmount();
   });
 
-  it("renders at most the recent three and a reopen shows the previous job", async () => {
+  it("renders at most the recent six and a reopen shows the previous job", async () => {
     const first = mount((t) => {
       t.on("list_jobs", () =>
         ok({
@@ -266,18 +270,18 @@ describe("launcher surface", () => {
 
     await expect
       .poll(() => first.root.querySelectorAll('[data-testid="history-item"]').length)
-      .toBe(3);
+      .toBe(6);
     const items = [...first.root.querySelectorAll<HTMLElement>('[data-testid="history-item"]')];
-    expect(items.length).toBe(3);
+    expect(items.length).toBe(6);
     await expect
       .poll(() =>
-        items.filter((item) => (item.querySelector(".history-excerpt")?.textContent ?? "") !== "")
+        items.filter((item) => (item.querySelector(".launcher-task-title")?.textContent ?? "") !== "")
           .length,
       )
-      .toBe(3);
+      .toBe(6);
     for (const item of items) {
-      expect(item.querySelector(".history-state")?.textContent).toBeTruthy();
-      expect(item.querySelector(".history-excerpt")?.textContent).toBeTruthy();
+      expect(item.querySelector(".launcher-task-meta")?.textContent).toBeTruthy();
+      expect(item.querySelector(".launcher-task-title")?.textContent).toBeTruthy();
     }
     first.unmount();
 
@@ -316,7 +320,7 @@ describe("launcher surface", () => {
     unmount();
   });
 
-  it("offers the glossary and history overlays only when their clients are wired", async () => {
+  it("mounts wired overlays without header buttons and keeps history on ⌘J", () => {
     const transport = new FakeTransport()
       .on("list_jobs", () => ok({ items: [], next_cursor: null }))
       .on("glossary_list", () => ok({ items: [] }))
@@ -337,26 +341,21 @@ describe("launcher surface", () => {
     };
     const unmount = mountLauncher(launcherContext);
 
-    const glossaryToggle = query<HTMLButtonElement>(
-      root,
-      '[data-testid="launcher-glossary-toggle"]',
-    );
-    const historyToggle = query<HTMLButtonElement>(
-      root,
-      '[data-testid="launcher-history-toggle"]',
-    );
+    expect(root.querySelector('[data-testid="launcher-glossary-toggle"]')).toBeNull();
+    expect(root.querySelector('[data-testid="launcher-history-toggle"]')).toBeNull();
+    expect(root.querySelector(".launcher-demo-badge")).toBeNull();
+    expect(root.querySelector(".launcher-lang-chip")).toBeNull();
     const glossarySection = query<HTMLElement>(root, '[data-testid="launcher-glossary"]');
     const historySection = query<HTMLElement>(root, '[data-testid="launcher-history-panel"]');
     expect(glossarySection.hidden).toBe(true);
     expect(historySection.hidden).toBe(true);
 
-    glossaryToggle.click();
-    expect(glossarySection.hidden).toBe(false);
-    expect(historySection.hidden).toBe(true);
-
-    historyToggle.click();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true }));
     expect(historySection.hidden).toBe(false);
     expect(glossarySection.hidden).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true }));
+    expect(historySection.hidden).toBe(true);
 
     unmount();
   });
@@ -366,15 +365,13 @@ describe("launcher surface", () => {
       t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
     });
 
-    expect(root.querySelector('[data-testid="launcher-glossary-toggle"]')).toBeNull();
-    expect(root.querySelector('[data-testid="launcher-history-toggle"]')).toBeNull();
-    expect(root.querySelector('[data-testid="launcher-glossary"]')).toBeNull();
     expect(root.querySelector('[data-testid="launcher-history-panel"]')).toBeNull();
+    expect(root.querySelector('[data-testid="launcher-glossary"]')).toBeNull();
 
     unmount();
   });
 
-  it("offers only the overlay whose client the app layer wired", () => {
+  it("opens the wired history overlay from the keyboard with no header button", () => {
     const transport = new FakeTransport()
       .on("list_jobs", () => ok({ items: [], next_cursor: null }))
       .on("history_list", () => ok({ items: [] }));
@@ -390,17 +387,36 @@ describe("launcher surface", () => {
       overlays: launcherOverlays({ history: createHistoryClient(transport) }),
     });
 
-    expect(root.querySelector('[data-testid="launcher-glossary-toggle"]')).toBeNull();
-    const historyToggle = query<HTMLButtonElement>(
-      root,
-      '[data-testid="launcher-history-toggle"]',
-    );
+    expect(root.querySelector('[data-testid="launcher-glossary"]')).toBeNull();
+    expect(root.querySelector('[data-testid="launcher-history-toggle"]')).toBeNull();
     const historySection = query<HTMLElement>(root, '[data-testid="launcher-history-panel"]');
     expect(historySection.hidden).toBe(true);
-    historyToggle.click();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true }));
     expect(historySection.hidden).toBe(false);
-    historyToggle.click();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true }));
     expect(historySection.hidden).toBe(true);
+
+    unmount();
+  });
+
+  it("applies the saved theme and refreshes it when the launcher regains focus", async () => {
+    let theme: Theme = "liquid";
+    const transport = new FakeTransport().on("list_jobs", () =>
+      ok({ items: [], next_cursor: null }),
+    );
+    const root = document.createElement("div");
+    const settings: SettingsClient = {
+      get: async () => ({ ...defaultSettings, theme }) as Settings,
+      set: async (value) => value,
+      reset: async () => defaultSettings as Settings,
+    };
+    const unmount = mountLauncher(context(root, createIpc(transport), settings));
+
+    await expect.poll(() => document.documentElement.dataset.theme).toBe("liquid");
+
+    theme = "paper";
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => document.documentElement.dataset.theme).toBe("paper");
 
     unmount();
   });

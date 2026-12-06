@@ -11,7 +11,7 @@ import {
   parseAccelerator,
   shortcutErrorText,
 } from "./desktop/shortcuts";
-import { THEMES, applyTheme } from "./desktop/theme";
+import { THEMES, applyTheme } from "../../app/theme";
 
 import "./preferences.css";
 
@@ -181,20 +181,30 @@ export function mountPreferences(context: MountContext): Unmount {
     // makes a click dispatch a second activation (and a second change) in
     // some engines, which would silently undo the toggle.
     const row = element("div", "prefs-row");
-    const input = element("input", "prefs-switch");
+    const input = element("input", "prefs-switch-input");
     input.type = "checkbox";
     input.id = `prefs-${key}`;
     input.checked = value;
     input.dataset["focusKey"] = key;
+    input.setAttribute("role", "switch");
+    input.setAttribute("aria-checked", String(value));
     const text = element("label", "prefs-label", label);
     text.htmlFor = input.id;
+    const track = element("span", "prefs-switch");
+    track.setAttribute("aria-hidden", "true");
+    track.append(element("span", "prefs-switch-knob"));
+    const wrap = element("span", "prefs-switch-wrap");
+    wrap.append(input, track);
     // `click` rather than `change`: a checkbox toggles before the click
     // listener runs, Space activates it natively, and the handler works for a
     // detached component root (the unit-test harness).
-    const listener = () => onChange(input.checked);
+    const listener = () => {
+      input.setAttribute("aria-checked", String(input.checked));
+      onChange(input.checked);
+    };
     input.addEventListener("click", listener);
     disposers.push(() => input.removeEventListener("click", listener));
-    row.append(text, input);
+    row.append(text, wrap);
     return row;
   }
 
@@ -220,7 +230,9 @@ export function mountPreferences(context: MountContext): Unmount {
     disposers.push(() => control.removeEventListener("change", listener));
     const text = element("label", "prefs-label", label);
     text.htmlFor = control.id;
-    row.append(text, control);
+    const wrap = element("span", "prefs-select-wrap");
+    wrap.append(control);
+    row.append(text, wrap);
     return row;
   }
 
@@ -229,12 +241,26 @@ export function mountPreferences(context: MountContext): Unmount {
     block.append(element("h2", "prefs-section-title", "主题"));
     const swatches = element("div", "theme-swatches");
     for (const option of THEMES) {
-      const button = element("button", "theme-swatch", option.label);
+      const button = element("button", "theme-swatch", undefined);
       button.type = "button";
       button.dataset["theme"] = option.id;
       button.dataset["focusKey"] = `theme-${option.id}`;
       button.setAttribute("aria-pressed", String(option.id === theme));
       button.classList.toggle("is-active", option.id === theme);
+      const preview = element("span", "theme-preview");
+      preview.dataset["theme"] = option.id;
+      preview.setAttribute("aria-hidden", "true");
+      preview.append(
+        element("span", "theme-preview-dot"),
+        element("span", "theme-preview-line"),
+        element("span", "theme-preview-line is-short"),
+      );
+      const labelLine = element("span", "theme-swatch-label");
+      labelLine.append(element("span", "theme-swatch-name", option.label));
+      if (option.id === theme) {
+        labelLine.append(element("span", "theme-swatch-check", "✓"));
+      }
+      button.append(preview, labelLine);
       const listener = () => void patch((value) => ({ ...value, theme: option.id }));
       button.addEventListener("click", listener);
       disposers.push(() => button.removeEventListener("click", listener));

@@ -15,11 +15,9 @@ import type { GlossaryClient } from "../ipc/glossary-client";
 import type { HistoryClient } from "../ipc/history-client";
 import type { PortableClient } from "../ipc/portable-client";
 
-/** One header toggle plus the section the launcher mounts it into on demand. */
+/** One launcher overlay. The header owns no toggle: history opens on ⌘J. */
 export interface OverlaySpec {
   readonly id: string;
-  readonly label: string;
-  readonly toggleTestId: string;
   readonly panelTestId: string;
   mount(root: HTMLElement, context: MountContext): Unmount;
 }
@@ -36,8 +34,6 @@ export function launcherOverlays(clients: OverlayClients): readonly OverlaySpec[
   if (glossary) {
     overlays.push({
       id: "glossary",
-      label: "术语",
-      toggleTestId: "launcher-glossary-toggle",
       panelTestId: "launcher-glossary",
       mount: (root, context) =>
         mountGlossary({ ...context, root, glossary, portable: clients.portable }),
@@ -47,8 +43,6 @@ export function launcherOverlays(clients: OverlayClients): readonly OverlaySpec[
   if (history) {
     overlays.push({
       id: "history",
-      label: "历史",
-      toggleTestId: "launcher-history-toggle",
       panelTestId: "launcher-history-panel",
       mount: (root, context) => mountHistory({ ...context, root, history }),
     });
