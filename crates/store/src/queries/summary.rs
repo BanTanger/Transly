@@ -180,6 +180,7 @@ pub fn job_summary(connection: &Connection, job_id: &Id) -> Result<JobSummary, S
         warnings_count: u32::try_from(job.warnings.len()).unwrap_or(u32::MAX),
         error: job.error.clone(),
         event_seq: job.event_seq,
+        created_at: job.created_at.clone(),
         updated_at: job.updated_at.clone(),
     };
     summary

@@ -12,6 +12,7 @@ use transly_core::{ApiError, Id, JobState, JobSummary};
 use crate::jobs::edit;
 use crate::jobs::error::api_error;
 use crate::jobs::host::Host;
+use crate::jobs::store_ext;
 use crate::jobs::text;
 use crate::jobs::types::{
     CreateAudioJobArgs, CreateImageJobArgs, CreateJobArgs, CreatePdfJobArgs, CreateSubtitleJobArgs,
@@ -61,6 +62,7 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
         "get_job" => call!(JobIdArgs, text::get_job),
         "cancel_job" => call!(JobIdArgs, cancel_job),
         "resume_job" => call!(JobIdArgs, resume_job),
+        "delete_job" => call!(JobIdArgs, delete_job),
         "list_jobs" => decode::<ListJobsArgs>(arguments)
             .and_then(|args| edit::list_jobs(host, args).map_err(|failure| failure.to_api())),
         "get_document" => decode::<DocumentIdArgs>(arguments)
@@ -125,13 +127,35 @@ fn cancel_job(host: &Host, args: JobIdArgs) -> Result<JobSummary, crate::jobs::J
         .map_err(crate::jobs::JobFailure::from)
 }
 
+fn delete_job(host: &Host, args: JobIdArgs) -> Result<JobSummary, crate::jobs::JobFailure> {
+    let job = host
+        .db
+        .get_job_entity(&args.job_id)
+        .map_err(crate::jobs::JobFailure::from)?;
+    if matches!(
+        job.state,
+        JobState::Queued | JobState::Running | JobState::Cancelling
+    ) {
+        let _ = cancel_job(
+            host,
+            JobIdArgs {
+                job_id: args.job_id.clone(),
+            },
+        )?;
+    }
+    store_ext::hide_job(host.db.as_ref(), &args.job_id).map_err(crate::jobs::JobFailure::from)?;
+    host.db
+        .get_job(&args.job_id)
+        .map_err(crate::jobs::JobFailure::from)
+}
+
 fn resume_job(host: &Host, args: JobIdArgs) -> Result<JobSummary, crate::jobs::JobFailure> {
     let mut job = host
         .db
         .get_job_entity(&args.job_id)
         .map_err(crate::jobs::JobFailure::from)?;
     match job.state {
-        JobState::Interrupted | JobState::Failed => {}
+        JobState::Interrupted | JobState::Failed | JobState::Cancelled => {}
         _ => return Err(crate::jobs::JobFailure::conflict("job.not_resumable")),
     }
     job.state = JobState::Queued;

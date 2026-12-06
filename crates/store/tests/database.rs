@@ -432,6 +432,7 @@ fn creates_the_canonical_schema() {
             "asset",
             "document",
             "glossary_term",
+            "hidden_job",
             "history_entry",
             "job",
             "model_license_acceptance",
@@ -477,7 +478,7 @@ fn creates_the_canonical_schema() {
                 .map_err(Into::into)
         })
         .expect("strict table count");
-    assert_eq!(strict_tables, 13);
+    assert_eq!(strict_tables, 14);
 }
 
 #[test]
@@ -635,17 +636,18 @@ fn cross_document_references_are_rejected() {
 
 #[test]
 fn a_failed_migration_rolls_back_and_keeps_a_readable_backup() {
+    let builtin = builtin_migrations();
     let directory = tempfile::tempdir().expect("tempdir");
     let path = directory.path().join("transly.sqlite3");
     let document_id = {
-        let database = Database::open(directory.path()).expect("open");
+        let database =
+            Database::open_with_migrations(&path, &builtin[..2]).expect("open");
         let document = document("before migration");
         let id = document.id.clone();
         database.insert_document(document).expect("insert");
         id
     };
 
-    let builtin = builtin_migrations();
     let migrations = [
         builtin[0],
         builtin[1],
@@ -670,7 +672,7 @@ fn a_failed_migration_rolls_back_and_keeps_a_readable_backup() {
 
     let database = Database::open_file(&path).expect("old database still opens");
     let version = database.schema_version().expect("version");
-    assert_eq!(version, 2);
+    assert_eq!(version, transly_store::CURRENT_SCHEMA_VERSION);
     let document_count: i64 = database
         .read(|connection| {
             connection

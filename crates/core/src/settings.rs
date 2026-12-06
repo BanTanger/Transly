@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct Settings {
     pub ui_language: Lang,
+    #[serde(default = "default_source_lang")]
+    pub source_lang: Lang,
     pub target_lang: Lang,
     pub quality: Quality,
     pub bilingual: bool,
@@ -24,6 +26,10 @@ pub struct Settings {
     pub history_enabled: bool,
     pub video_link: VideoLinkSettings,
     pub desktop: DesktopSettings,
+}
+
+pub(crate) fn default_source_lang() -> Lang {
+    lang("auto")
 }
 
 impl Validate for Settings {
@@ -39,6 +45,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             ui_language: lang("zh-Hans"),
+            source_lang: default_source_lang(),
             target_lang: lang("zh-Hans"),
             quality: Quality::Standard,
             bilingual: false,

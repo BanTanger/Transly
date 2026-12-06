@@ -2963,6 +2963,9 @@ export const contractsSchema: AnySchemaObject =   {
             "minimum": 1.0,
             "type": "integer"
           },
+          "created_at": {
+            "$ref": "#/$defs/Time"
+          },
           "document_id": {
             "anyOf": [
               {
@@ -3019,6 +3022,7 @@ export const contractsSchema: AnySchemaObject =   {
         },
         "required": [
           "attempt",
+          "created_at",
           "document_id",
           "error",
           "event_seq",
@@ -3295,6 +3299,10 @@ export const contractsSchema: AnySchemaObject =   {
           },
           "quality": {
             "$ref": "#/$defs/Quality"
+          },
+          "source_lang": {
+            "$ref": "#/$defs/Lang",
+            "default": "auto"
           },
           "target_lang": {
             "allOf": [
@@ -4285,6 +4293,10 @@ export const contractsSchema: AnySchemaObject =   {
           },
           "quality_overrides": {
             "$ref": "#/$defs/QualityOverrides"
+          },
+          "source_lang": {
+            "$ref": "#/$defs/Lang",
+            "default": "auto"
           },
           "target_lang": {
             "allOf": [

@@ -28,7 +28,14 @@ export interface DocumentEditClient {
     expectedSourceRevision: number,
   ): Promise<SelectedTranslationSummary>;
   /** Queue one explicit retranslation of the document. */
-  retranslate(documentId: string): Promise<JobSummary>;
+  retranslate(documentId: string, options?: RetranslateOptions): Promise<JobSummary>;
+  /** Remove the Job from `list_jobs`; a running Job is cancelled first. */
+  deleteJob(jobId: string): Promise<void>;
+}
+
+export interface RetranslateOptions {
+  /** Force a new Job instead of reusing the deterministic request identity. */
+  readonly rerunNonce?: string;
 }
 
 export function createDocumentEditClient(transport: IpcTransport): DocumentEditClient {
@@ -51,8 +58,14 @@ export function createDocumentEditClient(transport: IpcTransport): DocumentEditC
         translation_id: translationId,
         expected_source_revision: expectedSourceRevision,
       }),
-    retranslate: (documentId) =>
-      read<JobSummary>(transport, "retranslate", { document_id: documentId }),
+    retranslate: (documentId, options) =>
+      read<JobSummary>(transport, "retranslate", {
+        document_id: documentId,
+        options:
+          options?.rerunNonce === undefined ? {} : { rerun_nonce: options.rerunNonce },
+      }),
+    deleteJob: (jobId) =>
+      read<unknown>(transport, "delete_job", { job_id: jobId }).then(() => undefined),
   };
 }
 

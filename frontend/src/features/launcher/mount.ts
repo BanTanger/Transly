@@ -41,6 +41,13 @@ import type {
   Settings,
 } from "../../generated/types";
 import { mountDocumentView } from "../../components/document/doc-view";
+import {
+  QUICK_LANGUAGES,
+  SOURCE_LANGUAGES,
+  TARGET_LANGUAGES,
+  languageLabel,
+  shortLanguage,
+} from "../../app/languages";
 
 import "./launcher.css";
 
@@ -116,6 +123,12 @@ const ICON_PATHS = {
   screen:
     '<rect x="1.8" y="2.8" width="12.4" height="9" rx="1.6"/><path d="M5.6 14h4.8M8 11.8V14"/>',
   video: '<rect x="1.8" y="3.4" width="9.2" height="9.2" rx="2"/><path d="M11 7l3.2-1.8v5.6L11 9z"/>',
+  pause: '<path d="M6 3.5v9M10 3.5v9"/>',
+  play: '<path d="M5.5 3.2l7.2 4.8-7.2 4.8z"/>',
+  refresh:
+    '<path d="M13 8a5 5 0 1 1-1.46-3.54"/><path d="M13 2.8v2.7h-2.7"/>',
+  trash:
+    '<path d="M3.5 4.5h9M6.5 4.5V3h3v1.5M5 4.5l.55 8h4.9l.55-8"/>',
 } as const;
 
 type IconName = keyof typeof ICON_PATHS;
@@ -144,33 +157,55 @@ const BACKED_BY_SOURCES: ReadonlySet<ModeId> = new Set<ModeId>([
   "video",
 ]);
 
-/** The three target languages the right rail offers for new tasks. */
-const LANG_OPTIONS: readonly { readonly value: string; readonly label: string }[] = [
-  { value: "zh-Hans", label: "中文" },
-  { value: "ja", label: "日本語" },
-  { value: "en", label: "English" },
+/** The three quick languages the right rail offers for either side. */
+const QUICK_LANG_VALUES = QUICK_LANGUAGES.map((language) => language.value);
+
+interface FeatureEntry {
+  readonly label: string;
+  readonly detail: string;
+  readonly status: "ready" | "gap";
+}
+
+const FEATURE_GROUPS: readonly { readonly title: string; readonly items: readonly FeatureEntry[] }[] = [
+  {
+    title: "翻译",
+    items: [
+      { label: "文本", detail: "输入一句话或一段文字，直接翻译。", status: "ready" },
+      { label: "字幕文件", detail: "SRT 按原时间轴翻译。", status: "ready" },
+      {
+        label: "视频 / 硬字幕 OCR",
+        detail: "视频链接或本地文件；含硬字幕时自动做字幕条 OCR。",
+        status: "ready",
+      },
+      { label: "音频", detail: "本地音频 VAD、ASR，再翻译。", status: "ready" },
+      { label: "网页链接", detail: "抓取正文并翻译。", status: "ready" },
+      { label: "语音", detail: "系统声音或麦克风转写。", status: "ready" },
+      { label: "截图 OCR", detail: "框选屏幕区域，识别文字后翻译。", status: "ready" },
+      { label: "图片 / 漫画 OCR", detail: "本地图片或漫画页面，识别后翻译。", status: "ready" },
+      { label: "PDF", detail: "页面渲染、OCR，再翻译。", status: "ready" },
+    ],
+  },
+  {
+    title: "任务",
+    items: [
+      { label: "暂停 / 继续", detail: "右栏按钮；继续从已保存的检查点重跑。", status: "ready" },
+      { label: "重新翻译", detail: "对已有文档按当前语言对重跑一次。", status: "ready" },
+      { label: "删除任务", detail: "右栏按钮或任务行双指右滑；只从列表移除。", status: "ready" },
+      { label: "导出", detail: "结果文档导出 SRT / ASS / VTT / JSON。", status: "ready" },
+      { label: "检查器", detail: "逐段查看原文、译文与修订。", status: "ready" },
+    ],
+  },
+  {
+    title: "已实现但未接入",
+    items: [
+      { label: "词汇表", detail: "后端术语表命令完整，界面暂无入口。", status: "gap" },
+      { label: "配置导入", detail: "便携设置导入命令完整，界面暂无入口。", status: "gap" },
+      { label: "视频合规声明", detail: "视频下载前的声明已实现，界面暂无入口。", status: "gap" },
+      { label: "任务警告", detail: "后端 list_job_warnings 已实现，界面暂无入口。", status: "gap" },
+      { label: "独立文档窗口", detail: "后端可打开，当前只在内嵌视图显示。", status: "gap" },
+    ],
+  },
 ];
-
-/** Short language pair label for one task row. */
-const LANG_SHORT_LABELS: Record<string, string> = {
-  ja: "日语",
-  en: "英语",
-  "zh-Hans": "中文",
-  auto: "自动",
-  und: "自动",
-};
-
-const KIND_LABELS: Record<DocumentKind, string> = {
-  subtitle: "字幕",
-  audio: "音频",
-  web: "链接",
-  speech: "语音",
-  text: "文本",
-  image: "图片",
-  comic: "漫画",
-  pdf: "PDF",
-  video: "视频",
-};
 
 const STATE_LABELS: Record<JobState, string> = {
   queued: "排队中",
@@ -178,10 +213,10 @@ const STATE_LABELS: Record<JobState, string> = {
   waiting_resource: "等待资源",
   waiting_input: "等待输入",
   interrupted: "已中断",
-  cancelling: "取消中",
+  cancelling: "暂停中",
   succeeded: "已成功",
   failed: "失败",
-  cancelled: "已取消",
+  cancelled: "已暂停",
 };
 
 const STAGE_LABELS: Record<string, string> = {
@@ -270,14 +305,16 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const shell = element("div", "launcher");
   shell.dataset["view"] = "home";
 
-  // --- title bar: the workspace back button, app name, then global actions.
+  // --- title bar: app name, then global actions. The wordmark is the home
+  // control, matching the macOS swipe-back gesture rather than a button.
   // macOS traffic lights sit in the 80px gutter the CSS reserves. ---
   const header = element("header", "launcher-header");
-  const homeButton = element("button", "launcher-ghost launcher-back", "返回首页");
-  homeButton.type = "button";
-  homeButton.setAttribute("data-testid", "launcher-home");
-  homeButton.hidden = true;
   const titlebarLabel = element("div", "launcher-titlebar-label");
+  titlebarLabel.setAttribute("role", "button");
+  titlebarLabel.setAttribute("tabindex", "0");
+  titlebarLabel.setAttribute("aria-label", "返回首页");
+  titlebarLabel.setAttribute("data-testid", "launcher-wordmark");
+  titlebarLabel.title = "返回首页";
   titlebarLabel.append(element("span", "launcher-appname", "Transly 译界"));
   const headerActions = element("div", "launcher-actions");
   const historyButton = element("button", "launcher-icon-button");
@@ -294,7 +331,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   settingsButton.title = "设置（⌘,）";
   settingsButton.append(icon("sliders"));
   headerActions.append(historyButton, settingsButton);
-  header.append(homeButton, titlebarLabel, headerActions);
+  header.append(titlebarLabel, headerActions);
 
   // --- home surface: centered hero + composer, six modes, task list, hints ---
   const homeView = element("div", "launcher-home");
@@ -446,7 +483,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   videoActions.append(videoRun);
   videoPanel.append(
     element("h2", "launcher-section-title", "视频"),
-    element("p", "launcher-note", "粘贴视频链接，或选择本地文件；链接与本地文件二选一。"),
+    element(
+      "p",
+      "launcher-note",
+      "粘贴视频链接，或选择本地文件；链接与本地文件二选一。含硬字幕的视频会自动做字幕条 OCR。",
+    ),
     videoUrl,
     videoPickRow,
     videoError,
@@ -519,8 +560,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   screenRun.setAttribute("data-testid", "screen-run");
   screenRun.disabled = true;
   screenPanel.append(
-    element("h2", "launcher-section-title", "屏幕"),
-    element("p", "launcher-note", "截图翻译读取你框选的区域；划词翻译读取当前选中的文字。也可以先挑图片/PDF，再提交。"),
+    element("h2", "launcher-section-title", "屏幕 / 截图 OCR"),
+    element(
+      "p",
+      "launcher-note",
+      "截图翻译读取框选区域并做 OCR；图片/漫画同样先识别文字；PDF 走页面渲染。",
+    ),
     screenActions,
     screenRun,
     screenStatus,
@@ -557,7 +602,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   jobBar.hidden = true;
   const jobError = element("p", "launcher-error launcher-job-error");
   jobError.hidden = true;
-  const cancelButton = element("button", "launcher-ghost", "取消");
+  const cancelButton = element("button", "launcher-ghost", "暂停");
   cancelButton.type = "button";
   cancelButton.setAttribute("data-testid", "job-cancel");
   jobCard.append(jobHead, jobBar, jobError, cancelButton);
@@ -619,26 +664,84 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const leftRail = element("aside", "launcher-rail launcher-rail-left");
   leftRail.append(railHead, newTaskButton, railScroll);
 
-  // --- workspace right rail: target language and retranslation ---
+  // --- workspace right rail: source/target language and task actions ---
   const rightRail = element("aside", "launcher-rail launcher-rail-right");
-  rightRail.append(element("h2", "launcher-section-title", "目标语言"));
-  const langOptions = element("div", "launcher-lang-options");
-  const langButtons = new Map<string, HTMLButtonElement>();
-  for (const option of LANG_OPTIONS) {
-    const button = element("button", "launcher-lang-option", option.label);
+
+  const sourceGroup = element("section", "launcher-lang-group");
+  sourceGroup.append(element("h2", "launcher-section-title", "源语言"));
+  const sourceOptions = element("div", "launcher-lang-options");
+  const sourceLangButtons = new Map<string, HTMLButtonElement>();
+  for (const option of SOURCE_LANGUAGES) {
+    if (option.value !== "auto" && !QUICK_LANG_VALUES.includes(option.value)) continue;
+    const button = element("button", "launcher-lang-option", option.short);
+    button.type = "button";
+    button.dataset["lang"] = option.value;
+    button.setAttribute("data-testid", `workspace-source-${option.value}`);
+    button.setAttribute("aria-pressed", "false");
+    sourceOptions.append(button);
+    sourceLangButtons.set(option.value, button);
+  }
+  const sourceSelect = element("select", "launcher-lang-select");
+  sourceSelect.setAttribute("data-testid", "workspace-source-select");
+  sourceSelect.setAttribute("aria-label", "源语言");
+  for (const option of SOURCE_LANGUAGES) {
+    const node = element("option", undefined, option.label);
+    node.value = option.value;
+    sourceSelect.append(node);
+  }
+  sourceGroup.append(sourceOptions, sourceSelect);
+
+  const targetGroup = element("section", "launcher-lang-group");
+  targetGroup.append(element("h2", "launcher-section-title", "目标语言"));
+  const targetOptions = element("div", "launcher-lang-options");
+  const targetLangButtons = new Map<string, HTMLButtonElement>();
+  for (const option of QUICK_LANGUAGES) {
+    const button = element("button", "launcher-lang-option", option.short);
     button.type = "button";
     button.dataset["lang"] = option.value;
     button.setAttribute("data-testid", `workspace-target-${option.value}`);
     button.setAttribute("aria-pressed", "false");
-    langOptions.append(button);
-    langButtons.set(option.value, button);
+    targetOptions.append(button);
+    targetLangButtons.set(option.value, button);
   }
+  const targetSelect = element("select", "launcher-lang-select");
+  targetSelect.setAttribute("data-testid", "workspace-target-select");
+  targetSelect.setAttribute("aria-label", "目标语言");
+  for (const option of TARGET_LANGUAGES) {
+    const node = element("option", undefined, option.label);
+    node.value = option.value;
+    targetSelect.append(node);
+  }
+  targetGroup.append(targetOptions, targetSelect);
+
   const pairLine = element("p", "launcher-pair", "未选择任务");
   pairLine.setAttribute("data-testid", "workspace-pair");
   const langStatus = element("p", "launcher-status");
   langStatus.setAttribute("data-testid", "workspace-lang-status");
   langStatus.setAttribute("role", "status");
-  rightRail.append(langOptions, pairLine, langStatus);
+
+  const actionSection = element("section", "launcher-job-actions");
+  actionSection.append(element("h2", "launcher-section-title", "任务操作"));
+  const actionRow = element("div", "launcher-action-row");
+  const runAction = element("button", "launcher-icon-button launcher-action");
+  runAction.type = "button";
+  runAction.setAttribute("data-testid", "workspace-pause");
+  const retranslateAction = element("button", "launcher-icon-button launcher-action");
+  retranslateAction.type = "button";
+  retranslateAction.title = "重新翻译";
+  retranslateAction.setAttribute("aria-label", "重新翻译");
+  retranslateAction.setAttribute("data-testid", "workspace-retranslate");
+  retranslateAction.append(icon("refresh", 15));
+  const deleteAction = element("button", "launcher-icon-button launcher-action");
+  deleteAction.type = "button";
+  deleteAction.title = "删除任务";
+  deleteAction.setAttribute("aria-label", "删除任务");
+  deleteAction.setAttribute("data-testid", "workspace-delete");
+  deleteAction.append(icon("trash", 15));
+  actionRow.append(runAction, retranslateAction, deleteAction);
+  actionSection.append(actionRow);
+
+  rightRail.append(sourceGroup, targetGroup, pairLine, langStatus, actionSection);
 
   const workspace = element("div", "launcher-workspace");
   workspace.append(leftRail, centerRoot, rightRail);
@@ -653,6 +756,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   hint.append(
     hintChip("⌘J", "历史"),
     hintChip("⌘,", "设置"),
+    hintChip("⌘P", "功能"),
     element("span", "launcher-hint-plain", "划词召唤"),
     element("span", "launcher-hint-plain", "拖拽文件"),
     element("span", "launcher-hint-plain launcher-demo-foot", "仿真演示，不调用真实模型"),
@@ -676,6 +780,40 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     overlaySections.push(section);
   }
   overlaySections.forEach((section) => shell.append(section));
+
+  // A local feature sheet: the six modes are visible on the home surface, but
+  // implemented backend capabilities without an entry point need one honest
+  // place. Cmd+P opens it; it never pretends a gap is wired.
+  const featuresSection = element("section", "launcher-overlay launcher-features");
+  featuresSection.setAttribute("data-testid", "features-overlay");
+  featuresSection.hidden = true;
+  const featuresHead = element("div", "launcher-features-head");
+  featuresHead.append(
+    element("h2", "launcher-features-title", "功能"),
+    element("p", "launcher-features-hint", "⌘P 打开或关闭"),
+  );
+  featuresSection.append(featuresHead);
+  for (const group of FEATURE_GROUPS) {
+    const groupEl = element("section", "launcher-feature-group");
+    groupEl.append(element("h3", "launcher-feature-group-title", group.title));
+    for (const entry of group.items) {
+      const row = element("div", "launcher-feature-row");
+      const copy = element("div", "launcher-feature-copy");
+      copy.append(
+        element("span", "launcher-feature-label", entry.label),
+        element("span", "launcher-feature-detail", entry.detail),
+      );
+      const badge = element(
+        "span",
+        `launcher-feature-badge${entry.status === "gap" ? " is-gap" : ""}`,
+        entry.status === "gap" ? "未接入" : "已接入",
+      );
+      row.append(copy, badge);
+      groupEl.append(row);
+    }
+    featuresSection.append(groupEl);
+  }
+  shell.append(featuresSection);
   // The header is built before the overlay list, so the clock only appears once
   // a history overlay exists to open.
   historyButton.hidden = !overlays.some((overlay) => overlay.spec.id === "history");
@@ -717,13 +855,21 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   /** Show one overlay at a time; a second click on the same overlay closes it. */
   function toggleOverlay(id: string): void {
+    featuresSection.hidden = true;
     for (const overlay of overlays) {
       overlay.section.hidden = overlay.spec.id === id ? !overlay.section.hidden : true;
     }
   }
 
   function hideOverlay(): void {
+    featuresSection.hidden = true;
     for (const overlay of overlays) overlay.section.hidden = true;
+  }
+
+  function toggleFeatures(): void {
+    const opening = featuresSection.hidden;
+    hideOverlay();
+    featuresSection.hidden = !opening;
   }
 
   // --- task rows shared by the home list and the workspace rail ---
@@ -810,29 +956,30 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
 
   function shortLang(lang: string): string {
-    return LANG_SHORT_LABELS[lang] ?? lang;
+    return shortLanguage(lang);
   }
 
   function langLabel(lang: string): string {
-    return LANG_OPTIONS.find((option) => option.value === lang)?.label ?? lang;
+    return languageLabel(lang);
   }
 
-  /** The row's second line: live progress while it runs, else the language pair. */
+  function formatCreatedAt(value: string): string {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    const clock = `${String(date.getHours()).padStart(2, "0")}:${String(
+      date.getMinutes(),
+    ).padStart(2, "0")}`;
+    if (day === startOfToday) return `今天 ${clock}`;
+    if (day === startOfToday - 86_400_000) return `昨天 ${clock}`;
+    return `${date.getMonth() + 1}月${date.getDate()}日 ${clock}`;
+  }
+
+  /** The row's second line is when the task was created, not its language pair. */
   function taskMeta(job: JobSummary): string {
-    const state = jobState(job);
-    const running =
-      state === "running" || state === "queued" || state.startsWith("waiting");
-    if (running) {
-      const progress =
-        activeJob?.id === job.id && jobProjection !== null ? jobProjection.progress : job.progress;
-      if (progress.total !== null && progress.total > 0) {
-        const percent = Math.round((progress.completed / progress.total) * 100);
-        return `${STATE_LABELS[state] ?? state} ${Math.min(100, Math.max(0, percent))}%`;
-      }
-    }
-    const doc = documentOf(job);
-    if (doc === null) return modeLabel(modeOfJob(job));
-    return `${shortLang(doc.source_lang)} → ${shortLang(doc.target_lang)} · ${KIND_LABELS[doc.kind]}`;
+    return formatCreatedAt(job.created_at);
   }
 
   /** The document under the workspace selection, for the pair line. */
@@ -870,22 +1017,66 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     railCount.textContent = `${rows.length} 个任务`;
   }
 
+  function selectedJob(): JobSummary | null {
+    if (workspaceJobId === null) return null;
+    return jobs.find((job) => job.id === workspaceJobId) ?? null;
+  }
+
+  function renderJobActions(job: JobSummary | null): void {
+    actionSection.hidden = job === null;
+    if (job === null) return;
+    const state = jobState(job);
+    const canResume = state === "cancelled" || state === "interrupted" || state === "failed";
+    const canPause =
+      state === "queued" ||
+      state === "running" ||
+      state === "waiting_resource" ||
+      state === "waiting_input" ||
+      state === "cancelling";
+    const busy = state === "queued" || state === "running" || state.startsWith("waiting") || state === "cancelling";
+    runAction.hidden = !canPause && !canResume;
+    if (canResume) {
+      runAction.replaceChildren(icon("play", 15));
+      runAction.dataset["action"] = "resume";
+      runAction.dataset["testid"] = "workspace-resume";
+      runAction.title = "继续任务";
+      runAction.setAttribute("aria-label", "继续任务");
+      runAction.disabled = false;
+    } else if (canPause) {
+      runAction.replaceChildren(icon("pause", 15));
+      runAction.dataset["action"] = "pause";
+      runAction.dataset["testid"] = "workspace-pause";
+      runAction.title = state === "cancelling" ? "正在暂停" : "暂停任务";
+      runAction.setAttribute("aria-label", runAction.title);
+      runAction.disabled = state === "cancelling";
+    }
+    retranslateAction.disabled = job.document_id === null || busy || edits === undefined;
+    deleteAction.disabled = edits === undefined;
+  }
+
   function renderRightRail(): void {
+    const source = currentSettings?.source_lang ?? "auto";
     const target = currentSettings?.target_lang ?? "zh-Hans";
-    for (const [lang, button] of langButtons) {
+    for (const [lang, button] of sourceLangButtons) {
+      const active = lang === source;
+      button.dataset["active"] = active ? "true" : "false";
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    for (const [lang, button] of targetLangButtons) {
       const active = lang === target;
       button.dataset["active"] = active ? "true" : "false";
       button.setAttribute("aria-pressed", active ? "true" : "false");
     }
+    sourceSelect.value = source;
+    targetSelect.value = target;
     const summary = selectedDocument();
     pairLine.textContent =
       summary === null
         ? "未选择任务"
         : `${shortLang(summary.source_lang)} → ${shortLang(summary.target_lang)}`;
-    // Retargeting an existing document needs a backend change; the rail is
-    // explicit that this choice applies to new tasks.
     langStatus.textContent =
-      currentSettings === null ? "" : `新任务将翻译为「${langLabel(target)}」`;
+      currentSettings === null ? "" : `新任务：${langLabel(source)} → ${langLabel(target)}`;
+    renderJobActions(selectedJob());
   }
 
   /** One render, one source of truth: both views, both rails and both lists. */
@@ -896,7 +1087,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     shell.dataset["view"] = view;
     homeView.hidden = view !== "home";
     workspace.hidden = view !== "workspace";
-    homeButton.hidden = view !== "workspace";
     centerRoot.dataset["center"] = center;
     panelHost.hidden = center !== "create";
     createBar.hidden = center !== "create";
@@ -1185,6 +1375,14 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
 
   // --- text: the existing end-to-end flow ---
+  function activeSourceLang(): string {
+    return currentSettings?.source_lang ?? "auto";
+  }
+
+  function activeTargetLang(): string {
+    return currentSettings?.target_lang ?? "zh-Hans";
+  }
+
   async function onRun(): Promise<void> {
     if (disposed) return;
     const text = textarea.value;
@@ -1200,8 +1398,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         await ipc.call("create_text_job", {
           client_request_id: newId(),
           text,
-          source_lang: "auto",
-          options: {},
+          source_lang: activeSourceLang(),
+          options: { target_lang: activeTargetLang() },
         }),
       );
       await startJob(summary);
@@ -1261,7 +1459,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     run.disabled = true;
     status.textContent = `正在创建${label}任务…`;
     try {
-      const request = { client_request_id: newId(), source_lang: "auto", options: {} };
+      const request = {
+        client_request_id: newId(),
+        source_lang: activeSourceLang(),
+        options: { target_lang: activeTargetLang() },
+      };
       const summary =
         mode === "subtitle"
           ? await sources.createSubtitleJob({ ...request, srt_path: path })
@@ -1299,7 +1501,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       const summary = await sources.createWebJob({
         client_request_id: newId(),
         url,
-        options: {},
+        source_lang: activeSourceLang(),
+        options: { target_lang: activeTargetLang() },
       });
       await startJob(summary);
       linkUrl.value = "";
@@ -1352,7 +1555,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       const summary = await sources.createVideoJob({
         client_request_id: newId(),
         url: videoPath === null ? url : "",
+        source_lang: activeSourceLang(),
         media_path: videoPath,
+        options: { target_lang: activeTargetLang() },
       });
       await startJob(summary);
       videoUrl.value = "";
@@ -1411,7 +1616,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     screenRun.disabled = true;
     screenStatus.textContent = `正在创建${label}任务…`;
     try {
-      const request = { client_request_id: newId(), source_lang: "auto", options: {} };
+      const request = {
+        client_request_id: newId(),
+        source_lang: activeSourceLang(),
+        options: { target_lang: activeTargetLang() },
+      };
       const summary =
         kind === "image"
           ? await sources.createImageJob({ ...request, image_path: path })
@@ -1442,6 +1651,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   function onHome(): void {
     if (disposed) return;
+    hideOverlay();
     resetJob();
     view = "home";
     render();
@@ -1495,11 +1705,14 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     render();
   }
 
-  // --- right rail: target language for new tasks ---
+  // --- right rail: source/target language for new tasks and task actions ---
 
-  function onTargetLang(lang: string): Promise<void> {
+  function onLanguage(field: "source_lang" | "target_lang", lang: string): Promise<void> {
     if (disposed || currentSettings === null) return Promise.resolve();
-    const next: Settings = { ...currentSettings, target_lang: lang };
+    const next: Settings =
+      field === "source_lang"
+        ? { ...currentSettings, source_lang: lang }
+        : { ...currentSettings, target_lang: lang };
     return (async (): Promise<void> => {
       try {
         const saved = await settings.set(next);
@@ -1509,9 +1722,77 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         render();
       } catch (error) {
         if (disposed) return;
-        langStatus.textContent = `未能保存目标语言：${errorText(error)}`;
+        langStatus.textContent = `未能保存语言：${errorText(error)}`;
       }
     })();
+  }
+
+  async function onPauseOrResume(): Promise<void> {
+    const job = selectedJob();
+    if (disposed || job === null) return;
+    const resuming = runAction.dataset["action"] === "resume";
+    runAction.disabled = true;
+    try {
+      if (resuming) {
+        const summary = unwrap(await ipc.call("resume_job", { job_id: job.id }));
+        await startJob(summary);
+      } else {
+        const summary = unwrap(await ipc.call("cancel_job", { job_id: job.id }));
+        if (activeJob?.id === summary.id) {
+          handleJobProjection(projectJobSnapshot(summary));
+        }
+        await refreshJobs();
+      }
+    } catch (error) {
+      langStatus.textContent = `未能更新任务：${errorText(error)}`;
+      renderRightRail();
+    }
+  }
+
+  async function onRetranslateSelected(): Promise<void> {
+    const job = selectedJob();
+    if (
+      disposed ||
+      job === null ||
+      job.document_id === null ||
+      edits === undefined
+    ) {
+      return;
+    }
+    retranslateAction.disabled = true;
+    try {
+      const summary = await edits.retranslate(job.document_id, { rerunNonce: newId() });
+      await startJob(summary);
+    } catch (error) {
+      langStatus.textContent = `未能重新翻译：${errorText(error)}`;
+      renderRightRail();
+    }
+  }
+
+  async function deleteJobById(jobId: string): Promise<void> {
+    if (disposed || edits === undefined) return;
+    const job = jobs.find((item) => item.id === jobId);
+    if (job === undefined) return;
+    deleteAction.disabled = true;
+    try {
+      await edits.deleteJob(jobId);
+      jobs = jobs.filter((item) => item.id !== jobId);
+      if (workspaceJobId === jobId) {
+        workspaceJobId = null;
+        center = "empty";
+        resetJob();
+      }
+      render();
+      await refreshJobs();
+    } catch (error) {
+      langStatus.textContent = `未能删除任务：${errorText(error)}`;
+      deleteAction.disabled = false;
+    }
+  }
+
+  function onDeleteSelected(): void {
+    const job = selectedJob();
+    if (job !== null) void deleteJobById(job.id);
   }
 
   function growInput(): void {
@@ -1522,7 +1803,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   // --- listeners ---
   const runListener = () => void onRun();
   const cancelListener = () => void onCancel();
-  const homeListener = () => onHome();
+  const titleListener = () => onHome();
+  const titleKeyListener = (event: KeyboardEvent): void => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    onHome();
+  };
   const settingsListener = () => {
     void context.openPreferences();
   };
@@ -1547,14 +1833,24 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const taskClickListener = (event: Event) => onTaskClick(event);
   const newTaskListener = () => onNewTask();
   const cancelCreateListener = () => onCancelCreate();
-  const targetLangListeners = new Map<string, () => void>();
-  for (const lang of langButtons.keys()) {
-    targetLangListeners.set(lang, () => void onTargetLang(lang));
+  const sourceLangListeners = new Map<string, () => void>();
+  for (const lang of sourceLangButtons.keys()) {
+    sourceLangListeners.set(lang, () => void onLanguage("source_lang", lang));
   }
+  const targetLangListeners = new Map<string, () => void>();
+  for (const lang of targetLangButtons.keys()) {
+    targetLangListeners.set(lang, () => void onLanguage("target_lang", lang));
+  }
+  const sourceSelectListener = () => void onLanguage("source_lang", sourceSelect.value);
+  const targetSelectListener = () => void onLanguage("target_lang", targetSelect.value);
+  const runActionListener = () => void onPauseOrResume();
+  const retranslateListener = () => void onRetranslateSelected();
+  const deleteListener = () => onDeleteSelected();
 
   runButton.addEventListener("click", runListener);
   cancelButton.addEventListener("click", cancelListener);
-  homeButton.addEventListener("click", homeListener);
+  titlebarLabel.addEventListener("click", titleListener);
+  titlebarLabel.addEventListener("keydown", titleKeyListener);
   historyButton.addEventListener("click", historyListener);
   settingsButton.addEventListener("click", settingsListener);
   textarea.addEventListener("input", inputListener);
@@ -1577,14 +1873,24 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   newTaskButton.addEventListener("click", newTaskListener);
   emptyCreate.addEventListener("click", newTaskListener);
   cancelCreateButton.addEventListener("click", cancelCreateListener);
-  for (const [lang, button] of langButtons) {
+  for (const [lang, button] of sourceLangButtons) {
+    const listener = sourceLangListeners.get(lang);
+    if (listener !== undefined) button.addEventListener("click", listener);
+  }
+  for (const [lang, button] of targetLangButtons) {
     const listener = targetLangListeners.get(lang);
     if (listener !== undefined) button.addEventListener("click", listener);
   }
+  sourceSelect.addEventListener("change", sourceSelectListener);
+  targetSelect.addEventListener("change", targetSelectListener);
+  runAction.addEventListener("click", runActionListener);
+  retranslateAction.addEventListener("click", retranslateListener);
+  deleteAction.addEventListener("click", deleteListener);
   disposers.push(
     () => runButton.removeEventListener("click", runListener),
     () => cancelButton.removeEventListener("click", cancelListener),
-    () => homeButton.removeEventListener("click", homeListener),
+    () => titlebarLabel.removeEventListener("click", titleListener),
+    () => titlebarLabel.removeEventListener("keydown", titleKeyListener),
     () => historyButton.removeEventListener("click", historyListener),
     () => settingsButton.removeEventListener("click", settingsListener),
     () => textarea.removeEventListener("input", inputListener),
@@ -1608,11 +1914,20 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => emptyCreate.removeEventListener("click", newTaskListener),
     () => cancelCreateButton.removeEventListener("click", cancelCreateListener),
     () => {
-      for (const [lang, button] of langButtons) {
+      for (const [lang, button] of sourceLangButtons) {
+        const listener = sourceLangListeners.get(lang);
+        if (listener !== undefined) button.removeEventListener("click", listener);
+      }
+      for (const [lang, button] of targetLangButtons) {
         const listener = targetLangListeners.get(lang);
         if (listener !== undefined) button.removeEventListener("click", listener);
       }
     },
+    () => sourceSelect.removeEventListener("change", sourceSelectListener),
+    () => targetSelect.removeEventListener("change", targetSelectListener),
+    () => runAction.removeEventListener("click", runActionListener),
+    () => retranslateAction.removeEventListener("click", retranslateListener),
+    () => deleteAction.removeEventListener("click", deleteListener),
   );
 
   for (const [id, button] of modeButtons) {
@@ -1620,6 +1935,73 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     button.addEventListener("click", listener);
     disposers.push(() => button.removeEventListener("click", listener));
   }
+  // Two-finger swipe left returns home. macOS delivers a horizontal trackpad
+  // swipe to the WebView as a wheel event with deltaX; the shell has no history
+  // router, so the gesture calls the same path as the title.
+  let wheelTravel = 0;
+  let wheelTimer: number | null = null;
+  const onWheel = (event: WheelEvent): void => {
+    if (view !== "workspace") return;
+    if (overlays.some((overlay) => !overlay.section.hidden)) return;
+    if (!featuresSection.hidden) return;
+    if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.25) return;
+    if (event.deltaX <= 0) return;
+    wheelTravel += event.deltaX;
+    if (wheelTimer !== null) window.clearTimeout(wheelTimer);
+    wheelTimer = window.setTimeout(() => {
+      wheelTravel = 0;
+      wheelTimer = null;
+    }, 250);
+    if (wheelTravel < 60) return;
+    wheelTravel = 0;
+    if (wheelTimer !== null) {
+      window.clearTimeout(wheelTimer);
+      wheelTimer = null;
+    }
+    onHome();
+  };
+  shell.addEventListener("wheel", onWheel, { passive: true });
+  disposers.push(() => shell.removeEventListener("wheel", onWheel));
+
+  // Three-finger horizontal swipes are consumed by macOS before the WebView
+  // sees them, so the closest reachable gesture on a task row is a two-finger
+  // swipe right. The right-rail trash button is the accessible equivalent.
+  let deleteTravel = 0;
+  let deleteJobId: string | null = null;
+  let deleteTimer: number | null = null;
+  const onRowWheel = (event: WheelEvent): void => {
+    if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.25) return;
+    if (event.deltaX >= 0) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const row = target.closest<HTMLElement>("[data-job-id]");
+    const jobId = row?.dataset["jobId"];
+    if (jobId === undefined) return;
+    if (deleteJobId !== jobId) {
+      deleteJobId = jobId;
+      deleteTravel = 0;
+    }
+    deleteTravel -= event.deltaX;
+    if (deleteTimer !== null) window.clearTimeout(deleteTimer);
+    deleteTimer = window.setTimeout(() => {
+      deleteTravel = 0;
+      deleteJobId = null;
+      deleteTimer = null;
+    }, 250);
+    if (deleteTravel < 60) return;
+    deleteTravel = 0;
+    deleteJobId = null;
+    if (deleteTimer !== null) {
+      window.clearTimeout(deleteTimer);
+      deleteTimer = null;
+    }
+    void deleteJobById(jobId);
+  };
+  homeList.addEventListener("wheel", onRowWheel, { passive: true });
+  railScroll.addEventListener("wheel", onRowWheel, { passive: true });
+  disposers.push(() => homeList.removeEventListener("wheel", onRowWheel));
+  disposers.push(() => railScroll.removeEventListener("wheel", onRowWheel));
+
   // The hint line is honest: these two shortcuts open what it names.
   const onKeydown = (event: KeyboardEvent): void => {
     if (!event.metaKey && !event.ctrlKey) return;
@@ -1627,6 +2009,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       if (!overlays.some((overlay) => overlay.spec.id === "history")) return;
       event.preventDefault();
       toggleOverlay("history");
+      return;
+    }
+    if (event.key === "p" || event.key === "P") {
+      event.preventDefault();
+      toggleFeatures();
       return;
     }
     if (event.key === ",") {

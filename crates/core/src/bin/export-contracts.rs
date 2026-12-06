@@ -727,6 +727,7 @@ fn build_fixtures() -> Result<Value, String> {
         "PortableSettings",
         value_of(&PortableSettings {
             ui_language: graph.lang("zh-Hans"),
+            source_lang: graph.lang("auto"),
             target_lang: graph.lang("zh-Hans"),
             quality: Quality::Standard,
             bilingual: false,
@@ -742,6 +743,7 @@ fn build_fixtures() -> Result<Value, String> {
             exported_at: graph.time(&graph.now()),
             data: PortableSettings {
                 ui_language: graph.lang("zh-Hans"),
+                source_lang: graph.lang("auto"),
                 target_lang: graph.lang("zh-Hans"),
                 quality: Quality::Standard,
                 bilingual: false,
@@ -1706,6 +1708,7 @@ impl Sample {
             warnings_count: 0,
             error: None,
             event_seq: 3,
+            created_at: self.time(&self.later()),
             updated_at: self.time(&self.later()),
         }
     }

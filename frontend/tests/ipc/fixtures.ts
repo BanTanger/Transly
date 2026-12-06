@@ -39,6 +39,7 @@ export function makeDocumentSummary(patch: Partial<DocumentSummary> = {}): Docum
 export function makeJobSummary(patch: Partial<JobSummary> = {}): JobSummary {
   return {
     attempt: 1,
+    created_at: CREATED_AT,
     document_id: DOCUMENT_ID,
     error: null,
     event_seq: 10,

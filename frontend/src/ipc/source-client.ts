@@ -72,6 +72,7 @@ export interface PdfJobInput {
 export interface WebJobInput {
   readonly client_request_id: string;
   readonly url: string;
+  readonly source_lang: Lang;
   readonly options: Readonly<Record<string, unknown>>;
 }
 
@@ -79,8 +80,10 @@ export interface VideoJobInput {
   readonly client_request_id: string;
   /** The http(s) link; empty when a local file was chosen. */
   readonly url: string;
+  readonly source_lang: Lang;
   /** The granted local media path; `null` when a link was pasted. */
   readonly media_path: string | null;
+  readonly options: Readonly<Record<string, unknown>>;
 }
 
 export interface SourceClient {
@@ -165,6 +168,7 @@ export function createSourceClient(
       readJob(transport, "create_web_job", {
         client_request_id: input.client_request_id,
         url: input.url,
+        source_lang: input.source_lang,
         options: input.options,
       }),
 
@@ -182,8 +186,9 @@ export function createSourceClient(
       return readJob(transport, "create_job", {
         client_request_id: input.client_request_id,
         pipeline: "video_link",
+        source_lang: input.source_lang,
         input_ref: inputRef,
-        options: {},
+        options: input.options,
       });
     },
 

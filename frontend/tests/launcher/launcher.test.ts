@@ -143,7 +143,7 @@ describe("launcher surface", () => {
     expect(args["client_request_id"]).not.toBe("");
     expect(args["text"]).toBe("こんにちは");
     expect(args["source_lang"]).toBe("auto");
-    expect(args["options"]).toEqual({});
+    expect(args["options"]).toEqual({ target_lang: "zh-Hans" });
 
     // The snapshot (0/1200) painted the progress row.
     const progress = query<HTMLElement>(root, '[data-testid="job-progress"]');

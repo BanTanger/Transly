@@ -1846,6 +1846,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "zh-Hans",
@@ -1894,6 +1895,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "zh-Hans",
@@ -1942,6 +1944,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "zh-Hans",
@@ -1990,6 +1993,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "zh-Hans",
@@ -2038,6 +2042,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "zh-Hans",
@@ -2086,6 +2091,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "zh-Hans",
@@ -2133,6 +2139,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "zh-Hans",
@@ -2182,6 +2189,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "zh-Hans",
@@ -2231,6 +2239,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "zh-Hans",
@@ -2279,6 +2288,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "zh-Hans",
@@ -2327,6 +2337,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "zh-Hans",
@@ -2375,6 +2386,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "und",
         "theme": "quiet",
         "ui_language": "zh-Hans",
@@ -2423,6 +2435,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "dark",
         "ui_language": "zh-Hans",
@@ -2471,6 +2484,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "und",
@@ -2519,6 +2533,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "zh-Hans",
@@ -3544,6 +3559,7 @@ export const fixtures: readonly ContractFixture[] = [
     valid: true,
     value:       {
         "attempt": 1,
+        "created_at": "2026-12-04T00:00:01.000Z",
         "document_id": "019ba100-0000-7000-8000-000000000001",
         "error": null,
         "event_seq": 3,
@@ -3568,6 +3584,7 @@ export const fixtures: readonly ContractFixture[] = [
     value:       {
         "bilingual": false,
         "quality": "standard",
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "zh-Hans"
@@ -3784,6 +3801,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "zh-Hans",
@@ -3832,6 +3850,7 @@ export const fixtures: readonly ContractFixture[] = [
           "refined": null,
           "standard": null
         },
+        "source_lang": "auto",
         "target_lang": "zh-Hans",
         "theme": "quiet",
         "ui_language": "zh-Hans",
@@ -3849,6 +3868,7 @@ export const fixtures: readonly ContractFixture[] = [
         "data": {
           "bilingual": false,
           "quality": "standard",
+          "source_lang": "auto",
           "target_lang": "zh-Hans",
           "theme": "quiet",
           "ui_language": "zh-Hans"

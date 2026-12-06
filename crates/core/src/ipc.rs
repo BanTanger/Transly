@@ -199,6 +199,7 @@ pub struct JobSummary {
     #[serde(deserialize_with = "crate::values::required_nullable")]
     pub error: Option<JobError>,
     pub event_seq: u64,
+    pub created_at: Time,
     pub updated_at: Time,
 }
 

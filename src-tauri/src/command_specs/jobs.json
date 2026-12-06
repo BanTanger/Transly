@@ -31,6 +31,10 @@
       "implementation": "transly_app::commands::jobs::invoke"
     },
     {
+      "name": "delete_job",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
       "name": "list_jobs",
       "implementation": "transly_app::commands::jobs::invoke"
     },

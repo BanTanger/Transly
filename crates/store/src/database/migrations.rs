@@ -17,7 +17,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use super::StoreError;
 
 /// Current schema version written into `PRAGMA user_version`.
-pub const CURRENT_SCHEMA_VERSION: i64 = 2;
+pub const CURRENT_SCHEMA_VERSION: i64 = 3;
 
 /// One bundled, compile-time schema migration.
 #[derive(Clone, Copy, Debug)]
@@ -33,7 +33,7 @@ impl Migration {
     }
 }
 
-static MIGRATIONS: [Migration; 2] = [
+static MIGRATIONS: [Migration; 3] = [
     Migration::new(
         1,
         "initial",
@@ -43,6 +43,11 @@ static MIGRATIONS: [Migration; 2] = [
         2,
         "model_license_acceptance",
         include_str!("../../migrations/0002_model_license_acceptance.sql"),
+    ),
+    Migration::new(
+        3,
+        "hidden_job",
+        include_str!("../../migrations/0003_hidden_job.sql"),
     ),
 ];
 

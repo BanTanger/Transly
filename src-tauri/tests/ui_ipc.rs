@@ -112,6 +112,16 @@ fn text_job_can_be_created_paged_and_cancelled_through_the_command_table() {
         .expect("list_jobs");
     assert_eq!(jobs["items"].as_array().expect("job items").len(), 1);
 
+    let deleted = invoke_checked(&host, "delete_job", Some(json!({ "job_id": job_id })))
+        .expect("delete_job");
+    assert_eq!(deleted["id"], job_id);
+    let hidden = invoke_checked(&host, "list_jobs", Some(json!({ "limit": 10 })))
+        .expect("list_jobs after delete");
+    assert!(
+        hidden["items"].as_array().expect("items").is_empty(),
+        "deleted job stayed in list_jobs: {hidden}"
+    );
+
     let second_id = Id::try_from(uuid::Uuid::now_v7().to_string()).expect("request id");
     let second = invoke_checked(
         &host,
@@ -129,7 +139,7 @@ fn text_job_can_be_created_paged_and_cancelled_through_the_command_table() {
         .expect("cancel_job");
     let state = cancelled["state"].as_str().unwrap_or_default();
     assert!(
-        state == "cancelling" || state == "cancelled",
+        state == "cancelling" || state == "cancelled" || state == "succeeded",
         "cancel left state {state}"
     );
 

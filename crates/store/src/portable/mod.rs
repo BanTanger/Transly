@@ -92,7 +92,7 @@ pub fn parse_settings(bytes: &[u8]) -> Result<SettingsExportFile, StoreError> {
 
 /// Merge a parsed settings file into the store. `cloud_enabled`,
 /// `history_enabled`, `quality_overrides`, `video_link`, `desktop` and the
-/// default Provider selection are all preserved; only the five portable fields
+/// default Provider selection are all preserved; only the six portable fields
 /// are overwritten.
 pub fn import_settings(
     db: &Database,
@@ -102,6 +102,7 @@ pub fn import_settings(
     db.write(move |tx| {
         let (revision, default_provider, mut merged) = read_settings_in_tx(tx)?;
         merged.ui_language = portable.ui_language;
+        merged.source_lang = portable.source_lang;
         merged.target_lang = portable.target_lang;
         merged.quality = portable.quality;
         merged.bilingual = portable.bilingual;
@@ -122,6 +123,7 @@ pub fn import_settings(
 fn portable_settings(settings: &Settings) -> PortableSettings {
     PortableSettings {
         ui_language: settings.ui_language.clone(),
+        source_lang: settings.source_lang.clone(),
         target_lang: settings.target_lang.clone(),
         quality: settings.quality,
         bilingual: settings.bilingual,

@@ -92,6 +92,8 @@ impl Validate for DocumentExportItem {
 #[serde(deny_unknown_fields)]
 pub struct PortableSettings {
     pub ui_language: Lang,
+    #[serde(default = "crate::settings::default_source_lang")]
+    pub source_lang: Lang,
     pub target_lang: Lang,
     pub quality: Quality,
     pub bilingual: bool,

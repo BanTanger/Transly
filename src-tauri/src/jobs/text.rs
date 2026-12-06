@@ -200,7 +200,7 @@ pub(crate) fn resolve_options(
         provider_profile_id: Some(profile.id.clone()),
         source_lang: Some(source_lang.clone()),
         output_format: args.output_format.unwrap_or(OutputFormat::None),
-        bilingual: args.bilingual.unwrap_or(false),
+        bilingual: args.bilingual.unwrap_or(settings.bilingual),
         polish: args.polish.unwrap_or(false),
         allow_stale_user: args.allow_stale_user.unwrap_or(false),
         rerun_nonce,

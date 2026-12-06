@@ -219,7 +219,7 @@ describe("launcher modes", () => {
     ]);
     expect(args["srt_path"]).toBe("/media/剧集.srt");
     expect(args["source_lang"]).toBe("auto");
-    expect(args["options"]).toEqual({});
+    expect(args["options"]).toEqual({ target_lang: "zh-Hans" });
     expect(args["client_request_id"]).toEqual(expect.any(String));
 
     // The Job card takes the center as soon as the task exists.
@@ -254,7 +254,7 @@ describe("launcher modes", () => {
     ]);
     expect(args["audio_path"]).toBe("/media/录音.mp3");
     expect(args["source_lang"]).toBe("auto");
-    expect(args["options"]).toEqual({});
+    expect(args["options"]).toEqual({ target_lang: "zh-Hans" });
     unmount();
   });
 
@@ -268,9 +268,14 @@ describe("launcher modes", () => {
 
     await expect.poll(() => transport.commands().includes("create_web_job")).toBe(true);
     const args = callArgs(transport, "create_web_job");
-    expect(Object.keys(args).sort()).toEqual(["client_request_id", "options", "url"]);
+    expect(Object.keys(args).sort()).toEqual([
+      "client_request_id",
+      "options",
+      "source_lang",
+      "url",
+    ]);
     expect(args["url"]).toBe("https://example.com/post?id=1");
-    expect(args["options"]).toEqual({});
+    expect(args["options"]).toEqual({ target_lang: "zh-Hans" });
     unmount();
   });
 
@@ -308,6 +313,7 @@ describe("launcher modes", () => {
       "input_ref",
       "options",
       "pipeline",
+      "source_lang",
     ]);
     expect(args["pipeline"]).toBe("video_link");
     expect(args["input_ref"]).toEqual({
@@ -317,7 +323,7 @@ describe("launcher modes", () => {
       profile_ref: "none",
       media_path: "/media/片段.mp4",
     });
-    expect(args["options"]).toEqual({});
+    expect(args["options"]).toEqual({ target_lang: "zh-Hans" });
     unmount();
   });
 

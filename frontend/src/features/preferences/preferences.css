@@ -335,8 +335,32 @@
 
 .prefs-shortcut {
   display: grid;
-  grid-template-columns: 1fr 200px 140px;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 190px);
+  grid-template-areas:
+    "label input"
+    "hint hint";
   align-items: center;
+  column-gap: var(--space-4);
+  row-gap: var(--space-1);
+}
+
+.prefs-shortcut .prefs-label {
+  grid-area: label;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.prefs-shortcut .prefs-input {
+  grid-area: input;
+  min-width: 0;
+  inline-size: 100%;
+  box-sizing: border-box;
+}
+
+.prefs-shortcut .prefs-note {
+  grid-area: hint;
+  text-align: left;
+  white-space: nowrap;
 }
 
 .prefs-shortcut .prefs-input {

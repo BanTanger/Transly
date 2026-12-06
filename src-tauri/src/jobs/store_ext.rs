@@ -1,11 +1,13 @@
-//! Read-only queries the frozen store projections do not expose.
+//! Read-only queries the frozen store projections do not expose, plus the one
+//! launcher visibility write.
 //!
 //! These run through `Database::read` (one deferred read transaction) and never
-//! write. They exist because the app layer needs three things the T06
-//! projection set stops short of: every `Segment` entity in reading order,
-//! every translation version of one segment, and Job identity/asset scans for
-//! recovery and export. Column lists mirror `crates/store/migrations/0001_initial.sql`;
-//! a schema change is a contract change and fails loudly here.
+//! write, except `hide_job`, which records a removed task in `hidden_job`. They
+//! exist because the app layer needs three things the T06 projection set stops
+//! short of: every `Segment` entity in reading order, every translation version
+//! of one segment, and Job identity/asset scans for recovery and export. Column
+//! lists mirror `crates/store/migrations/0001_initial.sql`; a schema change is a
+//! contract change and fails loudly here.
 
 use serde::de::DeserializeOwned;
 use transly_core::{Id, Lang, Segment, SegmentFlags, Time, TranslationOrigin};
@@ -306,6 +308,20 @@ pub(crate) fn decode_cursor(value: &str) -> Result<JobCursor, StoreError> {
     })
 }
 
+/// Mark one Job hidden from `list_jobs`. The Job row, Document and artifacts
+/// stay intact; only the launcher visibility changes.
+pub(crate) fn hide_job(database: &Database, job_id: &Id) -> Result<(), StoreError> {
+    let job_id = job_id.clone();
+    let at = crate::jobs::util::now();
+    database.write(move |tx| {
+        tx.connection().execute(
+            "INSERT OR IGNORE INTO hidden_job (job_id, hidden_at) VALUES (?1, ?2)",
+            (job_id.as_str(), at.as_str()),
+        )?;
+        Ok(())
+    })
+}
+
 /// One page of Job ids for `list_jobs`, ordered `(updated_at,id)` descending.
 pub(crate) fn job_ids_page(
     database: &Database,
@@ -323,6 +339,9 @@ pub(crate) fn job_ids_page(
         let mut statement = connection.prepare(
             "SELECT id, updated_at FROM job
              WHERE (?1 IS NULL OR document_id = ?1)
+               AND NOT EXISTS (
+                 SELECT 1 FROM hidden_job hidden WHERE hidden.job_id = job.id
+               )
                AND (?2 IS NULL OR updated_at < ?2 OR (updated_at = ?2 AND id < ?3))
              ORDER BY updated_at DESC, id DESC LIMIT ?4",
         )?;

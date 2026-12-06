@@ -139,6 +139,7 @@ fn settings_import_applies_only_the_portable_fields_and_never_enables_cloud() {
         exported_at: time(),
         data: PortableSettings {
             ui_language: lang("zh-Hans"),
+            source_lang: lang("auto"),
             target_lang: lang("en"),
             quality: Quality::Refined,
             bilingual: true,

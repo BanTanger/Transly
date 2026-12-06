@@ -37,6 +37,7 @@ export const defaultSettings =   {
       "refined": null,
       "standard": null
     },
+    "source_lang": "auto",
     "target_lang": "zh-Hans",
     "theme": "quiet",
     "ui_language": "zh-Hans",

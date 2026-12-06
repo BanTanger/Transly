@@ -12,6 +12,11 @@ import {
   shortcutErrorText,
 } from "./desktop/shortcuts";
 import { THEMES, applyTheme } from "../../app/theme";
+import {
+  SOURCE_LANGUAGES,
+  TARGET_LANGUAGES,
+  UI_LANGUAGES,
+} from "../../app/languages";
 
 import "./preferences.css";
 
@@ -24,12 +29,6 @@ const CATEGORIES = [
 ] as const;
 
 type CategoryId = (typeof CATEGORIES)[number]["id"];
-
-const LANGUAGES = [
-  { value: "zh-Hans", label: "简体中文" },
-  { value: "en", label: "English" },
-  { value: "ja", label: "日本語" },
-];
 
 const QUALITIES = [
   { value: "fast", label: "快速" },
@@ -280,7 +279,7 @@ export function mountPreferences(context: MountContext): Unmount {
   function general(value: Settings): Node[] {
     const nodes: Node[] = [
       themeBlock(value.theme),
-      select("ui-language", "界面语言", value.ui_language, LANGUAGES, (next) =>
+      select("ui-language", "界面语言", value.ui_language, UI_LANGUAGES, (next) =>
         void patch((settings) => ({ ...settings, ui_language: next as Settings["ui_language"] })),
       ),
       toggle("start-at-login", "开机启动", value.desktop.start_at_login, (next) =>
@@ -419,7 +418,13 @@ export function mountPreferences(context: MountContext): Unmount {
     else if (active === "capture") body.append(...capture(value));
     else if (active === "language") {
       body.append(
-        select("target-lang", "目标语言", value.target_lang, LANGUAGES, (next) =>
+        select("source-lang", "源语言", value.source_lang ?? "auto", SOURCE_LANGUAGES, (next) =>
+          void patch((settings) => ({
+            ...settings,
+            source_lang: next as Settings["source_lang"],
+          })),
+        ),
+        select("target-lang", "目标语言", value.target_lang, TARGET_LANGUAGES, (next) =>
           void patch((settings) => ({ ...settings, target_lang: next as Settings["target_lang"] })),
         ),
         toggle("bilingual", "双语对照", value.bilingual, (next) =>
