@@ -80,8 +80,9 @@ pub(crate) fn translate(
     let url = messages_url(base)?;
     let headers = auth_headers(profile, credential)?;
     let rendered = prompt::build(request);
-    // No thinking directive is sent and any thinking block is ignored. The
-    // recorded parameters therefore say `thinking: false`, which is what ran.
+    // Thinking is disabled in the body below; any thinking block a provider
+    // still returns is ignored. The recorded parameters say `thinking: false`,
+    // which is what ran.
     let parameters = TranslationParameters {
         temperature: profile.defaults.temperature,
         top_p: None,
@@ -91,8 +92,9 @@ pub(crate) fn translate(
     };
     let body = json!({
         "model": &model,
-        "max_tokens": profile.defaults.max_tokens,
+        "max_tokens": translation_budget(profile.defaults.max_tokens, request),
         "temperature": parameters.temperature,
+        "thinking": { "type": "disabled" },
         "system": rendered.system,
         "messages": [{
             "role": "user",
@@ -301,6 +303,29 @@ fn map_read(error: std::io::Error) -> LlmError {
     }
 }
 
+/// The completion budget for one batch.
+///
+/// The profile's `max_tokens` is a floor; a multi-segment page can need more
+/// than the 1024 default, and a truncated JSON reply is a deterministic failure.
+/// The estimate scales with the source text and the segment count, bounded by
+/// the same 8192 cap the vision OCR path uses.
+fn translation_budget(configured: u32, request: &TranslationRequest) -> u32 {
+    let chars: usize = request
+        .segments
+        .iter()
+        .map(|segment| segment.source_text.chars().count())
+        .sum();
+    translation_budget_for(configured, chars, request.segments.len())
+}
+
+fn translation_budget_for(configured: u32, chars: usize, segments: usize) -> u32 {
+    let estimate = 512usize
+        .saturating_add(chars.saturating_mul(3))
+        .saturating_add(segments.saturating_mul(32));
+    let estimate = u32::try_from(estimate.min(8192)).unwrap_or(8192);
+    configured.max(estimate)
+}
+
 /// Accepts a base URL with or without `/v1` or the full messages path. HTTPS is
 /// required except on loopback, where a fault-injection listener is legitimate.
 fn messages_url(base: &str) -> Result<Url, LlmError> {
@@ -435,6 +460,13 @@ pub fn vision_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn translation_budget_scales_with_the_batch() {
+        assert_eq!(translation_budget_for(1024, 500, 22), 2716);
+        assert_eq!(translation_budget_for(4096, 10, 1), 4096);
+        assert_eq!(translation_budget_for(1024, 100_000, 256), 8192);
+    }
 
     #[test]
     fn accepts_root_v1_and_full_paths() {
