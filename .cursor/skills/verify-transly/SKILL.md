@@ -190,20 +190,55 @@ TRANSLY_VISION_OCR=1 /Applications/Transly.app/Contents/MacOS/transly-app
 
 The worker sends the page image to the profile's vision model (or its translate
 model when no vision model is set), writes the same `ocr-<job>.json`, and the
-real segmentation, translation and persistence follow. Load the operator's env
-file for the provider key so a test run never prompts for the keychain:
+real segmentation, translation and persistence follow. The translation stage
+budgets its reply from the batch size, so a page with two dozen blocks does not
+need a raised profile `max_tokens`. The local adapter stays the default; the env
+is the explicit operator test seam and sends the image to the configured
+provider. A request rejection, empty reply or provider without image input still
+fails the Job with a classified OCR error.
+
+### Provider key for validation runs
+
+A dev or smoke build is re-signed on every rebuild, which revokes the Keychain
+item's access, so retyping the BYOK key per run is the wrong workflow. The app
+loads an operator env file at startup and uses its key as the in-memory provider
+credential. Nothing is ever written back to the file, the database or the log.
+
+The app reads the first candidate that exists:
+
+1. the path in `TRANSLY_CONFIG`;
+2. `<cwd>/.env`;
+3. the nearest checkout `.env` above `<cwd>` (walks up to the directory holding
+   `.git`);
+4. `<data root>/config.env` and `<data root>/.env`
+   (`~/Library/Application Support/com.transly.app/transly/`) — the only form
+   that also works when the packaged app is opened from Finder.
+
+Only `TRANSLY_*` names are applied, and a value already in the process
+environment wins over the file. Put the key in the file and launch without
+exporting anything:
 
 ```bash
-set -a; . ~/.omp/agent/.env; set +a
-TRANSLY_VISION_OCR=1 TRANSLY_PROVIDER_API_KEY="$TOKENHUB_API_KEY" \
-  /Applications/Transly.app/Contents/MacOS/transly-app
+# /path/to/checkout/.env  (gitignored)
+TRANSLY_PROVIDER_API_KEY=sk-...
+TRANSLY_VISION_OCR=1        # optional: the same seam enables the vision run
 ```
 
-The translation stage budgets its reply from the batch size, so a page with two
-dozen blocks does not need a raised profile `max_tokens`. The local adapter stays
-the default; the env is the explicit operator test seam and sends the image to
-the configured provider. A request rejection, empty reply or provider without
-image input still fails the Job with a classified OCR error.
+```bash
+/Applications/Transly.app/Contents/MacOS/transly-app
+```
+
+The app logs `env_file loaded keys=N` on load (count only; the diagnostics contract forbids paths and values). The
+provider section's 测试连接 reports `has_secret: true` from this credential, so a
+validation run needs neither the Keychain nor retyping the key. The credential is
+global to the run: it is sent for whichever cloud profile the Job selects, so a
+file with one provider's key still points at that provider's profile. The
+explicit environment form still works and overrides the file:
+
+```bash
+TRANSLY_PROVIDER_API_KEY="$TOKENHUB_API_KEY" \
+  /Applications/Transly.app/Contents/MacOS/transly-app
+```
 
 One journey is scripted end to end:
 

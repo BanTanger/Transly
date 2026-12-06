@@ -67,7 +67,12 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
         }
         "provider_test" => {
             let args = decode::<ProviderIdArgs>(arguments)?;
-            test_route(host.db.as_ref(), host.secrets.as_ref(), &args.profile_id)
+            let profile = get(host.db.as_ref(), &args.profile_id)?;
+            // The same resolution a real cloud call uses: an env-file key or a
+            // smoke credential counts, so a validation run reports the route as
+            // ready without a Keychain entry.
+            let has_secret = host.resolve_credential(&profile).is_some();
+            test_route(host.db.as_ref(), &profile, has_secret)
         }
         "provider_upsert" => {
             let args = decode::<ProviderUpsertArgs>(arguments)?;
@@ -112,12 +117,13 @@ fn clear_secret(store: &dyn SecretStore, profile_id: &Id) -> Result<(), ApiError
 
 /// Resolve the route without touching the network. A disabled cloud switch or a
 /// missing secret is a typed failure; the returned plan never contains the key.
+/// `has_secret` is the caller's credential resolution: an env-file or smoke key
+/// counts, so a validation run does not need the OS store.
 fn test_route(
     db: &Database,
-    store: &dyn SecretStore,
-    profile_id: &Id,
+    profile: &ProviderProfile,
+    has_secret: bool,
 ) -> Result<Value, ApiError> {
-    let profile = get(db, profile_id)?;
     let settings = db
         .get_settings()
         .map_err(store_error)?
@@ -130,17 +136,13 @@ fn test_route(
             false,
         ));
     }
-    let plan = ensure_capabilities(&profile).map_err(|_| {
+    let plan = ensure_capabilities(profile).map_err(|_| {
         api_error(
             ErrorCode::InvalidArgument,
             "provider.unsupported_capability",
             false,
         )
     })?;
-    let has_secret = store
-        .get(&reference(profile_id)?)
-        .map_err(|_| api_error(ErrorCode::InternalError, "provider.secret_unavailable", true))?
-        .is_some();
     if profile.kind == ProviderKind::Cloud && !has_secret {
         return Err(api_error(
             ErrorCode::InputRequired,
@@ -149,7 +151,7 @@ fn test_route(
         ));
     }
     Ok(json!({
-        "profile_id": profile_id.as_str(),
+        "profile_id": profile.id.as_str(),
         "protocol": profile.protocol.as_str(),
         "auth_style": plan.auth_style.as_str(),
         "chat_path": plan.chat_path,
@@ -387,34 +389,35 @@ mod tests {
     #[test]
     fn cloud_disabled_refuses_before_any_secret_lookup() {
         let (_dir, db) = database();
-        db.insert_provider_profile(profile(Protocol::AnthropicMessages))
+        let canonical = profile(Protocol::AnthropicMessages);
+        db.insert_provider_profile(canonical.clone())
             .expect("insert");
-        let store = MemorySecretStore::new();
-        let error = test_route(&db, &store, &id()).expect_err("cloud off");
+        let error = test_route(&db, &canonical, false).expect_err("cloud off");
         assert_eq!(error.code, ErrorCode::ProviderDisabled);
     }
 
     #[test]
     fn cloud_enabled_without_secret_requires_input() {
         let (_dir, db) = database();
-        db.insert_provider_profile(profile(Protocol::AnthropicMessages))
+        let canonical = profile(Protocol::AnthropicMessages);
+        db.insert_provider_profile(canonical.clone())
             .expect("insert");
         db.write_settings(1, None, cloud_enabled(), now()).expect("settings");
-        let store = MemorySecretStore::new();
-        let error = test_route(&db, &store, &id()).expect_err("missing secret");
+        let error = test_route(&db, &canonical, false).expect_err("missing secret");
         assert_eq!(error.code, ErrorCode::InputRequired);
     }
 
     #[test]
     fn cloud_enabled_with_secret_returns_the_plan_without_the_key() {
         let (_dir, db) = database();
-        db.insert_provider_profile(profile(Protocol::AnthropicMessages))
+        let canonical = profile(Protocol::AnthropicMessages);
+        db.insert_provider_profile(canonical.clone())
             .expect("insert");
         db.write_settings(1, None, cloud_enabled(), now()).expect("settings");
         let store = MemorySecretStore::new();
         set_secret(&store, &id(), "sk-secret-value").expect("set");
 
-        let route = test_route(&db, &store, &id()).expect("route");
+        let route = test_route(&db, &canonical, true).expect("route");
         assert_eq!(route["protocol"], "anthropic-messages");
         assert_eq!(route["auth_style"], "x-api-key");
         assert_eq!(route["has_secret"], true);

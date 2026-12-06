@@ -345,22 +345,15 @@ impl Host {
     }
 
     /// Resolve the credential a cloud request may use. The in-memory credential
-    /// wins when set; otherwise the profile's `api_key_ref` is parsed and read
-    /// from the OS secret store. A `SecretError` or a missing secret yields
-    /// `None`, so no caller can reach the network without a resolved key. The
-    /// secret is never logged or serialized here.
+    /// wins when set (an env-file key from a validation run, or a smoke token);
+    /// otherwise the profile's `api_key_ref` is parsed and read from the OS
+    /// secret store. A `SecretError` or a missing secret yields `None`, so no
+    /// caller can reach the network without a resolved key. The secret is never
+    /// logged or serialized here.
     pub(crate) fn resolve_credential(
         &self,
         profile: &ProviderProfile,
     ) -> Option<ProviderCredential> {
-        // Validation seam: the operator's env file supplies the provider key,
-        // so a test run never opens the OS keychain (and its password prompt).
-        if let Ok(secret) = std::env::var("TRANSLY_PROVIDER_API_KEY") {
-            let secret = secret.trim();
-            if !secret.is_empty() {
-                return Some(ProviderCredential::new(secret.to_owned()));
-            }
-        }
         if let Some(credential) = &self.credential {
             return Some(credential.clone());
         }

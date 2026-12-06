@@ -12,6 +12,7 @@ use transly_app::jobs::{JobHost, JobHostConfig};
 use transly_app::ui_dispatch::{invoke_checked, UiHost};
 use transly_core::{ApiError, ErrorCode, Id, Settings};
 use transly_runtime::engine::EngineLaunch;
+use transly_runtime::llm::ProviderCredential;
 use transly_runtime::secrets::MemorySecretStore;
 
 const PROFILE_ID: &str = "019ba100-0000-7000-8000-000000000001";
@@ -192,6 +193,32 @@ fn cloud_enabled_with_a_secret_resolves_the_route_without_the_key() {
     assert_eq!(route["auth_style"], "x-api-key");
     assert_eq!(route["protocol"], "anthropic-messages");
     assert!(!route.to_string().contains("sk-secret-value"));
+
+    host.shutdown();
+}
+
+#[test]
+fn an_env_file_credential_resolves_the_route_without_the_os_store() {
+    // The startup seam hands the env-file key in as the in-memory credential
+    // and leaves the OS store empty, exactly like a re-signed validation build
+    // whose Keychain access was revoked.
+    let root = tempfile::tempdir().expect("data root");
+    let config = JobHostConfig::new(root.path().to_path_buf(), EngineLaunch::new("python3"))
+        .with_secret_store(Arc::new(MemorySecretStore::new()))
+        .with_provider_credential(ProviderCredential::new("sk-env-file".to_owned()));
+    let host = UiHost::new(Some(JobHost::open_hermetic(config).expect("hermetic job host")));
+    let profile = upsert(&host, "anthropic-messages");
+    let profile_id = profile["id"].as_str().expect("profile id").to_owned();
+    set_cloud_enabled(&host, true);
+
+    let route = invoke_checked(
+        &host,
+        "provider_test",
+        Some(json!({ "profile_id": profile_id })),
+    )
+    .expect("provider_test");
+    assert_eq!(route["has_secret"], true);
+    assert!(!route.to_string().contains("sk-env-file"));
 
     host.shutdown();
 }

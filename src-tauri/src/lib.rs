@@ -3,6 +3,7 @@
 mod asset_scheme;
 mod bootstrap;
 mod commands;
+mod config_env;
 pub mod desktop_windows;
 mod dialogs;
 pub mod file_grants;
@@ -99,7 +100,20 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             trackpad::install(&app.handle());
             bootstrap::install(&app.handle());
-            install_job_host(&app.handle());
+            // An operator env file supplies the provider key for a validation
+            // run, so a re-signed build never needs the key retyped. The
+            // process environment still wins over the file.
+            let env_cwd = std::env::current_dir().ok();
+            let env_data_root = app
+                .path()
+                .app_data_dir()
+                .ok()
+                .map(|path| path.join("transly"));
+            let env_key = config_env::install(&config_env::candidates(
+                env_data_root.as_deref(),
+                env_cwd.as_deref(),
+            ));
+            install_job_host(&app.handle(), env_key);
             // The launcher is built here rather than in tauri.conf.json so a
             // native file drop cannot navigate the WebView to file://. The
             // Tauri drag-drop event still hands the image path to the page.
@@ -210,8 +224,10 @@ fn install_resident_entry<R: Runtime>(app: &tauri::AppHandle<R>) {
 /// A smoke build may pass a canonical provider profile and its in-memory token
 /// through `TRANSLY_SMOKE_PROVIDER_PROFILE` / `TRANSLY_SMOKE_PROVIDER_TOKEN`.
 /// Production builds never read those variables, so the default remains the
-/// product's local provider with no implicit cloud fallback.
-fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>) {
+/// product's local provider with no implicit cloud fallback. An operator env
+/// file may supply `TRANSLY_PROVIDER_API_KEY` instead; that key becomes the
+/// in-memory credential for this run and is superseded by the smoke token.
+fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>, env_key: Option<String>) {
     let Some(supervisor) = app
         .try_state::<DesktopRuntime>()
         .and_then(|runtime| runtime.take_supervisor())
@@ -274,6 +290,13 @@ fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>) {
             }
             None => eprintln!("transly-app error job_host smoke_profile_invalid"),
         }
+    } else if let Some(key) = env_key {
+        // Validation seam: the env-file key stands in for the OS credential
+        // lookup for every cloud call this run, so a re-signed build needs no
+        // retyping. It stays in memory and is never logged or persisted.
+        config = config.with_provider_credential(
+            transly_runtime::llm::ProviderCredential::new(key),
+        );
     }
     match crate::jobs::JobHost::open(config) {
         Ok(host) => {
