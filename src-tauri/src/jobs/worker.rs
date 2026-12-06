@@ -1437,7 +1437,7 @@ fn run_vision_ocr(
     host: &Arc<Host>,
     job: &mut Job,
     document: &transly_core::Document,
-    _asset_id: &Id,
+    asset_id: &Id,
     image_path: &std::path::Path,
 ) -> Result<(), JobFailure> {
     let bytes = std::fs::read(image_path).map_err(|_| {
@@ -1502,12 +1502,10 @@ fn run_vision_ocr(
         JobFailure::new(ErrorCode::StorageError, "error.storage_error", false)
             .at_stage(Stage::Ocr)
     })?;
-    job.stage = Stage::Ocr;
-    job.progress.completed = u64::try_from(texts.len()).unwrap_or(u64::MAX);
-    job.progress.total = Some(job.progress.completed);
-    job.updated_at = now();
-    job.event_seq = job.event_seq.saturating_add(1);
-    persist(host, job)
+    // The local adapter returns through the same block reader and commit; the
+    // vision path must do it too or the Job succeeds with no segments.
+    let blocks = read_ocr_blocks(workspace, &job.id)?;
+    commit_page_blocks(host, job, document, asset_id, blocks)
 }
 
 /// The profile the Job runs under, or the current default profile.
