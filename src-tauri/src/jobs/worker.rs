@@ -1411,9 +1411,24 @@ fn run_page_ocr(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     commit_page_blocks(host, job, &document, &asset_id, blocks)
 }
 
-/// Prompt for the validation vision OCR. One JSON array in reading order keeps
-/// the mapping to page blocks deterministic; bboxes are synthesized later.
-const VISION_OCR_PROMPT: &str = "You are an OCR engine. Read every text region in this page in natural reading order. Return only a JSON array of strings, one string per region, with no commentary and no markdown fence.";
+/// Prompt for the validation vision OCR.
+///
+/// Naming the page language and asking for the exact JSON shape is what makes
+/// the upstream model stop deliberating and answer: a generic "you are an OCR
+/// engine" prompt can spend the whole token budget in the thinking block and
+/// return no text. One JSON array keeps the block mapping deterministic.
+fn vision_ocr_prompt(source_lang: &str) -> String {
+    let language = match source_lang.split('-').next().unwrap_or_default() {
+        "ja" => "Japanese",
+        "zh" => "Chinese",
+        "en" => "English",
+        "ko" => "Korean",
+        _ => "text",
+    };
+    format!(
+        "Transcribe every {language} text region in this page. Output only a JSON array of {{{{\"text\": \"...\"}}}} objects, no comments."
+    )
+}
 
 /// Replace the local detector/recognizer with the selected cloud provider's
 /// vision model. The text lands in the same `ocr-<job>.json` the local adapter
@@ -1421,7 +1436,7 @@ const VISION_OCR_PROMPT: &str = "You are an OCR engine. Read every text region i
 fn run_vision_ocr(
     host: &Arc<Host>,
     job: &mut Job,
-    _document: &transly_core::Document,
+    document: &transly_core::Document,
     _asset_id: &Id,
     image_path: &std::path::Path,
 ) -> Result<(), JobFailure> {
@@ -1439,14 +1454,16 @@ fn run_vision_ocr(
         .at_stage(Stage::Ocr));
     }
     let credential = host.resolve_credential(&profile);
-    let raw = transly_runtime::llm::vision_text(
+    let raw = match transly_runtime::llm::vision_text(
         &profile,
         credential.as_ref(),
         vision_media_type(&bytes),
         &bytes,
-        VISION_OCR_PROMPT,
-    )
-    .map_err(|error| JobFailure::from(error).at_stage(Stage::Ocr))?;
+        &vision_ocr_prompt(document.source_lang.as_str()),
+    ) {
+        Ok(text) => text,
+        Err(error) => return Err(JobFailure::from(error).at_stage(Stage::Ocr)),
+    };
     let texts = parse_vision_texts(&raw);
     if texts.is_empty() {
         return Err(JobFailure::new(ErrorCode::SourceUnavailable, "error.ocr_empty", false)
