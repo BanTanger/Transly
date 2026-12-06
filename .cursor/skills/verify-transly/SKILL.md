@@ -113,6 +113,7 @@ node .cursor/skills/verify-transly/scripts/verify.mjs ax raise       # front the
 node .cursor/skills/verify-transly/scripts/verify.mjs ax scroll 40 1 0    # began, fingers right
 node .cursor/skills/verify-transly/scripts/verify.mjs ax scroll 40 2 0    # changed (repeat for travel)
 node .cursor/skills/verify-transly/scripts/verify.mjs ax scroll 0 4 0     # ended = release
+node .cursor/skills/verify-transly/scripts/verify.mjs ax drag 300 300 900 400   # left-button drag
 node .cursor/skills/verify-transly/scripts/verify.mjs shot home      # window-only PNG
 node .cursor/skills/verify-transly/scripts/verify.mjs db "SELECT state FROM job;"
 ```
@@ -153,6 +154,29 @@ Row delete, the exact requirement "holding must not delete":
 A hold is a began/changed stream with no terminal phase: nothing deletes until
 step 4 for up to 1.8s, then the watchdog springs it back. Delete is a soft
 delete; assert on the visible count and `hidden_job`, not `count(*) FROM job`.
+
+### Dropping a browser image
+
+A browser starts an image drag as a file promise: the native drop has no path.
+Rust reads `public.png` from the drag pasteboard through `transly://drop/stage`
+and stages a temp PNG under the app cache; the launcher then creates a normal
+image Job. Prove it with a real drag:
+
+1. Serve an image and open it in Safari:
+   `python3 -m http.server 8765 --directory /tmp` and
+   `open -a Safari http://127.0.0.1:8765/<image>.html`.
+2. Put Safari on the left and the app on the right; `ax rect <title>` and
+   `ax window` give the geometry. Activate Safari (`osascript -e 'tell
+   application "Safari" to activate'`); the source must be frontmost.
+3. `ax drag <image point> <app point>`.
+4. Assert a new `屏幕` task appears and `文件类型不支持` does not. The temp PNG
+   is under `<data root>/../Caches/com.transly.app/drops/` and disappears after
+   two minutes.
+5. A following `MODEL_UNAVAILABLE` error is the OCR model install gate, not a
+   drop rejection. Install a model or report the gate; do not count it as a
+   drop failure.
+
+`ax drag` is not ownership-guarded because the drag starts in another app.
 
 One journey is scripted end to end:
 

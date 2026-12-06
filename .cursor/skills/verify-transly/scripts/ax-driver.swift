@@ -21,6 +21,8 @@
 //   click <needle>       click the centre of the best matching control
 //   clickat <x> <y>      click a screen point (ownership-guarded)
 //   hover <x> <y>        move the pointer without pressing (ownership-guarded)
+//   drag <x1> <y1> <x2> <y2>   drag the left button; the source app must be
+//                        frontmost (not ownership-guarded)
 //   focus <needle>       focus the first matching element
 //   type-into <needle> <text>   focus that field, select all, type <text>
 //   selectall            send cmd+a to the focused field
@@ -206,6 +208,35 @@ func moveMouse(_ point: CGPoint) {
           let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else { return }
     move.post(tap: .cghidEventTap)
     usleep(80_000)
+}
+
+/// Drag the left button from one screen point to another.
+///
+/// Deliberately not ownership-guarded: the drag source is usually another app
+/// (the browser holding the image). The caller must make that source frontmost
+/// and leave the end point over the target window's drop area.
+func dragMouse(from start: CGPoint, to end: CGPoint) {
+    guard let source = CGEventSource(stateID: .hidSystemState) else { return }
+    func post(_ type: CGEventType, _ point: CGPoint) {
+        if let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left) {
+            event.post(tap: .cghidEventTap)
+        }
+    }
+    post(.mouseMoved, start)
+    usleep(250_000)
+    post(.leftMouseDown, start)
+    usleep(250_000)
+    for step in 1...40 {
+        let ratio = CGFloat(step) / 40
+        let point = CGPoint(
+            x: start.x + (end.x - start.x) * ratio,
+            y: start.y + (end.y - start.y) * ratio
+        )
+        post(.leftMouseDragged, point)
+        usleep(20_000)
+    }
+    usleep(150_000)
+    post(.leftMouseUp, end)
 }
 
 func click(_ point: CGPoint) {
@@ -412,6 +443,11 @@ case "clickat":
 case "hover":
     guard arguments.count >= 4, let x = Double(arguments[2]), let y = Double(arguments[3]) else { exit(64) }
     moveMouse(CGPoint(x: x, y: y))
+case "drag":
+    guard arguments.count >= 6,
+          let x1 = Double(arguments[2]), let y1 = Double(arguments[3]),
+          let x2 = Double(arguments[4]), let y2 = Double(arguments[5]) else { exit(64) }
+    dragMouse(from: CGPoint(x: x1, y: y1), to: CGPoint(x: x2, y: y2))
 case "focus":
     guard arguments.count >= 3 else { exit(64) }
     let needle = arguments[2]

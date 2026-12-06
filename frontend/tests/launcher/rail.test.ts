@@ -301,6 +301,49 @@ describe("launcher rail and view gestures", () => {
     unmount();
   });
 
+  it("accepts a promised browser image once Rust stages it", async () => {
+    drag.handler = null;
+    const transport = new FakeTransport();
+    script(transport, () => []);
+    transport.on("create_image_job", () =>
+      ok(makeJobSummary({ id: "image-job", state: "queued" })),
+    );
+    const originalFetch = globalThis.fetch;
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ path: "/tmp/transly-drops/drop-1.png" }),
+    }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    try {
+      const root = document.createElement("div");
+      const sources = createSourceClient(transport, async () => null);
+      const unmount = mountLauncher(
+        context(
+          root,
+          createIpc(transport),
+          createSettingsClient(transport),
+          edits(() => {}),
+          sources,
+        ),
+      );
+
+      await expect.poll(() => drag.handler).not.toBeNull();
+      const fire = drag.handler as unknown as (event: any) => void;
+      // A browser drag arrives with no file path; the scheme stages the
+      // promised image and the normal image Job path continues.
+      fire({ payload: { type: "drop", paths: [], position: { x: 0, y: 0 } } });
+
+      await expect.poll(() => transport.commands().includes("create_image_job")).toBe(true);
+      const call = transport.calls.find((entry) => entry.command === "create_image_job");
+      expect(fetchMock).toHaveBeenCalledWith("transly://drop/stage", { cache: "no-store" });
+      expect(call?.args["image_path"]).toBe("/tmp/transly-drops/drop-1.png");
+      expect(query<HTMLElement>(root, ".launcher-error").hidden).toBe(true);
+      unmount();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("names the rejected file when a drop has no supported extension", async () => {
     drag.handler = null;
     const transport = new FakeTransport();
@@ -499,6 +542,41 @@ describe("launcher rail and view gestures", () => {
 
     phase("ended");
     await expect.poll(() => deleted).toEqual([JOB_ID]);
+    unmount();
+  });
+
+  it("does not delete when the swipe moves back toward the origin", async () => {
+    const transport = new FakeTransport();
+    script(transport, () => [makeJobSummary({ created_at: new Date().toISOString() })]);
+    const deleted: string[] = [];
+    const root = document.createElement("div");
+    const unmount = mountLauncher(
+      context(
+        root,
+        createIpc(transport),
+        createSettingsClient(transport),
+        edits((jobId) => {
+          deleted.push(jobId);
+        }),
+      ),
+    );
+
+    const row = await vi.waitFor(() => query<HTMLElement>(root, '[data-testid="home-task"]'));
+    const item = row.closest<HTMLElement>(".launcher-task");
+    phase("began");
+    swipe(row, -80);
+    phase("changed");
+    expect(item?.classList.contains("is-armed")).toBe(true);
+    expect(row.style.transform).toBe("translateX(80px)");
+
+    // A phone-style back gesture: move right, then left past the threshold.
+    swipe(row, 80);
+    expect(row.style.transform).toBe("translateX(0px)");
+    expect(item?.classList.contains("is-armed")).toBe(false);
+    phase("ended");
+    await new Promise((resolve) => window.setTimeout(resolve, 40));
+    expect(deleted).toEqual([]);
+    expect(item?.classList.contains("is-swiping")).toBe(false);
     unmount();
   });
 

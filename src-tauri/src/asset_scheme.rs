@@ -19,6 +19,9 @@ pub fn handle<R: Runtime>(
     context: UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
 ) -> Response<Cow<'static, [u8]>> {
+    if request.uri().host() == Some("drop") {
+        return stage_drop(context, request.uri().path());
+    }
     let Some((asset_id, variant)) = parse(request.uri().path()) else {
         return not_found();
     };
@@ -34,6 +37,42 @@ pub fn handle<R: Runtime>(
             .unwrap_or_else(|_| not_found()),
         None => not_found(),
     }
+}
+
+/// `transly://drop/stage`: read the promised image from the macOS drag
+/// pasteboard and stage it as a temp PNG. The launcher calls this from a
+/// pathless native drop, then creates the normal image Job from the path.
+///
+/// The URL is only reachable from the app's own WebView; the scheme handler has
+/// no remote navigation. A drop with no image data, or a non-macOS build, is a
+/// 404 and the launcher keeps its explicit rejection message.
+#[cfg(target_os = "macos")]
+fn stage_drop<R: Runtime>(
+    context: UriSchemeContext<'_, R>,
+    path: &str,
+) -> Response<Cow<'static, [u8]>> {
+    if path != "/stage" {
+        return not_found();
+    }
+    let Some(staged) = crate::pasteboard::stage_drag_png(context.app_handle()) else {
+        return not_found();
+    };
+    let body = serde_json::json!({ "path": staged.to_string_lossy() }).to_string();
+    Response::builder()
+        .status(StatusCode::OK)
+        .header("Content-Type", "application/json")
+        .header("Cache-Control", "no-store")
+        .header("Access-Control-Allow-Origin", "*")
+        .body(Cow::Owned(body.into_bytes()))
+        .unwrap_or_else(|_| not_found())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn stage_drop<R: Runtime>(
+    _context: UriSchemeContext<'_, R>,
+    _path: &str,
+) -> Response<Cow<'static, [u8]>> {
+    not_found()
 }
 
 /// Last two path segments: `<asset_id>/<variant>`. macOS serves

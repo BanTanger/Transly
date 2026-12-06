@@ -9,7 +9,6 @@
 
 const MESSAGE_TEXT: Readonly<Record<string, string>> = {
   "stage.engine_transport": "引擎通信失败",
-  "stage.engine_not_ready": "引擎尚未就绪",
   "stage.engine_timeout": "引擎响应超时",
   "stage.engine_failed": "引擎执行失败",
   "stage.translation_failed": "翻译失败",
@@ -57,5 +56,8 @@ const MESSAGE_TEXT: Readonly<Record<string, string>> = {
 export function messageText(messageKey: string, code: string): string {
   const text = MESSAGE_TEXT[messageKey];
   if (text !== undefined) return text;
+  // A missing model is the common screen/OCR and speech failure; the generic
+  // engine key does not tell the user what to do.
+  if (code === "MODEL_UNAVAILABLE") return "模型不可用，请在设置中安装模型";
   return messageKey === "" ? code : messageKey;
 }

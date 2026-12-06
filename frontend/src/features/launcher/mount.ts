@@ -1481,16 +1481,45 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (view === "workspace") langStatus.textContent = message;
   }
 
+  const UNSUPPORTED_DROP = "拖入的文件类型不支持。支持 SRT、音频、视频、图片或 PDF。";
+
+  /**
+   * A browser starts an image drag as a file promise: the native drop carries
+   * no path. Rust reads the promised PNG from the drag pasteboard and stages it
+   * under the app cache; this returns that path, or null when there is no image.
+   */
+  async function stageDroppedImage(): Promise<string | null> {
+    try {
+      const response = await fetch("transly://drop/stage", { cache: "no-store" });
+      if (!response.ok) return null;
+      const body: unknown = await response.json();
+      if (typeof body !== "object" || body === null) return null;
+      const path = (body as { path?: unknown }).path;
+      return typeof path === "string" && path !== "" ? path : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** A native drop uses the same Job creators as the file pickers. */
   async function onDroppedPaths(paths: readonly string[]): Promise<void> {
     if (disposed || sources === undefined) return;
     const path = paths.find((candidate) => droppedKind(candidate) !== null);
     const kind = path === undefined ? null : droppedKind(path);
     if (path === undefined || kind === null) {
+      if (paths.length === 0) {
+        const staged = await stageDroppedImage();
+        if (staged !== null) {
+          await onDroppedPaths([staged]);
+          return;
+        }
+        showDropMessage(UNSUPPORTED_DROP);
+        return;
+      }
       const name = paths[0]?.split("/").pop() ?? "";
       showDropMessage(
         name === ""
-          ? "拖入的文件类型不支持。支持 SRT、音频、视频、图片或 PDF。"
+          ? UNSUPPORTED_DROP
           : `不支持「${name}」。支持 SRT、音频、视频、图片或 PDF。`,
       );
       return;
@@ -2462,15 +2491,17 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.25) return;
     // Momentum after a release is the coast, not a new swipe.
     if (performance.now() < ignoreWheelUntil) return;
-    restartWatchdog();
-    // Fingers left is inert: only a rightward swipe goes back or deletes.
-    if (event.deltaX >= 0) return;
-    if (backNavigating) return;
-    if (gesture === null && !beginGesture(event)) return;
+    // Only a rightward movement starts a gesture; an active gesture follows
+    // either direction so a swipe back toward the origin disarms the delete.
+    if (gesture === null) {
+      if (event.deltaX >= 0 || backNavigating) return;
+      if (!beginGesture(event)) return;
+    }
     const current = gesture;
     if (current === null) return;
+    restartWatchdog();
     const max = current.kind === "row" ? ROW_TRAVEL_MAX : BACK_TRAVEL_MAX;
-    current.travel = Math.min(current.travel + Math.max(0, -event.deltaX), max);
+    current.travel = Math.min(Math.max(current.travel - event.deltaX, 0), max);
     current.armed = current.travel >= SWIPE_COMMIT;
     if (current.kind === "row") {
       if (current.row !== null && current.item !== null) {

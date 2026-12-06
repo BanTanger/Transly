@@ -18,4 +18,10 @@ describe("messageText", () => {
     expect(messageText("stage.some_future_key", "INTERNAL_ERROR")).toBe("stage.some_future_key");
     expect(messageText("", "INTERNAL_ERROR")).toBe("INTERNAL_ERROR");
   });
+
+  it("turns a missing model into an install instruction", () => {
+    expect(messageText("stage.engine_not_ready", "MODEL_UNAVAILABLE")).toBe(
+      "模型不可用，请在设置中安装模型",
+    );
+  });
 });

@@ -21,6 +21,8 @@ mod ui_registry;
 pub mod ui_subscription;
 pub mod tray;
 #[cfg(target_os = "macos")]
+mod pasteboard;
+#[cfg(target_os = "macos")]
 mod trackpad;
 
 pub use bootstrap::{
@@ -290,3 +292,4 @@ fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>) {
         }
     }
 }
+
