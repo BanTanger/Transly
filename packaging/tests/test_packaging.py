@@ -20,9 +20,13 @@ import signal
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
+
+from packaging.requirements import Requirement
+from packaging.version import Version
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packaging"))
@@ -309,7 +313,18 @@ class LlamaProbeTests(unittest.TestCase):
 
 
 class BuildLockTests(unittest.TestCase):
-    def test_lock_pins_every_artifact_with_a_hash(self) -> None:
+    """The frozen engine must ship every module the registry imports at startup.
+
+    A lock that pinned only jsonschema built a sidecar whose `_internal/` had no
+    numpy; the pipeline registry imports it while building its table, so every
+    `engine.run` answered ENGINE_CRASHED. These tests bind the lock to the
+    engine's real import surface, not to one hand-picked package.
+    """
+
+    RUNTIME_DEPENDENCIES = ("lxml", "numpy", "pillow", "playwright", "trafilatura", "yt-dlp")
+
+    @staticmethod
+    def requirements() -> list[str]:
         text = (ROOT / "engine" / "requirements-build.lock").read_text(encoding="utf-8")
         requirements: list[str] = []
         current = ""
@@ -325,11 +340,60 @@ class BuildLockTests(unittest.TestCase):
                 current = ""
         if current:
             requirements.append(current)
+        return requirements
+
+    @classmethod
+    def pins(cls) -> dict[str, str]:
+        pins: dict[str, str] = {}
+        for requirement in cls.requirements():
+            name = requirement.partition("==")[0].strip().lower()
+            pins[name] = requirement
+        return pins
+
+    @classmethod
+    def declared_runtime_dependencies(cls) -> dict[str, str]:
+        """Base dependencies plus the registry-construction libraries, with their ranges."""
+
+        pyproject = (ROOT / "engine" / "pyproject.toml").read_text(encoding="utf-8")
+        project = tomllib.loads(pyproject)["project"]
+        declared = list(project["dependencies"])
+        declared.extend(
+            item
+            for item in project["optional-dependencies"]["test"]
+            if Requirement(item).name in {"numpy", "pillow"}
+        )
+        return {Requirement(item).name: item for item in declared}
+
+    @staticmethod
+    def pinned_version(requirement: str) -> str:
+        """The `==` version of one lock entry, without hashes or environment markers."""
+
+        return requirement.partition("==")[2].split()[0].rstrip(";").strip()
+
+    def test_lock_pins_every_artifact_with_a_hash(self) -> None:
+        requirements = self.requirements()
         self.assertTrue(any(item.startswith("pyinstaller==6.22.3") for item in requirements))
         self.assertTrue(any(item.startswith("jsonschema==4.25.1") for item in requirements))
         for requirement in requirements:
             self.assertIn("==", requirement)
             self.assertIn("--hash=sha256:", requirement)
+
+    def test_lock_pins_every_runtime_dependency_the_engine_imports(self) -> None:
+        pins = self.pins()
+        declared = self.declared_runtime_dependencies()
+        for name in self.RUNTIME_DEPENDENCIES:
+            with self.subTest(dependency=name):
+                self.assertIn(name, declared, f"{name} is not declared by engine/pyproject.toml")
+                requirement = pins.get(name)
+                self.assertIsNotNone(requirement, f"{name} is missing from requirements-build.lock")
+                assert requirement is not None
+                self.assertIn("--hash=sha256:", requirement)
+                version = Version(self.pinned_version(requirement))
+                self.assertIn(
+                    version,
+                    Requirement(declared[name]).specifier,
+                    f"{name}=={version} is outside {declared[name]}",
+                )
 
 
 class ManifestTests(unittest.TestCase):
