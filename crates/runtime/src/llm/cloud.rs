@@ -337,6 +337,100 @@ fn remote_host(url: &Url) -> String {
     }
 }
 
+/// Ask a vision model to transcribe one page image.
+///
+/// Test seam for the screen pipeline: when `TRANSLY_VISION_OCR` is set, the
+/// worker uses this instead of the local OCR adapter so the rest of the Job
+/// (segmentation, DeepSeek translation, persistence) runs on real text. The
+/// profile's `vision` model is used when present, else the translate model.
+pub fn vision_text(
+    profile: &ProviderProfile,
+    credential: Option<&ProviderCredential>,
+    media_type: &str,
+    image: &[u8],
+    prompt: &str,
+) -> Result<String, LlmError> {
+    let model = profile
+        .models
+        .vision
+        .as_ref()
+        .or(profile.models.translate.as_ref())
+        .ok_or(LlmError::InvalidRequest("cloud profile has no vision model"))?
+        .as_str()
+        .to_owned();
+    let base = profile
+        .base_url
+        .as_deref()
+        .ok_or(LlmError::InvalidRequest("cloud profile has no base url"))?;
+    let url = messages_url(base)?;
+    let headers = auth_headers(profile, credential)?;
+    use base64::engine::general_purpose::STANDARD;
+    use base64::Engine as _;
+    let encoded = STANDARD.encode(image);
+    let body = json!({
+        "model": model,
+        "max_tokens": 4096,
+        "temperature": 0.0,
+        "messages": [{
+            "role": "user",
+            "content": [
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": media_type,
+                        "data": encoded,
+                    },
+                },
+                { "type": "text", "text": prompt },
+            ],
+        }],
+    });
+    let encoded = serde_json::to_vec(&body).map_err(|_| LlmError::Runtime("vision request encoding"))?;
+    let timeout = Duration::from_millis(u64::from(profile.transport.timeout_ms.max(1)))
+        .min(MAX_REQUEST_TIMEOUT);
+    let client = build_client(timeout)?;
+    let cancel = CancelToken::new();
+    let reply = perform(
+        &client,
+        url,
+        &headers,
+        &encoded,
+        Instant::now() + timeout,
+        &cancel,
+    )?;
+    if !(200..300).contains(&reply.status) {
+        return Err(LlmError::Protocol {
+            origin: Origin::Cloud,
+            reason: "vision request was rejected",
+        });
+    }
+    let value: serde_json::Value = serde_json::from_slice(&reply.body).map_err(|_| {
+        LlmError::Protocol {
+            origin: Origin::Cloud,
+            reason: "vision response is not JSON",
+        }
+    })?;
+    let text = value
+        .get("content")
+        .and_then(serde_json::Value::as_array)
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter_map(|block| block.get("text").and_then(serde_json::Value::as_str))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    if text.trim().is_empty() {
+        return Err(LlmError::Protocol {
+            origin: Origin::Cloud,
+            reason: "vision response has no text",
+        });
+    }
+    Ok(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

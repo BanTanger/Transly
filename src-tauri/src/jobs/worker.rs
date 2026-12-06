@@ -1325,6 +1325,12 @@ fn run_page_ocr(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         .assets
         .absolute(&asset.relative_path)
         .map_err(JobFailure::from)?;
+    // Validation seam: replace the local OCR adapter with the selected cloud
+    // provider's vision model so the rest of the Job runs on real text without
+    // downloading local OCR weights. Off unless the operator sets the env.
+    if std::env::var_os("TRANSLY_VISION_OCR").is_some() {
+        return run_vision_ocr(host, job, &document, &asset_id, &image_path);
+    }
     let supervisor = host.supervisor.as_ref().ok_or_else(|| {
         JobFailure::new(ErrorCode::ModelUnavailable, "error.engine_unavailable", false)
             .at_stage(Stage::DetectText)
@@ -1403,6 +1409,168 @@ fn run_page_ocr(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     })?;
     let blocks = read_ocr_blocks(workspace, &job.id)?;
     commit_page_blocks(host, job, &document, &asset_id, blocks)
+}
+
+/// Prompt for the validation vision OCR. One JSON array in reading order keeps
+/// the mapping to page blocks deterministic; bboxes are synthesized later.
+const VISION_OCR_PROMPT: &str = "You are an OCR engine. Read every text region in this page in natural reading order. Return only a JSON array of strings, one string per region, with no commentary and no markdown fence.";
+
+/// Replace the local detector/recognizer with the selected cloud provider's
+/// vision model. The text lands in the same `ocr-<job>.json` the local adapter
+/// writes, so segmentation, translation and persistence are the real path.
+fn run_vision_ocr(
+    host: &Arc<Host>,
+    job: &mut Job,
+    _document: &transly_core::Document,
+    _asset_id: &Id,
+    image_path: &std::path::Path,
+) -> Result<(), JobFailure> {
+    let bytes = std::fs::read(image_path).map_err(|_| {
+        JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
+            .at_stage(Stage::Ocr)
+    })?;
+    let profile = profile_for_job(host, job)?;
+    if profile.kind != transly_core::ProviderKind::Cloud {
+        return Err(JobFailure::new(
+            ErrorCode::ModelUnavailable,
+            "error.model_unavailable",
+            false,
+        )
+        .at_stage(Stage::Ocr));
+    }
+    let credential = host.resolve_credential(&profile);
+    let raw = transly_runtime::llm::vision_text(
+        &profile,
+        credential.as_ref(),
+        vision_media_type(&bytes),
+        &bytes,
+        VISION_OCR_PROMPT,
+    )
+    .map_err(|error| JobFailure::from(error).at_stage(Stage::Ocr))?;
+    let texts = parse_vision_texts(&raw);
+    if texts.is_empty() {
+        return Err(JobFailure::new(ErrorCode::SourceUnavailable, "error.ocr_empty", false)
+            .at_stage(Stage::Ocr));
+    }
+    let workspace = host.workspace.as_ref().ok_or_else(|| {
+        JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.workspace_unavailable",
+            false,
+        )
+        .at_stage(Stage::Ocr)
+    })?;
+    let blocks: Vec<serde_json::Value> = texts
+        .iter()
+        .enumerate()
+        .map(|(index, text)| {
+            serde_json::json!({
+                "source_text": text,
+                "bbox": [0.0, 0.0, 1.0, 1.0],
+                "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                "locator": format!("vision.v1:{index}"),
+                "confidence": 1.0,
+                "writing_mode": "horizontal_ltr",
+                "order_source": "extractor",
+                "ordinal": index,
+            })
+        })
+        .collect();
+    let path = workspace.join(format!("ocr-{}.json", job.id));
+    std::fs::write(
+        &path,
+        serde_json::json!({ "blocks": blocks }).to_string(),
+    )
+    .map_err(|_| {
+        JobFailure::new(ErrorCode::StorageError, "error.storage_error", false)
+            .at_stage(Stage::Ocr)
+    })?;
+    job.stage = Stage::Ocr;
+    job.progress.completed = u64::try_from(texts.len()).unwrap_or(u64::MAX);
+    job.progress.total = Some(job.progress.completed);
+    job.updated_at = now();
+    job.event_seq = job.event_seq.saturating_add(1);
+    persist(host, job)
+}
+
+/// The profile the Job runs under, or the current default profile.
+fn profile_for_job(
+    host: &Arc<Host>,
+    job: &Job,
+) -> Result<transly_core::ProviderProfile, JobFailure> {
+    let profile_id = job
+        .provider_profile_id
+        .clone()
+        .or_else(|| host.profile.as_ref().map(|profile| profile.id.clone()))
+        .ok_or_else(|| {
+            JobFailure::new(ErrorCode::ProviderDisabled, "error.provider_disabled", false)
+        })?;
+    match host.profile.as_ref() {
+        Some(profile) if profile.id == profile_id => Ok(profile.clone()),
+        _ => host
+            .db
+            .get_provider_profile(&profile_id)
+            .map_err(JobFailure::from),
+    }
+}
+
+/// Media type from the file signature; the vision API needs the real type.
+fn vision_media_type(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(&[0xFF, 0xD8]) {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else if bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        "image/png"
+    }
+}
+
+/// Read the vision reply as an ordered text list.
+///
+/// The prompt asks for a JSON array, but a model may wrap it in a fence or
+/// answer one region per line. A fenced JSON array wins; otherwise each
+/// non-empty line becomes one block, never an empty success.
+fn parse_vision_texts(raw: &str) -> Vec<String> {
+    let trimmed = raw.trim();
+    let unfenced = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .unwrap_or(trimmed)
+        .trim_end_matches("```")
+        .trim();
+    if let Some(start) = unfenced.find('[') {
+        if let Some(end) = unfenced.rfind(']') {
+            if end > start {
+                if let Ok(values) = serde_json::from_str::<Vec<serde_json::Value>>(&unfenced[start..=end]) {
+                    let texts: Vec<String> = values
+                        .iter()
+                        .filter_map(|value| match value {
+                            serde_json::Value::String(text) => Some(text.trim().to_owned()),
+                            serde_json::Value::Object(object) => object
+                                .get("text")
+                                .and_then(serde_json::Value::as_str)
+                                .map(|text| text.trim().to_owned()),
+                            _ => None,
+                        })
+                        .filter(|text| !text.is_empty())
+                        .collect();
+                    if !texts.is_empty() {
+                        return texts;
+                    }
+                }
+            }
+        }
+    }
+    trimmed
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 struct OcrBlock {
@@ -1914,20 +2082,7 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         return persist(host, job);
     }
 
-    let profile_id = job
-        .provider_profile_id
-        .clone()
-        .or_else(|| host.profile.as_ref().map(|profile| profile.id.clone()))
-        .ok_or_else(|| {
-            JobFailure::new(ErrorCode::ProviderDisabled, "error.provider_disabled", false)
-        })?;
-    let profile = match host.profile.as_ref() {
-        Some(profile) if profile.id == profile_id => profile.clone(),
-        _ => host
-            .db
-            .get_provider_profile(&profile_id)
-            .map_err(JobFailure::from)?,
-    };
+    let profile = profile_for_job(host, job)?;
     let gate = ProviderGate {
         cloud_enabled: host.cloud_enabled_effective(),
         selected_profile_id: profile.id.clone(),
@@ -2702,6 +2857,16 @@ mod tests {
     use super::*;
     use crate::jobs::dispatch::StageFailure;
     use transly_core::VideoLinkError;
+
+    #[test]
+    fn vision_texts_prefer_json_objects_and_fall_back_to_lines() {
+        let fenced = "```json\n[{\"text\":\"こんにちは\"},{\"text\":\"世界\"}]\n```";
+        assert_eq!(parse_vision_texts(fenced), vec!["こんにちは", "世界"]);
+        let bare = "[\"一行目\",\"二行目\"]";
+        assert_eq!(parse_vision_texts(bare), vec!["一行目", "二行目"]);
+        assert_eq!(parse_vision_texts("一行目\n\n二行目"), vec!["一行目", "二行目"]);
+        assert!(parse_vision_texts("   \n  ").is_empty());
+    }
 
     #[test]
     fn a_video_stage_failure_keeps_its_domain_code_in_job_error() {

@@ -29,6 +29,7 @@ mod sse;
 
 use std::time::Duration;
 
+pub use cloud::vision_text;
 pub use error::{FailureClass, InvalidOutput, LlmError, LocalFailure, Origin};
 pub use guard::{is_guard_invocation, run, GUARD_FLAG};
 pub use local::{
