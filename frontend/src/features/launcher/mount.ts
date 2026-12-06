@@ -50,6 +50,7 @@ import {
 } from "../../app/languages";
 
 import "./launcher.css";
+import { messageText } from "../../app/messages";
 
 /**
  * The launcher's widened mount context (T23). The frozen v1 `MountContext`
@@ -285,11 +286,11 @@ function formatProgress(progress: JobProjection["progress"]): string {
 }
 
 function errorLabel(error: JobError): string {
-  return error.message_key === "" ? error.code : error.message_key;
+  return messageText(error.message_key, error.code);
 }
 
 function errorText(error: unknown): string {
-  if (error instanceof IpcCallError) return error.messageKey;
+  if (error instanceof IpcCallError) return messageText(error.messageKey, error.code);
   if (error instanceof Error) return error.message;
   return "未知错误";
 }
@@ -1179,8 +1180,16 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       button.dataset["active"] = active ? "true" : "false";
       button.setAttribute("aria-pressed", active ? "true" : "false");
     }
-    renderHomeTasks();
-    renderWorkspace();
+    // A gesture, its spring-back or a row delete owns the list nodes until it
+    // settles; replacing them mid-flight detaches the animated row and can
+    // bring a deleted row back. Rebuild the lists once, after it ends.
+    if (listFrozen()) {
+      pendingRender = true;
+    } else {
+      pendingRender = false;
+      renderHomeTasks();
+      renderWorkspace();
+    }
     renderRightRail();
   }
 
@@ -1719,7 +1728,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       const snapshot = await sources.startScreenCapture(kind);
       const failure = snapshot.error ?? null;
       if (failure !== null) {
-        screenStatus.textContent = `${label}未开始：${failure.message_key}${remedyFor(failure)}`;
+        screenStatus.textContent = `${label}未开始：${messageText(failure.message_key, failure.code)}${remedyFor(failure)}`;
         return;
       }
       screenStatus.textContent =
@@ -1789,10 +1798,93 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (newest !== undefined) void focusJob(newest.id);
   }
 
-  // --- two-finger back: a live slide, then the home surface enters ---
-  let backTravel = 0;
-  let backTimer: number | null = null;
+  // --- horizontal gestures ---------------------------------------------------
+  // Fingers right is `wheel.deltaX < 0`. A rightward swipe that starts on a
+  // task row deletes that row on release; any other rightward swipe goes back.
+  // The release edge arrives on the native `transly:trackpad-phase` stream when
+  // the platform sends one, and a settle timer covers a plain wheel that sends
+  // none. Leftward movement is inert: nothing goes back on a left swipe.
+  type GestureKind = "back" | "row";
+
+  interface HorizontalGesture {
+    kind: GestureKind;
+    /** Row gestures only: the Job this row deletes. */
+    jobId: string | null;
+    /** The `<li>` that collapses after the row plays out. */
+    item: HTMLElement | null;
+    /** The `<button>` that slides over the delete affordance. */
+    row: HTMLButtonElement | null;
+    /** Accumulated pointer travel, positive = fingers moved right. */
+    travel: number;
+    /** `travel` crossed the commit threshold. */
+    armed: boolean;
+    /** A native phase stream drives this gesture, so it owns the release. */
+    native: boolean;
+    /** Fallback release timer for a wheel that carries no phase. */
+    settle: number | null;
+  }
+
+  const SWIPE_COMMIT = 64;
+  const ROW_TRAVEL_MAX = 110;
+  const BACK_TRAVEL_MAX = 160;
+  const SETTLE_MS = 260;
+  const SPRING_MS = 180;
+  /** A native stream that never sends its terminal edge must not freeze pages. */
+  const WATCHDOG_MS = 1800;
+  /** Momentum wheels right after a release must not begin a new gesture. */
+  const COAST_MS = 400;
+
+  let gesture: HorizontalGesture | null = null;
+  /** Set while AppKit reports a scroll phase stream; a wheel may arrive first. */
+  let nativeStream = false;
   let backNavigating = false;
+  let watchdog: number | null = null;
+  let ignoreWheelUntil = 0;
+  // Gestures, their settle animations and the row delete keep the lists
+  // frozen. Rebuilding a list mid-gesture detaches the node being animated and
+  // resurrects a row that is already playing out.
+  let listLocks = 0;
+  let pendingRender = false;
+
+  function stopWatchdog(): void {
+    if (watchdog === null) return;
+    window.clearTimeout(watchdog);
+    watchdog = null;
+  }
+
+  /** Reset the gesture that lost its terminal edge; a watchdog never deletes. */
+  function restartWatchdog(): void {
+    stopWatchdog();
+    watchdog = window.setTimeout(() => {
+      watchdog = null;
+      if (gesture !== null) cancelGesture();
+    }, WATCHDOG_MS);
+  }
+
+  /** Ignore the coasting wheels AppKit sends after the fingers lift. */
+  function startCoast(): void {
+    ignoreWheelUntil = performance.now() + COAST_MS;
+  }
+
+  function listFrozen(): boolean {
+    return listLocks > 0;
+  }
+
+  function lockList(): void {
+    listLocks += 1;
+  }
+
+  function unlockList(): void {
+    listLocks = Math.max(0, listLocks - 1);
+    if (listLocks === 0) flushPendingRender();
+  }
+
+  /** One deferred repaint after the gesture or delete settles. */
+  function flushPendingRender(): void {
+    if (disposed || !pendingRender || listFrozen()) return;
+    pendingRender = false;
+    render();
+  }
 
   /** The topmost sheet that a back gesture should close first. */
   function openStep(): HTMLElement | null {
@@ -1808,14 +1900,34 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     for (const animation of element.getAnimations()) animation.cancel();
   }
 
-  function resetBackGesture(): void {
-    backTravel = 0;
-    if (backTimer !== null) {
-      window.clearTimeout(backTimer);
-      backTimer = null;
-    }
+  /** Fingers right slides the page right; a sheet closes without a slide. */
+  function paintBack(travel: number): void {
+    if (openStep() !== null) return;
+    const shift = Math.min(travel * 0.45, 48);
+    workspace.style.transform = `translateX(${shift}px)`;
+    workspace.style.opacity = `${Math.max(0.6, 1 - shift / 160)}`;
+  }
+
+  /** Clear the live slide, gliding it home when a gesture left a shift. */
+  function resetBackVisual(animateBack = true): Promise<void> {
+    const from = workspace.style.transform;
+    const fromOpacity = workspace.style.opacity;
+    const glide =
+      animateBack &&
+      from !== "" &&
+      typeof workspace.animate === "function" &&
+      !prefersReducedMotion();
     workspace.style.transform = "";
     workspace.style.opacity = "";
+    if (!glide) return Promise.resolve();
+    return animate(
+      workspace,
+      [
+        { transform: from, opacity: fromOpacity === "" ? 1 : Number(fromOpacity) },
+        { transform: "translateX(0)", opacity: 1 },
+      ],
+      { duration: SPRING_MS, easing: "cubic-bezier(.23,1,.32,1)" },
+    );
   }
 
   /** Back one step: close a sheet, else leave the workspace for home. */
@@ -1879,7 +1991,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   function onHome(): void {
     if (disposed) return;
-    resetBackGesture();
+    void resetBackVisual(false);
     hideOverlay();
     resetJob();
     view = "home";
@@ -2170,153 +2282,274 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     button.addEventListener("click", listener);
     disposers.push(() => button.removeEventListener("click", listener));
   }
-  // Two-finger swipe left goes back one step. macOS delivers a horizontal
-  // trackpad swipe as a wheel event with deltaX; the workspace follows the
-  // swipe before it commits, and a sheet closes before the view changes.
-  const onWheel = (event: WheelEvent): void => {
-    if (backNavigating) return;
-    if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.25) return;
-    if (event.deltaX <= 0) return;
-    const step = openStep();
-    if (step === null && view !== "workspace") return;
-    backTravel = Math.min(backTravel + event.deltaX, 160);
-    if (step === null) {
-      const shift = Math.min(backTravel * 0.45, 48);
-      workspace.style.transform = `translateX(${shift}px)`;
-      workspace.style.opacity = `${Math.max(0.6, 1 - shift / 160)}`;
-    }
-    if (backTimer !== null) window.clearTimeout(backTimer);
-    backTimer = window.setTimeout(() => {
-      backTimer = null;
-      if (backTravel >= 64) {
-        backTravel = 0;
-        void goBack();
-      } else {
-        resetBackGesture();
-      }
-    }, 220);
-    if (backTravel >= 64) {
-      backTravel = 0;
-      if (backTimer !== null) {
-        window.clearTimeout(backTimer);
-        backTimer = null;
-      }
-      void goBack();
-    }
-  };
-  shell.addEventListener("wheel", onWheel, { passive: true });
-  disposers.push(() => shell.removeEventListener("wheel", onWheel));
 
-  // A two-finger swipe right on a task row slides the row over a red delete
-  // affordance. Crossing the threshold plays the row out, then the backend
-  // delete runs; the right-rail trash button remains the accessible path.
-  interface RowSwipe {
-    item: HTMLElement;
-    row: HTMLButtonElement;
-    jobId: string;
-    travel: number;
-    timer: number | null;
-  }
-  let rowSwipe: RowSwipe | null = null;
-
-  function clearRowSwipe(animateBack: boolean): void {
-    if (rowSwipe === null) return;
-    const { item, row, travel, timer } = rowSwipe;
-    rowSwipe = null;
-    if (timer !== null) window.clearTimeout(timer);
-    if (travel <= 0) {
-      item.classList.remove("is-swiping");
-      row.style.transform = "";
-      row.style.transition = "";
-      return;
-    }
-    if (animateBack && typeof row.animate === "function" && !prefersReducedMotion()) {
-      const playing = row.animate(
-        [{ transform: `translateX(${travel}px)` }, { transform: "translateX(0)" }],
-        { duration: 160, easing: "cubic-bezier(.23,1,.32,1)" },
-      );
-      void playing.finished.then(
-        () => {
-          item.classList.remove("is-swiping");
-          row.style.transform = "";
-          row.style.transition = "";
-        },
-        () => {
-          item.classList.remove("is-swiping");
-          row.style.transform = "";
-          row.style.transition = "";
-        },
-      );
-      return;
-    }
-    item.classList.remove("is-swiping");
-    row.style.transform = "";
-    row.style.transition = "";
-  }
-
-  async function playRowOut(swipe: RowSwipe): Promise<void> {
-    const { item, row, jobId, travel } = swipe;
-    rowSwipe = null;
-    if (swipe.timer !== null) window.clearTimeout(swipe.timer);
-    item.classList.add("is-deleting");
-    const start = Math.max(travel, 24);
-    await animate(
-      row,
-      [
-        { transform: `translateX(${start}px)`, opacity: 1 },
-        { transform: "translateX(110%)", opacity: 0 },
-      ],
-      { duration: 170, easing: "cubic-bezier(.32,.72,0,1)", fill: "forwards" },
-    );
-    const height = row.getBoundingClientRect().height;
-    await animate(
-      item,
-      [
-        { height: `${height}px`, opacity: 1 },
-        { height: "0px", opacity: 0 },
-      ],
-      { duration: 130, easing: "ease-out", fill: "forwards" },
-    );
-    const removed = await deleteJobById(jobId);
-    // A delete can be refused before it renders (no edit client, stale row).
-    // The row already played out, so put the list back when that happens.
-    if (!removed) render();
-  }
-
-  const onRowWheel = (event: WheelEvent): void => {
-    if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.25) return;
-    if (event.deltaX >= 0) return;
-    if (rowSwipe === null) {
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      const row = target.closest<HTMLButtonElement>("[data-job-id]");
-      const jobId = row?.dataset["jobId"];
-      if (row === null || jobId === undefined) return;
+  /**
+   * Start the gesture this wheel event belongs to. A swipe that starts on a
+   * task row is a delete; any other rightward swipe is the back edge. Returns
+   * false when it starts somewhere with nothing to go back to.
+   */
+  function beginGesture(event: WheelEvent): boolean {
+    const target = event.target;
+    const row =
+      target instanceof Element ? target.closest<HTMLButtonElement>("[data-job-id]") : null;
+    const jobId = row?.dataset["jobId"];
+    if (row !== null && jobId !== undefined) {
       const item = row.closest<HTMLElement>(".launcher-task") ?? row;
-      rowSwipe = { item, row, jobId, travel: 0, timer: null };
       item.classList.add("is-swiping");
       row.style.transition = "none";
+      gesture = {
+        kind: "row",
+        jobId,
+        item,
+        row,
+        travel: 0,
+        armed: false,
+        native: nativeStream,
+        settle: null,
+      };
+      lockList();
+      return true;
     }
-    const swipe = rowSwipe;
-    if (swipe === null) return;
-    swipe.travel = Math.min(swipe.travel + Math.max(0, -event.deltaX), 110);
-    swipe.row.style.transform = `translateX(${swipe.travel}px)`;
-    if (swipe.timer !== null) window.clearTimeout(swipe.timer);
-    if (swipe.travel >= 64) {
-      void playRowOut(swipe);
+    if (openStep() === null && view !== "workspace") return false;
+    gesture = {
+      kind: "back",
+      jobId: null,
+      item: null,
+      row: null,
+      travel: 0,
+      armed: false,
+      native: nativeStream,
+      settle: null,
+    };
+    lockList();
+    return true;
+  }
+
+  /** Drop the fallback timer without touching the visuals. */
+  function clearSettle(current: HorizontalGesture): void {
+    if (current.settle === null) return;
+    window.clearTimeout(current.settle);
+    current.settle = null;
+  }
+
+  /** Release without a commit: the row springs back, the page glides home. */
+  function cancelGesture(animateBack = true): void {
+    const current = gesture;
+    if (current === null) return;
+    gesture = null;
+    stopWatchdog();
+    clearSettle(current);
+    nativeStream = false;
+    if (current.kind === "back") {
+      void resetBackVisual(animateBack).then(unlockList);
       return;
     }
-    swipe.timer = window.setTimeout(() => {
-      if (rowSwipe === null) return;
-      rowSwipe.timer = null;
-      if (rowSwipe.travel >= 64) void playRowOut(rowSwipe);
-      else clearRowSwipe(true);
-    }, 220);
+    const { item, row, travel } = current;
+    if (item === null || row === null) {
+      unlockList();
+      return;
+    }
+    const settle = (): void => {
+      item.classList.remove("is-swiping", "is-armed", "is-deleting");
+      row.style.transform = "";
+      row.style.transition = "";
+      unlockList();
+    };
+    if (
+      !animateBack ||
+      travel <= 0 ||
+      typeof row.animate !== "function" ||
+      prefersReducedMotion()
+    ) {
+      settle();
+      return;
+    }
+    void animate(
+      row,
+      [{ transform: `translateX(${travel}px)` }, { transform: "translateX(0)" }],
+      { duration: SPRING_MS, easing: "cubic-bezier(.23,1,.32,1)" },
+    ).then(settle);
+  }
+
+  /** Release past the threshold: leave the workspace, or delete the row. */
+  function commitGesture(current: HorizontalGesture): void {
+    if (current.kind === "back") {
+      gesture = null;
+      stopWatchdog();
+      clearSettle(current);
+      nativeStream = false;
+      // goBack slides from wherever the gesture left the workspace.
+      void goBack().finally(unlockList);
+      return;
+    }
+    void playRowOut(current);
+  }
+
+  /**
+   * The row delete, in one lock: the row slides out, the item collapses, then
+   * the backend delete runs. Nothing deletes before either animation finishes.
+   */
+  async function playRowOut(current: HorizontalGesture): Promise<void> {
+    gesture = null;
+    stopWatchdog();
+    clearSettle(current);
+    nativeStream = false;
+    const { item, row, jobId, travel } = current;
+    if (item === null || row === null || jobId === null) {
+      unlockList();
+      return;
+    }
+    item.classList.add("is-deleting");
+    const start = Math.max(travel, 24);
+    const homeScroll = homeList.scrollTop;
+    const railScrollTop = railScroll.scrollTop;
+    try {
+      await animate(
+        row,
+        [
+          { transform: `translateX(${start}px)`, opacity: 1 },
+          { transform: "translateX(110%)", opacity: 0 },
+        ],
+        { duration: 300, easing: "cubic-bezier(.32,.72,0,1)", fill: "forwards" },
+      );
+      const height = row.getBoundingClientRect().height;
+      await animate(
+        item,
+        [
+          { height: `${height}px`, opacity: 1 },
+          { height: "0px", opacity: 0 },
+        ],
+        { duration: 240, easing: "ease-out", fill: "forwards" },
+      );
+      const removed = await deleteJobById(jobId);
+      if (!removed) {
+        // A delete can be refused before it renders (no edit client, stale
+        // row). The row already played out, so put it back.
+        stopAnimations(item);
+        item.classList.remove("is-swiping", "is-armed", "is-deleting");
+        item.style.height = "";
+        item.style.opacity = "";
+        row.style.transform = "";
+        row.style.transition = "";
+      }
+    } finally {
+      unlockList();
+      // The rebuilt list starts at the top; keep the reader where they were.
+      homeList.scrollTop = homeScroll;
+      railScroll.scrollTop = railScrollTop;
+    }
+  }
+
+  /** The release edge, from the native stream or the fallback timer. */
+  function releaseGesture(phase: "ended" | "cancelled"): void {
+    const current = gesture;
+    nativeStream = false;
+    stopWatchdog();
+    // AppKit keeps sending momentum wheels after the release; they must not
+    // start a second gesture on the row under the cursor.
+    startCoast();
+    if (current === null) return;
+    current.native = true;
+    clearSettle(current);
+    if (phase === "cancelled" || !current.armed) {
+      cancelGesture();
+      return;
+    }
+    commitGesture(current);
+  }
+
+  const onShellWheel = (event: WheelEvent): void => {
+    if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.25) return;
+    // Momentum after a release is the coast, not a new swipe.
+    if (performance.now() < ignoreWheelUntil) return;
+    restartWatchdog();
+    // Fingers left is inert: only a rightward swipe goes back or deletes.
+    if (event.deltaX >= 0) return;
+    if (backNavigating) return;
+    if (gesture === null && !beginGesture(event)) return;
+    const current = gesture;
+    if (current === null) return;
+    const max = current.kind === "row" ? ROW_TRAVEL_MAX : BACK_TRAVEL_MAX;
+    current.travel = Math.min(current.travel + Math.max(0, -event.deltaX), max);
+    current.armed = current.travel >= SWIPE_COMMIT;
+    if (current.kind === "row") {
+      if (current.row !== null && current.item !== null) {
+        current.row.style.transform = `translateX(${current.travel}px)`;
+        current.item.classList.toggle("is-armed", current.armed);
+      }
+    } else {
+      paintBack(current.travel);
+    }
+    clearSettle(current);
+    // A native stream owns the release edge, so holding never commits.
+    if (current.native) return;
+    current.settle = window.setTimeout(() => {
+      if (gesture !== current) return;
+      current.settle = null;
+      if (current.armed) commitGesture(current);
+      else cancelGesture();
+    }, SETTLE_MS);
   };
-  homeList.addEventListener("wheel", onRowWheel, { passive: true });
-  railScroll.addEventListener("wheel", onRowWheel, { passive: true });
-  disposers.push(() => homeList.removeEventListener("wheel", onRowWheel));
-  disposers.push(() => railScroll.removeEventListener("wheel", onRowWheel));
+  shell.addEventListener("wheel", onShellWheel, { passive: true });
+  disposers.push(() => shell.removeEventListener("wheel", onShellWheel));
+
+  /**
+   * The native scroll-phase stream decides release. A wheel can arrive first,
+   * so `nativeStream` seeds the gesture and the first phase event upgrades it.
+   */
+  const onTrackpadPhase = (event: Event): void => {
+    const detail = (event as CustomEvent<{ phase?: string; momentum?: string }>).detail;
+    if (detail === null || typeof detail !== "object") return;
+    const phase = detail.phase;
+    const momentum = detail.momentum ?? "none";
+    // A terminal edge wins even when the same event starts momentum.
+    if (phase === "ended" || phase === "cancelled") {
+      releaseGesture(phase);
+      return;
+    }
+    if (momentum !== "none") {
+      // Coasting after the fingers lift is never the release edge.
+      startCoast();
+      if (gesture !== null) cancelGesture();
+      return;
+    }
+    // `mayBegin` is a finger touch with no scroll yet: it starts nothing.
+    if (phase === "began" || phase === "changed" || phase === "stationary") {
+      restartWatchdog();
+      nativeStream = true;
+      if (gesture !== null) {
+        gesture.native = true;
+        clearSettle(gesture);
+      }
+    }
+  };
+  window.addEventListener("transly:trackpad-phase", onTrackpadPhase);
+  disposers.push(() =>
+    window.removeEventListener("transly:trackpad-phase", onTrackpadPhase),
+  );
+
+  // The Rust bridge emits a Tauri event; re-dispatch it on `window` so the
+  // gesture machine has one input and the tests drive that same input.
+  let phaseUnlisten: (() => void) | null = null;
+  void import("@tauri-apps/api/event")
+    .then(({ listen }) =>
+      listen<{ phase: string; momentum: string }>("transly:trackpad-phase", (event) => {
+        window.dispatchEvent(
+          new CustomEvent("transly:trackpad-phase", { detail: event.payload }),
+        );
+      }),
+    )
+    .then((stop) => {
+      if (disposed) stop();
+      else phaseUnlisten = stop;
+    })
+    .catch(() => {
+      /* Browser/test mounts drive the DOM event directly. */
+    });
+  disposers.push(() => {
+    phaseUnlisten?.();
+    phaseUnlisten = null;
+  });
 
   // The hint line is honest: these two shortcuts open what it names.
   const onKeydown = (event: KeyboardEvent): void => {
@@ -2453,9 +2686,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   return () => {
     disposed = true;
+    stopWatchdog();
     resetJob();
-    resetBackGesture();
-    clearRowSwipe(false);
+    cancelGesture(false);
+    void resetBackVisual(false);
     setDragging(false);
     for (const dispose of disposers) dispose();
     // The speech slot belongs to the host; only the launcher's own tree goes.

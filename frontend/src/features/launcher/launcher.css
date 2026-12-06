@@ -419,7 +419,7 @@
 }
 
 /* A task row is its own swipe target: a two-finger swipe right slides it over
-   a delete affordance, and crossing the threshold plays the row out. */
+   a delete affordance, and releasing past the threshold deletes it. */
 .launcher-task {
   position: relative;
   border-radius: var(--radius-control);
@@ -437,14 +437,24 @@
   color: var(--on-danger);
   font-size: var(--text-micro);
   font-weight: 600;
+  white-space: nowrap;
   opacity: 0;
   visibility: hidden;
   transition: opacity var(--dur-press) var(--ease-out);
 }
 
+/* Armed means a release now deletes, so the strip says what will happen. */
+.launcher-task.is-armed::before {
+  content: "松手删除";
+}
+
 .launcher-task.is-swiping::before {
   opacity: 1;
   visibility: visible;
+}
+
+.launcher-task.is-deleting {
+  pointer-events: none;
 }
 
 .launcher-task-row {
@@ -468,17 +478,20 @@
   box-sizing: border-box;
   padding: 6px 8px;
   border-radius: var(--radius-control);
-  background: transparent;
+  /* Opaque: the row covers the delete strip so only the revealed left edge is
+     red. The hover and selected tints composite over it instead of replacing
+     it, or the translucent token would let the strip show through. */
+  background-color: var(--bg);
   cursor: pointer;
   text-align: left;
 }
 
 .launcher-task-row:hover {
-  background: var(--chip);
+  background: linear-gradient(var(--chip), var(--chip)), var(--bg);
 }
 
 .launcher-task-row.is-selected {
-  background: var(--accent-soft);
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg);
   box-shadow: inset 2px 0 0 var(--accent);
 }
 

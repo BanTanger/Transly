@@ -10,7 +10,14 @@ import { createIpc } from "../../src/ipc/adapter";
 import { createSourceClient, type SourceClient } from "../../src/ipc/source-client";
 import { ok } from "../../src/ipc/envelope";
 import { FakeTransport } from "../ipc/fake-transport";
-import { DOCUMENT_ID, JOB_ID, makeDocumentSummary, makeJobSummary } from "../ipc/fixtures";
+import {
+  CREATED_AT,
+  DOCUMENT_ID,
+  JOB_ID,
+  makeDocumentSummary,
+  makeJobSummary,
+  uuid,
+} from "../ipc/fixtures";
 import { defaultSettings } from "../contracts/default-settings.generated";
 
 const drag = vi.hoisted(() => ({
@@ -105,6 +112,20 @@ function script(transport: FakeTransport, jobs: () => ReturnType<typeof makeJobS
 }
 
 describe("launcher rail and view gestures", () => {
+  /** Fingers right is `deltaX < 0`; this is the only committing direction. */
+  function swipe(target: EventTarget, deltaX: number): void {
+    target.dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX, deltaY: 0 }),
+    );
+  }
+
+  /** The native phase stream the Rust bridge re-dispatches on `window`. */
+  function phase(name: string, momentum = "none"): void {
+    window.dispatchEvent(
+      new CustomEvent("transly:trackpad-phase", { detail: { phase: name, momentum } }),
+    );
+  }
+
   it("shows the task creation time instead of the language pair", async () => {
     const transport = new FakeTransport();
     const created = makeJobSummary({
@@ -190,7 +211,7 @@ describe("launcher rail and view gestures", () => {
     unmount();
   });
 
-  it("returns home on a two-finger left swipe and opens the Cmd+P sheet", async () => {
+  it("returns home on a two-finger right swipe and opens the Cmd+P sheet", async () => {
     const transport = new FakeTransport();
     script(transport, () => []);
     const root = document.createElement("div");
@@ -205,9 +226,8 @@ describe("launcher rail and view gestures", () => {
 
     query<HTMLButtonElement>(root, '[data-testid="mode-speech"]').click();
     const shell = query<HTMLElement>(root, ".launcher");
-    shell.dispatchEvent(
-      new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: 80, deltaY: 0 }),
-    );
+    swipe(shell, -80);
+    phase("ended");
     await expect
       .poll(() => query<HTMLElement>(root, ".launcher-home").hidden)
       .toBe(false);
@@ -216,6 +236,30 @@ describe("launcher rail and view gestures", () => {
     expect(query<HTMLElement>(root, '[data-testid="features-overlay"]').hidden).toBe(false);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "p", metaKey: true }));
     expect(query<HTMLElement>(root, '[data-testid="features-overlay"]').hidden).toBe(true);
+    unmount();
+  });
+
+  it("ignores a two-finger left swipe", async () => {
+    const transport = new FakeTransport();
+    script(transport, () => []);
+    const root = document.createElement("div");
+    const unmount = mountLauncher(
+      context(
+        root,
+        createIpc(transport),
+        createSettingsClient(transport),
+        edits(() => {}),
+      ),
+    );
+
+    query<HTMLButtonElement>(root, '[data-testid="mode-speech"]').click();
+    const shell = query<HTMLElement>(root, ".launcher");
+    swipe(shell, 80);
+    phase("began");
+    phase("ended");
+    await new Promise((resolve) => window.setTimeout(resolve, 40));
+    expect(query<HTMLElement>(root, ".launcher-workspace").hidden).toBe(false);
+    expect(query<HTMLElement>(root, ".launcher-home").hidden).toBe(true);
     unmount();
   });
 
@@ -333,7 +377,7 @@ describe("launcher rail and view gestures", () => {
     unmount();
   });
 
-  it("slides a row over the delete affordance before the swipe commits", async () => {
+  it("slides a row right over the delete affordance, then springs back", async () => {
     const transport = new FakeTransport();
     script(transport, () => [makeJobSummary({ created_at: new Date().toISOString() })]);
     const deleted: string[] = [];
@@ -351,20 +395,20 @@ describe("launcher rail and view gestures", () => {
 
     const row = await vi.waitFor(() => query<HTMLElement>(root, '[data-testid="home-task"]'));
     const item = row.closest<HTMLElement>(".launcher-task");
-    row.dispatchEvent(
-      new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: -20, deltaY: 0 }),
-    );
+    swipe(row, -20);
     expect(item?.classList.contains("is-swiping")).toBe(true);
+    expect(item?.classList.contains("is-armed")).toBe(false);
     expect(row.style.transform).toBe("translateX(20px)");
     expect(deleted).toEqual([]);
 
+    // No phase stream: the settle timer is the release, and 20px is short.
     await expect.poll(() => row.style.transform).toBe("");
     expect(item?.classList.contains("is-swiping")).toBe(false);
     expect(deleted).toEqual([]);
     unmount();
   });
 
-  it("deletes a task from a two-finger right swipe on its row", async () => {
+  it("deletes a task once on a right swipe released past the threshold", async () => {
     const transport = new FakeTransport();
     let jobs = [makeJobSummary({ created_at: new Date().toISOString(), state: "succeeded" })];
     const deleted: string[] = [];
@@ -383,12 +427,254 @@ describe("launcher rail and view gestures", () => {
     );
 
     const row = await vi.waitFor(() => query<HTMLElement>(root, '[data-testid="home-task"]'));
-    row.dispatchEvent(
-      new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX: -80, deltaY: 0 }),
-    );
+    swipe(row, -80);
+    expect(row.style.transform).toBe("translateX(80px)");
+    expect(deleted).toEqual([]);
 
+    phase("ended");
+    phase("ended");
     await expect.poll(() => deleted).toEqual([JOB_ID]);
     await expect.poll(() => root.querySelector('[data-testid="home-task"]')).toBeNull();
+    await new Promise((resolve) => window.setTimeout(resolve, 30));
+    expect(deleted).toEqual([JOB_ID]);
     unmount();
+  });
+
+  it("commits through the settle fallback when no phase stream arrives", async () => {
+    const transport = new FakeTransport();
+    let jobs = [makeJobSummary({ created_at: new Date().toISOString(), state: "succeeded" })];
+    const deleted: string[] = [];
+    script(transport, () => jobs);
+    const root = document.createElement("div");
+    const unmount = mountLauncher(
+      context(
+        root,
+        createIpc(transport),
+        createSettingsClient(transport),
+        edits((jobId) => {
+          deleted.push(jobId);
+          jobs = jobs.filter((job) => job.id !== jobId);
+        }),
+      ),
+    );
+
+    const row = await vi.waitFor(() => query<HTMLElement>(root, '[data-testid="home-task"]'));
+    // No phase stream at all: the 260ms settle after the last wheel is release.
+    swipe(row, -80);
+    expect(deleted).toEqual([]);
+    await expect.poll(() => deleted, { timeout: 2000 }).toEqual([JOB_ID]);
+    unmount();
+  });
+
+  it("never deletes while the gesture is held, only when it ends", async () => {
+    const transport = new FakeTransport();
+    let jobs = [makeJobSummary({ created_at: new Date().toISOString(), state: "succeeded" })];
+    const deleted: string[] = [];
+    script(transport, () => jobs);
+    const root = document.createElement("div");
+    const unmount = mountLauncher(
+      context(
+        root,
+        createIpc(transport),
+        createSettingsClient(transport),
+        edits((jobId) => {
+          deleted.push(jobId);
+          jobs = jobs.filter((job) => job.id !== jobId);
+        }),
+      ),
+    );
+
+    const row = await vi.waitFor(() => query<HTMLElement>(root, '[data-testid="home-task"]'));
+    const item = row.closest<HTMLElement>(".launcher-task");
+    // A real trackpad stream is running, so the settle timer is out of play.
+    phase("began");
+    swipe(row, -80);
+    phase("changed");
+    expect(item?.classList.contains("is-armed")).toBe(true);
+    expect(row.style.transform).toBe("translateX(80px)");
+
+    await new Promise((resolve) => window.setTimeout(resolve, 350));
+    expect(deleted).toEqual([]);
+    expect(row.style.transform).toBe("translateX(80px)");
+
+    phase("ended");
+    await expect.poll(() => deleted).toEqual([JOB_ID]);
+    unmount();
+  });
+
+  it("never deletes and springs back when the gesture is cancelled", async () => {
+    const transport = new FakeTransport();
+    script(transport, () => [makeJobSummary({ created_at: new Date().toISOString() })]);
+    const deleted: string[] = [];
+    const root = document.createElement("div");
+    const unmount = mountLauncher(
+      context(
+        root,
+        createIpc(transport),
+        createSettingsClient(transport),
+        edits((jobId) => {
+          deleted.push(jobId);
+        }),
+      ),
+    );
+
+    const row = await vi.waitFor(() => query<HTMLElement>(root, '[data-testid="home-task"]'));
+    const item = row.closest<HTMLElement>(".launcher-task");
+    phase("began");
+    swipe(row, -80);
+    phase("cancelled");
+    expect(row.style.transform).toBe("");
+    expect(item?.classList.contains("is-swiping")).toBe(false);
+    expect(deleted).toEqual([]);
+
+    // A late release must not revive a cancelled gesture.
+    phase("ended");
+    await new Promise((resolve) => window.setTimeout(resolve, 40));
+    expect(deleted).toEqual([]);
+    unmount();
+  });
+
+  it("springs back when a native gesture never ends", async () => {
+    const transport = new FakeTransport();
+    script(transport, () => [makeJobSummary({ created_at: new Date().toISOString() })]);
+    const deleted: string[] = [];
+    const root = document.createElement("div");
+    const unmount = mountLauncher(
+      context(
+        root,
+        createIpc(transport),
+        createSettingsClient(transport),
+        edits((jobId) => {
+          deleted.push(jobId);
+        }),
+      ),
+    );
+
+    const row = await vi.waitFor(() => query<HTMLElement>(root, '[data-testid="home-task"]'));
+    const item = row.closest<HTMLElement>(".launcher-task");
+    phase("began");
+    swipe(row, -80);
+    expect(row.style.transform).toBe("translateX(80px)");
+
+    // The terminal phase is lost; the watchdog resets it and never deletes.
+    await vi.waitFor(() => expect(row.style.transform).toBe(""), { timeout: 3000 });
+    expect(item?.classList.contains("is-swiping")).toBe(false);
+    expect(deleted).toEqual([]);
+    unmount();
+  });
+
+  it("ignores coasting wheels right after a release", async () => {
+    const transport = new FakeTransport();
+    const otherId = uuid(9);
+    let jobs = [
+      makeJobSummary({ id: JOB_ID, created_at: new Date().toISOString() }),
+      makeJobSummary({ id: otherId, created_at: CREATED_AT }),
+    ];
+    const deleted: string[] = [];
+    script(transport, () => jobs);
+    const root = document.createElement("div");
+    const unmount = mountLauncher(
+      context(
+        root,
+        createIpc(transport),
+        createSettingsClient(transport),
+        edits((jobId) => {
+          deleted.push(jobId);
+          jobs = jobs.filter((job) => job.id !== jobId);
+        }),
+      ),
+    );
+
+    await expect
+      .poll(() => root.querySelectorAll('[data-testid="home-task"]').length)
+      .toBe(2);
+    await new Promise((resolve) => window.setTimeout(resolve, 50));
+    const target = query<HTMLElement>(root, `[data-job-id="${JOB_ID}"]`);
+    const other = query<HTMLElement>(root, `[data-job-id="${otherId}"]`);
+    swipe(target, -80);
+    phase("ended");
+    // The momentum wheels arrive in the same burst, over the other row.
+    swipe(other, -80);
+
+    await expect.poll(() => deleted).toEqual([JOB_ID]);
+    await new Promise((resolve) => window.setTimeout(resolve, 320));
+    expect(deleted).toEqual([JOB_ID]);
+    expect(root.querySelector(`[data-job-id="${otherId}"]`)).not.toBeNull();
+    unmount();
+  });
+
+  it("keeps the playing-out row through a list render during the delete", async () => {
+    const transport = new FakeTransport();
+    const otherId = uuid(9);
+    let jobs = [
+      makeJobSummary({ id: JOB_ID, created_at: new Date().toISOString() }),
+      makeJobSummary({ id: otherId, created_at: CREATED_AT }),
+    ];
+    const deleted: string[] = [];
+    script(transport, () => jobs);
+    const root = document.createElement("div");
+    const unmount = mountLauncher(
+      context(
+        root,
+        createIpc(transport),
+        createSettingsClient(transport),
+        edits((jobId) => {
+          deleted.push(jobId);
+          jobs = jobs.filter((job) => job.id !== jobId);
+        }),
+      ),
+    );
+
+    // Hold both delete animations open so a render can land between them.
+    const animatable = Element.prototype as { animate?: unknown };
+    const original = animatable.animate;
+    const frames: { resolve: () => void }[] = [];
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      writable: true,
+      value: () => {
+        let settleFrame: () => void = () => {};
+        const finished = new Promise<void>((done) => {
+          settleFrame = done;
+        });
+        frames.push({ resolve: settleFrame });
+        return { finished, cancel() {} };
+      },
+    });
+    try {
+      // The mount paints once for the list and once for settings; let both
+      // land so the node we grab is the one the gesture will animate.
+      await expect
+        .poll(() => root.querySelectorAll('[data-testid="home-task"]').length)
+        .toBe(2);
+      await new Promise((resolve) => window.setTimeout(resolve, 50));
+      const homeList = query<HTMLElement>(root, '[data-testid="home-task-list"]');
+      const target = query<HTMLElement>(root, `[data-job-id="${JOB_ID}"]`);
+      swipe(target, -80);
+      phase("ended");
+      await vi.waitFor(() => expect(frames.length).toBe(1));
+
+      // A background list refresh lands mid-animation.
+      window.dispatchEvent(new Event("focus"));
+      await new Promise((resolve) => window.setTimeout(resolve, 20));
+      // The same node, still in the list: the render was deferred, not applied.
+      expect(root.contains(target)).toBe(true);
+      expect(query(root, `[data-job-id="${JOB_ID}"]`)).toBe(target);
+      expect(homeList.children.length).toBe(2);
+      expect(deleted).toEqual([]);
+
+      frames[0]?.resolve();
+      await vi.waitFor(() => expect(frames.length).toBe(2));
+      frames[1]?.resolve();
+
+      await expect.poll(() => deleted).toEqual([JOB_ID]);
+      await expect.poll(() => homeList.children.length).toBe(1);
+      expect(root.querySelector(`[data-job-id="${JOB_ID}"]`)).toBeNull();
+      expect(root.querySelector(`[data-job-id="${otherId}"]`)).not.toBeNull();
+    } finally {
+      if (original === undefined) delete animatable.animate;
+      else animatable.animate = original;
+      unmount();
+    }
   });
 });

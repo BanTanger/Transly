@@ -8,6 +8,8 @@
  * original image for comparison.
  */
 
+import { messageText } from "../../app/messages";
+
 export type QuickSurfacePhase =
   | "idle"
   | "needs_input"
@@ -138,7 +140,9 @@ export function remedyFor(error: QuickSurfaceError | null): Remedy | null {
   if (key === "quick_result.ocr_empty" || key === "quick_result.ocr_result_missing") {
     return { label: "打开设置", message: "未识别到文字，已保留原图", settings: true };
   }
-  return error.retryable ? { label: "重试", message: key, settings: false } : null;
+  return error.retryable
+    ? { label: "重试", message: messageText(key, error.code), settings: false }
+    : null;
 }
 
 function progressLabel(progress: QuickSurfaceProgress | null): string {
