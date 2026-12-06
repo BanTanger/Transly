@@ -58,7 +58,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install the Tauri CLI
-        run: npm install --global @tauri-apps/cli@2.13.0
+        run: cargo install tauri-cli --version "^2"
 
       - name: Stage the Windows llama.cpp runtime
         shell: pwsh
@@ -94,6 +94,15 @@ jobs:
           $hash = (Get-FileHash $installer.Name -Algorithm SHA256).Hash.ToLower()
           "$hash  $($installer.Name)" | Out-File -Encoding ascii SHA256SUMS-windows.txt
           Get-Content SHA256SUMS-windows.txt
+
+      - name: Upload the installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            Transly_*_x64-setup.exe
+            SHA256SUMS-windows.txt
+            artifacts/package-manifest-A.json
 
       - name: Upload the installer to the release
         if: ${{ inputs.upload }}
