@@ -9,6 +9,7 @@ import type { ProviderClient } from "../../src/ipc/provider-client";
 import { createGlossaryClient } from "../../src/ipc/glossary-client";
 import { createHistoryClient } from "../../src/ipc/history-client";
 import { createIpc } from "../../src/ipc/adapter";
+import { createSourceClient } from "../../src/ipc/source-client";
 import { ok } from "../../src/ipc/envelope";
 import { FakeTransport } from "../ipc/fake-transport";
 import {
@@ -26,6 +27,7 @@ function context(
   ipc: MountContext["ipc"],
   settings: SettingsClient,
   overlays?: readonly OverlaySpec[],
+  sources?: MountContext["sources"],
 ): LauncherMountContext {
   const unused = async (): Promise<never> => {
     throw new Error("unused");
@@ -47,6 +49,7 @@ function context(
     windowLabel: "launcher",
     title: "Transly",
     ...(overlays === undefined ? {} : { overlays }),
+    ...(sources === undefined ? {} : { sources }),
   };
 }
 
@@ -57,7 +60,10 @@ interface Harness {
 }
 
 /** `setup` registers command handlers before the feature mounts and fetches the job list. */
-function mount(setup: (transport: FakeTransport) => void): Harness {
+function mount(
+  setup: (transport: FakeTransport) => void,
+  options: { readonly sources?: boolean } = {},
+): Harness {
   const transport = new FakeTransport();
   setup(transport);
   const root = document.createElement("div");
@@ -67,7 +73,8 @@ function mount(setup: (transport: FakeTransport) => void): Harness {
     set: async (value) => value,
     reset: async () => defaultSettings as Settings,
   };
-  const unmount = mountLauncher(context(root, ipc, settings));
+  const sources = options.sources === true ? createSourceClient(transport) : undefined;
+  const unmount = mountLauncher(context(root, ipc, settings, undefined, sources));
   return { transport, root, unmount };
 }
 
@@ -171,6 +178,70 @@ describe("launcher surface", () => {
     expect(query<HTMLElement>(root, ".launcher").dataset["view"]).toBe("workspace");
     expect(root.querySelector('[data-testid="launcher-source-lang"]')).toBeNull();
 
+    unmount();
+  });
+
+  it("sends a pasted video link to the video pipeline instead of translating the URL", async () => {
+    const url =
+      "https://www.bilibili.com/video/BV1Wb1czGEh2/?spm_id_from=333.1387.homepage.video_card.click";
+    const { transport, root, unmount } = mount(
+      (t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+        t.on("create_job", () =>
+          ok(makeJobSummary({ id: JOB_ID, pipeline: "video_link", stage: "probe_media" })),
+        );
+        scriptReadHandlers(t);
+      },
+      { sources: true },
+    );
+
+    const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
+    textarea.value = url;
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+
+    await expect
+      .poll(() => transport.calls.some((call) => call.command === "create_job"))
+      .toBe(true);
+    const call = transport.calls.find((entry) => entry.command === "create_job");
+    if (call === undefined) throw new Error("create_job was not called");
+    expect(call.args["pipeline"]).toBe("video_link");
+    expect(call.args["input_ref"]).toEqual({
+      type: "video",
+      url,
+      browser: "none",
+      profile_ref: "none",
+      media_path: null,
+    });
+    expect(call.args["source_lang"]).toBe("auto");
+    expect(call.args["options"]).toEqual({ target_lang: "zh-Hans" });
+    expect(transport.calls.some((entry) => entry.command === "create_text_job")).toBe(false);
+    expect(textarea.value).toBe("");
+    unmount();
+  });
+
+  it("sends every other pasted link to the page pipeline", async () => {
+    const { transport, root, unmount } = mount(
+      (t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+        t.on("create_web_job", () =>
+          ok(makeJobSummary({ id: JOB_ID, pipeline: "web_link", stage: "resolve_link" })),
+        );
+        scriptReadHandlers(t);
+      },
+      { sources: true },
+    );
+
+    const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
+    textarea.value = "https://example.com/slow-mornings";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+
+    await expect
+      .poll(() => transport.calls.some((call) => call.command === "create_web_job"))
+      .toBe(true);
+    const call = transport.calls.find((entry) => entry.command === "create_web_job");
+    if (call === undefined) throw new Error("create_web_job was not called");
+    expect(call.args["url"]).toBe("https://example.com/slow-mornings");
+    expect(transport.calls.some((entry) => entry.command === "create_text_job")).toBe(false);
     unmount();
   });
 

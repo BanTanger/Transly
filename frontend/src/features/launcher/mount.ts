@@ -22,6 +22,7 @@
 
 import type { FeatureMount, MountContext, Unmount } from "../../app/mount-contract";
 import { applyTheme, watchTheme } from "../../app/theme";
+import { linkTargetOf } from "../../app/link-target";
 import type { OverlaySpec } from "../../app/launcher-overlays";
 import type { JobProjection } from "../../app/store/job-projection";
 import { applyJobEvent, projectJobSnapshot } from "../../app/store/job-projection";
@@ -804,7 +805,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     hintChip("⌘P", "功能"),
     element("span", "launcher-hint-plain", "划词召唤"),
     element("span", "launcher-hint-plain", "拖拽文件"),
-    element("span", "launcher-hint-plain launcher-demo-foot", "仿真演示，不调用真实模型"),
   );
 
   const homeInner = element("div", "launcher-main-inner");
@@ -1572,15 +1572,35 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     inputError.hidden = true;
     runButton.disabled = true;
     try {
-      const summary = unwrap(
-        await ipc.call("create_text_job", {
+      const target = linkTargetOf(text);
+      if (target !== "text" && sources !== undefined) {
+        // A Job fixes its pipeline at creation, so a pasted link is routed
+        // here: a video site opens the video pipeline, every other http(s)
+        // URL the page pipeline. The old composer sent both to text and the
+        // "translation" came back as the link itself.
+        const url = text.trim();
+        const request = {
           client_request_id: newId(),
-          text,
           source_lang: activeSourceLang(),
           options: { target_lang: activeTargetLang() },
-        }),
-      );
-      await startJob(summary);
+        };
+        const summary =
+          target === "video"
+            ? await sources.createVideoJob({ ...request, url, media_path: null })
+            : await sources.createWebJob({ ...request, url });
+        textarea.value = "";
+        await startJob(summary);
+      } else {
+        const summary = unwrap(
+          await ipc.call("create_text_job", {
+            client_request_id: newId(),
+            text,
+            source_lang: activeSourceLang(),
+            options: { target_lang: activeTargetLang() },
+          }),
+        );
+        await startJob(summary);
+      }
     } catch (error) {
       showJobError(error);
     } finally {
