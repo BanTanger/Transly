@@ -369,7 +369,7 @@ pub fn vision_text(
     let encoded = STANDARD.encode(image);
     let body = json!({
         "model": model,
-        "max_tokens": 4096,
+        "max_tokens": 8192,
         "temperature": 0.0,
         "messages": [{
             "role": "user",
