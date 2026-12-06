@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod asset_scheme;
 mod bootstrap;
@@ -20,6 +20,8 @@ pub mod ui_dispatch;
 mod ui_registry;
 pub mod ui_subscription;
 pub mod tray;
+#[cfg(target_os = "macos")]
+mod trackpad;
 
 pub use bootstrap::{
     BootstrapError, BootstrapStatus, BuildManifest, DesktopRuntime, PackageLayout,
@@ -92,6 +94,8 @@ pub fn run() {
                 .and_then(|value| value.get("build_id").and_then(|id| id.as_str()).map(str::to_owned))
                 .unwrap_or_else(|| "dev".to_owned());
             logging::install(data_root.as_deref(), &build_id);
+            #[cfg(target_os = "macos")]
+            trackpad::install(&app.handle());
             bootstrap::install(&app.handle());
             install_job_host(&app.handle());
             // The launcher is built here rather than in tauri.conf.json so a
