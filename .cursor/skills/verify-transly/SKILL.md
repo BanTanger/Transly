@@ -178,6 +178,23 @@ image Job. Prove it with a real drag:
 
 `ax drag` is not ownership-guarded because the drag starts in another app.
 
+### Vision OCR validation
+
+The screen/image Job normally runs the local OCR adapter and pauses on missing
+weights. For a validation run without downloading them, launch the app binary
+with a cloud provider profile and:
+
+```bash
+TRANSLY_VISION_OCR=1 /Applications/Transly.app/Contents/MacOS/transly-app
+```
+
+The worker sends the page image to the profile's vision model (or its translate
+model when no vision model is set), writes the same `ocr-<job>.json`, and the
+real segmentation, translation and persistence follow. The local adapter stays
+the default; the env is the explicit operator test seam and sends the image to
+the configured provider. A request rejection, empty reply or provider without
+image input still fails the Job with a classified OCR error.
+
 One journey is scripted end to end:
 
 ```bash
