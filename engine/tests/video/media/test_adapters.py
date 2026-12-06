@@ -154,3 +154,50 @@ def test_info_from_dict_projects_the_real_subtitle_shape():
     assert len(media.audio_formats) == 1
     assert media.audio_formats[0].url == "https://cdn/audio.m4a"
     assert media.has_audio_track is True
+
+
+def test_extractor_headers_ride_on_the_audio_format():
+    # A signed CDN URL is unusable without the extractor's Referer and
+    # User-Agent; the projection must carry them through to the downloader.
+    info = adapters._info_from_dict(
+        {
+            "title": "t",
+            "language": None,
+            "formats": [
+                {
+                    "url": "https://cdn.test/a.m4a",
+                    "vcodec": "none",
+                    "abr": 64,
+                    "http_headers": {"Referer": "https://site.test/v/1", "User-Agent": "UA"},
+                }
+            ],
+        }
+    )
+    assert info.audio_formats[0].http_headers == (
+        ("Referer", "https://site.test/v/1"),
+        ("User-Agent", "UA"),
+    )
+
+
+def test_subtitle_track_keeps_its_download_headers():
+    info = adapters._info_from_dict(
+        {
+            "title": "t",
+            "subtitles": {
+                "ja": [
+                    {
+                        "ext": "vtt",
+                        "url": "https://cdn.test/a.vtt",
+                        "http_headers": {"Referer": "https://site.test/v/1"},
+                    }
+                ]
+            },
+            "formats": [],
+        }
+    )
+    assert info.subtitles[0].http_headers == (("Referer", "https://site.test/v/1"),)
+
+
+def test_request_headers_override_the_product_user_agent():
+    headers = adapters._request_headers((("Referer", "https://site.test/v/1"), ("User-Agent", "UA")))
+    assert headers == {"User-Agent": "UA", "Referer": "https://site.test/v/1"}

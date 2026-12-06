@@ -1,7 +1,7 @@
 """Silero VAD chunking with a deterministic test-fixture seam.
 
-The real path runs the ONNX Silero model over 512-sample windows and merges
-speech windows with the published hysteresis thresholds. The synthetic seam
+The real path runs the ONNX Silero model through the bundled sherpa-onnx
+runtime over 512-sample windows with the published hysteresis thresholds. The synthetic seam
 reads per-media chunk boundaries from a fixture JSON and is enabled only by the
 explicit ``--test-fixtures`` engine argument, so a product launch with the seam
 directory set still runs the real model and pauses on missing weights.
@@ -65,50 +65,55 @@ def _fixture_chunks(fixture_dir: Path, media_path: Path) -> list[SpeechChunk]:
 
 
 def _real_silero_vad(normalized: NormalizedAudio, model_path: Path) -> list[SpeechChunk]:
-    """Run the real ONNX Silero model over 16 kHz mono PCM.
+    """Run the real Silero model over 16 kHz mono PCM through sherpa-onnx.
 
-    Real inference is exercised only when the granted weights are installed; the
-    correctness of this path is NOT VERIFIED in this worktree.
+    The engine already ships the sherpa-onnx runtime for SenseVoice, and it
+    embeds the ONNX Runtime CPU kernels. Driving the admitted Silero weight
+    through it keeps one inference runtime in the sidecar and avoids a second
+    `onnxruntime` package whose macOS CPU build rejects this model's
+    ConvInteger node. The segmenter keeps the published hysteresis: speech over
+    ``SPEECH_START`` with ``MIN_SPEECH_MS`` and ``MIN_SILENCE_MS`` bounds.
     """
 
     try:
         import numpy as np
-        import onnxruntime
+        import sherpa_onnx
     except ImportError as error:  # pragma: no cover - dependency seam
-        raise DependencyError("onnxruntime") from error
-    session = onnxruntime.InferenceSession(
-        str(model_path), providers=["CPUExecutionProvider"]
-    )
+        raise DependencyError("sherpa-onnx") from error
+
+    config = sherpa_onnx.VadModelConfig()
+    config.silero_vad.model = str(model_path)
+    config.silero_vad.threshold = SPEECH_START
+    config.silero_vad.min_silence_duration = MIN_SILENCE_MS / 1000.0
+    config.silero_vad.min_speech_duration = MIN_SPEECH_MS / 1000.0
+    config.silero_vad.window_size = WINDOW_SAMPLES
+    config.sample_rate = normalized.sample_rate
+    # The detector keeps a bounded ring buffer; draining after every window
+    # keeps a four-hour file from growing it.
+    detector = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=60)
+
     samples = np.frombuffer(normalized.pcm, dtype=np.int16).astype(np.float32) / 32768.0
-    input_name = session.get_inputs()[0].name
-    output_name = session.get_outputs()[0].name
-
-    probabilities: list[float] = []
-    for offset in range(0, len(samples) - WINDOW_SAMPLES + 1, WINDOW_SAMPLES):
-        window = samples[offset : offset + WINDOW_SAMPLES].reshape(1, -1)
-        (probability,) = session.run([output_name], {input_name: window})
-        probabilities.append(float(np.asarray(probability).reshape(-1)[0]))
-
-    step_ms = WINDOW_SAMPLES * 1000 // normalized.sample_rate
+    rate = normalized.sample_rate
     chunks: list[SpeechChunk] = []
-    speech_start: int | None = None
-    last_speech_end = 0
-    for index, probability in enumerate(probabilities):
-        if probability > SPEECH_START and speech_start is None:
-            speech_start = index * step_ms
-        elif probability < SPEECH_END and speech_start is not None:
-            end = (index + 1) * step_ms
-            if end - speech_start >= MIN_SPEECH_MS:
-                if speech_start - last_speech_end < MIN_SILENCE_MS and chunks:
-                    previous = chunks.pop()
-                    speech_start = previous.start_ms
-                chunks.append(SpeechChunk(start_ms=speech_start, end_ms=end))
-                last_speech_end = end
-            speech_start = None
-    if speech_start is not None:
-        end = len(samples) * 1000 // normalized.sample_rate
-        if end - speech_start >= MIN_SPEECH_MS:
-            chunks.append(SpeechChunk(start_ms=speech_start, end_ms=end))
+
+    def drain() -> None:
+        while not detector.empty():
+            segment = detector.front
+            # `front` is a view into the detector's buffer; `pop` empties it, so
+            # both fields are read first.
+            start = segment.start
+            length = len(np.asarray(segment.samples))
+            detector.pop()
+            start_ms = round(start * 1000 / rate)
+            end_ms = start_ms + round(length * 1000 / rate)
+            if end_ms - start_ms >= MIN_SPEECH_MS:
+                chunks.append(SpeechChunk(start_ms=start_ms, end_ms=end_ms))
+
+    for offset in range(0, len(samples), WINDOW_SAMPLES):
+        detector.accept_waveform(samples[offset : offset + WINDOW_SAMPLES])
+        drain()
+    detector.flush()
+    drain()
     return chunks
 
 

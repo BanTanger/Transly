@@ -402,7 +402,7 @@ UI state 是安装/运行两个状态机的投影，不能用六个互相独立 
 
 ### GPU ASR、漫画与翻译切换
 
-1. 视频有字幕时直接用字幕，不启动ASR。中文无字幕走SenseVoice CPU；其他语言走已安装turbo平台variant。
+1. 视频有字幕时直接用字幕，不启动ASR。中文无字幕走SenseVoice CPU；其他语言走已安装turbo平台variant。 未安装 turbo 时，SenseVoice 覆盖的语言（zh/en/ja/ko/yue 与自动识别）回落到 SenseVoice；其他语言仍按缺模型暂停。
 2. GPU ASR与LLM互斥，在cue边界完成后释放ASR，再加载LLM翻译。未安装平台variant则暂停提供下载，不偷换引擎或上云。
 3. 漫画先完成comic-text-detector、manga-ocr、右到左排序；默认CPU，取得GPU时同样单租约。LaMa仅在取色不可用时按tile执行。
 4. engine归还资源未确认时终止并wait，不先发LLM新租约。模型冷切换在偏好浮层显示原因，Job主进度不伪造百分比。

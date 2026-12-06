@@ -88,6 +88,9 @@ class SubtitleTrack:
     url: str | None = None
     # The container track index for a local track, or ``None`` for a link.
     track_index: int | None = None
+    # Request headers the extractor attaches to this signed URL. A CDN such as
+    # bilibili's upos rejects a bare fetch, so the downloader replays them.
+    http_headers: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +100,9 @@ class AudioFormat:
     url: str
     abr: int | None = None
     filesize: int | None = None
+    # See ``SubtitleTrack.http_headers``; the signed URL is not fetchable
+    # without the extractor's Referer and User-Agent.
+    http_headers: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +138,8 @@ class SubtitleChoice:
     format: str
     url: str | None = None
     track_index: int | None = None
+    # The extractor's request headers for ``url`` (see ``SubtitleTrack``).
+    http_headers: tuple[tuple[str, str], ...] = ()
 
 
 # A link extractor returns a mapping shaped like the closed subset of an

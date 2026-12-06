@@ -201,6 +201,14 @@ def _host(url: str) -> str | None:
     return parts.hostname
 
 
+def _request_headers(http_headers: tuple[tuple[str, str], ...]) -> dict[str, str]:
+    """The extractor's headers over the product's own User-Agent."""
+
+    headers = {"User-Agent": "transly-video/1"}
+    headers.update({name: value for name, value in http_headers})
+    return headers
+
+
 def _download_name(url: str) -> str:
     path = urllib.parse.urlsplit(url).path
     return path.rsplit("/", 1)[-1] or "download"
@@ -214,14 +222,21 @@ def real_downloader() -> Callable[[str, Path], Path]:
     128 MiB free-space floor is re-checked every 8 MiB.
     """
 
-    def download(url: str, work_dir: Path) -> Path:
+    def download(
+        url: str,
+        work_dir: Path,
+        http_headers: tuple[tuple[str, str], ...] = (),
+    ) -> Path:
         host = _host(url)
         if host is None:
             raise MediaError(VideoLinkError.EXTRACTION_FAILED, detail="download url has no host")
         assert_public_target(host)
         work_dir.mkdir(parents=True, exist_ok=True)
         target = work_dir / _download_name(url)
-        request = urllib.request.Request(url, headers={"User-Agent": "transly-video/1"})
+        # A signed CDN URL is bound to the extractor's headers: bilibili's upos
+        # answers 403 without its Referer and browser User-Agent, which the old
+        # bare fetch reported as a login wall.
+        request = urllib.request.Request(url, headers=_request_headers(http_headers))
         written = 0
         started = time.monotonic()
         last_byte_at = started
@@ -306,6 +321,20 @@ def _classify_ytdlp(error: BaseException) -> MediaError:
     return MediaError(VideoLinkError.EXTRACTION_FAILED, detail="extraction failed")
 
 
+def _http_headers(entry: Mapping) -> tuple[tuple[str, str], ...]:
+    """Project one extractor ``http_headers`` map into a stable tuple."""
+
+    raw = entry.get("http_headers")
+    if not isinstance(raw, Mapping):
+        return ()
+    pairs = [
+        (str(name), str(value))
+        for name, value in raw.items()
+        if isinstance(name, str) and isinstance(value, str)
+    ]
+    return tuple(sorted(pairs, key=lambda pair: pair[0].lower()))
+
+
 def _subtitle_tracks(raw: Mapping | None, source: str) -> tuple[SubtitleTrack, ...]:
     """Project one extractor subtitle map ``{lang: [{ext, url}, ...]}``.
 
@@ -319,6 +348,7 @@ def _subtitle_tracks(raw: Mapping | None, source: str) -> tuple[SubtitleTrack, .
             continue
         formats: list[str] = []
         url: str | None = None
+        headers: tuple[tuple[str, str], ...] = ()
         for entry in entries:
             if not isinstance(entry, Mapping):
                 continue
@@ -327,6 +357,7 @@ def _subtitle_tracks(raw: Mapping | None, source: str) -> tuple[SubtitleTrack, .
                 formats.append(ext)
             if url is None and isinstance(entry.get("url"), str):
                 url = entry["url"]
+                headers = _http_headers(entry)
         if not formats:
             continue
         tracks.append(
@@ -335,6 +366,7 @@ def _subtitle_tracks(raw: Mapping | None, source: str) -> tuple[SubtitleTrack, .
                 source=source,
                 formats=tuple(formats),
                 url=url,
+                http_headers=headers,
             )
         )
     return tuple(tracks)
@@ -350,6 +382,7 @@ def _info_from_dict(info: Mapping) -> MediaInfo:
             url=str(fmt["url"]),
             abr=int(fmt["abr"]) if fmt.get("abr") is not None else None,
             filesize=int(fmt["filesize"]) if fmt.get("filesize") is not None else None,
+            http_headers=_http_headers(fmt),
         )
         for fmt in (info.get("formats") or [])
         if isinstance(fmt, Mapping) and fmt.get("url") and fmt.get("vcodec") in (None, "none")
@@ -434,7 +467,7 @@ def real_extractor() -> Callable[[str, str], MediaInfo]:
                 for _hop in range(_MAX_REDIRECT_HOPS):
                     if time.monotonic() - started > METADATA_TIMEOUT_SECONDS:
                         raise MediaError(VideoLinkError.TIMEOUT, detail="metadata extraction timed out")
-                    info = ydl.extract_info(current_url, download=False, ie_key=ie_key, process=False)
+                    info = ydl.extract_info(current_url, download=False, ie_key=ie_key)
                     kind = info.get("_type", "video") if isinstance(info, Mapping) else "video"
                     if kind in ("playlist", "multi_video") or (isinstance(info, Mapping) and "entries" in info):
                         raise MediaError(VideoLinkError.NOT_SINGLE_MEDIA, detail="collection")

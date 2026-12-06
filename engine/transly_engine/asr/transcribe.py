@@ -15,15 +15,23 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from .errors import DependencyError
+from .errors import DependencyError, MissingModelError
 from .normalize import NormalizedAudio
 from .vad import SpeechChunk
 
-__all__ = ["Transcription", "adapter_for", "run_transcribe"]
+__all__ = ["Transcription", "adapter_for", "run_transcribe", "sensevoice_capable"]
 
 # The two closed adapters. Rust re-checks this closed set on every returned cue.
 SENSEVOICE = "sensevoice"
 TURBO = "turbo"
+
+# Languages `sensevoice-small-int8` decodes (its model card names zh/en/ja/ko/yue).
+# `auto`/`und` let its built-in language identification decide.
+SENSEVOICE_LANGUAGES = frozenset({"zh", "yue", "en", "ja", "ko", "auto", "und"})
+
+
+def _primary(source_lang: str) -> str:
+    return source_lang.lower().split("-", 1)[0]
 
 
 def adapter_for(source_lang: str) -> str:
@@ -33,8 +41,16 @@ def adapter_for(source_lang: str) -> str:
     the installed turbo platform variant (docs/design/16-model-manager.md §3).
     """
 
-    primary = source_lang.lower().split("-", 1)[0]
-    return SENSEVOICE if primary in {"zh", "yue"} else TURBO
+    return SENSEVOICE if _primary(source_lang) in {"zh", "yue"} else TURBO
+
+
+def sensevoice_capable(source_lang: str) -> bool:
+    """Whether the multilingual SenseVoice variant covers this language."""
+
+    return _primary(source_lang) in SENSEVOICE_LANGUAGES or source_lang.lower() in {
+        "auto",
+        "und",
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,29 +130,21 @@ def _real_sensevoice(
         use_itn=False,
         debug=False,
     )
-    import wave
-    import tempfile
+    import numpy as np
 
+    # One decode per VAD chunk, feeding the normalized PCM directly: sherpa's
+    # 2.x OfflineStream reads samples, not a file path.
+    samples = np.frombuffer(normalized.pcm, dtype=np.int16)
+    rate = normalized.sample_rate
     transcriptions: list[Transcription] = []
     for chunk in chunks:
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as handle:
-            with wave.open(handle, "wb") as writer:
-                writer.setnchannels(1)
-                writer.setsampwidth(2)
-                writer.setframerate(normalized.sample_rate)
-                start = chunk.start_ms * normalized.sample_rate // 1000
-                end = chunk.end_ms * normalized.sample_rate // 1000
-                writer.writeframes(normalized.pcm[start * 2 : end * 2])
-            path = handle.name
-        try:
-            stream = recognizer.create_stream()
-            stream.accept_wave_file(path)
-            recognizer.decode_stream(stream)
-            text = stream.result.text.strip()
-        finally:
-            import os
-
-            os.unlink(path)
+        start = chunk.start_ms * rate // 1000
+        end = chunk.end_ms * rate // 1000
+        waveform = samples[start:end].astype(np.float32) / 32768.0
+        stream = recognizer.create_stream()
+        stream.accept_waveform(rate, waveform)
+        recognizer.decode_stream(stream)
+        text = stream.result.text.strip()
         if text:
             transcriptions.append(
                 Transcription(text, chunk.start_ms, chunk.end_ms, SENSEVOICE)
@@ -205,5 +213,15 @@ def run_transcribe(
     if adapter == SENSEVOICE:
         model_dir = model_assets.require_sensevoice()  # raises MissingModelError
         return _real_sensevoice(normalized, model_dir, chunks)
-    turbo = model_assets.require_turbo()  # raises MissingModelError
+    try:
+        turbo = model_assets.require_turbo()
+    except MissingModelError:
+        # SenseVoice is the model that ships with the launcher. When the turbo
+        # variant for this language is not installed, its multilingual sibling
+        # still decodes the languages on its model card; outside that set the
+        # pause stands instead of guessing.
+        if not sensevoice_capable(source_lang):
+            raise
+        model_dir = model_assets.require_sensevoice()
+        return _real_sensevoice(normalized, model_dir, chunks)
     return _real_turbo(normalized, turbo, chunks)

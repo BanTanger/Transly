@@ -86,7 +86,7 @@ SOCKET_TIMEOUT_SECONDS = 20  # single socket connect/read
 MAX_AUDIO_ABR = 160
 
 # A downloader writes the URL's body to ``work_dir`` and returns the path.
-Downloader = Callable[[str, Path], Path]
+Downloader = Callable[[str, Path, tuple[tuple[str, str], ...]], Path]
 # An ffmpeg runner executes ``args`` in ``work_dir`` and returns exit code.
 FFmpeg = Callable[[Sequence[str], Path], int]
 # A free-space probe returns the available bytes on the work directory's volume.
@@ -267,6 +267,7 @@ def _candidates_in_language(info: MediaInfo, language: str) -> tuple[SubtitleCho
                 format=fmt,
                 url=track.url,
                 track_index=track.track_index,
+                http_headers=track.http_headers,
             )
         )
     return tuple(choices)
@@ -335,7 +336,7 @@ def download_subtitle(
     if cancel is not None and getattr(cancel, "is_set", lambda: False)():
         raise JobCancelled()
     try:
-        return downloader(choice.url, work_dir)
+        return downloader(choice.url, work_dir, choice.http_headers)
     except MediaError as error:
         if error.code is VideoLinkError.RATE_LIMITED:
             _mark_rate_limited(clock())
@@ -397,7 +398,7 @@ def download_audio(
     if cancel is not None and getattr(cancel, "is_set", lambda: False)():
         raise JobCancelled()
     try:
-        return downloader(fmt.url, work_dir)
+        return downloader(fmt.url, work_dir, fmt.http_headers)
     except MediaError as error:
         if error.code is VideoLinkError.RATE_LIMITED:
             _mark_rate_limited(clock())

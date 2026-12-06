@@ -185,7 +185,11 @@ def fixture_downloader(store: FixtureMediaStore):
     A ``fault://<name>`` URL injects the corresponding download-time error.
     """
 
-    def download(url: str, work_dir: Path) -> Path:
+    def download(
+        url: str,
+        work_dir: Path,
+        _headers: tuple[tuple[str, str], ...] = (),
+    ) -> Path:
         scheme = url.split(":", 1)[0] if ":" in url else ""
         if scheme == "fault":
             code = _DOWNLOAD_FAULTS.get(url.split("://", 1)[1])

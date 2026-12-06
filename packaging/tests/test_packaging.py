@@ -321,7 +321,15 @@ class BuildLockTests(unittest.TestCase):
     engine's real import surface, not to one hand-picked package.
     """
 
-    RUNTIME_DEPENDENCIES = ("lxml", "numpy", "pillow", "playwright", "trafilatura", "yt-dlp")
+    RUNTIME_DEPENDENCIES = (
+        "lxml",
+        "numpy",
+        "pillow",
+        "playwright",
+        "sherpa-onnx",
+        "trafilatura",
+        "yt-dlp",
+    )
 
     @staticmethod
     def requirements() -> list[str]:
@@ -361,6 +369,13 @@ class BuildLockTests(unittest.TestCase):
             item
             for item in project["optional-dependencies"]["test"]
             if Requirement(item).name in {"numpy", "pillow"}
+        )
+        # The packaged sidecar ships the SenseVoice runtime: the ASR extra is a
+        # build dependency, not an optional install on the user's machine.
+        declared.extend(
+            item
+            for item in project["optional-dependencies"]["asr"]
+            if Requirement(item).name == "sherpa-onnx"
         )
         return {Requirement(item).name: item for item in declared}
 

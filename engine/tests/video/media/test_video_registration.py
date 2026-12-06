@@ -299,3 +299,42 @@ def test_dispatcher_product_engine_missing_ffprobe_pauses(monkeypatch, tmp_path)
     dispatcher = build_dispatcher()
     with pytest.raises(CapabilityUnavailable):
         dispatcher.dispatch(local_video_context("probe_media", job_id="no-ffprobe"))
+
+
+def test_audio_context_prefers_platform_language_then_the_job_choice():
+    from transly_engine.pipelines.registrations import video as video_mod
+    from transly_engine.video.resolve import MediaInfo
+
+    def media(language: str | None) -> MediaInfo:
+        return MediaInfo(
+            kind="link",
+            title="t",
+            duration_ms=1000,
+            language=language,
+            subtitles=(),
+            automatic_captions=(),
+            bitmap_subtitle_tracks=(),
+            audio_formats=(),
+        )
+
+    def context(source_lang: str) -> FakeContext:
+        return FakeContext(
+            stage="vad",
+            payload={"source_lang": source_lang},
+            input_refs=(),
+            options={"output_format": "none"},
+            job_id="audio-lang",
+        )
+
+    job = "audio-lang"
+    # Platform metadata wins when it names the spoken language.
+    video_mod._JOBS[job] = video_mod._Job(info=media("zh-Hans"), audio_path=Path("/tmp/a.wav"))
+    assert video_mod._audio_context(context("ja")).payload["source_lang"] == "zh-Hans"
+
+    # Without metadata the language the user chose for this Job decides.
+    video_mod._JOBS[job] = video_mod._Job(info=media(None), audio_path=Path("/tmp/a.wav"))
+    assert video_mod._audio_context(context("ja")).payload["source_lang"] == "ja"
+
+    # `und` means no preference; the detected language takes over.
+    assert video_mod._audio_context(context("und")).payload["source_lang"] == "auto"
+    video_mod._JOBS.pop(job)

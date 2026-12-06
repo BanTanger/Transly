@@ -317,3 +317,30 @@ def test_fixture_seam_requires_the_engine_argument(tmp_path):
     run = AsrRun(model_assets=resolve_model_assets(Path("/nonexistent-models")))
     with pytest.raises(MissingModelError):
         run_transcribe_stage(run, FIXTURE_ROOT / "zh.wav", "zh")
+
+
+# --- multilingual fallback --------------------------------------------------
+
+
+def test_turbo_language_falls_back_to_the_shipped_sensevoice(monkeypatch, tmp_path):
+    # Only the multilingual SenseVoice weights are installed. A language it
+    # covers must transcribe with it instead of pausing on a missing turbo.
+    assets = _granted_assets(tmp_path, {"silero-vad-onnx"})
+    monkeypatch.setattr(ModelAssets, "require_sensevoice", lambda self: tmp_path)
+    seen: dict[str, object] = {}
+
+    def fake(normalized, model_dir, chunks):
+        seen["model_dir"] = model_dir
+        return []
+
+    monkeypatch.setattr("transly_engine.asr.transcribe._real_sensevoice", fake)
+    normalized = normalize_media(FIXTURE_ROOT / "ja.wav")
+    assert run_transcribe(normalized, [], assets, FIXTURE_ROOT / "ja.wav", None, "ja") == []
+    assert seen["model_dir"] == tmp_path
+
+
+def test_language_outside_sensevoice_still_pauses_without_turbo(monkeypatch, tmp_path):
+    assets = _granted_assets(tmp_path, {"silero-vad-onnx"})
+    normalized = normalize_media(FIXTURE_ROOT / "ja.wav")
+    with pytest.raises(MissingModelError):
+        run_transcribe(normalized, [], assets, FIXTURE_ROOT / "ja.wav", None, "ru")

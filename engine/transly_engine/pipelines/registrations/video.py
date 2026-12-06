@@ -471,7 +471,16 @@ def _audio_context(context: Any) -> Any:
     job = _job(context)
     if job.audio_path is None:
         raise CapabilityUnavailable("no audio was downloaded or extracted for this job")
-    source_lang = job.info.language or "auto"
+    # The platform metadata wins when it names the spoken language; otherwise
+    # the language the user chose for this Job decides. `und`/`auto` mean the
+    # caller has no preference, and SenseVoice's language ID takes over.
+    requested = None
+    payload = getattr(context, "payload", None)
+    if isinstance(payload, Mapping):
+        candidate = payload.get("source_lang")
+        if isinstance(candidate, str) and candidate not in {"", "und", "auto"}:
+            requested = candidate
+    source_lang = job.info.language or requested or "auto"
     return replace(
         context,
         payload={
