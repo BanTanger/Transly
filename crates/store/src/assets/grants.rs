@@ -334,9 +334,13 @@ impl FileGrants {
             GrantRecord::File { .. } => return Err(GrantError::NotDirectory),
         };
         // The path must still resolve to the granted directory, and the open
-        // handle must still be that same directory.
+        // handle must still be that same directory. Windows has no directory
+        // handle in this module, so it re-reads the path metadata instead.
         let path_metadata = fs::metadata(&canonical_root).map_err(source_error)?;
+        #[cfg(unix)]
         let handle_metadata = handle.metadata().map_err(source_error)?;
+        #[cfg(not(unix))]
+        let handle_metadata = fs::metadata(&canonical_root).map_err(source_error)?;
         if !path_metadata.is_dir() || !handle_metadata.is_dir() {
             return Err(GrantError::NotDirectory);
         }
