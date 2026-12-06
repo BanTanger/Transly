@@ -155,12 +155,16 @@ A hold is a began/changed stream with no terminal phase: nothing deletes until
 step 4 for up to 1.8s, then the watchdog springs it back. Delete is a soft
 delete; assert on the visible count and `hidden_job`, not `count(*) FROM job`.
 
-### Dropping a browser image
+### Dropping a browser image, link or text
 
-A browser starts an image drag as a file promise: the native drop has no path.
-Rust reads `public.png` from the drag pasteboard through `transly://drop/stage`
-and stages a temp PNG under the app cache; the launcher then creates a normal
-image Job. Prove it with a real drag:
+A browser starts a drag with no file path. `transly://drop/stage` reads the
+live drag pasteboard and answers one of three: `path` for a promised image
+(staged as a temp PNG under the app cache), `url` for a dragged link, `text`
+for a dragged selection. The launcher then runs the same creator a picked
+file, a pasted link or a typed sentence would, and raises its own window so the
+inactive WebView repaints.
+
+Prove the image path with a real drag:
 
 1. Serve an image and open it in Safari:
    `python3 -m http.server 8765 --directory /tmp` and
@@ -175,6 +179,11 @@ image Job. Prove it with a real drag:
 5. A following `MODEL_UNAVAILABLE` error is the OCR model install gate, not a
    drop rejection. Install a model or report the gate; do not count it as a
    drop failure.
+
+A dragged link or text follows the same steps. Assert a `链接`/`视频` Job for a
+link and a `文本` Job for a dragged sentence, that the composer error row stays
+hidden, and that `osascript -e 'tell application "System Events" to get name of
+first process whose frontmost is true'` prints `transly-app` after the drop.
 
 `ax drag` is not ownership-guarded because the drag starts in another app.
 
