@@ -2097,7 +2097,8 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         return persist(host, job);
     }
 
-    let profile = profile_for_job(host, job)?;
+    let profile =
+        profile_for_job(host, job).map_err(|failure| failure.at_stage(Stage::Translate))?;
     let gate = ProviderGate {
         cloud_enabled: host.cloud_enabled_effective(),
         selected_profile_id: profile.id.clone(),

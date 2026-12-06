@@ -1426,27 +1426,13 @@ pub(crate) fn create_video_job(
     video
         .validate()
         .map_err(|_| JobFailure::invalid("input_ref.video"))?;
-    let record = host.db.get_settings().map_err(JobFailure::from)?;
-    let settings = record
-        .as_ref()
-        .map(|record| record.value.clone())
-        .unwrap_or_default();
-    let target_lang = options_args
-        .target_lang
-        .clone()
-        .or_else(|| Some(settings.target_lang.clone()))
-        .ok_or_else(|| JobFailure::invalid("options.target_lang"))?;
-    if target_lang.is_unknown() {
-        return Err(JobFailure::invalid("options.target_lang"));
-    }
-    let quality = options_args.quality.unwrap_or(settings.quality);
-    let rerun_nonce = match &options_args.rerun_nonce {
-        Some(nonce) if nonce.is_empty() || nonce.len() > 128 => {
-            return Err(JobFailure::invalid("options.rerun_nonce"));
-        }
-        Some(nonce) => Some(nonce.clone()),
-        None => None,
-    };
+    // A video Job pins the same profile snapshot every other pipeline does.
+    // Without it the download/ASR run, then `translate` finds neither the Job's
+    // profile nor an in-memory selection and the whole Job dies with
+    // `error.provider_disabled` after paying for the media work.
+    let source_lang_value = source_lang.clone().unwrap_or_else(und_lang);
+    let resolved = resolve_options(host, &options_args, &source_lang_value, None)?;
+    let target_lang = resolved.options.target_lang.clone();
 
     let origin = video_origin(&video);
     let document_id = new_id();
@@ -1456,24 +1442,7 @@ pub(crate) fn create_video_job(
         source_lang.as_ref(),
         &target_lang,
     )?;
-    let options = JobOptions {
-        quality,
-        target_lang: target_lang.clone(),
-        provider_profile_id: None,
-        source_lang: source_lang.clone(),
-        output_format: OutputFormat::None,
-        bilingual: false,
-        polish: false,
-        allow_stale_user: false,
-        rerun_nonce,
-        selected_segment_ids: Vec::new(),
-        keyword_rules_version: keyword_rules_version(),
-        pipeline_schema_version: 1,
-    };
-    options
-        .validate()
-        .map_err(|_| JobFailure::invalid("options"))?;
-    let options_fingerprint = options_digest(&options);
+    let options_fingerprint = options_digest(&resolved.options);
     let idempotency_key = idempotency_digest(
         &client_request_id,
         &document_id,
@@ -1491,65 +1460,18 @@ pub(crate) fn create_video_job(
     }
 
     let created_at = now();
-    let execution = sha256_str(&format!("video.execution.v1:{}", input_fingerprint.as_str()));
-    let job = Job {
-        id: new_id(),
-        document_id: Some(document_id.clone()),
-        pipeline: Pipeline::VideoLink,
-        state: JobState::Queued,
-        stage: Stage::ProbeMedia,
-        attempt: 1,
-        generation: 1,
-        client_request_id: client_request_id.clone(),
-        idempotency_key: idempotency_key.clone(),
-        input_fingerprint: input_fingerprint.clone(),
-        options_fingerprint: options_fingerprint.clone(),
-        provider_profile_id: None,
-        provider_profile_revision: None,
-        execution_fingerprint: execution.clone(),
-        execution: JobExecution {
-            requested_fingerprint: execution.clone(),
-            attempts: vec![JobAttempt {
-                attempt: 1,
-                generation: 1,
-                effective_fingerprint: execution,
-                model_asset_id: None,
-                model_manifest_hash: None,
-                model_file_hashes: Vec::new(),
-                parameters: JobAttemptParameters {
-                    runtime: None,
-                    defaults: provider_defaults(),
-                    quality,
-                },
-                reason: AttemptReason::Initial,
-                committed_any: false,
-            }],
-        },
-        options: options.clone(),
-        checkpoint: JobCheckpoint {
-            version: 1,
-            stage: Stage::ProbeMedia,
-            input_fingerprint: input_fingerprint.clone(),
-            options_fingerprint: options_fingerprint.clone(),
-            document_revision: Some(1),
-            committed_units: Vec::new(),
-            asr: None,
-            volatile_input_required: false,
-        },
-        progress: Progress {
-            completed: 0,
-            total: None,
-            unit: ProgressUnit::Segment,
-        },
-        warnings: Vec::new(),
-        error: None,
-        cancel_requested: false,
-        terminal_outcome: None,
-        event_seq: 0,
-        created_at: created_at.clone(),
-        updated_at: created_at.clone(),
-        finished_at: None,
-    };
+    let job = new_job(
+        document_id.clone(),
+        client_request_id.clone(),
+        idempotency_key.clone(),
+        input_fingerprint.clone(),
+        &resolved.options,
+        &resolved,
+        Pipeline::VideoLink,
+        Stage::ProbeMedia,
+        Some(1),
+        created_at.clone(),
+    );
     let document = Document {
         id: document_id.clone(),
         kind: DocumentKind::Video,
@@ -2180,6 +2102,82 @@ mod tests {
         }))
         .expect("video ref");
         assert_eq!(video_title(&video), "BV1Wb1czGEh2");
+    }
+
+    /// A video Job pays for download and ASR before its translate tail runs.
+    /// Without a pinned profile the tail dies with `error.provider_disabled`
+    /// after that work, which is exactly what a desktop Job hit when its Job
+    /// row stored `provider_profile_id = NULL`.
+    #[test]
+    fn create_video_job_pins_the_default_provider_profile() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let root = tempfile::tempdir().expect("data root");
+        let host = crate::jobs::JobHost::open_hermetic(
+            crate::jobs::JobHostConfig::new(
+                root.path().to_path_buf(),
+                EngineLaunch::new("python3"),
+            )
+            .with_workspace(workspace.path())
+            .without_worker()
+            .with_provider_credential(transly_runtime::llm::ProviderCredential::new(
+                "test-token",
+            ))
+            .with_cloud_enabled(true),
+        )
+        .expect("hermetic host");
+        std::mem::forget(root);
+        let profile = cloud_profile();
+        host.host()
+            .db
+            .insert_provider_profile(profile.clone())
+            .expect("profile");
+        let mut settings = transly_core::Settings::default();
+        settings.cloud_enabled = true;
+        host.host()
+            .db
+            .write_settings(1, Some(profile.id.clone()), settings, now())
+            .expect("settings");
+
+        let video: InputVideoRef = serde_json::from_value(serde_json::json!({
+            "type": "video",
+            "url": "https://www.bilibili.com/video/BV1Wb1czGEh2/",
+            "browser": "none",
+            "profile_ref": "none",
+            "media_path": null,
+        }))
+        .expect("video ref");
+        let summary = create_video_job(
+            host.host().as_ref(),
+            Id::try_from(uuid::Uuid::now_v7().to_string()).expect("request id"),
+            None,
+            OptionsArgs::default(),
+            video,
+        )
+        .expect("video job");
+
+        let job = host
+            .host()
+            .db
+            .get_job_entity(&summary.id)
+            .expect("job entity");
+        assert_eq!(job.pipeline, Pipeline::VideoLink);
+        assert_eq!(job.provider_profile_id, Some(profile.id.clone()));
+        assert_eq!(
+            job.provider_profile_revision,
+            Some(profile.revision),
+            "the Job pins the profile revision it was created with"
+        );
+        assert_eq!(
+            job.options.provider_profile_id,
+            Some(profile.id.clone()),
+            "the frozen options carry the same snapshot"
+        );
+        assert_eq!(
+            job.execution.attempts[0].parameters.defaults.max_tokens,
+            profile.defaults.max_tokens,
+            "the attempt parameters come from the profile, not the placeholder"
+        );
+        host.shutdown();
     }
 
     fn cloud_profile() -> ProviderProfile {
