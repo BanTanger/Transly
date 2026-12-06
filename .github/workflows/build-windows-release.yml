@@ -58,7 +58,18 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Install the Tauri CLI
-        run: cargo install tauri-cli --version "^2"
+        shell: pwsh
+        run: |
+          $tag = "tauri-cli-v2.13.0"
+          $archive = Join-Path $env:RUNNER_TEMP "cargo-tauri.zip"
+          $expanded = Join-Path $env:RUNNER_TEMP "cargo-tauri"
+          $url = "https://github.com/tauri-apps/tauri/releases/download/$tag/cargo-tauri-x86_64-pc-windows-msvc.zip"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $expanded -Force
+          $bin = Join-Path $env:USERPROFILE ".cargo\bin"
+          New-Item -ItemType Directory -Force -Path $bin | Out-Null
+          Copy-Item (Join-Path $expanded "cargo-tauri.exe") (Join-Path $bin "cargo-tauri.exe") -Force
+          & (Join-Path $bin "cargo-tauri.exe") --version
 
       - name: Stage the Windows llama.cpp runtime
         shell: pwsh
