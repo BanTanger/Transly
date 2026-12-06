@@ -1,8 +1,12 @@
 /**
- * The launcher surface: one input-first home. The page opens on a large
- * question, a 760px input card and the six input modes; pasting text or picking
- * a source starts one Job, the progress card expands in place, and a finished
- * Job takes over the whole window as a result document.
+ * The launcher surface: a home view and a per-mode workspace.
+ *
+ * The home is input-first: a large question, a 760px composer, the six input
+ * modes, the full translation-task list and the keyboard hints. Clicking a mode
+ * chip or a task row opens the workspace for that mode: a left task rail
+ * (grouped today/earlier), a center that shows one of the six create panels,
+ * the live Job card or the result document, and a right rail that picks the
+ * target language for new tasks and the current task's language pair.
  *
  * One running Job owns one `DocumentStore` once its `document_id` is known; the
  * store is the single source for progress patches and for the paged result
@@ -51,7 +55,12 @@ export interface LauncherMountContext extends MountContext {
 }
 
 type ModeId = "subtitle" | "audio" | "link" | "speech" | "screen" | "video";
-type View = "input" | "document";
+
+/** `view` decides home vs workspace; only one is ever visible. */
+type View = "home" | "workspace";
+
+/** `center` only means something in the workspace: exactly one surface shows. */
+type Center = "empty" | "create" | "job" | "document";
 
 interface ModeSpec {
   readonly id: ModeId;
@@ -69,7 +78,7 @@ const MODES: readonly ModeSpec[] = [
 
 /**
  * One mode owns one Job pipeline. `list_jobs` reports the pipeline and the
- * document kind, so a mode queue is filtered locally instead of asking the
+ * document kind, so a mode group is filtered locally instead of asking the
  * backend for a second command.
  */
 const MODE_PIPELINE: Record<ModeId, Pipeline> = {
@@ -93,15 +102,6 @@ const KIND_MODE: Partial<Record<DocumentKind, ModeId>> = {
   text: "link",
 };
 
-const MODE_ICON: Record<ModeId, string> = {
-  subtitle: "▤",
-  audio: "♪",
-  link: "↗",
-  speech: "◉",
-  screen: "▣",
-  video: "▶",
-};
-
 /** Header actions and mode chips draw inline line icons; the paths live here. */
 const ICON_PATHS = {
   clock: '<circle cx="8" cy="8" r="6"/><path d="M8 4.6v3.8l2.4 1.4"/>',
@@ -120,7 +120,7 @@ const ICON_PATHS = {
 
 type IconName = keyof typeof ICON_PATHS;
 
-/** The chip and the recent thumb use the same icon for one mode. */
+/** The task rows and the mode chips use the same icon for one mode. */
 const MODE_ICON_NAME: Record<ModeId, IconName> = {
   subtitle: "captions",
   audio: "audio",
@@ -144,13 +144,14 @@ const BACKED_BY_SOURCES: ReadonlySet<ModeId> = new Set<ModeId>([
   "video",
 ]);
 
-const LANG_CHIP_LABELS: Record<string, string> = {
-  "zh-Hans": "中文",
-  ja: "日本語",
-  en: "English",
-};
+/** The three target languages the right rail offers for new tasks. */
+const LANG_OPTIONS: readonly { readonly value: string; readonly label: string }[] = [
+  { value: "zh-Hans", label: "中文" },
+  { value: "ja", label: "日本語" },
+  { value: "en", label: "English" },
+];
 
-/** Short language pair label for one recent card. */
+/** Short language pair label for one task row. */
 const LANG_SHORT_LABELS: Record<string, string> = {
   ja: "日语",
   en: "英语",
@@ -242,25 +243,42 @@ function remedyFor(error: SourceFailure): string {
   return error.retryable ? " · 可以重试" : "";
 }
 
+/** Newest first by `updated_at`; the backend orders the same way. */
+function newestFirst(left: JobSummary, right: JobSummary): number {
+  return right.updated_at.localeCompare(left.updated_at);
+}
+
+/** Local calendar day, so the 今天 / 更早 split matches what the user sees. */
+function isToday(job: JobSummary): boolean {
+  const date = new Date(job.updated_at);
+  const now = new Date();
+  return (
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  );
+}
+
 export function mountLauncher(context: LauncherMountContext): Unmount {
   const { root, ipc, settings } = context;
   const sources: SourceClient | undefined = context.sources;
+  const edits = context.edits;
   const disposers: Unmount[] = [];
   root.textContent = "";
   root.dataset["feature"] = "launcher";
 
   const shell = element("div", "launcher");
-  shell.dataset["view"] = "input";
+  shell.dataset["view"] = "home";
 
-  // --- title bar: app name on the left, global actions on the right. macOS
-  // traffic lights sit in the 80px gutter the CSS reserves. ---
+  // --- title bar: the workspace back button, app name, then global actions.
+  // macOS traffic lights sit in the 80px gutter the CSS reserves. ---
   const header = element("header", "launcher-header");
-  const titlebarLabel = element("div", "launcher-titlebar-label");
-  titlebarLabel.append(element("span", "launcher-appname", "Transly 译界"));
-  const homeButton = element("button", "launcher-ghost launcher-back", "← 返回");
+  const homeButton = element("button", "launcher-ghost launcher-back", "返回首页");
   homeButton.type = "button";
   homeButton.setAttribute("data-testid", "launcher-home");
   homeButton.hidden = true;
+  const titlebarLabel = element("div", "launcher-titlebar-label");
+  titlebarLabel.append(element("span", "launcher-appname", "Transly 译界"));
   const headerActions = element("div", "launcher-actions");
   const historyButton = element("button", "launcher-icon-button");
   historyButton.type = "button";
@@ -275,13 +293,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   settingsButton.setAttribute("aria-label", "设置");
   settingsButton.title = "设置（⌘,）";
   settingsButton.append(icon("sliders"));
-  const langChip = element("span", "launcher-lang-chip", "中文");
-  headerActions.append(historyButton, settingsButton, langChip);
+  headerActions.append(historyButton, settingsButton);
   header.append(homeButton, titlebarLabel, headerActions);
 
-  // --- home surface: centered hero + composer, six modes, keyboard hints ---
-  const column = element("div", "launcher-column");
-  const home = element("div", "launcher-main");
+  // --- home surface: centered hero + composer, six modes, task list, hints ---
+  const homeView = element("div", "launcher-home");
   const hero = element("div", "launcher-hero");
   const heading = element("h1", "launcher-title", "要翻什么？");
   const lede = element("p", "launcher-lede", "粘贴链接、拖入文件，或直接说一句话。");
@@ -332,21 +348,15 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     modeButtons.set(mode.id, button);
   }
 
-  // --- one queue block per mode: the tasks this source owns, running first ---
-  function queueBlock(mode: ModeId): {
-    section: HTMLElement;
-    list: HTMLUListElement;
-    empty: HTMLElement;
-  } {
-    const section = element("div", "launcher-queue");
-    const head = element("div", "launcher-queue-head");
-    head.append(element("h3", "launcher-queue-title", "任务队列"));
-    const list = element("ul", "launcher-queue-list");
-    list.setAttribute("data-testid", `mode-queue-${mode}`);
-    const empty = element("p", "launcher-queue-empty", "这个来源还没有任务。");
-    section.append(head, list, empty);
-    return { section, list, empty };
-  }
+  // --- home task list: every known Job, newest first ---
+  const homeTasks = element("section", "launcher-tasks");
+  const tasksHead = element("div", "launcher-tasks-head");
+  const tasksCount = element("span", "launcher-tasks-count");
+  tasksHead.append(element("h2", "launcher-tasks-title", "翻译任务"), tasksCount);
+  const homeList = element("ul", "launcher-task-list");
+  homeList.setAttribute("data-testid", "home-task-list");
+  const homeEmpty = element("p", "launcher-tasks-empty", "还没有翻译任务。");
+  homeTasks.append(tasksHead, homeList, homeEmpty);
 
   /** One optional file source: picking a path never starts a Job by itself. */
   function fileSource(
@@ -369,7 +379,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const pendingPath: Partial<Record<ModeId, string>> = {};
   let pendingScreen: { kind: "image" | "pdf"; path: string } | null = null;
 
-  // --- mode panels (one open at a time; disabled modes get none) ---
+  // --- mode panels (one open at a time in the workspace center) ---
   const subtitlePanel = element("section", "launcher-mode-panel");
   subtitlePanel.dataset["mode"] = "subtitle";
   subtitlePanel.setAttribute("data-testid", "mode-panel-subtitle");
@@ -382,14 +392,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   subtitleRun.type = "button";
   subtitleRun.setAttribute("data-testid", "subtitle-run");
   subtitleRun.disabled = true;
-  const subtitleQueue = queueBlock("subtitle");
   subtitlePanel.append(
     element("h2", "launcher-section-title", "字幕"),
     element("p", "launcher-note", "可先挑一个 .srt 文件，再提交翻译；译文按原时间轴排好。"),
     subtitleFile.row,
     subtitleRun,
     subtitleStatus,
-    subtitleQueue.section,
   );
 
   const audioPanel = element("section", "launcher-mode-panel");
@@ -404,14 +412,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   audioRun.type = "button";
   audioRun.setAttribute("data-testid", "audio-run");
   audioRun.disabled = true;
-  const audioQueue = queueBlock("audio");
   audioPanel.append(
     element("h2", "launcher-section-title", "音频"),
     element("p", "launcher-note", "可先挑一个音频文件，再提交转写与翻译；不会改动原文件。"),
     audioFile.row,
     audioRun,
     audioStatus,
-    audioQueue.section,
   );
 
   const videoPanel = element("section", "launcher-mode-panel");
@@ -438,7 +444,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   videoRun.setAttribute("data-testid", "video-run");
   const videoActions = element("div", "launcher-row");
   videoActions.append(videoRun);
-  const videoQueue = queueBlock("video");
   videoPanel.append(
     element("h2", "launcher-section-title", "视频"),
     element("p", "launcher-note", "粘贴视频链接，或选择本地文件；链接与本地文件二选一。"),
@@ -446,7 +451,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     videoPickRow,
     videoError,
     videoActions,
-    videoQueue.section,
   );
 
   const linkPanel = element("section", "launcher-mode-panel");
@@ -466,21 +470,18 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   linkRun.setAttribute("data-testid", "link-run");
   const linkActions = element("div", "launcher-row");
   linkActions.append(linkRun);
-  const linkQueue = queueBlock("link");
   linkPanel.append(
     element("h2", "launcher-section-title", "链接"),
     element("p", "launcher-note", "粘贴一个网页链接，正文会抽出来翻译。"),
     linkUrl,
     linkError,
     linkActions,
-    linkQueue.section,
   );
 
   const speechPanel = element("section", "launcher-mode-panel");
   speechPanel.dataset["mode"] = "speech";
   speechPanel.setAttribute("data-testid", "mode-panel-speech");
   speechPanel.hidden = true;
-  const speechQueue = queueBlock("speech");
   speechPanel.append(element("h2", "launcher-section-title", "语音"));
   if (context.speechRoot !== undefined) {
     // The speech feature owns its own UI and behavior; the launcher only hosts
@@ -491,7 +492,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       element("p", "launcher-note", "这个窗口没有接入语音面板，录音入口在桌面端可用。"),
     );
   }
-  speechPanel.append(speechQueue.section);
 
   const screenPanel = element("section", "launcher-mode-panel");
   screenPanel.dataset["mode"] = "screen";
@@ -518,14 +518,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   screenRun.type = "button";
   screenRun.setAttribute("data-testid", "screen-run");
   screenRun.disabled = true;
-  const screenQueue = queueBlock("screen");
   screenPanel.append(
     element("h2", "launcher-section-title", "屏幕"),
     element("p", "launcher-note", "截图翻译读取你框选的区域；划词翻译读取当前选中的文字。也可以先挑图片/PDF，再提交。"),
     screenActions,
     screenRun,
     screenStatus,
-    screenQueue.section,
   );
 
   for (const panel of [
@@ -539,7 +537,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     modeSections.set(panel.dataset["mode"] as ModeId, panel);
   }
 
-  // --- job card, in place between the modes and the recent list ---
+  // --- job card, shown only while the workspace center is `job` ---
   const jobCard = element("section", "launcher-job");
   jobCard.setAttribute("data-testid", "job-card");
   jobCard.hidden = true;
@@ -564,12 +562,86 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   cancelButton.setAttribute("data-testid", "job-cancel");
   jobCard.append(jobHead, jobBar, jobError, cancelButton);
 
-  // --- recent: the three latest Jobs, as cards under the modes ---
-  const recent = element("section", "launcher-recent");
-  recent.hidden = true;
-  const historyList = element("ul", "launcher-recent-list");
-  historyList.setAttribute("data-testid", "history-list");
-  recent.append(historyList);
+  const documentRoot = element("div", "launcher-document");
+  documentRoot.hidden = true;
+
+  // --- workspace empty state: the mode owns no task yet ---
+  const emptyState = element("div", "launcher-workspace-empty");
+  emptyState.setAttribute("data-testid", "workspace-empty");
+  emptyState.hidden = true;
+  const emptyCreate = element("button", "launcher-primary", "新建任务");
+  emptyCreate.type = "button";
+  emptyCreate.setAttribute("data-testid", "workspace-empty-new");
+  emptyState.append(element("p", "launcher-workspace-empty-text", "这个分类还没有任务。"), emptyCreate);
+
+  // --- workspace center: panel host, job card, document, empty state ---
+  const panelHost = element("div", "launcher-panel-host");
+  panelHost.append(
+    subtitlePanel,
+    audioPanel,
+    linkPanel,
+    videoPanel,
+    speechPanel,
+    screenPanel,
+  );
+  const createBar = element("div", "launcher-create-bar");
+  const cancelCreateButton = element("button", "launcher-ghost", "取消");
+  cancelCreateButton.type = "button";
+  cancelCreateButton.setAttribute("data-testid", "workspace-cancel-create");
+  createBar.append(cancelCreateButton);
+  const centerRoot = element("div", "launcher-center");
+  centerRoot.dataset["center"] = "empty";
+  centerRoot.append(panelHost, createBar, jobCard, documentRoot, emptyState);
+
+  // --- workspace left rail: mode label, new task, grouped task list ---
+  const railHead = element("div", "launcher-rail-head");
+  const railModeLabel = element("h2", "launcher-rail-title");
+  const railCount = element("span", "launcher-rail-count");
+  railHead.append(railModeLabel, railCount);
+  const newTaskButton = element("button", "launcher-ghost launcher-rail-new", "新建任务");
+  newTaskButton.type = "button";
+  newTaskButton.setAttribute("data-testid", "workspace-new");
+  const railScroll = element("div", "launcher-rail-scroll");
+
+  const todayGroup = element("section", "launcher-rail-group");
+  todayGroup.append(element("h3", "launcher-rail-group-title", "今天"));
+  const todayList = element("ul", "launcher-rail-list");
+  todayList.setAttribute("data-testid", "workspace-group-today");
+  todayGroup.append(todayList);
+  const earlierGroup = element("section", "launcher-rail-group");
+  earlierGroup.append(element("h3", "launcher-rail-group-title", "更早"));
+  const earlierList = element("ul", "launcher-rail-list");
+  earlierList.setAttribute("data-testid", "workspace-group-earlier");
+  earlierGroup.append(earlierList);
+  const railEmpty = element("p", "launcher-rail-empty", "还没有任务。");
+  railScroll.append(todayGroup, earlierGroup, railEmpty);
+
+  const leftRail = element("aside", "launcher-rail launcher-rail-left");
+  leftRail.append(railHead, newTaskButton, railScroll);
+
+  // --- workspace right rail: target language and retranslation ---
+  const rightRail = element("aside", "launcher-rail launcher-rail-right");
+  rightRail.append(element("h2", "launcher-section-title", "目标语言"));
+  const langOptions = element("div", "launcher-lang-options");
+  const langButtons = new Map<string, HTMLButtonElement>();
+  for (const option of LANG_OPTIONS) {
+    const button = element("button", "launcher-lang-option", option.label);
+    button.type = "button";
+    button.dataset["lang"] = option.value;
+    button.setAttribute("data-testid", `workspace-target-${option.value}`);
+    button.setAttribute("aria-pressed", "false");
+    langOptions.append(button);
+    langButtons.set(option.value, button);
+  }
+  const pairLine = element("p", "launcher-pair", "未选择任务");
+  pairLine.setAttribute("data-testid", "workspace-pair");
+  const langStatus = element("p", "launcher-status");
+  langStatus.setAttribute("data-testid", "workspace-lang-status");
+  langStatus.setAttribute("role", "status");
+  rightRail.append(langOptions, pairLine, langStatus);
+
+  const workspace = element("div", "launcher-workspace");
+  workspace.append(leftRail, centerRoot, rightRail);
 
   // Real keycaps, matching the prototype's hint row.
   const hintChip = (key: string, label: string): HTMLElement => {
@@ -587,26 +659,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   );
 
   const homeInner = element("div", "launcher-main-inner");
-  homeInner.append(
-    hero,
-    inputView,
-    inputError,
-    modes,
-    subtitlePanel,
-    audioPanel,
-    linkPanel,
-    videoPanel,
-    speechPanel,
-    screenPanel,
-    jobCard,
-    recent,
-    hint,
-  );
-  home.append(homeInner);
-
-  const documentRoot = element("div", "launcher-document");
-  documentRoot.hidden = true;
-  column.append(home, documentRoot);
+  homeInner.append(hero, inputView, inputError, modes, homeTasks, hint);
+  homeView.append(homeInner);
 
   // --- glossary and history overlays (T23) ---
   // The app layer builds the descriptors and only offers one whose client is
@@ -626,12 +680,14 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   // a history overlay exists to open.
   historyButton.hidden = !overlays.some((overlay) => overlay.spec.id === "history");
 
-  shell.append(header, column);
+  shell.append(header, homeView, workspace);
   root.append(shell);
 
   let currentSettings: Settings | null = null;
-  let view: View = "input";
-  let openMode: ModeId | null = null;
+  let view: View = "home";
+  let workspaceMode: ModeId = "subtitle";
+  let workspaceJobId: string | null = null;
+  let center: Center = "empty";
   let activeJob: { id: string; cancelRequested: boolean } | null = null;
   let jobProjection: JobProjection | null = null;
   let jobStore: DocumentStore | null = null;
@@ -643,18 +699,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   let subtitleBusy = false;
   let audioBusy = false;
   // One local projection of `list_jobs` plus the document summary that names
-  // each row. Both the mode queue and the recent cards read this one list, so a
-  // submitted task appears in both places without a second source.
+  // each row. Both the home list and the workspace rail read this one list, so
+  // a submitted task appears in both places without a second source.
   let jobs: readonly JobSummary[] = [];
   const documents = new Map<string, DocumentSummary | null>();
-  const queueBlocks = new Map<ModeId, { list: HTMLUListElement; empty: HTMLElement }>([
-    ["subtitle", subtitleQueue],
-    ["audio", audioQueue],
-    ["link", linkQueue],
-    ["video", videoQueue],
-    ["speech", speechQueue],
-    ["screen", screenQueue],
-  ]);
 
   function effectiveState(state: JobState): JobState {
     if (activeJob?.cancelRequested === true) {
@@ -665,26 +713,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   function isTerminal(state: JobState): boolean {
     return state === "succeeded" || state === "failed" || state === "cancelled";
-  }
-
-  function syncJobCard(): void {
-    jobCard.hidden = view === "document" || (activeJob === null && jobError.hidden);
-  }
-
-  function setView(next: View): void {
-    view = next;
-    shell.dataset["view"] = next;
-    const showDocument = next === "document";
-    home.hidden = showDocument;
-    documentRoot.hidden = !showDocument;
-    homeButton.hidden = !showDocument;
-    // The recent cards live on the home surface; renderRecents() owns whether
-    // they show at all, so a document view never forces them visible.
-    renderRecents();
-    // The overlays belong to the home surface; switching to the result
-    // document closes whichever one is open.
-    if (showDocument) hideOverlay();
-    syncJobCard();
   }
 
   /** Show one overlay at a time; a second click on the same overlay closes it. */
@@ -698,19 +726,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     for (const overlay of overlays) overlay.section.hidden = true;
   }
 
-  /** Open one mode panel, or close it when the same chip is clicked again. */
-  function setOpenMode(mode: ModeId | null): void {
-    openMode = mode;
-    for (const [id, panel] of modeSections) panel.hidden = id !== mode;
-    for (const [id, button] of modeButtons) {
-      if (button.dataset["disabled"] === "true") continue;
-      const active = id === mode;
-      button.dataset["active"] = active ? "true" : "false";
-      button.setAttribute("aria-pressed", active ? "true" : "false");
-    }
-  }
-
-  // --- task rows shared by the mode queues and the bottom dock ---
+  // --- task rows shared by the home list and the workspace rail ---
 
   function documentOf(job: JobSummary): DocumentSummary | null {
     return job.document_id === null ? null : documents.get(job.document_id) ?? null;
@@ -735,14 +751,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     return job.state;
   }
 
-  function progressLabel(job: JobSummary): string {
-    if (activeJob?.id === job.id && jobProjection !== null) {
-      return formatProgress(jobProjection.progress);
-    }
-    const text = formatProgress(job.progress);
-    return text === "0" || text === "0/0" ? "" : text;
-  }
-
   function jobTitle(job: JobSummary): string {
     const doc = documentOf(job);
     if (doc !== null && doc.title.trim() !== "") return doc.title;
@@ -757,26 +765,44 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     return "";
   }
 
-  function taskRow(job: JobSummary): HTMLLIElement {
+  function taskStateLabel(job: JobSummary): string {
+    const state = jobState(job);
+    const label = STATE_LABELS[state] ?? state;
+    if (state === "running" || state === "queued" || state.startsWith("waiting")) {
+      const progress =
+        activeJob?.id === job.id && jobProjection !== null ? jobProjection.progress : job.progress;
+      if (progress.total !== null && progress.total > 0) {
+        const percent = Math.round((progress.completed / progress.total) * 100);
+        return `${label} ${Math.min(100, Math.max(0, percent))}%`;
+      }
+    }
+    return label;
+  }
+
+  function taskRow(job: JobSummary, testId: string, selected: boolean): HTMLLIElement {
     const mode = modeOfJob(job);
     const state = jobState(job);
-    const li = element("li", "launcher-task-row");
-    li.setAttribute("data-testid", "mode-queue-item");
-    li.dataset["jobId"] = job.id;
-    li.dataset["mode"] = mode;
-    li.dataset["state"] = state;
-    if (job.document_id !== null) li.dataset["documentId"] = job.document_id;
-    const icon = element("span", "launcher-task-icon", MODE_ICON[mode]);
-    icon.setAttribute("aria-hidden", "true");
+    const item = element("li");
+    const row = element("button", `launcher-task-row${selected ? " is-selected" : ""}`);
+    row.type = "button";
+    row.setAttribute("data-testid", testId);
+    row.dataset["jobId"] = job.id;
+    row.dataset["mode"] = mode;
+    row.dataset["state"] = state;
+    if (selected) row.setAttribute("aria-current", "true");
+    if (job.document_id !== null) row.dataset["documentId"] = job.document_id;
+    const iconHost = element("span", "launcher-task-icon");
+    iconHost.setAttribute("aria-hidden", "true");
+    iconHost.append(icon(MODE_ICON_NAME[mode], 15));
     const copy = element("span", "launcher-task-copy");
     const title = element("span", "launcher-task-title", jobTitle(job));
-    const meta = element("span", "launcher-task-meta", STATE_LABELS[state] ?? state);
+    const meta = element("span", "launcher-task-meta", taskMeta(job));
     copy.append(title, meta);
-    const progress = progressLabel(job);
     const stateEl = element("span", `launcher-task-state ${stateClass(state)}`.trim());
-    stateEl.textContent = progress === "" ? (STATE_LABELS[state] ?? state) : progress;
-    li.append(icon, copy, stateEl);
-    return li;
+    stateEl.textContent = taskStateLabel(job);
+    row.append(iconHost, copy, stateEl);
+    item.append(row);
+    return item;
   }
 
   function modeLabel(mode: ModeId): string {
@@ -787,8 +813,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     return LANG_SHORT_LABELS[lang] ?? lang;
   }
 
-  /** The card's second line: live progress while it runs, else the language pair. */
-  function recentMeta(job: JobSummary): string {
+  function langLabel(lang: string): string {
+    return LANG_OPTIONS.find((option) => option.value === lang)?.label ?? lang;
+  }
+
+  /** The row's second line: live progress while it runs, else the language pair. */
+  function taskMeta(job: JobSummary): string {
     const state = jobState(job);
     const running =
       state === "running" || state === "queued" || state.startsWith("waiting");
@@ -805,53 +835,94 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     return `${shortLang(doc.source_lang)} → ${shortLang(doc.target_lang)} · ${KIND_LABELS[doc.kind]}`;
   }
 
-  function recentCard(job: JobSummary): HTMLLIElement {
-    const mode = modeOfJob(job);
-    const state = jobState(job);
-    const item = element("li");
-    const card = element("button", "launcher-recent-card");
-    card.type = "button";
-    card.setAttribute("data-testid", "history-item");
-    card.dataset["jobId"] = job.id;
-    card.dataset["state"] = state;
-    const thumb = element("span", "launcher-recent-thumb");
-    thumb.setAttribute("aria-hidden", "true");
-    thumb.append(icon(MODE_ICON_NAME[mode], 15));
-    const copy = element("span", "launcher-task-copy");
-    copy.append(
-      element("span", "launcher-task-title", jobTitle(job)),
-      element("span", "launcher-task-meta", recentMeta(job)),
+  /** The document under the workspace selection, for the pair line. */
+  function selectedDocument(): DocumentSummary | null {
+    const summary = jobStore?.projection.summary ?? null;
+    if (summary !== null) return summary;
+    if (workspaceJobId === null) return null;
+    const job = jobs.find((item) => item.id === workspaceJobId);
+    return job === undefined ? null : documentOf(job);
+  }
+
+  function renderHomeTasks(): void {
+    const rows = [...jobs].sort(newestFirst);
+    homeList.replaceChildren(...rows.map((job) => taskRow(job, "home-task", false)));
+    homeEmpty.hidden = rows.length > 0;
+    tasksCount.textContent = `${rows.length} 条`;
+  }
+
+  function renderWorkspace(): void {
+    const rows = jobs
+      .filter((job) => modeOfJob(job) === workspaceMode)
+      .sort(newestFirst);
+    const today = rows.filter(isToday);
+    const earlier = rows.filter((job) => !isToday(job));
+    todayList.replaceChildren(
+      ...today.map((job) => taskRow(job, "workspace-task", job.id === workspaceJobId)),
     );
-    card.append(thumb, copy);
-    item.append(card);
-    return item;
+    earlierList.replaceChildren(
+      ...earlier.map((job) => taskRow(job, "workspace-task", job.id === workspaceJobId)),
+    );
+    todayGroup.hidden = today.length === 0;
+    earlierGroup.hidden = earlier.length === 0;
+    railEmpty.hidden = rows.length > 0;
+    railModeLabel.textContent = modeLabel(workspaceMode);
+    railCount.textContent = `${rows.length} 个任务`;
   }
 
-  function renderQueues(): void {
-    for (const [mode, block] of queueBlocks) {
-      const rows = jobs
-        .filter((job) => modeOfJob(job) === mode)
-        .sort((left, right) => {
-          const rank = (state: JobState): number =>
-            state === "running" ? 0 : state === "queued" || state === "waiting_resource" ? 1 : 2;
-          return rank(jobState(left)) - rank(jobState(right));
-        })
-        .slice(0, 6);
-      block.list.replaceChildren(...rows.map((job) => taskRow(job)));
-      block.empty.hidden = rows.length > 0;
+  function renderRightRail(): void {
+    const target = currentSettings?.target_lang ?? "zh-Hans";
+    for (const [lang, button] of langButtons) {
+      const active = lang === target;
+      button.dataset["active"] = active ? "true" : "false";
+      button.setAttribute("aria-pressed", active ? "true" : "false");
     }
+    const summary = selectedDocument();
+    pairLine.textContent =
+      summary === null
+        ? "未选择任务"
+        : `${shortLang(summary.source_lang)} → ${shortLang(summary.target_lang)}`;
+    // Retargeting an existing document needs a backend change; the rail is
+    // explicit that this choice applies to new tasks.
+    langStatus.textContent =
+      currentSettings === null ? "" : `新任务将翻译为「${langLabel(target)}」`;
   }
 
-  function renderRecents(): void {
-    const rows = jobs.slice(0, 3);
-    historyList.replaceChildren(...rows.map((job) => recentCard(job)));
-    recent.hidden = view !== "input" || rows.length === 0;
+  /** One render, one source of truth: both views, both rails and both lists. */
+  function render(): void {
+    // The overlays belong to the home surface; opening the workspace closes
+    // whichever one is open (the header can still reopen it).
+    if (view === "workspace" && shell.dataset["view"] !== "workspace") hideOverlay();
+    shell.dataset["view"] = view;
+    homeView.hidden = view !== "home";
+    workspace.hidden = view !== "workspace";
+    homeButton.hidden = view !== "workspace";
+    centerRoot.dataset["center"] = center;
+    panelHost.hidden = center !== "create";
+    createBar.hidden = center !== "create";
+    for (const [id, panel] of modeSections) {
+      panel.hidden = center !== "create" || id !== workspaceMode;
+    }
+    jobCard.hidden = center !== "job";
+    documentRoot.hidden = center !== "document";
+    emptyState.hidden = center !== "empty";
+    for (const [id, button] of modeButtons) {
+      if (button.dataset["disabled"] === "true") continue;
+      const active = view === "workspace" && id === workspaceMode;
+      button.dataset["active"] = active ? "true" : "false";
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+    }
+    renderHomeTasks();
+    renderWorkspace();
+    renderRightRail();
   }
 
   async function refreshJobs(): Promise<void> {
     if (disposed) return;
     try {
-      const page = unwrap(await ipc.call("list_jobs", { limit: 20 }));
+      // The backend clamps `limit` to 100; asking for the cap keeps the list
+      // complete instead of the old three-card preview.
+      const page = unwrap(await ipc.call("list_jobs", { limit: 100 }));
       if (disposed) return;
       const activeRecord =
         activeJob === null ? undefined : jobs.find((job) => job.id === activeJob?.id);
@@ -874,11 +945,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         }),
       );
       if (disposed) return;
-      renderQueues();
-      renderRecents();
+      render();
     } catch {
-      if (disposed) return;
-      recent.hidden = true;
+      // A transient list failure keeps the last rendered rows.
     }
   }
 
@@ -894,7 +963,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   async function focusJob(jobId: string): Promise<void> {
     const job = jobs.find((item) => item.id === jobId);
     if (job === undefined) return;
-    setOpenMode(null);
+    workspaceMode = modeOfJob(job);
+    workspaceJobId = jobId;
+    view = "workspace";
     if (isTerminal(jobState(job)) && job.document_id !== null) {
       await openReadOnlyDocument(job.document_id);
       return;
@@ -908,11 +979,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     }
   }
 
-  function renderLanguageChip(): void {
-    const language = currentSettings === null ? "zh-Hans" : currentSettings.ui_language;
-    langChip.textContent = LANG_CHIP_LABELS[language] ?? "中文";
-  }
-
   async function refreshSettings(): Promise<void> {
     try {
       const value = await settings.get();
@@ -923,7 +989,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       if (disposed) return;
       currentSettings = null;
     }
-    renderLanguageChip();
+    render();
   }
 
   function syncProgressBar(progress: JobProjection["progress"]): void {
@@ -957,7 +1023,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       }
       syncProgressBar(projection.progress);
     }
-    syncJobCard();
   }
 
   function handleJobProjection(projection: JobProjection | null): void {
@@ -978,15 +1043,17 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
             }
           : job,
       );
-      renderQueues();
-      renderRecents();
     }
     renderJobCard(projection);
+    render();
     if (
       projection !== null &&
       projection.state === "succeeded" &&
       activeJob?.cancelRequested !== true &&
-      jobStore !== null
+      jobStore !== null &&
+      view === "workspace" &&
+      workspaceJobId === projection.id &&
+      center === "job"
     ) {
       openDocumentView();
     }
@@ -995,8 +1062,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   function openDocumentView(): void {
     if (disposed || jobStore === null) return;
     closeDocumentUnmount();
-    documentUnmount = mountDocumentView({ root: documentRoot, ipc, store: jobStore, edits: context.edits });
-    setView("document");
+    documentUnmount = mountDocumentView({ root: documentRoot, ipc, store: jobStore, edits });
+    center = "document";
+    render();
   }
 
   function closeDocumentUnmount(): void {
@@ -1018,7 +1086,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     closeJobStore();
     activeJob = null;
     jobProjection = null;
-    jobCard.hidden = true;
     jobError.hidden = true;
     jobBar.hidden = true;
     cancelButton.disabled = false;
@@ -1039,9 +1106,15 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       showJobError(error);
       return;
     }
-    if (jobStore === store && !disposed) {
-      handleJobProjection(store.projection.job);
-    }
+    if (jobStore !== store || disposed) return;
+    // The document kind is the authoritative mode. A freshly created Job has
+    // no summary in `documents` yet, so its pipeline alone cannot tell the
+    // rail which mode it belongs to; converge once the store has opened.
+    const opened = store.projection.summary;
+    if (opened !== null) documents.set(store.documentId, opened);
+    const record = jobs.find((job) => job.id === jobId);
+    if (record !== undefined) workspaceMode = modeOfJob(record);
+    handleJobProjection(store.projection.job);
   }
 
   function onDirectSnapshot(snapshot: JobSummary): void {
@@ -1071,6 +1144,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     closeJobStore();
     jobs = [summary, ...jobs.filter((job) => job.id !== summary.id)];
     activeJob = { id: summary.id, cancelRequested: false };
+    workspaceJobId = summary.id;
+    workspaceMode = modeOfJob(summary);
+    center = "job";
+    view = "workspace";
     jobError.hidden = true;
     handleJobProjection(projectJobSnapshot(summary));
     void refreshJobs();
@@ -1102,7 +1179,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobError.hidden = false;
     jobError.textContent = `失败：${message}`;
     cancelButton.hidden = true;
-    syncJobCard();
+    center = "job";
+    view = "workspace";
+    render();
   }
 
   // --- text: the existing end-to-end flow ---
@@ -1192,7 +1271,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       delete pendingPath[mode];
       file.chosen.textContent = "未选择文件";
       run.disabled = true;
-      setOpenMode(null);
     } catch (error) {
       status.textContent = `未能创建${label}任务：${errorText(error)}`;
       run.disabled = false;
@@ -1226,7 +1304,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       await startJob(summary);
       linkUrl.value = "";
       linkError.hidden = true;
-      setOpenMode(null);
     } catch (error) {
       showLinkError(`未能创建链接任务：${errorText(error)}`);
     } finally {
@@ -1282,7 +1359,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       videoPath = null;
       videoSource.textContent = "";
       videoError.hidden = true;
-      setOpenMode(null);
     } catch (error) {
       showVideoError(`未能创建视频任务：${errorText(error)}`);
     } finally {
@@ -1343,32 +1419,62 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       await startJob(summary);
       pendingScreen = null;
       screenStatus.textContent = "";
-      setOpenMode(null);
     } catch (error) {
       screenStatus.textContent = `未能创建${label}任务：${errorText(error)}`;
       screenRun.disabled = false;
     }
   }
 
+  // --- workspace navigation ---
+
+  /** A mode chip opens that mode's workspace and selects its newest task. */
   function onModeClick(mode: ModeId): void {
     if (modeButtons.get(mode)?.dataset["disabled"] === "true") return;
-    setOpenMode(openMode === mode ? null : mode);
-    if (openMode === mode) {
-      const panel = modeSections.get(mode);
-      if (typeof panel?.scrollIntoView === "function") panel.scrollIntoView({ block: "nearest" });
-      if (mode === "subtitle" || mode === "audio") {
-        const file = mode === "subtitle" ? subtitleFile : audioFile;
-        const path = pendingPath[mode];
-        file.chosen.textContent = path === undefined ? "未选择文件" : fileName(path);
-      }
-    }
+    resetJob();
+    workspaceMode = mode;
+    workspaceJobId = null;
+    center = "empty";
+    view = "workspace";
+    render();
+    const newest = jobs.filter((job) => modeOfJob(job) === mode).sort(newestFirst)[0];
+    if (newest !== undefined) void focusJob(newest.id);
   }
 
   function onHome(): void {
     if (disposed) return;
     resetJob();
-    setView("input");
+    view = "home";
+    render();
     void refreshJobs();
+  }
+
+  /** 新建任务 shows the mode's create panel with no task selected. */
+  function onNewTask(): void {
+    if (disposed) return;
+    resetJob();
+    workspaceJobId = null;
+    center = "create";
+    view = "workspace";
+    render();
+    if (workspaceMode === "subtitle" || workspaceMode === "audio") {
+      const file = workspaceMode === "subtitle" ? subtitleFile : audioFile;
+      const path = pendingPath[workspaceMode];
+      file.chosen.textContent = path === undefined ? "未选择文件" : fileName(path);
+    }
+  }
+
+  /** 取消 in the create view returns to the newest task of the mode, or empty. */
+  function onCancelCreate(): void {
+    if (disposed) return;
+    const newest = jobs.filter((job) => modeOfJob(job) === workspaceMode).sort(newestFirst)[0];
+    resetJob();
+    workspaceJobId = null;
+    if (newest === undefined) {
+      center = "empty";
+      render();
+      return;
+    }
+    void focusJob(newest.id);
   }
 
   async function openReadOnlyDocument(documentId: string): Promise<void> {
@@ -1379,13 +1485,33 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     try {
       await store.open();
     } catch (error) {
+      closeJobStore();
       showJobError(error);
-      setView("input");
       return;
     }
     if (disposed || jobStore !== store) return;
-    documentUnmount = mountDocumentView({ root: documentRoot, ipc, store, edits: context.edits });
-    setView("document");
+    documentUnmount = mountDocumentView({ root: documentRoot, ipc, store, edits });
+    center = "document";
+    render();
+  }
+
+  // --- right rail: target language for new tasks ---
+
+  function onTargetLang(lang: string): Promise<void> {
+    if (disposed || currentSettings === null) return Promise.resolve();
+    const next: Settings = { ...currentSettings, target_lang: lang };
+    return (async (): Promise<void> => {
+      try {
+        const saved = await settings.set(next);
+        if (disposed) return;
+        currentSettings = saved;
+        applyTheme(saved.theme);
+        render();
+      } catch (error) {
+        if (disposed) return;
+        langStatus.textContent = `未能保存目标语言：${errorText(error)}`;
+      }
+    })();
   }
 
   function growInput(): void {
@@ -1419,6 +1545,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const audioPickListener = () => void onPickFile("audio");
   const audioRunListener = () => void onSubmitFileJob("audio");
   const taskClickListener = (event: Event) => onTaskClick(event);
+  const newTaskListener = () => onNewTask();
+  const cancelCreateListener = () => onCancelCreate();
+  const targetLangListeners = new Map<string, () => void>();
+  for (const lang of langButtons.keys()) {
+    targetLangListeners.set(lang, () => void onTargetLang(lang));
+  }
 
   runButton.addEventListener("click", runListener);
   cancelButton.addEventListener("click", cancelListener);
@@ -1440,9 +1572,14 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   subtitleRun.addEventListener("click", subtitleRunListener);
   audioFile.pick.addEventListener("click", audioPickListener);
   audioRun.addEventListener("click", audioRunListener);
-  historyList.addEventListener("click", taskClickListener);
-  for (const block of queueBlocks.values()) {
-    block.list.addEventListener("click", taskClickListener);
+  homeList.addEventListener("click", taskClickListener);
+  railScroll.addEventListener("click", taskClickListener);
+  newTaskButton.addEventListener("click", newTaskListener);
+  emptyCreate.addEventListener("click", newTaskListener);
+  cancelCreateButton.addEventListener("click", cancelCreateListener);
+  for (const [lang, button] of langButtons) {
+    const listener = targetLangListeners.get(lang);
+    if (listener !== undefined) button.addEventListener("click", listener);
   }
   disposers.push(
     () => runButton.removeEventListener("click", runListener),
@@ -1465,10 +1602,15 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => subtitleRun.removeEventListener("click", subtitleRunListener),
     () => audioFile.pick.removeEventListener("click", audioPickListener),
     () => audioRun.removeEventListener("click", audioRunListener),
-    () => historyList.removeEventListener("click", taskClickListener),
+    () => homeList.removeEventListener("click", taskClickListener),
+    () => railScroll.removeEventListener("click", taskClickListener),
+    () => newTaskButton.removeEventListener("click", newTaskListener),
+    () => emptyCreate.removeEventListener("click", newTaskListener),
+    () => cancelCreateButton.removeEventListener("click", cancelCreateListener),
     () => {
-      for (const block of queueBlocks.values()) {
-        block.list.removeEventListener("click", taskClickListener);
+      for (const [lang, button] of langButtons) {
+        const listener = targetLangListeners.get(lang);
+        if (listener !== undefined) button.removeEventListener("click", listener);
       }
     },
   );
@@ -1513,16 +1655,15 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   });
   disposers.push(stopThemeWatch);
 
-  // Queued Jobs are not on the active Job's event channel, so the recent cards
-  // and the mode queues poll the canonical list. The active Job still repaints
-  // from its own events between polls.
+  // The canonical list is polled in both views; it only repaints the lists and
+  // never restarts the selected Job store. The active Job still repaints from
+  // its own events between polls.
   const jobsTimer = window.setInterval(() => {
-    if (!disposed && view === "input") void refreshJobs();
+    if (!disposed) void refreshJobs();
   }, 1500);
   disposers.push(() => window.clearInterval(jobsTimer));
 
-  setOpenMode(null);
-  setView("input");
+  render();
   growInput();
 
   void refreshSettings();

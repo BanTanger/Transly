@@ -1,11 +1,11 @@
-/* Launcher surface: one input-first home, six modes, the in-place Job card, the
-   three latest Jobs and the full-window result document.
+/* Launcher surface: a home view (hero, composer, six modes, the full task
+   list) and a per-mode workspace (left task rail, center content, right
+   language rail) plus the full-window result document.
 
    Every colour, radius, spacing step and duration comes from tokens.css; this
    file never hardcodes a hex, a radius or a duration. The composition mirrors
    docs/ui/transly-demo: a transparent title bar over the theme backdrop, a
-   centered hero + 62px composer, a row of six mode chips, and three recent
-   cards under them. */
+   centered hero + 62px composer, and a row of six mode chips. */
 
 .launcher {
   position: relative;
@@ -64,7 +64,7 @@
   box-shadow: var(--focus-ring);
 }
 
-/* ---- title bar: app name, then the global actions ---- */
+/* ---- title bar: back button, app name, then the global actions ---- */
 
 /* `titleBarStyle: overlay` means macOS traffic lights sit in the left 80px and
    must never overlap the label or the actions. */
@@ -119,16 +119,8 @@
   color: var(--ink);
 }
 
-.launcher-lang-chip {
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--chip);
-  color: var(--ink-2);
-  font-size: var(--text-small);
-}
-
 .launcher-back {
-  margin-right: auto;
+  flex: none;
 }
 
 .launcher-ghost {
@@ -160,38 +152,9 @@
   opacity: 1;
 }
 
-/* ---- the 760px column ---- */
+/* ---- home: the 760px column, vertically centered ---- */
 
-.launcher-column {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  width: 100%;
-  /* 24px edge padding around a 760px content column. */
-  max-width: calc(760px + var(--space-5) * 2);
-  margin-inline: auto;
-  padding: var(--space-4) var(--space-5) var(--space-3);
-  box-sizing: border-box;
-  text-align: center;
-  overflow: hidden;
-}
-
-.launcher[data-view="document"] .launcher-column {
-  max-width: none;
-  padding: 0;
-  overflow: hidden;
-  text-align: left;
-}
-
-.launcher-document {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.launcher-main {
+.launcher-home {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
@@ -204,7 +167,12 @@
   flex-direction: column;
   gap: 24px;
   width: 100%;
-  margin-block: auto;
+  /* 24px edge padding around a 760px content column. */
+  max-width: calc(760px + var(--space-5) * 2);
+  margin: auto;
+  padding: var(--space-4) var(--space-5) var(--space-3);
+  box-sizing: border-box;
+  text-align: center;
 }
 
 /* ---- hero ---- */
@@ -288,6 +256,8 @@
   font-size: 15px;
   line-height: 22px;
   resize: none;
+  /* The home composer's text sits between the "+" and the ⌘↵ edges. */
+  text-align: center;
 }
 
 /* The ring belongs to the 62px composer, never to the inner field. A second
@@ -398,11 +368,315 @@
   opacity: 0.45;
 }
 
+/* ---- home task list: every known Job, newest first ---- */
+
+.launcher-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  text-align: left;
+}
+
+.launcher-tasks-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.launcher-tasks-title {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.launcher-tasks-count {
+  color: var(--muted);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.launcher-task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.launcher-tasks-empty {
+  margin: 0;
+  padding: var(--space-2) 0;
+  color: var(--muted);
+  font-size: var(--text-micro);
+}
+
+.launcher-task-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.launcher-task-row:hover {
+  background: var(--chip);
+}
+
+.launcher-task-row.is-selected {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.launcher-task-icon {
+  display: grid;
+  place-items: center;
+  color: var(--ink-2);
+  line-height: 1;
+}
+
+.launcher-task-row.is-selected .launcher-task-icon {
+  color: var(--accent);
+}
+
+.launcher-task-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.launcher-task-title {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-small);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.launcher-task-meta {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-micro);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.launcher-task-state {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--chip);
+  color: var(--muted);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.launcher-task-state.is-running {
+  color: var(--accent);
+}
+
+.launcher-task-state.is-running::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.launcher-task-state.is-done {
+  color: var(--ink-2);
+}
+
+.launcher-task-state.is-error {
+  color: var(--ink-2);
+}
+
+/* ---- keyboard hints ---- */
+
+.launcher-hint {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-micro);
+}
+
+/* The prototype separates the four global hints with middle dots. */
+.launcher-hint > * + *::before {
+  content: "·";
+  margin-inline-end: var(--space-1);
+  color: var(--muted);
+}
+
+.launcher-hint-chip,
+.launcher-hint-plain {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.launcher-hint kbd {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+}
+
+.launcher-demo-foot {
+  opacity: 0.75;
+}
+
+/* ---- workspace: left rail, center, right rail ---- */
+
+.launcher-workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr) 232px;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  overflow: hidden;
+}
+
+.launcher-rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--sunk);
+  overflow: hidden;
+}
+
+.launcher-rail-left {
+  border-right: 1px solid var(--line);
+}
+
+.launcher-rail-right {
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-3);
+  border-left: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.launcher-rail-head {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+}
+
+.launcher-rail-title {
+  margin: 0;
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.launcher-rail-count {
+  color: var(--muted);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.launcher-rail-new {
+  flex: none;
+  margin: 0 var(--space-3) var(--space-2);
+}
+
+.launcher-rail-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 var(--space-2) var(--space-3);
+  overflow-y: auto;
+}
+
+.launcher-rail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.launcher-rail-group + .launcher-rail-group {
+  margin-top: var(--space-2);
+}
+
+.launcher-rail-group-title {
+  margin: var(--space-2) var(--space-2) var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-micro);
+  font-weight: 600;
+}
+
+.launcher-rail-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.launcher-rail-empty {
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-micro);
+}
+
+.launcher-center {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
+  padding: var(--space-4);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+/* The result document owns its own topbar and inspector. */
+.launcher-center[data-center="document"] {
+  padding: 0;
+}
+
+.launcher-panel-host {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+.launcher-create-bar {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--space-2);
+}
+
 .launcher-mode-panel {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   width: 100%;
+  max-width: 560px;
   box-sizing: border-box;
   padding: var(--space-4);
   background: var(--panel);
@@ -484,47 +758,6 @@
   white-space: nowrap;
 }
 
-.launcher-queue {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin-top: var(--space-1);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--line);
-}
-
-.launcher-queue-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.launcher-queue-title {
-  margin: 0;
-  color: var(--ink-2);
-  font-size: var(--text-small);
-  font-weight: 600;
-}
-
-.launcher-queue-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  max-height: 168px;
-  overflow: auto;
-}
-
-.launcher-queue-empty {
-  margin: 0;
-  padding: 4px 0;
-  color: var(--muted);
-  font-size: var(--text-micro);
-}
-
 .launcher-url {
   align-self: stretch;
   width: 100%;
@@ -534,6 +767,7 @@
   border-radius: var(--radius-control);
   background: var(--sunk);
   line-height: 22px;
+  text-align: left;
 }
 
 .launcher-url:focus {
@@ -542,7 +776,20 @@
   box-shadow: var(--focus-ring);
 }
 
-/* ---- the Job card, in place ---- */
+.launcher-document {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- the Job card, in the workspace center ---- */
+
+.launcher-center .launcher-job {
+  width: 100%;
+  max-width: 460px;
+  margin-inline: auto;
+}
 
 .launcher-job {
   display: flex;
@@ -604,172 +851,60 @@
   align-self: flex-start;
 }
 
-/* ---- the three latest Jobs, under the modes ---- */
+/* ---- workspace empty state ---- */
 
-.launcher-recent {
-  width: 100%;
-  text-align: left;
-}
-
-.launcher-recent-list {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.launcher-recent-list > li {
-  min-width: 0;
-}
-
-.launcher-recent-card {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  padding: var(--space-2) var(--space-3);
-  background: var(--panel);
-  border: 0.5px solid var(--line);
-  border-radius: var(--radius-card);
-  text-align: left;
-}
-
-.launcher-recent-card:hover:not(:disabled) {
-  border-color: var(--accent);
-}
-
-.launcher-recent-thumb {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-control);
-  background: var(--chip);
-  color: var(--ink-2);
-}
-
-.launcher-recent-card .launcher-task-copy {
-  gap: 2px;
-}
-
-.launcher-task-row {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 6px 8px;
-  border-radius: var(--radius-control);
-  background: transparent;
-  cursor: pointer;
-  text-align: left;
-}
-
-.launcher-task-row:hover {
-  background: var(--chip);
-}
-
-.launcher-task-icon {
-  color: var(--ink-2);
-  font-size: var(--text-small);
-  line-height: 1;
-}
-
-.launcher-task-copy {
+.launcher-workspace-empty {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  color: var(--muted);
 }
 
-.launcher-task-title {
-  overflow: hidden;
-  color: var(--ink);
+.launcher-workspace-empty-text {
+  margin: 0;
   font-size: var(--text-small);
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.launcher-task-meta {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--text-micro);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* ---- right rail: target language and retranslation ---- */
+
+.launcher-lang-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
-.launcher-task-state {
-  color: var(--muted);
-  font-size: var(--text-micro);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+.launcher-lang-option {
+  padding: 6px 12px;
+  border-width: 0.5px;
+  border-color: var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  transition: border-color var(--dur-press) var(--ease-out),
+    color var(--dur-press) var(--ease-out);
 }
 
-.launcher-task-state.is-running {
+.launcher-lang-option:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.launcher-lang-option[data-active="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
   color: var(--accent);
 }
 
-.launcher-task-state.is-running::before {
-  content: "";
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin-right: 5px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-.launcher-task-state.is-done {
-  color: var(--ink-2);
-}
-
-.launcher-task-state.is-error {
-  color: var(--ink-2);
-}
-
-/* ---- keyboard hints ---- */
-
-.launcher-hint {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: var(--space-2);
+.launcher-pair {
   margin: 0;
-  color: var(--muted);
-  font-size: var(--text-micro);
+  color: var(--ink-2);
+  font-size: var(--text-small);
 }
 
-/* The prototype separates the four global hints with middle dots. */
-.launcher-hint > * + *::before {
-  content: "·";
-  margin-inline-end: var(--space-1);
-  color: var(--muted);
-}
-
-.launcher-hint-chip,
-.launcher-hint-plain {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-
-.launcher-hint kbd {
-  font-family: var(--font-mono);
-  font-size: var(--text-micro);
-}
-
-.launcher-demo-foot {
-  opacity: 0.75;
-}
 
 /* ---- floating overlays (glossary, searchable history) ---- */
 
@@ -790,9 +925,9 @@
   transform: translate(-50%, -50%);
 }
 
-@media (max-width: 720px) {
-  .launcher-recent-list {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 1000px) {
+  .launcher-workspace {
+    grid-template-columns: 210px minmax(0, 1fr) 200px;
   }
 }
 

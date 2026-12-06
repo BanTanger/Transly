@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { mountLauncher, type LauncherMountContext } from "../../src/features/launcher/mount";
 import type { MountContext, Unmount } from "../../src/app/mount-contract";
 import type { Settings } from "../../src/generated/types";
+import { createSettingsClient } from "../../src/ipc/settings-client";
 import type { SettingsClient } from "../../src/ipc/settings-client";
 import type { ProviderClient } from "../../src/ipc/provider-client";
 import { createIpc } from "../../src/ipc/adapter";
@@ -48,6 +49,9 @@ const settingsClient: SettingsClient = {
 /** Every command the launcher can reach once a Job has been created. */
 function scriptCommands(transport: FakeTransport): void {
   transport.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+  transport.on("get_job", (args) =>
+    ok(makeJobSummary({ id: String(args["job_id"]), state: "queued", document_id: DOCUMENT_ID })),
+  );
   transport.on("get_document", () => ok(makeDocumentSummary({ revision: 4 })));
   transport.on("list_segments", () =>
     ok({
@@ -69,6 +73,10 @@ function scriptCommands(transport: FakeTransport): void {
   transport.on("create_audio_job", () => ok(makeJobSummary({ id: JOB_ID, state: "queued" })));
   transport.on("create_web_job", () => ok(makeJobSummary({ id: JOB_ID, state: "queued" })));
   transport.on("create_job", () => ok(makeJobSummary({ id: JOB_ID, state: "queued" })));
+  transport.on("settings_get", () => ok(defaultSettings as Settings));
+  transport.on("settings_set", (args) =>
+    ok({ ...defaultSettings, ...(args["value"] as Partial<Settings>) } as Settings),
+  );
   transport.on("desktop_quick_result_start", () =>
     ok({
       session_id: 1,
@@ -128,6 +136,10 @@ function modeButtons(root: HTMLElement): HTMLButtonElement[] {
   return [...root.querySelectorAll<HTMLButtonElement>('button[data-testid^="mode-"]')];
 }
 
+function workspaceRows(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>('[data-testid="workspace-task"]')];
+}
+
 function callArgs(
   transport: FakeTransport,
   command: string,
@@ -165,20 +177,26 @@ describe("launcher modes", () => {
     unmount();
   });
 
-  it("requests the canonical job list for the recent cards and the mode queues", async () => {
+  it("requests the full canonical job list for the home and the workspace rails", async () => {
     const { transport, unmount } = mountWithSources(async () => null);
     await expect.poll(() => transport.commands().includes("list_jobs")).toBe(true);
-    expect(callArgs(transport, "list_jobs")).toEqual({ limit: 20 });
+    expect(callArgs(transport, "list_jobs")).toEqual({ limit: 100 });
     unmount();
   });
 
-  it("picks a subtitle file, then creates the subtitle Job only after submit", async () => {
+  it("opens a mode workspace, then its create panel for a picked subtitle file", async () => {
     const { transport, root, picks, unmount } = mountWithSources(async () => "/media/剧集.srt");
     query<HTMLButtonElement>(root, '[data-testid="mode-subtitle"]').click();
 
     // Opening the mode never starts a task or opens a native picker.
+    expect(query<HTMLElement>(root, ".launcher").dataset["view"]).toBe("workspace");
+    expect(query<HTMLElement>(root, '[data-testid="workspace-empty"]').hidden).toBe(false);
     expect(picks).toEqual([]);
     expect(transport.commands()).not.toContain("create_subtitle_job");
+
+    // 新建任务 shows the subtitle create panel with nothing selected.
+    query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
+    expect(query<HTMLElement>(root, '[data-testid="mode-panel-subtitle"]').hidden).toBe(false);
     const run = query<HTMLButtonElement>(root, '[data-testid="subtitle-run"]');
     expect(run.disabled).toBe(true);
 
@@ -203,15 +221,22 @@ describe("launcher modes", () => {
     expect(args["source_lang"]).toBe("auto");
     expect(args["options"]).toEqual({});
     expect(args["client_request_id"]).toEqual(expect.any(String));
+
+    // The Job card takes the center as soon as the task exists.
+    await expect
+      .poll(() => query<HTMLElement>(root, '[data-testid="job-card"]').dataset["state"])
+      .toBe("queued");
+    expect(query<HTMLElement>(root, '[data-testid="mode-panel-subtitle"]').hidden).toBe(true);
     unmount();
   });
 
-  it("picks an audio file, then creates the audio Job only after submit", async () => {
+  it("opens the audio create panel and creates the audio Job after submit", async () => {
     const { transport, root, picks, unmount } = mountWithSources(async () => "/media/录音.mp3");
     query<HTMLButtonElement>(root, '[data-testid="mode-audio"]').click();
     expect(picks).toEqual([]);
     expect(transport.commands()).not.toContain("create_audio_job");
 
+    query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
     query<HTMLButtonElement>(root, '[data-testid="audio-pick"]').click();
     await expect.poll(() => picks).toEqual(["audio"]);
     const run = query<HTMLButtonElement>(root, '[data-testid="audio-run"]');
@@ -236,6 +261,7 @@ describe("launcher modes", () => {
   it("creates a web Job from an http(s) link", async () => {
     const { transport, root, unmount } = mountWithSources(async () => null);
     query<HTMLButtonElement>(root, '[data-testid="mode-link"]').click();
+    query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
     query<HTMLInputElement>(root, '[data-testid="link-url"]').value =
       "https://example.com/post?id=1";
     query<HTMLButtonElement>(root, '[data-testid="link-run"]').click();
@@ -251,6 +277,7 @@ describe("launcher modes", () => {
   it("refuses a non-http link without issuing a command", () => {
     const { transport, root, unmount } = mountWithSources(async () => null);
     query<HTMLButtonElement>(root, '[data-testid="mode-link"]').click();
+    query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
     query<HTMLInputElement>(root, '[data-testid="link-url"]').value = "example.com/post";
     query<HTMLButtonElement>(root, '[data-testid="link-run"]').click();
 
@@ -264,6 +291,7 @@ describe("launcher modes", () => {
   it("sends a picked local video as media_path with an empty url", async () => {
     const { transport, root, picks, unmount } = mountWithSources(async () => "/media/片段.mp4");
     query<HTMLButtonElement>(root, '[data-testid="mode-video"]').click();
+    query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
     query<HTMLButtonElement>(root, '[data-testid="video-pick"]').click();
 
     await expect.poll(() => picks).toEqual(["video"]);
@@ -296,6 +324,7 @@ describe("launcher modes", () => {
   it("sends a pasted video link with a null media_path", async () => {
     const { transport, root, picks, unmount } = mountWithSources(async () => null);
     query<HTMLButtonElement>(root, '[data-testid="mode-video"]').click();
+    query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
     query<HTMLInputElement>(root, '[data-testid="video-url"]').value =
       "https://example.com/watch?v=9";
     query<HTMLButtonElement>(root, '[data-testid="video-run"]').click();
@@ -316,6 +345,7 @@ describe("launcher modes", () => {
   it("starts both screen captures through the source client and shows the failure key", async () => {
     const { transport, root, unmount } = mountWithSources(async () => null);
     query<HTMLButtonElement>(root, '[data-testid="mode-screen"]').click();
+    query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
 
     query<HTMLButtonElement>(root, '[data-testid="screen-shot"]').click();
     await expect
@@ -335,14 +365,34 @@ describe("launcher modes", () => {
     unmount();
   });
 
-  it("expands a mode into its own queue and keeps the recent cards in sync", async () => {
+  it("groups only the clicked mode's tasks under 今天 and 更早 and returns from create", async () => {
+    const today = new Date().toISOString();
     const transport = new FakeTransport();
     scriptCommands(transport);
     transport.on("list_jobs", () =>
       ok({
         items: [
-          makeJobSummary({ id: "job-sub", document_id: "doc-sub", state: "running", pipeline: "subtitle" }),
-          makeJobSummary({ id: "job-web", document_id: "doc-web", state: "succeeded", pipeline: "web_link" }),
+          makeJobSummary({
+            id: "job-sub-done",
+            pipeline: "subtitle",
+            document_id: "doc-sub",
+            state: "succeeded",
+            updated_at: today,
+          }),
+          makeJobSummary({
+            id: "job-sub-running",
+            pipeline: "subtitle",
+            document_id: "doc-sub",
+            state: "running",
+            updated_at: "2020-01-01T00:00:00.000Z",
+          }),
+          makeJobSummary({
+            id: "job-web",
+            pipeline: "web_link",
+            document_id: "doc-web",
+            state: "succeeded",
+            updated_at: today,
+          }),
         ],
         next_cursor: null,
       }),
@@ -365,17 +415,70 @@ describe("launcher modes", () => {
     };
     const unmount = mountLauncher(context);
 
-    await expect
-      .poll(() => root.querySelectorAll('[data-testid="history-item"]').length)
-      .toBe(2);
+    await expect.poll(() => root.querySelectorAll('[data-testid="home-task"]').length).toBe(3);
 
     query<HTMLButtonElement>(root, '[data-testid="mode-subtitle"]').click();
-    const subtitleQueue = root.querySelectorAll('[data-testid="mode-queue-subtitle"] [data-testid="mode-queue-item"]');
-    expect(subtitleQueue.length).toBe(1);
-    expect(subtitleQueue[0]?.querySelector(".launcher-task-title")?.textContent).toBe("harbor-morning.srt");
+    await expect.poll(() => workspaceRows(root).length).toBe(2);
 
-    const webQueue = root.querySelectorAll('[data-testid="mode-queue-link"] [data-testid="mode-queue-item"]');
-    expect(webQueue.length).toBe(1);
+    // Running and finished tasks of the mode are both listed; the other mode is not.
+    const rows = workspaceRows(root);
+    expect(rows.map((row) => row.dataset["jobId"]).sort()).toEqual([
+      "job-sub-done",
+      "job-sub-running",
+    ]);
+    expect(rows.map((row) => row.dataset["state"]).sort()).toEqual(["running", "succeeded"]);
+    expect(root.querySelector('[data-testid="workspace-task"][data-job-id="job-web"]')).toBeNull();
+
+    // The two local-day groups render, and the newest task is selected.
+    expect(query<HTMLElement>(root, '[data-testid="workspace-group-today"]').closest("section")?.hidden).toBe(false);
+    expect(query<HTMLElement>(root, '[data-testid="workspace-group-earlier"]').closest("section")?.hidden).toBe(false);
+    const selected = query<HTMLElement>(root, '[data-testid="workspace-task"][aria-current="true"]');
+    expect(selected.dataset["jobId"]).toBe("job-sub-done");
+    expect(selected.textContent).toContain("harbor-morning.srt");
+
+    // 新建任务 replaces the center with the create panel; 取消 returns to the newest task.
+    query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
+    expect(query<HTMLElement>(root, '[data-testid="mode-panel-subtitle"]').hidden).toBe(false);
+    query<HTMLButtonElement>(root, '[data-testid="workspace-cancel-create"]').click();
+    await expect
+      .poll(
+        () =>
+          query<HTMLElement>(root, '[data-testid="workspace-task"][aria-current="true"]').dataset[
+            "jobId"
+          ],
+      )
+      .toBe("job-sub-done");
+    expect(query<HTMLElement>(root, '[data-testid="mode-panel-subtitle"]').hidden).toBe(true);
+
+    unmount();
+  });
+
+  it("stores the right-rail target language through settings_set", async () => {
+    const transport = new FakeTransport();
+    scriptCommands(transport);
+    const root = document.createElement("div");
+    const ipc = createIpc(transport);
+    const context: LauncherMountContext = {
+      ...baseContext(root, ipc, createSettingsClient(transport)),
+      sources: createSourceClient(transport, async () => null),
+    };
+    const unmount = mountLauncher(context);
+
+    query<HTMLButtonElement>(root, '[data-testid="mode-subtitle"]').click();
+    await expect
+      .poll(
+        () =>
+          query<HTMLElement>(root, '[data-testid="workspace-target-zh-Hans"]').dataset["active"],
+      )
+      .toBe("true");
+
+    query<HTMLButtonElement>(root, '[data-testid="workspace-target-ja"]').click();
+    await expect.poll(() => transport.commands().includes("settings_set")).toBe(true);
+    const value = callArgs(transport, "settings_set")["value"] as Readonly<Record<string, unknown>>;
+    expect(value["target_lang"]).toBe("ja");
+    await expect
+      .poll(() => query<HTMLElement>(root, '[data-testid="workspace-target-ja"]').dataset["active"])
+      .toBe("true");
     unmount();
   });
 

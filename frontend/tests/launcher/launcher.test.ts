@@ -56,7 +56,7 @@ interface Harness {
   unmount: Unmount;
 }
 
-/** `setup` registers command handlers before the feature mounts and fetches history. */
+/** `setup` registers command handlers before the feature mounts and fetches the job list. */
 function mount(setup: (transport: FakeTransport) => void): Harness {
   const transport = new FakeTransport();
   setup(transport);
@@ -99,12 +99,18 @@ function runJobArgs(transport: FakeTransport): Readonly<Record<string, unknown>>
   return call.args;
 }
 
+function listJobsArgs(transport: FakeTransport): Readonly<Record<string, unknown>> {
+  const call = transport.calls.find((entry) => entry.command === "list_jobs");
+  if (call === undefined) throw new Error("list_jobs was not called");
+  return call.args;
+}
+
 afterEach(() => {
   delete document.documentElement.dataset.theme;
 });
 
 describe("launcher surface", () => {
-  it("creates a text job with the exact argument shape and paints progress from snapshot and events", async () => {
+  it("creates a text job with the exact argument shape and opens the document in the workspace", async () => {
     const { transport, root, unmount } = mount((t) => {
       t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
       t.on("create_text_job", () =>
@@ -126,6 +132,9 @@ describe("launcher surface", () => {
 
     const card = query<HTMLElement>(root, '[data-testid="job-card"]');
     await expect.poll(() => card.dataset["state"]).toBe("running");
+    // Running a job moves the view into the workspace with the card in the center.
+    expect(query<HTMLElement>(root, ".launcher").dataset["view"]).toBe("workspace");
+    expect(card.hidden).toBe(false);
 
     // Exact argument shape, no extra or missing keys.
     const args = runJobArgs(transport);
@@ -148,6 +157,19 @@ describe("launcher surface", () => {
     await expect
       .poll(() => transport.calls.some((call) => call.command === "desktop_ack"))
       .toBe(true);
+
+    // Success mounts the result document in the workspace center.
+    transport.latestChannel.emit(
+      makeJobEvent({
+        event_seq: 12,
+        state: "succeeded",
+        progress: { completed: 1200, total: 1200, unit: "segment" },
+      }),
+    );
+    await expect.poll(() => root.querySelector('[data-testid="document-view"]')).not.toBeNull();
+    expect(card.hidden).toBe(true);
+    expect(query<HTMLElement>(root, ".launcher").dataset["view"]).toBe("workspace");
+    expect(root.querySelector('[data-testid="launcher-source-lang"]')).toBeNull();
 
     unmount();
   });
@@ -183,6 +205,7 @@ describe("launcher surface", () => {
     const progress = query<HTMLElement>(root, '[data-testid="job-progress"]');
     await expect.poll(() => progress.textContent).toBe("1200/1200");
     expect(card.dataset["state"]).toBe("cancelling");
+    expect(root.querySelector('[data-testid="document-view"]')).toBeNull();
 
     // The canonical cancellation arrives and pins 已取消.
     transport.latestChannel.emit(
@@ -227,10 +250,10 @@ describe("launcher surface", () => {
     });
 
     await expect
-      .poll(() => root.querySelectorAll('[data-testid="history-item"]').length)
+      .poll(() => root.querySelectorAll('[data-testid="home-task"]').length)
       .toBe(1);
 
-    query<HTMLElement>(root, '[data-testid="history-item"]').click();
+    query<HTMLElement>(root, '[data-testid="home-task"]').click();
     await expect
       .poll(() => root.querySelectorAll('[data-testid="segment-row"]').length)
       .toBe(50);
@@ -255,8 +278,8 @@ describe("launcher surface", () => {
     unmount();
   });
 
-  it("renders at most the recent three and a reopen shows the previous job", async () => {
-    const first = mount((t) => {
+  it("lists every known job on the home and opens the clicked task in the workspace", async () => {
+    const { transport, root, unmount } = mount((t) => {
       t.on("list_jobs", () =>
         ok({
           items: Array.from({ length: 8 }, (_, index) =>
@@ -266,43 +289,46 @@ describe("launcher surface", () => {
         }),
       );
       t.on("get_document", () => ok(makeDocumentSummary({ revision: 4 })));
-    });
-
-    await expect
-      .poll(() => first.root.querySelectorAll('[data-testid="history-item"]').length)
-      .toBe(3);
-    const items = [...first.root.querySelectorAll<HTMLElement>('[data-testid="history-item"]')];
-    expect(items.length).toBe(3);
-    await expect
-      .poll(() =>
-        items.filter((item) => (item.querySelector(".launcher-task-title")?.textContent ?? "") !== "")
-          .length,
-      )
-      .toBe(3);
-    for (const item of items) {
-      expect(item.querySelector(".launcher-task-meta")?.textContent).toBeTruthy();
-      expect(item.querySelector(".launcher-task-title")?.textContent).toBeTruthy();
-    }
-    first.unmount();
-
-    // A fresh mount, whose list_jobs fixture contains the previous job, shows it.
-    const second = mount((t) => {
-      t.on("list_jobs", () =>
+      t.on("list_segments", () =>
         ok({
-          items: [makeJobSummary({ id: "job-7", document_id: DOCUMENT_ID, state: "succeeded" })],
+          document_id: DOCUMENT_ID,
+          document_revision: 4,
+          items: [makeSegmentSummary(0)],
           next_cursor: null,
         }),
       );
-      t.on("get_document", () => ok(makeDocumentSummary({ revision: 4 })));
+      t.on("desktop_ack", () => ok(null));
     });
 
     await expect
-      .poll(() => second.root.querySelectorAll('[data-testid="history-item"]').length)
-      .toBe(1);
-    const reopened = second.root.querySelector<HTMLElement>('[data-testid="history-item"]');
-    expect(reopened?.dataset["jobId"]).toBe("job-7");
-    expect(reopened?.dataset["state"]).toBe("succeeded");
-    second.unmount();
+      .poll(() => root.querySelectorAll('[data-testid="home-task"]').length)
+      .toBe(8);
+    // The full list is requested, not the old three-card preview.
+    expect(listJobsArgs(transport)).toEqual({ limit: 100 });
+    expect(query<HTMLElement>(root, ".launcher-tasks-count").textContent).toBe("8 条");
+    expect(root.querySelectorAll('[data-testid="history-item"]').length).toBe(0);
+    expect(root.querySelectorAll(".launcher-recent-card").length).toBe(0);
+
+    const items = [...root.querySelectorAll<HTMLElement>('[data-testid="home-task"]')];
+    for (const item of items) {
+      expect(item.querySelector(".launcher-task-meta")?.textContent).toBeTruthy();
+      expect(item.querySelector(".launcher-task-title")?.textContent).toBeTruthy();
+      expect(item.querySelector("svg")).not.toBeNull();
+      expect(item.querySelector(".launcher-task-state")?.textContent).toBeTruthy();
+    }
+
+    items[0]?.click();
+    await expect
+      .poll(() => query<HTMLElement>(root, ".launcher").dataset["view"])
+      .toBe("workspace");
+    await expect
+      .poll(() => root.querySelectorAll('[data-testid="workspace-task"]').length)
+      .toBe(8);
+    const selected = query<HTMLElement>(root, '[data-testid="workspace-task"][aria-current="true"]');
+    expect(selected.dataset["jobId"]).toBe("job-0");
+    expect(selected.classList.contains("is-selected")).toBe(true);
+
+    unmount();
   });
 
   it("refuses empty text without issuing a command", async () => {
@@ -344,7 +370,8 @@ describe("launcher surface", () => {
     expect(root.querySelector('[data-testid="launcher-glossary-toggle"]')).toBeNull();
     expect(root.querySelector(".launcher-demo-badge")).toBeNull();
     expect(root.querySelector('[data-testid="launcher-history"]')).not.toBeNull();
-    expect(root.querySelector(".launcher-lang-chip")?.textContent).toBe("中文");
+    // The home no longer carries the UI-language chip.
+    expect(root.querySelector(".launcher-lang-chip")).toBeNull();
     const glossarySection = query<HTMLElement>(root, '[data-testid="launcher-glossary"]');
     const historySection = query<HTMLElement>(root, '[data-testid="launcher-history-panel"]');
     expect(glossarySection.hidden).toBe(true);
