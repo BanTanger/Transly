@@ -106,6 +106,12 @@ pub struct SegmentSummary {
     pub translatable: bool,
     pub flags: SegmentFlags,
     pub block_count: u32,
+    /// Source time range carried by the segment's origin locator. `None` for a
+    /// text/document segment, which has no timeline to seek.
+    #[serde(deserialize_with = "crate::values::required_nullable")]
+    pub start_ms: Option<u64>,
+    #[serde(deserialize_with = "crate::values::required_nullable")]
+    pub end_ms: Option<u64>,
     #[serde(deserialize_with = "crate::values::required_nullable")]
     pub selected_translation: Option<SelectedTranslationSummary>,
     pub stale_reasons: Vec<StaleReason>,
@@ -115,6 +121,11 @@ impl Validate for SegmentSummary {
     fn validate(&self) -> Validation {
         if self.source_revision < 1 || self.source_text.is_some() == self.source_text_ref.is_some() {
             return Err("INVALID_ARGUMENT");
+        }
+        match (self.start_ms, self.end_ms) {
+            (None, None) => {}
+            (Some(start), Some(end)) if start < end => {}
+            _ => return Err("INVALID_ARGUMENT"),
         }
         self.flags.validate()?;
         if let Some(translation) = &self.selected_translation {

@@ -94,6 +94,8 @@ export function makeSegmentSummary(index: number, patch: Partial<SegmentSummary>
     stale_reasons: [],
     translatable: true,
     ...patch,
+    start_ms: patch.start_ms ?? null,
+    end_ms: patch.end_ms ?? null,
   };
 }
 

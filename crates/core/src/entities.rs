@@ -655,6 +655,27 @@ impl Validate for Segment {
     }
 }
 
+/// The absolute source time range a segment's origin locator carries.
+///
+/// ASR, speech, hardsub and subtitle locators all end a `:`-separated token
+/// with `<start_ms>-<end_ms>`; a text segment has no such token, so a text
+/// document cannot be exported as a subtitle by accident. The store and the
+/// export use this one parser so a row and its export never disagree.
+pub fn origin_time_range(origin_key: &str) -> Option<(u64, u64)> {
+    for token in origin_key.rsplit(':') {
+        let Some((start, end)) = token.split_once('-') else {
+            continue;
+        };
+        let (Ok(start), Ok(end)) = (start.parse::<u64>(), end.parse::<u64>()) else {
+            continue;
+        };
+        if start < end {
+            return Some((start, end));
+        }
+    }
+    None
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SegmentFlags {

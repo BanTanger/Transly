@@ -13,6 +13,7 @@ import { createBackupClient } from "../ipc/backup-client";
 import { createGlossaryClient } from "../ipc/glossary-client";
 import { createHistoryClient } from "../ipc/history-client";
 import { createPortableClient } from "../ipc/portable-client";
+import { createExportSaveClient } from "../ipc/export-client";
 import { createProviderClient } from "../ipc/provider-client";
 import { createQuickResultClient } from "../ipc/quick-result-client";
 import { createSettingsClient } from "../ipc/settings-client";
@@ -114,6 +115,7 @@ export async function startHost(
   const speechClient = createSpeechClient(transport);
   const sources = createSourceClient(transport);
   const edits = createDocumentEditClient(transport);
+  const saveExport = createExportSaveClient();
   let status: HostHandle["status"] = "unknown";
   try {
     const reported = await invoke<string>("ui_status");
@@ -204,6 +206,7 @@ export async function startHost(
     models,
     speech: speechClient,
     sources,
+    saveExport,
     speechRoot: speechSlot ?? undefined,
     edits,
   };

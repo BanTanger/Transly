@@ -113,6 +113,16 @@
   flex: 1 1 auto;
   min-width: 0;
   overflow: auto;
+  /* The result player picks side-by-side or stacked from the real content
+     width, so opening either launcher rail or the inspector changes the layout
+     instead of squeezing both panes. */
+  container-type: inline-size;
+}
+
+/* A page document scrolls inside its two panes, never as a whole page, so the
+   original and the translations keep independent scroll positions. */
+.doc-scroll--page {
+  overflow: hidden;
 }
 
 .doc-content {
@@ -145,10 +155,29 @@
 
 .segment-line {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) auto;
   align-items: start;
   gap: var(--space-4);
   padding: 8px var(--space-3);
+}
+
+/* Same number the bubble on the original page carries, so a row and its text
+   region can be matched at a glance. */
+.segment-index {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  margin-top: 1px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }
 
 .segment-source,
@@ -354,23 +383,342 @@
   text-align: right;
 }
 
-.document-field {
+.doc-image-layout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.doc-content--page {
+  max-width: 1180px;
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
+}
+
+.doc-image-layout--split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 0.75fr);
+  /* One row that is exactly the pane height: neither the page's intrinsic
+     height nor a long translation list may grow it past the viewport. */
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: var(--space-4);
+}
+
+/* In the split view the translation column is narrow: source above target,
+   with the number kept in its own gutter at the start of the row. */
+.doc-image-layout--split .segment-line {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px var(--space-2);
+  padding: 8px var(--space-3) 10px;
+}
+
+.doc-image-layout--split .segment-source,
+.doc-image-layout--split .segment-target,
+.doc-image-layout--split .segment-badges,
+.doc-image-layout--split .segment-actions {
+  grid-column: 2;
+}
+
+.doc-image-layout--split .segment-actions {
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+.doc-image-pane {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  color: var(--ink-2);
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+}
+
+.doc-image-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.doc-image-head h3,
+.doc-translations-head h3 {
+  font-size: var(--text-h2);
+  font-weight: 600;
+}
+
+.doc-image-hint {
+  color: var(--muted);
   font-size: var(--text-small);
 }
 
-.document-field select {
-  width: 100%;
-  padding: var(--space-1) var(--space-2);
+.doc-image-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.doc-image-zoom-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.doc-image-zoom-button {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 var(--space-1);
   border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: var(--text-micro);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.doc-image-zoom-button:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.doc-image-zoom-label {
+  min-width: 38px;
+  color: var(--muted);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.doc-image-tab {
+  padding: 2px var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: var(--text-micro);
+  cursor: pointer;
+}
+
+.doc-image-tab.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.doc-image-stage {
+  position: relative;
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--sunk);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.doc-image-zoom {
+  position: relative;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.doc-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  user-select: none;
+}
+
+.doc-image-overlays {
+  position: absolute;
+  inset: 0;
+}
+
+.doc-image-box {
+  position: absolute;
+  display: block;
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0;
+  border: 1px dashed color-mix(in srgb, var(--accent) 75%, transparent);
+  border-radius: 4px;
+  background: transparent;
+  color: transparent;
+  font-size: 0;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 1;
+  transition: background var(--dur-press) var(--ease-out),
+    border-color var(--dur-press) var(--ease-out);
+}
+
+.doc-image-box::before {
+  content: attr(data-index);
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 2px;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  border-radius: 3px 0 3px 0;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.doc-image-box:hover,
+.doc-image-box:focus-visible {
+  border-style: solid;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  outline: none;
+}
+
+.doc-image-box.is-selected {
+  border-style: solid;
+  border-width: 2px;
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.doc-image-detail {
+  position: absolute;
+  z-index: 2;
+  width: 220px;
+  max-width: calc(100% - 8px);
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  box-shadow: var(--shadow, 0 6px 20px rgb(0 0 0 / 18%));
+  transform: translate(-50%, calc(-100% - 8px));
+}
+
+.doc-image-detail.is-below {
+  transform: translate(-50%, 8px);
+}
+
+.doc-image-detail p {
+  margin: 0;
+}
+
+.doc-image-detail-target {
   color: var(--ink);
-  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.doc-image-detail-source {
+  margin-top: 4px !important;
+  color: var(--muted);
   font-size: var(--text-small);
+  line-height: 1.45;
+}
+
+.doc-image-empty {
+  margin: 0;
+  padding: var(--space-6) var(--space-4);
+  color: var(--muted);
+  font-size: var(--text-small);
+  text-align: center;
+}
+
+.doc-translations {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.doc-translations-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+}
+
+.doc-image-layout--split .doc-translations {
+  height: 100%;
+  min-height: 0;
+}
+
+.doc-image-layout--split .doc-translations-scroll {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.doc-translations-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.document-segments li.is-selected {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.document-export-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.document-export-section h4 {
+  font-size: var(--text-small);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.document-export-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.export-format-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: var(--text-small);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-press) var(--ease-out),
+    background var(--dur-press) var(--ease-out);
+}
+
+.export-format-row:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.export-format-row:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.export-format-action {
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .document-action-row {
@@ -422,6 +770,251 @@
 
 .doc-complete {
   white-space: nowrap;
+}
+
+
+/* ---- video result: picture, overlay and seek timeline ---- */
+
+.doc-content--media {
+  max-width: 1440px;
+}
+
+.doc-media-layout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.doc-media-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  /* The picture stays put while the transcript scrolls, in both the stacked
+     and the side-by-side layout. */
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding-bottom: var(--space-1);
+  background: var(--panel);
+}
+
+.doc-media-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+}
+
+.doc-media-head h3 {
+  font-size: var(--text-h2);
+  font-weight: 600;
+}
+
+.doc-media-hint {
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+.doc-media-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.doc-media-button {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: var(--text-micro);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.doc-media-button:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.doc-media-button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.doc-media-export {
+  margin-left: var(--space-2);
+  padding: 0 var(--space-3);
+  color: var(--ink);
+}
+
+.doc-media-font-label {
+  min-width: 34px;
+  color: var(--muted);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.doc-media-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 62vh;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: #000;
+}
+
+.doc-media-video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+
+/* A reserved band under the frame, not an overlay on the picture. The height
+   stays fixed so the cue list below never jumps when a cue starts or ends. */
+.doc-media-overlay {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 72px;
+  padding: 10px 14px;
+  border-radius: var(--radius-control);
+  background: #0d0d0f;
+  text-align: center;
+}
+
+.doc-media-source {
+  margin: 0;
+  color: #d9d9de;
+  font-size: clamp(12px, 1.5cqw, 17px);
+  line-height: 1.4;
+}
+
+.doc-media-target {
+  margin: 0;
+  color: #fff;
+  font-size: calc(clamp(15px, 2.1cqw, 26px) * var(--media-target-scale, 1));
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.doc-media-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: var(--space-5);
+  background: var(--sunk);
+  color: var(--muted);
+  font-size: var(--text-small);
+  text-align: center;
+}
+
+.doc-media-timeline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.doc-media-timeline-bar {
+  position: relative;
+  flex: 1 1 auto;
+  height: 8px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--sunk);
+  cursor: pointer;
+}
+
+.doc-media-timeline-fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--accent);
+}
+
+.doc-media-timeline-label {
+  color: var(--muted);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.segment-gutter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.segment-time {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.segment-time:hover {
+  color: var(--accent);
+}
+
+.document-segments li.is-playing {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* Full width (both launcher rails and the inspector closed) keeps the picture
+   beside the cue list. A narrower centre stacks the picture above it, which is
+   the same rule the user described for the open sidebars. */
+@container (min-width: 1040px) {
+  .doc-media-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+    align-items: start;
+    gap: var(--space-5);
+  }
+
+  .doc-media-layout .doc-media-stage {
+    max-height: 48vh;
+  }
+
+  .doc-media-layout .segment-line {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 2px var(--space-2);
+    padding: 8px var(--space-3) 10px;
+  }
+
+  .doc-media-layout .segment-source,
+  .doc-media-layout .segment-target,
+  .doc-media-layout .segment-badges,
+  .doc-media-layout .segment-actions {
+    grid-column: 2;
+  }
+
+  .doc-media-layout .segment-actions {
+    justify-content: flex-end;
+    padding-top: 4px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

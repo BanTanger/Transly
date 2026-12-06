@@ -32,6 +32,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "list_jobs", surface: "host" },
     CommandSpec { name: "get_document", surface: "host" },
     CommandSpec { name: "list_segments", surface: "host" },
+    CommandSpec { name: "list_text_blocks", surface: "host" },
     CommandSpec { name: "read_text_range", surface: "host" },
     CommandSpec { name: "edit_source", surface: "host" },
     CommandSpec { name: "submit_manual_translation", surface: "host" },

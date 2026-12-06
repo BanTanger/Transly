@@ -8,11 +8,18 @@ import pytest
 
 from transly_engine.video import fixtures
 from transly_engine.video.cookies.errors import VideoLinkError
-from transly_engine.video.resolve import MediaError, MediaInfo, SubtitleTrack, AudioFormat
+from transly_engine.video.resolve import (
+    MediaError,
+    MediaInfo,
+    SubtitleTrack,
+    AudioFormat,
+    VideoFormat,
+)
 from transly_engine.video.worker import (
     cleanup,
     download_audio,
     download_subtitle,
+    download_video,
     extract_audio,
     extract_bitmap_subtitle,
     language_match_level,
@@ -319,3 +326,106 @@ def test_download_audio_forwards_the_extractor_headers(tmp_path):
 
     download_audio(info, tmp_path, _Cancel(), download, lambda _d: 10 ** 12)
     assert seen == {"url": fmt.url, "headers": (("Referer", "https://site.test/v/1"),)}
+
+
+def test_download_video_rejects_no_picture():
+    info = _media_info(video_formats=())
+    with pytest.raises(MediaError) as exc:
+        download_video(
+            info,
+            Path("/tmp/x"),
+            _Cancel(),
+            _downloader(_store()),
+            lambda _args, _work: 0,
+            lambda _dir: 10 ** 12,
+        )
+    assert exc.value.code is VideoLinkError.EXTRACTION_FAILED
+
+
+def test_download_video_rejects_oversized_picture():
+    info = _media_info(
+        video_formats=(
+            VideoFormat(url="https://fixture.test/no_subtitle.wav", height=720, filesize=3 * 1024 ** 3, vcodec="avc1", ext="mp4"),
+        ),
+        audio_formats=(),
+    )
+    with pytest.raises(MediaError) as exc:
+        download_video(
+            info,
+            Path("/tmp/x"),
+            _Cancel(),
+            _downloader(_store()),
+            lambda _args, _work: 0,
+            lambda _dir: 10 ** 12,
+        )
+    assert exc.value.code is VideoLinkError.MEDIA_TOO_LARGE
+
+
+def test_download_video_muxes_a_dash_picture_and_audio(tmp_path):
+    info = _media_info(
+        video_formats=(
+            VideoFormat(
+                url="https://fixture.test/no_subtitle.wav",
+                width=1280,
+                height=720,
+                filesize=4096,
+                vcodec="avc1.64001f",
+                ext="mp4",
+            ),
+        ),
+        audio_formats=(
+            AudioFormat(url="https://fixture.test/single_manual.m4a", abr=128, filesize=4096),
+        ),
+    )
+    calls: list[tuple[str, ...]] = []
+
+    def ffmpeg(args, work_dir):
+        calls.append(tuple(args))
+        target = Path(args[-1])
+        target.write_bytes(b"muxed")
+        return 0
+
+    playback = download_video(
+        info,
+        tmp_path,
+        _Cancel(),
+        _downloader(_store()),
+        ffmpeg,
+        lambda _dir: 10 ** 12,
+    )
+    assert playback.path.is_file()
+    assert playback.mime_type == "video/mp4"
+    assert playback.audio_path is not None and playback.audio_path.is_file()
+    joined = " ".join(calls[0])
+    assert "no_subtitle.wav" in joined and "single_manual.m4a" in joined
+
+
+def test_download_video_accepts_a_combined_format(tmp_path):
+    info = _media_info(
+        video_formats=(
+            VideoFormat(
+                url="https://fixture.test/single_manual.m4a",
+                width=1280,
+                height=720,
+                filesize=4096,
+                vcodec="avc1",
+                acodec="mp4a",
+                ext="mp4",
+            ),
+        ),
+    )
+
+    def ffmpeg(args, work_dir):
+        Path(args[-1]).write_bytes(b"muxed")
+        return 0
+
+    playback = download_video(
+        info,
+        tmp_path,
+        _Cancel(),
+        _downloader(_store()),
+        ffmpeg,
+        lambda _dir: 10 ** 12,
+    )
+    assert playback.audio_path is None
+    assert playback.path.is_file()

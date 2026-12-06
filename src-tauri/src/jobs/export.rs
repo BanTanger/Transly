@@ -218,6 +218,45 @@ pub fn export_asset_id(
     )
 }
 
+/// Suggested file name for a native save dialog: the document title reduced to
+/// one safe path component plus the format's extension.
+///
+/// Separate from `export_file_name` on purpose: the stored asset keeps a stable
+/// neutral name, while the file the user saves carries the document title.
+pub fn export_suggested_name(title: &str, output_format: OutputFormat) -> String {
+    let mut stem: String = title
+        .chars()
+        .map(|character| {
+            if character.is_control()
+                || matches!(character, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            {
+                '_'
+            } else {
+                character
+            }
+        })
+        .collect();
+    stem = stem.trim_matches(['.', ' ']).to_owned();
+    if stem.chars().count() > 80 {
+        stem = stem.chars().take(80).collect();
+        stem = stem.trim_matches(['.', ' ']).to_owned();
+    }
+    if stem.is_empty() {
+        stem = "translated".to_owned();
+    }
+    let extension = match output_format {
+        OutputFormat::Json => "json",
+        OutputFormat::Srt => "srt",
+        OutputFormat::Ass => "ass",
+        OutputFormat::Vtt => "vtt",
+        OutputFormat::Png => "png",
+        OutputFormat::Webp => "webp",
+        OutputFormat::Pdf => "pdf",
+        OutputFormat::None => "bin",
+    };
+    format!("{stem}.{extension}")
+}
+
 /// Data-root relative path for the export file.
 pub fn export_relative_path(
     document_id: &Id,

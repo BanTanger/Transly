@@ -205,8 +205,9 @@ fn translate(call: TranslateDispatch<'_>) -> Result<TranslateOutput, PipelineDis
     }
 }
 
-/// The model must answer exactly the requested ids, in order. A foreign, missing
-/// or empty translation never becomes a successful unit.
+/// The model must answer exactly the requested ids, in order. A foreign or
+/// missing id never becomes a successful unit; an empty text is a declined
+/// region and is filtered out of the output below, keeping its source.
 fn check_batch(
     request: &TranslationRequest,
     batch: &TranslationBatch,
@@ -222,11 +223,6 @@ fn check_batch(
                 "translation ids do not match the request",
             ));
         }
-        if produced.text.trim().is_empty() {
-            return Err(PipelineDispatchError::InvalidOutput(
-                "translation text is empty",
-            ));
-        }
     }
     Ok(())
 }
@@ -235,14 +231,20 @@ fn check_batch(
 pub(crate) fn translate_output(
     batch: TranslationBatch,
 ) -> Result<TranslateOutput, PipelineDispatchError> {
-    let segments = batch
+    let segments: Vec<TranslateOutputSegment> = batch
         .segments
         .into_iter()
+        .filter(|segment| !segment.text.trim().is_empty())
         .map(|segment| TranslateOutputSegment {
             segment_id: segment.segment_id,
             text: segment.text,
         })
         .collect();
+    if segments.is_empty() {
+        return Err(PipelineDispatchError::InvalidOutput(
+            "the model declined every segment",
+        ));
+    }
     let output = TranslateOutput { segments };
     output
         .validate()

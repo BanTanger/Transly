@@ -42,6 +42,7 @@ from transly_engine.video.worker import (
     cleanup as worker_cleanup,
     download_audio as worker_download_audio,
     download_subtitle as worker_download_subtitle,
+    download_video as worker_download_video,
     extract_audio as worker_extract_audio,
     extract_bitmap_subtitle as worker_extract_bitmap_subtitle,
     language_wait_deadline as worker_language_wait_deadline,
@@ -113,6 +114,10 @@ class _Job:
     subtitle_path: Path | None = None
     audio_path: Path | None = None
     bitmap_frames: tuple[Path, ...] = ()
+    video_path: Path | None = None
+    video_mime: str | None = None
+    video_width: int | None = None
+    video_height: int | None = None
     language_wait_deadline: float | None = None
 
 
@@ -160,12 +165,81 @@ def _media_path(context: Any) -> str:
     raise CapabilityUnavailable("video media path is not granted by the runtime")
 
 
-def _write_cues(context: Any, stage: str, cues: list[Mapping[str, Any]]) -> None:
+def _write_json(context: Any, stage: str, payload: Mapping[str, Any]) -> None:
     workspace = _workspace()
     target = workspace / f"{stage}-{context.job_id}.json"
     target.write_text(
-        json.dumps({"cues": cues}, ensure_ascii=False, indent=2), encoding="utf-8"
+        json.dumps(dict(payload), ensure_ascii=False, indent=2), encoding="utf-8"
     )
+
+
+def _write_cues(context: Any, stage: str, cues: list[Mapping[str, Any]]) -> None:
+    _write_json(context, stage, {"cues": cues})
+
+
+def _playback_payload(job: _Job) -> Mapping[str, Any] | None:
+    if job.video_path is None or not job.video_path.is_file():
+        return None
+    return {
+        "kind": "link",
+        "file": job.video_path.name,
+        "mime_type": job.video_mime or "video/mp4",
+        "width": job.video_width,
+        "height": job.video_height,
+        "duration_ms": job.info.duration_ms,
+    }
+
+
+def _capture_playback(
+    context: Any, job: _Job, cancel: object | None, adapters: Mapping[str, Any]
+) -> None:
+    """Cache one link picture for the result player, best effort.
+
+    A picture is playback only: a missing format, an over-budget size or a
+    download failure leaves the subtitle result intact and reports
+    ``{kind: unavailable}`` so the window can say why there is no video.
+    """
+
+    if job.info.kind != "link":
+        _write_json(context, "probe_media", {"kind": "local"})
+        return
+    existing = _playback_payload(job)
+    if existing is not None:
+        _write_json(context, "probe_media", existing)
+        return
+    work_dir = _workspace() / "media"
+    try:
+        playback = worker_download_video(
+            job.info,
+            work_dir,
+            cancel,
+            adapters["downloader"],
+            adapters["ffmpeg"],
+            adapters["space"],
+        )
+    except MediaError as error:
+        _write_json(
+            context,
+            "probe_media",
+            {"kind": "unavailable", "code": error.code.value},
+        )
+        return
+    except (VideoDependencyError, OSError):
+        _write_json(
+            context,
+            "probe_media",
+            {"kind": "unavailable", "code": VideoLinkError.EXTRACTION_FAILED.value},
+        )
+        return
+    job.video_path = playback.path
+    job.video_mime = playback.mime_type
+    job.video_width = playback.width
+    job.video_height = playback.height
+    if playback.audio_path is not None:
+        job.audio_path = playback.audio_path
+    payload = _playback_payload(job)
+    if payload is not None:
+        _write_json(context, "probe_media", payload)
 
 
 # Transient classes the Job may auto-retry after the fixed backoff; every other
@@ -213,7 +287,9 @@ def probe_media(context: Any) -> Mapping[str, Any]:
             )
     except (MediaError, VideoDependencyError) as error:
         _failure(error)
-    _JOBS[context.job_id] = _Job(info)
+    job = _Job(info)
+    _JOBS[context.job_id] = job
+    _capture_playback(context, job, cancel, adapters)
     return {}
 
 
@@ -439,6 +515,10 @@ def download_audio(context: Any) -> Mapping[str, Any]:
     cancel = getattr(context, "cancel", None)
     adapters = _adapters()
     work_dir = _workspace() / "media"
+    if job.audio_path is not None and job.audio_path.is_file():
+        # The playback mux already downloaded this Job's audio; reusing it avoids
+        # a second network pass for the ASR branch.
+        return {}
     try:
         job.audio_path = worker_download_audio(
             job.info, work_dir, cancel, adapters["downloader"], adapters["space"]

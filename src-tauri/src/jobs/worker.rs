@@ -22,7 +22,7 @@ use transly_core::{
     Translation, TranslationContext, TranslationOrigin, TranslationProvenance, TranslationQa,
     TranslationUsage, UnitOutput, UnitPayload, UnitSpec, VideoLinkError,
 };
-use transly_runtime::llm::{ProviderGate, TranslationRequest, TranslationSegment};
+use transly_runtime::llm::{ProviderGate, TranslationRequest, TranslationSegment, MAX_SEGMENTS};
 use transly_runtime::engine::EngineSupervisor;
 use transly_core::Validate;
 use transly_store::{execution_parameters, Database, StoreError};
@@ -35,7 +35,7 @@ use crate::jobs::host::{Host, JobHostEvent, ModelCallObservation};
 use crate::jobs::keywords::{keyword_rules_version, screen};
 use crate::jobs::store_ext;
 use crate::jobs::text::{source_asset_id, TEXT_CONTEXT_MODE};
-use crate::jobs::util::{deterministic_id, label, now, origin_key, sha256_str};
+use crate::jobs::util::{deterministic_id, label, new_id, now, origin_key, sha256_str};
 
 /// Run until the host is stopped. Each Job id is executed once; a retry means a
 /// new generation and a new queue entry.
@@ -206,6 +206,7 @@ fn run_video_sources(
     observer: &mut HostObserver,
 ) -> Result<(), JobFailure> {
     run_video_stage(host, job, supervisor, input_refs, observer, Stage::ProbeMedia)?;
+    cache_playback_media(host, job);
     run_select_subtitle_with_wait(host, job, supervisor, input_refs, observer)?;
     for stage in [Stage::DownloadSubtitle, Stage::ParseSubtitle] {
         run_video_stage(host, job, supervisor, input_refs, observer, stage)?;
@@ -253,6 +254,145 @@ fn run_video_sources(
             .at_stage(Stage::Transcribe));
     }
     ingest_asr_cues(host, job, asr.cues)
+}
+
+/// Cache the picture the engine downloaded during `probe_media`.
+///
+/// The engine writes `probe_media-<job>.json` with one of `local` (the granted
+/// file is already playable), `link` (a file name in the workspace) or
+/// `unavailable` (no format, over budget, download failed). Only a link file is
+/// adopted as a persistent `video/*` asset so the result player can serve it by
+/// document id. This is best-effort: a missing or unwritable picture never
+/// fails the subtitle Job.
+fn cache_playback_media(host: &Arc<Host>, job: &Job) {
+    if let Err(error) = adopt_playback_media(host, job) {
+        eprintln!(
+            "transly-app warn playback_media_unavailable job={} key={}",
+            job.id.as_str(),
+            error.message_key
+        );
+    }
+}
+
+fn adopt_playback_media(host: &Arc<Host>, job: &Job) -> Result<(), JobFailure> {
+    let Some(workspace) = host.workspace.as_ref() else {
+        return Ok(());
+    };
+    let artifact = workspace.join(format!("probe_media-{}.json", job.id));
+    let Ok(bytes) = std::fs::read(&artifact) else {
+        return Ok(());
+    };
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return Ok(());
+    };
+    if value.get("kind").and_then(serde_json::Value::as_str) != Some("link") {
+        return Ok(());
+    }
+    let Some(file) = value.get("file").and_then(serde_json::Value::as_str) else {
+        return Ok(());
+    };
+    if file.is_empty()
+        || file.contains('/')
+        || file.contains('\\')
+        || file == "."
+        || file == ".."
+    {
+        return Ok(());
+    }
+    // The engine writes playback downloads under its fixed `media/` scratch
+    // directory; the artifact carries only the file name.
+    let source = workspace.join("media").join(file);
+    if !source.is_file() {
+        return Ok(());
+    }
+    let document_id = job
+        .document_id
+        .clone()
+        .ok_or_else(|| JobFailure::invalid("job.document"))?;
+    let mime = value
+        .get("mime_type")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("video/mp4")
+        .to_owned();
+    let width = value
+        .get("width")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok());
+    let height = value
+        .get("height")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok());
+    // Asset validation pairs width and height; a lone dimension is no geometry.
+    let (width, height) = match (width, height) {
+        (Some(width), Some(height)) => (Some(width), Some(height)),
+        _ => (None, None),
+    };
+    let duration = value.get("duration_ms").and_then(serde_json::Value::as_u64);
+    let extension = source
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.to_ascii_lowercase())
+        .filter(|value| matches!(value.as_str(), "mp4" | "webm" | "mkv"))
+        .unwrap_or_else(|| {
+            if mime.eq_ignore_ascii_case("video/webm") {
+                "webm".to_owned()
+            } else if mime.eq_ignore_ascii_case("video/x-matroska") {
+                "mkv".to_owned()
+            } else {
+                "mp4".to_owned()
+            }
+        });
+    let scratch_dir = host
+        .assets
+        .create_job_directory(&job.id, job.generation)
+        .map_err(JobFailure::from)?;
+    let scratch_name = format!("playback-source.{extension}");
+    let scratch = scratch_dir.join(&scratch_name);
+    if std::fs::rename(&source, &scratch).is_err() {
+        std::fs::copy(&source, &scratch).map_err(|_| {
+            JobFailure::new(ErrorCode::StorageError, "error.storage_error", false)
+        })?;
+        let _ = std::fs::remove_file(&source);
+    }
+    let asset_id = new_id();
+    let relative = transly_store::Assets::asset_relative_path(
+        &asset_id,
+        &format!("source.{extension}"),
+    )
+    .map_err(JobFailure::from)?;
+    let prepared = host
+        .assets
+        .prepare_job_scratch(&job.id, job.generation, &scratch_name, &relative)
+        .map_err(JobFailure::from)?;
+    let sha = prepared.sha256().clone();
+    let size = prepared.byte_size();
+    let published = prepared.rename().map_err(JobFailure::from)?;
+    let asset = transly_core::Asset {
+        id: asset_id,
+        document_id: Some(document_id),
+        job_id: Some(job.id.clone()),
+        parent_asset_id: None,
+        kind: transly_core::AssetKind::Source,
+        retention: transly_core::Retention::Persistent,
+        relative_path: published.relative_path().to_owned(),
+        sha256: Some(sha),
+        mime_type: mime,
+        byte_size: size,
+        page_index: None,
+        width_px: width,
+        height_px: height,
+        duration_ms: duration,
+        metadata: transly_core::AssetMetadata {
+            coordinate_space: None,
+            derivation: None,
+            translation_ids: Vec::new(),
+            model: None,
+        },
+        created_at: now(),
+    };
+    host.db
+        .write(move |tx| tx.insert_asset(&asset))
+        .map_err(JobFailure::from)
 }
 
 /// Re-dispatch `select_subtitle` while the engine reports a retryable
@@ -1426,7 +1566,10 @@ fn vision_ocr_prompt(source_lang: &str) -> String {
         _ => "text",
     };
     format!(
-        "Transcribe every {language} text region in this page. Output only a JSON array of {{{{\"text\": \"...\"}}}} objects, no comments."
+        "Transcribe the {language} text in this page. Merge every line that belongs to one \
+         speech bubble or one vertical text column into ONE region. Output at most 80 regions, \
+         as a compact JSON array of {{\"text\": \"...\", \"bbox\": [x0, y0, x1, y1]}} objects, \
+         bbox normalized to 0..1 from the top-left corner. No indentation, no comments."
     )
 }
 
@@ -1464,8 +1607,8 @@ fn run_vision_ocr(
         Ok(text) => text,
         Err(error) => return Err(JobFailure::from(error).at_stage(Stage::Ocr)),
     };
-    let texts = parse_vision_texts(&raw);
-    if texts.is_empty() {
+    let blocks_in = parse_vision_blocks(&raw);
+    if blocks_in.is_empty() {
         return Err(JobFailure::new(ErrorCode::SourceUnavailable, "error.ocr_empty", false)
             .at_stage(Stage::Ocr));
     }
@@ -1477,17 +1620,26 @@ fn run_vision_ocr(
         )
         .at_stage(Stage::Ocr)
     })?;
-    let blocks: Vec<serde_json::Value> = texts
+    let blocks: Vec<serde_json::Value> = blocks_in
         .iter()
         .enumerate()
-        .map(|(index, text)| {
+        .map(|(index, block)| {
+            let [x0, y0, x1, y1] = block.bbox;
+            // A tall region reads as a manga bubble in vertical writing; a wide
+            // one is horizontal. This is a layout hint from the returned
+            // geometry, not a fabricated position.
+            let writing_mode = if (y1 - y0) > (x1 - x0) * 1.15 {
+                "vertical_rl"
+            } else {
+                "horizontal_ltr"
+            };
             serde_json::json!({
-                "source_text": text,
-                "bbox": [0.0, 0.0, 1.0, 1.0],
-                "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                "source_text": block.text,
+                "bbox": [x0, y0, x1, y1],
+                "polygon": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
                 "locator": format!("vision.v1:{index}"),
                 "confidence": 1.0,
-                "writing_mode": "horizontal_ltr",
+                "writing_mode": writing_mode,
                 "order_source": "extractor",
                 "ordinal": index,
             })
@@ -1544,12 +1696,22 @@ fn vision_media_type(bytes: &[u8]) -> &'static str {
     }
 }
 
-/// Read the vision reply as an ordered text list.
+/// One text region from the validation vision OCR.
+struct VisionBlock {
+    text: String,
+    /// Normalized `[x0, y0, x1, y1]`; the whole page when the reply had none.
+    bbox: [f64; 4],
+}
+
+const FULL_PAGE_BBOX: [f64; 4] = [0.0, 0.0, 1.0, 1.0];
+
+/// Read the vision reply as ordered regions with normalized boxes.
 ///
-/// The prompt asks for a JSON array, but a model may wrap it in a fence or
-/// answer one region per line. A fenced JSON array wins; otherwise each
-/// non-empty line becomes one block, never an empty success.
-fn parse_vision_texts(raw: &str) -> Vec<String> {
+/// The prompt asks for a JSON array of `{text, bbox}`; a model may wrap it in a
+/// fence or omit the box. A fenced array wins, a missing or invalid box falls
+/// back to the full page (the WebView then draws no bubble outline instead of a
+/// fabricated position), and a plain line list keeps working.
+fn parse_vision_blocks(raw: &str) -> Vec<VisionBlock> {
     let trimmed = raw.trim();
     let unfenced = trimmed
         .strip_prefix("```json")
@@ -1560,32 +1722,142 @@ fn parse_vision_texts(raw: &str) -> Vec<String> {
     if let Some(start) = unfenced.find('[') {
         if let Some(end) = unfenced.rfind(']') {
             if end > start {
-                if let Ok(values) = serde_json::from_str::<Vec<serde_json::Value>>(&unfenced[start..=end]) {
-                    let texts: Vec<String> = values
-                        .iter()
-                        .filter_map(|value| match value {
-                            serde_json::Value::String(text) => Some(text.trim().to_owned()),
-                            serde_json::Value::Object(object) => object
-                                .get("text")
-                                .and_then(serde_json::Value::as_str)
-                                .map(|text| text.trim().to_owned()),
-                            _ => None,
-                        })
-                        .filter(|text| !text.is_empty())
-                        .collect();
-                    if !texts.is_empty() {
-                        return texts;
+                if let Ok(values) =
+                    serde_json::from_str::<Vec<serde_json::Value>>(&unfenced[start..=end])
+                {
+                    let blocks = vision_blocks_from(values);
+                    if !blocks.is_empty() {
+                        return blocks;
                     }
                 }
             }
         }
     }
+    // A reply cut off at the token budget is still useful: every complete
+    // object in it is a real region. Salvage those before deciding the reply
+    // was not JSON at all.
+    let salvaged = vision_blocks_from(salvage_json_objects(unfenced));
+    if !salvaged.is_empty() {
+        return salvaged;
+    }
+    // A JSON-looking reply that yielded no object is malformed, not a line
+    // list. Falling back to lines here is what turned one truncated array into
+    // hundreds of full-page blocks.
+    if unfenced.contains('[') || unfenced.contains('{') {
+        return Vec::new();
+    }
     trimmed
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
-        .map(str::to_owned)
+        .map(|line| VisionBlock {
+            text: line.to_owned(),
+            bbox: FULL_PAGE_BBOX,
+        })
         .collect()
+}
+
+fn vision_blocks_from(values: Vec<serde_json::Value>) -> Vec<VisionBlock> {
+    values
+        .into_iter()
+        .filter_map(|value| match value {
+            serde_json::Value::String(text) => {
+                let text = text.trim().to_owned();
+                (!text.is_empty()).then_some(VisionBlock {
+                    text,
+                    bbox: FULL_PAGE_BBOX,
+                })
+            }
+            serde_json::Value::Object(object) => {
+                let text = object
+                    .get("text")
+                    .and_then(serde_json::Value::as_str)?
+                    .trim()
+                    .to_owned();
+                if text.is_empty() {
+                    return None;
+                }
+                Some(VisionBlock {
+                    text,
+                    bbox: object
+                        .get("bbox")
+                        .and_then(normalized_bbox)
+                        .unwrap_or(FULL_PAGE_BBOX),
+                })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every complete top-level `{...}` object in a possibly truncated array.
+///
+/// Tracks string state so a `}` inside a text value cannot close an object
+/// early. An object cut in half is skipped; its neighbours are kept.
+fn salvage_json_objects(text: &str) -> Vec<serde_json::Value> {
+    let bytes = text.as_bytes();
+    let mut objects = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (index, byte) in bytes.iter().enumerate() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if *byte == b'\\' {
+                escaped = true;
+            } else if *byte == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'{' => {
+                if depth == 0 {
+                    start = index;
+                }
+                depth += 1;
+            }
+            b'}' => {
+                if depth == 0 {
+                    continue;
+                }
+                depth -= 1;
+                if depth == 0 {
+                    if let Ok(value) = serde_json::from_str(&text[start..=index]) {
+                        objects.push(value);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    objects
+}
+
+/// A four-number box clamped to the page and ordered x0<x1, y0<y1.
+fn normalized_bbox(value: &serde_json::Value) -> Option<[f64; 4]> {
+    let values = value.as_array()?;
+    if values.len() != 4 {
+        return None;
+    }
+    let mut numbers = [0.0f64; 4];
+    for (index, value) in values.iter().enumerate() {
+        let number = value.as_f64()?;
+        if !number.is_finite() {
+            return None;
+        }
+        numbers[index] = number.clamp(0.0, 1.0);
+    }
+    let [ax, ay, bx, by] = numbers;
+    let (x0, x1) = if ax <= bx { (ax, bx) } else { (bx, ax) };
+    let (y0, y1) = if ay <= by { (ay, by) } else { (by, ay) };
+    if x1 - x0 < 1e-4 || y1 - y0 < 1e-4 {
+        return None;
+    }
+    Some([x0, y0, x1, y1])
 }
 
 struct OcrBlock {
@@ -1595,11 +1867,8 @@ struct OcrBlock {
     writing_mode: WritingMode,
     confidence: f64,
     locator: String,
-    ordinal: u32,
     order_source: OrderSource,
     container_path: Vec<u32>,
-    source_start: u32,
-    source_end: u32,
 }
 
 fn read_ocr_blocks(
@@ -1703,15 +1972,8 @@ fn read_ocr_blocks(
                 .and_then(serde_json::Value::as_f64)
                 .unwrap_or(0.0),
             locator,
-            ordinal: block
-                .get("ordinal")
-                .and_then(serde_json::Value::as_u64)
-                .map(|value| u32::try_from(value).unwrap_or(u32::MAX))
-                .unwrap_or(u32::try_from(index).unwrap_or(u32::MAX)),
             order_source,
             container_path,
-            source_start: 0,
-            source_end: u32::try_from(source_text.chars().count()).unwrap_or(u32::MAX),
         });
     }
     if blocks.is_empty() {
@@ -1725,6 +1987,96 @@ fn read_ocr_blocks(
     Ok(blocks)
 }
 
+/// The `(panel, bubble)` address an engine OCR block carries, when it has one.
+fn container_bubble(block: &OcrBlock) -> Option<(u32, u32)> {
+    let path = &block.container_path;
+    if path.len() >= 4 {
+        return Some((path[1], path[2]));
+    }
+    None
+}
+
+/// Two fragments are consecutive lines of the same text block.
+///
+/// The vision OCR adapter returns one region per line or per vertical column and
+/// no container path, so the block has to be rebuilt from layout: the next region
+/// overlaps the previous one horizontally and sits directly below it, within one
+/// line height. A region pair that fails either test starts a new block, which is
+/// what keeps two adjacent bubbles or two stacked bubbles apart.
+fn same_text_block(previous: &OcrBlock, next: &OcrBlock) -> bool {
+    if previous.writing_mode != next.writing_mode {
+        return false;
+    }
+    let [px0, py0, px1, py1] = previous.bbox;
+    let [nx0, ny0, nx1, ny1] = next.bbox;
+    let narrower = (px1 - px0).min(nx1 - nx0);
+    if narrower <= 0.0 {
+        return false;
+    }
+    let overlap = (px1.min(nx1) - px0.max(nx0)).max(0.0);
+    if overlap / narrower < 0.6 {
+        return false;
+    }
+    let height = (py1 - py0).min(ny1 - ny0);
+    if height <= 0.0 {
+        return false;
+    }
+    let gap = ny0 - py1;
+    (-0.5 * height..=height).contains(&gap)
+}
+
+/// Group ordered OCR fragments into page text blocks.
+///
+/// One Segment is one text block, never one line: a manga bubble holds several
+/// vertical columns, a caption holds several lines, and each becomes a translation
+/// unit. The engine's `[page, panel, bubble, line]` path is authoritative when it
+/// is present; the vision adapter supplies no path, so its regions are grouped by
+/// layout instead.
+fn group_page_blocks(blocks: &[OcrBlock]) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (index, block) in blocks.iter().enumerate() {
+        let key = container_bubble(block);
+        let joins = groups.last().and_then(|group| {
+            let previous = &blocks[*group.last()?];
+            match (container_bubble(previous), key) {
+                (Some(previous_key), Some(key)) => Some(previous_key == key),
+                (None, None) => Some(same_text_block(previous, block)),
+                _ => Some(false),
+            }
+        });
+        match (joins, groups.last_mut()) {
+            (Some(true), Some(group)) => group.push(index),
+            _ => groups.push(vec![index]),
+        }
+    }
+    groups
+}
+
+/// One text block's source text and the scalar range each fragment occupies.
+///
+/// The fragments are in reading order. A newline keeps them distinct for the
+/// translator and the reader without inventing punctuation between two lines of
+/// the same speech, and the ranges stay within the joined text so `text_block`
+/// can address its own fragment.
+fn block_source_text(group: &[usize], blocks: &[OcrBlock]) -> (String, Vec<(u32, u32)>) {
+    let mut source_text = String::new();
+    let mut ranges: Vec<(u32, u32)> = Vec::with_capacity(group.len());
+    let mut scalars: u32 = 0;
+    for (position, member) in group.iter().enumerate() {
+        let block = &blocks[*member];
+        if position > 0 {
+            source_text.push('\n');
+            scalars = scalars.saturating_add(1);
+        }
+        let start = scalars;
+        source_text.push_str(&block.source_text);
+        scalars = scalars
+            .saturating_add(u32::try_from(block.source_text.chars().count()).unwrap_or(u32::MAX));
+        ranges.push((start, scalars));
+    }
+    (source_text, ranges)
+}
+
 fn commit_page_blocks(
     host: &Arc<Host>,
     job: &mut Job,
@@ -1733,81 +2085,95 @@ fn commit_page_blocks(
     blocks: Vec<OcrBlock>,
 ) -> Result<(), JobFailure> {
     let at = now();
-    let mut segments = Vec::with_capacity(blocks.len());
+    let groups = group_page_blocks(&blocks);
+    let mut segments = Vec::with_capacity(groups.len());
     let mut text_blocks = Vec::with_capacity(blocks.len());
-    for (index, block) in blocks.iter().enumerate() {
-        let blocked = screen(&block.source_text);
-        let kind = match block.writing_mode {
-            WritingMode::VerticalRl | WritingMode::VerticalLr => SegmentKind::Bubble,
-            _ => SegmentKind::Sentence,
-        };
+    for (index, group) in groups.iter().enumerate() {
+        let (source_text, ranges) = block_source_text(group, &blocks);
+        let first = &blocks[group[0]];
+        let vertical = group.iter().any(|member| {
+            matches!(
+                blocks[*member].writing_mode,
+                WritingMode::VerticalRl | WritingMode::VerticalLr
+            )
+        });
+        let blocked = screen(&source_text);
         let segment = Segment {
             id: deterministic_id(
                 "transly.segment.v1",
-                &[document.id.as_str(), &block.locator],
+                &[document.id.as_str(), &first.locator],
             ),
             document_id: document.id.clone(),
             ordinal: u32::try_from(index).unwrap_or(u32::MAX),
-            kind,
-            source_text: block.source_text.clone(),
+            kind: if vertical {
+                SegmentKind::Bubble
+            } else {
+                SegmentKind::Sentence
+            },
+            source_text,
             source_lang: document.source_lang.clone(),
             source_revision: 1,
-            origin_key: origin_key("ocr.v1", &block.locator),
+            origin_key: origin_key("ocr.v1", &first.locator),
             translatable: !blocked.blocked,
             flags: SegmentFlags {
                 keyword_blocked: blocked.blocked,
                 matched_rule_ids: blocked.rule_ids,
                 keyword_rules_version: keyword_rules_version(),
-                needs_review: block.confidence < 0.6,
+                needs_review: group
+                    .iter()
+                    .any(|member| blocks[*member].confidence < 0.6),
             },
             created_at: at.clone(),
             updated_at: at.clone(),
         };
-        let text_block = TextBlock {
-            id: deterministic_id(
-                "transly.text_block.v1",
-                &[segment.id.as_str(), &block.locator],
-            ),
-            segment_id: segment.id.clone(),
-            asset_id: Some(asset_id.clone()),
-            page_index: Some(0),
-            ordinal: block.ordinal,
-            container_path: ContainerPath::new(block.container_path.clone())
-                .unwrap_or_else(|_| ContainerPath::new(Vec::new()).expect("empty path")),
-            source_start: block.source_start,
-            source_end: block.source_end,
-            bbox: BBox::new(block.bbox[0], block.bbox[1], block.bbox[2], block.bbox[3]).ok(),
-            polygon: Polygon::try_from(block.polygon.clone()).ok(),
-            writing_mode: block.writing_mode,
-            order_source: block.order_source,
-            confidence: Some(block.confidence),
-            style: TextBlockStyle {
-                font_family: None,
-                font_size_norm: None,
-                foreground: None,
-                background: None,
-                stroke_color: None,
-                stroke_width_norm: None,
-                rotation_deg: 0.0,
-                align: TextAlign::Start,
-                bubble_polygon: None,
-                mask_asset_id: None,
-            },
-            structure: TextBlockStructure {
-                block_type: BlockType::Text,
-                heading_level: None,
-                list_ordered: None,
-                list_index: None,
-                row: None,
-                column: None,
-                language: Some(label(document.source_lang.as_str())),
-                links: Vec::new(),
-                alt: None,
-                title: None,
-            },
-        };
+        for (position, member) in group.iter().enumerate() {
+            let block = &blocks[*member];
+            let (source_start, source_end) = ranges[position];
+            text_blocks.push(TextBlock {
+                id: deterministic_id(
+                    "transly.text_block.v1",
+                    &[segment.id.as_str(), &block.locator],
+                ),
+                segment_id: segment.id.clone(),
+                asset_id: Some(asset_id.clone()),
+                page_index: Some(0),
+                ordinal: u32::try_from(position).unwrap_or(u32::MAX),
+                container_path: ContainerPath::new(block.container_path.clone())
+                    .unwrap_or_else(|_| ContainerPath::new(Vec::new()).expect("empty path")),
+                source_start,
+                source_end,
+                bbox: BBox::new(block.bbox[0], block.bbox[1], block.bbox[2], block.bbox[3]).ok(),
+                polygon: Polygon::try_from(block.polygon.clone()).ok(),
+                writing_mode: block.writing_mode,
+                order_source: block.order_source,
+                confidence: Some(block.confidence),
+                style: TextBlockStyle {
+                    font_family: None,
+                    font_size_norm: None,
+                    foreground: None,
+                    background: None,
+                    stroke_color: None,
+                    stroke_width_norm: None,
+                    rotation_deg: 0.0,
+                    align: TextAlign::Start,
+                    bubble_polygon: None,
+                    mask_asset_id: None,
+                },
+                structure: TextBlockStructure {
+                    block_type: BlockType::Text,
+                    heading_level: None,
+                    list_ordered: None,
+                    list_index: None,
+                    row: None,
+                    column: None,
+                    language: Some(label(document.source_lang.as_str())),
+                    links: Vec::new(),
+                    alt: None,
+                    title: None,
+                },
+            });
+        }
         segments.push(segment);
-        text_blocks.push(text_block);
     }
     let at_for_tx = at.clone();
     let document_id = document.id.clone();
@@ -2077,18 +2443,40 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         })?;
     let target_lang = job.options.target_lang.clone();
     let ordered = segments.clone();
+    let total_segments = segments.len();
+    // A resumed Job keeps every chunk it already committed: only a matching
+    // selected model version counts as done. A fresh Job still re-runs a
+    // segment that carries an older model version, which is how retranslate
+    // and a changed context produce a new version.
+    let resume = job.attempt > 1;
     let pending: Vec<Segment> = segments
         .into_iter()
         .filter(|segment| segment.translatable)
         .filter(|segment| {
             match store_ext::translations_for_segment(host.db.as_ref(), &segment.id, &target_lang) {
-                Ok(versions) => !versions
-                    .iter()
-                    .any(|version| version.is_selected && version.origin == TranslationOrigin::User),
+                Ok(versions) => {
+                    if resume {
+                        let expected = job_input_for(
+                            &segment.source_text,
+                            &document.source_lang,
+                            &target_lang,
+                        );
+                        !versions.iter().any(|version| {
+                            version.is_selected
+                                && (version.origin == TranslationOrigin::User
+                                    || version.input_fingerprint == expected)
+                        })
+                    } else {
+                        !versions.iter().any(|version| {
+                            version.is_selected && version.origin == TranslationOrigin::User
+                        })
+                    }
+                }
                 Err(_) => true,
             }
         })
         .collect();
+    let already_done = u64::try_from(total_segments.saturating_sub(pending.len())).unwrap_or(0);
     if pending.is_empty() {
         job.stage = Stage::Translate;
         job.progress.completed = job.progress.total.unwrap_or(0);
@@ -2103,28 +2491,13 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         cloud_enabled: host.cloud_enabled_effective(),
         selected_profile_id: profile.id.clone(),
     };
-    let request = TranslationRequest {
-        job_id: job.id.clone(),
-        generation: job.generation,
-        source_lang: document.source_lang.clone(),
-        target_lang: job.options.target_lang.clone(),
-        quality: job.options.quality,
-        context_mode: TEXT_CONTEXT_MODE,
-        segments: pending
-            .iter()
-            .map(|segment| TranslationSegment {
-                segment_id: segment.id.clone(),
-                source_text: segment.source_text.clone(),
-                source_revision: segment.source_revision,
-                context: context_for(&ordered, segment),
-            })
-            .collect(),
-        glossary: Vec::new(),
+    let input_refs = match source_asset_id(&document) {
+        Some(asset_id) => vec![InputRef::Asset(InputAssetRef {
+            kind: InputAssetTag::Asset,
+            asset_id,
+        })],
+        None => Vec::new(),
     };
-    request
-        .check()
-        .map_err(|error| JobFailure::from(error).at_stage(Stage::Translate))?;
-
     let mut local_runtime = match profile.kind {
         transly_core::ProviderKind::Local => {
             let factory = host
@@ -2153,70 +2526,9 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         }
         transly_core::ProviderKind::Cloud => None,
     };
-    let input_refs = match source_asset_id(&document) {
-        Some(asset_id) => vec![InputRef::Asset(InputAssetRef {
-            kind: InputAssetTag::Asset,
-            asset_id,
-        })],
-        None => Vec::new(),
-    };
-    let token = host.token(&job.id);
-    let unit = UnitSpec {
-        stage: Stage::Translate,
-        unit_key: sha256_str(&format!("translate.v1:{}", job.id)),
-        input_fingerprint: job.input_fingerprint.clone(),
-        execution_fingerprint: job.execution_fingerprint.clone(),
-        payload: UnitPayload::Translate(TranslateUnit {
-            segments: pending
-                .iter()
-                .map(|segment| TranslateInputSegment {
-                    segment_id: segment.id.clone(),
-                    source_text: segment.source_text.clone(),
-                    source_lang: segment.source_lang.clone(),
-                    source_revision: segment.source_revision,
-                })
-                .collect(),
-        }),
-    };
     let empty_glossary: Vec<transly_runtime::llm::GlossaryEntry> = Vec::new();
     let credential = host.resolve_credential(&profile);
-    let run = crate::jobs::dispatch::TranslationRun {
-        profile: &profile,
-        gate: &gate,
-        credential: credential.as_ref(),
-        local: local_runtime.as_ref(),
-        glossary: &empty_glossary,
-        request: &request,
-        cancel: &token,
-    };
-    let mut context_ids: Vec<Id> = Vec::new();
-    let mut redacted_ids: Vec<Id> = Vec::new();
-    for segment in &pending {
-        for context in context_for(&ordered, segment) {
-            if !context_ids.iter().any(|id| id == &context.segment_id) {
-                context_ids.push(context.segment_id.clone());
-            }
-        }
-        if let Some(index) = ordered.iter().position(|candidate| candidate.id == segment.id) {
-            for neighbour in index.saturating_sub(1)..=(index + 1).min(ordered.len().saturating_sub(1)) {
-                if neighbour == index {
-                    continue;
-                }
-                let candidate = &ordered[neighbour];
-                if candidate.flags.keyword_blocked && !redacted_ids.iter().any(|id| id == &candidate.id) {
-                    redacted_ids.push(candidate.id.clone());
-                }
-            }
-        }
-    }
-    let mut observer = HostObserver {
-        host: Arc::clone(host),
-        job_id: job.id.clone(),
-        generation: job.generation,
-        profile_id: job.provider_profile_id.clone(),
-        context_ids,
-        redacted_ids,
-    };
+    let token = host.token(&job.id);
     let supervisor = host.supervisor.as_ref().ok_or_else(|| {
         JobFailure::new(
             ErrorCode::ModelUnavailable,
@@ -2225,38 +2537,139 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         )
         .at_stage(Stage::Translate)
     })?;
-    let call = StageCall {
-        pipeline: job.pipeline,
-        input_subtype: InputSubtype::Text,
-        stage: Stage::Translate,
-        job_id: &job.id,
-        generation: job.generation,
-        unit: &unit,
-        options: &job.options,
-        input_refs: &input_refs,
-        supervisor,
-        translation: Some(&run),
-        observer: &mut observer,
-    };
-    let output = match host.dispatcher.dispatch(call) {
-        Ok(UnitOutput::Translate(output)) => output,
-        Ok(_) => {
-            return Err(JobFailure::new(
-                ErrorCode::InternalError,
-                "stage.invalid_output",
-                false,
-            )
-            .at_stage(Stage::Translate))
+
+    // One model request carries at most `MAX_SEGMENTS` units. A page whose OCR
+    // produced more than that (or a long PDF/transcript) is translated in
+    // chunks, and each chunk is committed before the next one starts. A resume
+    // therefore keeps every translated chunk and only re-runs the rest.
+    job.stage = Stage::Translate;
+    job.checkpoint.stage = Stage::Translate;
+    job.progress.completed = already_done;
+    job.progress.total = Some(u64::try_from(total_segments).unwrap_or(0));
+    job.updated_at = now();
+    job.event_seq = job.event_seq.saturating_add(1);
+    persist(host, job)?;
+
+    // `MAX_SEGMENTS` is the contract ceiling, not a good prompt size. A 256-unit
+    // batch made the cloud reply truncate and fail output validation; 128 keeps
+    // one request well inside the model's answer budget while still amortising
+    // the round trip.
+    const TRANSLATE_CHUNK: usize = 128;
+    for (chunk_index, chunk) in pending.chunks(TRANSLATE_CHUNK.min(MAX_SEGMENTS)).enumerate() {
+        let request = TranslationRequest {
+            job_id: job.id.clone(),
+            generation: job.generation,
+            source_lang: document.source_lang.clone(),
+            target_lang: job.options.target_lang.clone(),
+            quality: job.options.quality,
+            context_mode: TEXT_CONTEXT_MODE,
+            segments: chunk
+                .iter()
+                .map(|segment| TranslationSegment {
+                    segment_id: segment.id.clone(),
+                    source_text: segment.source_text.clone(),
+                    source_revision: segment.source_revision,
+                    context: context_for(&ordered, segment),
+                })
+                .collect(),
+            glossary: Vec::new(),
+        };
+        request
+            .check()
+            .map_err(|error| JobFailure::from(error).at_stage(Stage::Translate))?;
+        let unit = UnitSpec {
+            stage: Stage::Translate,
+            unit_key: sha256_str(&format!("translate.v1:{}:{}", job.id, chunk_index)),
+            input_fingerprint: job.input_fingerprint.clone(),
+            execution_fingerprint: job.execution_fingerprint.clone(),
+            payload: UnitPayload::Translate(TranslateUnit {
+                segments: chunk
+                    .iter()
+                    .map(|segment| TranslateInputSegment {
+                        segment_id: segment.id.clone(),
+                        source_text: segment.source_text.clone(),
+                        source_lang: segment.source_lang.clone(),
+                        source_revision: segment.source_revision,
+                    })
+                    .collect(),
+            }),
+        };
+        let mut context_ids: Vec<Id> = Vec::new();
+        let mut redacted_ids: Vec<Id> = Vec::new();
+        for segment in chunk {
+            for context in context_for(&ordered, segment) {
+                if !context_ids.iter().any(|id| id == &context.segment_id) {
+                    context_ids.push(context.segment_id.clone());
+                }
+            }
+            if let Some(index) = ordered.iter().position(|candidate| candidate.id == segment.id) {
+                for neighbour in index.saturating_sub(1)..=(index + 1).min(ordered.len().saturating_sub(1)) {
+                    if neighbour == index {
+                        continue;
+                    }
+                    let candidate = &ordered[neighbour];
+                    if candidate.flags.keyword_blocked && !redacted_ids.iter().any(|id| id == &candidate.id) {
+                        redacted_ids.push(candidate.id.clone());
+                    }
+                }
+            }
         }
-        Err(failure) => {
-            return Err(job_failure_from_stage(failure).at_stage(Stage::Translate))
-        }
-    };
+        let mut observer = HostObserver {
+            host: Arc::clone(host),
+            job_id: job.id.clone(),
+            generation: job.generation,
+            profile_id: job.provider_profile_id.clone(),
+            context_ids,
+            redacted_ids,
+        };
+        let run = crate::jobs::dispatch::TranslationRun {
+            profile: &profile,
+            gate: &gate,
+            credential: credential.as_ref(),
+            local: local_runtime.as_ref(),
+            glossary: &empty_glossary,
+            request: &request,
+            cancel: &token,
+        };
+        let call = StageCall {
+            pipeline: job.pipeline,
+            input_subtype: InputSubtype::Text,
+            stage: Stage::Translate,
+            job_id: &job.id,
+            generation: job.generation,
+            unit: &unit,
+            options: &job.options,
+            input_refs: &input_refs,
+            supervisor,
+            translation: Some(&run),
+            observer: &mut observer,
+        };
+        let output = match host.dispatcher.dispatch(call) {
+            Ok(UnitOutput::Translate(output)) => output,
+            Ok(_) => {
+                return Err(JobFailure::new(
+                    ErrorCode::InternalError,
+                    "stage.invalid_output",
+                    false,
+                )
+                .at_stage(Stage::Translate))
+            }
+            Err(failure) => {
+                return Err(job_failure_from_stage(failure).at_stage(Stage::Translate))
+            }
+        };
+        persist_translations(host, job, &profile, &document, chunk, output)?;
+        job.progress.completed = job
+            .progress
+            .completed
+            .saturating_add(u64::try_from(chunk.len()).unwrap_or(0));
+        job.updated_at = now();
+        job.event_seq = job.event_seq.saturating_add(1);
+        persist(host, job)?;
+    }
     if let Some(runtime) = local_runtime.as_mut() {
         let _ = runtime.stop();
     }
-    persist_translations(host, job, &profile, &document, &pending, output)?;
-    job.stage = Stage::Translate;
     job.progress.completed = job.progress.total.unwrap_or(0);
     job.updated_at = now();
     job.event_seq = job.event_seq.saturating_add(1);
@@ -2301,7 +2714,7 @@ fn run_export(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     let target_lang = job.options.target_lang.clone();
     let mut items = Vec::new();
     for (index, segment) in ordered.iter().enumerate() {
-        let times = segment_time_range(segment.origin_key.as_str());
+        let times = transly_core::origin_time_range(segment.origin_key.as_str());
         let versions = store_ext::translations_for_segment(
             host.db.as_ref(),
             &segment.id,
@@ -2455,26 +2868,6 @@ fn segment_extractor(pipeline: Pipeline) -> &'static str {
         Pipeline::Subtitle => "subtitle.v1",
         _ => "text.v1",
     }
-}
-
-/// The absolute source time range a segment's origin locator carries.
-///
-/// ASR, speech, hardsub and subtitle locators all end a `:`-separated token
-/// with `<start_ms>-<end_ms>`; a text segment has no such token, so a text
-/// document cannot be exported as a subtitle by accident.
-fn segment_time_range(origin_key: &str) -> Option<(u64, u64)> {
-    for token in origin_key.rsplit(':') {
-        let Some((start, end)) = token.split_once('-') else {
-            continue;
-        };
-        let (Ok(start), Ok(end)) = (start.parse::<u64>(), end.parse::<u64>()) else {
-            continue;
-        };
-        if start < end {
-            return Some((start, end));
-        }
-    }
-    None
 }
 
 /// The source label a subtitle-format export carries for this segment.
@@ -2875,13 +3268,167 @@ mod tests {
     use transly_core::VideoLinkError;
 
     #[test]
-    fn vision_texts_prefer_json_objects_and_fall_back_to_lines() {
-        let fenced = "```json\n[{\"text\":\"こんにちは\"},{\"text\":\"世界\"}]\n```";
-        assert_eq!(parse_vision_texts(fenced), vec!["こんにちは", "世界"]);
+    fn vision_blocks_keep_json_bboxes_and_fall_back_to_lines() {
+        let fenced = "```json\n[{\"text\":\"こんにちは\",\"bbox\":[0.1,0.2,0.3,0.4]},{\"text\":\"世界\"}]\n```";
+        let blocks = parse_vision_blocks(fenced);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].text, "こんにちは");
+        assert_eq!(blocks[0].bbox, [0.1, 0.2, 0.3, 0.4]);
+        assert_eq!(blocks[1].text, "世界");
+        assert_eq!(blocks[1].bbox, FULL_PAGE_BBOX);
         let bare = "[\"一行目\",\"二行目\"]";
-        assert_eq!(parse_vision_texts(bare), vec!["一行目", "二行目"]);
-        assert_eq!(parse_vision_texts("一行目\n\n二行目"), vec!["一行目", "二行目"]);
-        assert!(parse_vision_texts("   \n  ").is_empty());
+        assert_eq!(
+            parse_vision_blocks(bare)
+                .iter()
+                .map(|block| block.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["一行目", "二行目"]
+        );
+        assert_eq!(parse_vision_blocks("一行目\n\n二行目").len(), 2);
+        assert!(parse_vision_blocks("   \n  ").is_empty());
+    }
+
+    #[test]
+    fn truncated_vision_json_keeps_every_complete_object() {
+        let text = "[{\"text\":\"一\",\"bbox\":[0.1,0.1,0.2,0.2]},{\"text\":\"二\",\"bbox\":[0.3,0.3,0.4,0.4]},{\"text\":\"三\",\"bbox\":[0.";
+        let blocks = parse_vision_blocks(text);
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].text, "一");
+        assert_eq!(blocks[0].bbox, [0.1, 0.1, 0.2, 0.2]);
+        assert_eq!(blocks[1].text, "二");
+    }
+
+    #[test]
+    fn json_looking_garbage_is_not_read_as_a_line_list() {
+        assert!(parse_vision_blocks("[\n{\"text\": \"未闭合\"\n").is_empty());
+        assert!(parse_vision_blocks("{\"text\": \"未闭合\"").is_empty());
+    }
+
+    #[test]
+    fn vision_bbox_is_clamped_ordered_and_rejects_degenerate_boxes() {
+        use serde_json::json;
+        assert_eq!(
+            normalized_bbox(&json!([0.3, 0.4, 0.1, 0.2])),
+            Some([0.1, 0.2, 0.3, 0.4])
+        );
+        assert_eq!(
+            normalized_bbox(&json!([-0.2, 0.5, 1.4, 0.9])),
+            Some([0.0, 0.5, 1.0, 0.9])
+        );
+        assert_eq!(normalized_bbox(&json!([0.5, 0.5, 0.5, 0.7])), None);
+        assert_eq!(normalized_bbox(&json!([0, 0, 1])), None);
+    }
+
+    #[test]
+    fn vision_lines_group_into_their_text_block() {
+        // The real shape the vision adapter returns for one manga page: one
+        // region per vertical column, no container path, each box as wide as the
+        // bubble and as tall as one line.
+        let mut blocks = Vec::new();
+        for (index, text) in [
+            "1卿室の第2王妃兵は6人全員",
+            "念能力者ではないと判断したが…",
+            "オレはヒュリコフ程の目利きではない",
+            "手練れであれば非能力者を装い",
+            "オレを欺く事は可能…!!",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let top = 0.028 + 0.019 * index as f64;
+            blocks.push(ocr_block(
+                text,
+                [0.755, top, 0.907, top + 0.016],
+                WritingMode::HorizontalLtr,
+                Vec::new(),
+            ));
+        }
+        // A second bubble of the same panel, then the same column band again one
+        // panel lower: neither may join the first block.
+        blocks.push(ocr_block(
+            "だとするとな機中だった4人にオレが尋問",
+            [0.573, 0.028, 0.725, 0.044],
+            WritingMode::HorizontalLtr,
+            Vec::new(),
+        ));
+        blocks.push(ocr_block(
+            "まあオレはそんな動きは",
+            [0.755, 0.379, 0.907, 0.395],
+            WritingMode::HorizontalLtr,
+            Vec::new(),
+        ));
+
+        assert_eq!(
+            group_page_blocks(&blocks),
+            vec![vec![0, 1, 2, 3, 4], vec![5], vec![6]]
+        );
+    }
+
+    #[test]
+    fn a_gap_or_a_new_column_band_starts_another_block() {
+        let blocks = vec![
+            ocr_block("上", [0.2, 0.2, 0.4, 0.216], WritingMode::HorizontalLtr, Vec::new()),
+            ocr_block("下", [0.2, 0.32, 0.4, 0.336], WritingMode::HorizontalLtr, Vec::new()),
+            ocr_block("横", [0.5, 0.32, 0.7, 0.336], WritingMode::HorizontalLtr, Vec::new()),
+        ];
+        assert_eq!(group_page_blocks(&blocks), vec![vec![0], vec![1], vec![2]]);
+    }
+
+    #[test]
+    fn container_path_is_the_bubble_address_when_the_engine_supplies_it() {
+        let blocks = vec![
+            ocr_block("一", [0.7, 0.1, 0.74, 0.3], WritingMode::VerticalRl, vec![0, 0, 0, 0]),
+            ocr_block("二", [0.7, 0.32, 0.74, 0.5], WritingMode::VerticalRl, vec![0, 0, 0, 1]),
+            ocr_block("三", [0.6, 0.1, 0.64, 0.3], WritingMode::VerticalRl, vec![0, 0, 1, 0]),
+        ];
+        assert_eq!(group_page_blocks(&blocks), vec![vec![0, 1], vec![2]]);
+    }
+
+    #[test]
+    fn a_block_text_keeps_fragment_scalar_ranges_within_it() {
+        let blocks = vec![
+            ocr_block(
+                "こんにちは",
+                [0.2, 0.2, 0.4, 0.216],
+                WritingMode::HorizontalLtr,
+                Vec::new(),
+            ),
+            ocr_block(
+                "世界",
+                [0.2, 0.22, 0.4, 0.236],
+                WritingMode::HorizontalLtr,
+                Vec::new(),
+            ),
+        ];
+        let (text, ranges) = block_source_text(&[0, 1], &blocks);
+        assert_eq!(text, "こんにちは\n世界");
+        assert_eq!(ranges, vec![(0, 5), (6, 8)]);
+        for (start, end) in ranges {
+            let slice: String = text
+                .chars()
+                .skip(start as usize)
+                .take((end - start) as usize)
+                .collect();
+            assert!(slice.chars().all(|character| character != '\n'));
+        }
+    }
+
+    fn ocr_block(
+        text: &str,
+        bbox: [f64; 4],
+        writing_mode: WritingMode,
+        container_path: Vec<u32>,
+    ) -> OcrBlock {
+        OcrBlock {
+            source_text: text.to_owned(),
+            polygon: Vec::new(),
+            bbox,
+            writing_mode,
+            confidence: 1.0,
+            locator: format!("test:{text}"),
+            order_source: OrderSource::Extractor,
+            container_path,
+        }
     }
 
     #[test]

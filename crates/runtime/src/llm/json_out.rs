@@ -48,11 +48,10 @@ pub(crate) fn parse(
         if output[position].is_some() {
             return Err(invalid(InvalidOutput::DuplicateSegment));
         }
-        let text = item.text.trim();
-        if text.is_empty() {
-            return Err(invalid(InvalidOutput::EmptyText));
-        }
-        output[position] = Some(text.to_owned());
+        // An empty answer is a declined region (punctuation only, an
+        // unreadable OCR fragment). It travels through so the stage can keep
+        // the source for that segment instead of failing the page.
+        output[position] = Some(item.text.trim().to_owned());
     }
 
     let mut segments = Vec::with_capacity(request.segments.len());
@@ -162,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_missing_duplicate_unknown_and_empty() {
+    fn rejects_missing_duplicate_and_unknown_and_keeps_declined() {
         let request = request();
         let [first, second] = ids();
         let missing = format!("{{\"translations\":[{{\"id\":\"{first}\",\"text\":\"你好。\"}}]}}");
@@ -196,13 +195,9 @@ mod tests {
         let empty = format!(
             "{{\"translations\":[{{\"id\":\"{first}\",\"text\":\"  \"}},{{\"id\":\"{second}\",\"text\":\"b\"}}]}}"
         );
-        assert!(matches!(
-            parse(&empty, &request, Origin::Local),
-            Err(LlmError::InvalidOutput {
-                invalid: InvalidOutput::EmptyText,
-                ..
-            })
-        ));
+        let parsed = parse(&empty, &request, Origin::Local).expect("declined region");
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].text, "");
         assert!(matches!(
             parse("not json", &request, Origin::Local),
             Err(LlmError::InvalidOutput {

@@ -11,6 +11,9 @@ any Job that is not plain text.
   and marks the active one with `aria-pressed`.
 - `mode-rail` groups the mode's tasks under `今天` and `更早`, counts them with
   `n 个任务`, and offers `新建任务`.
+- `mode-rail-collapse` collapses the left task rail from its head (`收起任务栏`)
+  to a 44px strip holding one `展开任务栏` button, and restores it from there; the
+  right language rail collapses from the header (`收起侧边栏` → `展开侧边栏`).
 - `mode-empty` reads `这个分类还没有任务。` with a `新建任务` action when the mode
   has no Job yet.
 - `mode-create` shows the mode's own form:
@@ -49,6 +52,13 @@ Preconditions:
   options; `verify.mjs ax texts` includes `未选择任务`.
 - **Leave.** Press `返回首页`. Run `verify.mjs ax click 返回首页`. The home screen
   returns with `要翻什么？` and the task list.
+- **Collapse the task rail.** Run `verify.mjs ax click 收起任务栏`. `verify.mjs ax
+  buttons` then lists `展开任务栏` and no `新建任务`; `verify.mjs shot` shows the
+  narrow strip. Run `verify.mjs ax click 展开任务栏`: the head, `新建任务` and the
+  task rows come back.
+- **Collapse the language rail.** Run `verify.mjs ax click 收起侧边栏`. The
+  header's rail control reports `aria-pressed=true` and the right rail disappears;
+  click it again to restore.
 - **Invalid link.** Enter `链接` mode, type `not a url` into `网页链接`
   (`verify.mjs ax type-into 网页链接 "not a url"`), press `翻译链接`. An inline
   error appears and no Job row is added.

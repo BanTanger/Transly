@@ -3725,6 +3725,7 @@ export const fixtures: readonly ContractFixture[] = [
     valid: true,
     value:       {
         "block_count": 1,
+        "end_ms": null,
         "flags": {
           "keyword_blocked": false,
           "keyword_rules_version": "1",
@@ -3750,6 +3751,7 @@ export const fixtures: readonly ContractFixture[] = [
         "source_text": "今日は晴れです。",
         "source_text_ref": null,
         "stale_reasons": [],
+        "start_ms": null,
         "translatable": true
       },
   },

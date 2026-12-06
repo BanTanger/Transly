@@ -163,6 +163,12 @@ const ICON_PATHS = {
   trash:
     '<path d="M3.5 4.5h9M6.5 4.5V3h3v1.5M5 4.5l.55 8h4.9l.55-8"/>',
   drop: '<path d="M8 2.4v8.2M4.7 7.4L8 10.7l3.3-3.3M3 13.4h10"/>',
+  panelRight:
+    '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/><path d="M5.2 8h2.4"/>',
+  panelLeft:
+    '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/><path d="M8.4 8h2.4"/>',
+  chevronLeft: '<path d="M9.8 3.6 5.4 8l4.4 4.4"/>',
+  chevronRight: '<path d="M6.2 3.6 10.6 8l-4.4 4.4"/>',
 } as const;
 
 type IconName = keyof typeof ICON_PATHS;
@@ -369,6 +375,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   // control, matching the macOS swipe-back gesture rather than a button.
   // macOS traffic lights sit in the 80px gutter the CSS reserves. ---
   const header = element("header", "launcher-header");
+  // Tauri's injected drag script drags this window on mousedown and toggles
+  // maximize on a double click (macOS on mouseup), so the title bar a person
+  // sees is the title bar the OS would give them. `deep` lets the empty header
+  // area count; buttons and the wordmark stay clickable.
+  header.setAttribute("data-tauri-drag-region", "deep");
   const titlebarLabel = element("div", "launcher-titlebar-label");
   titlebarLabel.setAttribute("role", "button");
   titlebarLabel.setAttribute("tabindex", "0");
@@ -384,13 +395,21 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   historyButton.title = "历史（⌘J）";
   historyButton.append(icon("clock"));
   historyButton.hidden = true;
+  const railToggle = element("button", "launcher-icon-button");
+  railToggle.type = "button";
+  railToggle.setAttribute("data-testid", "launcher-rail-toggle");
+  railToggle.setAttribute("aria-label", "收起侧边栏");
+  railToggle.title = "收起侧边栏";
+  railToggle.setAttribute("aria-pressed", "false");
+  railToggle.append(icon("panelRight"));
+  railToggle.hidden = true;
   const settingsButton = element("button", "launcher-icon-button");
   settingsButton.type = "button";
   settingsButton.setAttribute("data-testid", "launcher-settings");
   settingsButton.setAttribute("aria-label", "设置");
   settingsButton.title = "设置（⌘,）";
   settingsButton.append(icon("sliders"));
-  headerActions.append(historyButton, settingsButton);
+  headerActions.append(historyButton, railToggle, settingsButton);
   header.append(titlebarLabel, headerActions);
 
   // --- home surface: centered hero + composer, six modes, task list, hints ---
@@ -672,12 +691,17 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const jobFill = element("span");
   jobBar.append(jobFill);
   jobBar.hidden = true;
-  const jobError = element("p", "launcher-error launcher-job-error");
+  const jobError = element("button", "launcher-error launcher-job-error");
+  jobError.type = "button";
+  jobError.setAttribute("data-testid", "job-error");
   jobError.hidden = true;
+  const jobErrorDetail = element("div", "launcher-job-error-detail");
+  jobErrorDetail.setAttribute("data-testid", "job-error-detail");
+  jobErrorDetail.hidden = true;
   const cancelButton = element("button", "launcher-ghost", "暂停");
   cancelButton.type = "button";
   cancelButton.setAttribute("data-testid", "job-cancel");
-  jobCard.append(jobHead, jobBar, jobError, cancelButton);
+  jobCard.append(jobHead, jobBar, jobError, jobErrorDetail, cancelButton);
 
   const documentRoot = element("div", "launcher-document");
   documentRoot.hidden = true;
@@ -714,7 +738,16 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const railHead = element("div", "launcher-rail-head");
   const railModeLabel = element("h2", "launcher-rail-title");
   const railCount = element("span", "launcher-rail-count");
-  railHead.append(railModeLabel, railCount);
+  const railHeadActions = element("div", "launcher-rail-head-actions");
+  const railCollapseLeft = element("button", "launcher-rail-toggle");
+  railCollapseLeft.type = "button";
+  railCollapseLeft.setAttribute("data-testid", "workspace-rail-left-collapse");
+  railCollapseLeft.setAttribute("aria-label", "收起任务栏");
+  railCollapseLeft.setAttribute("aria-expanded", "true");
+  railCollapseLeft.title = "收起任务栏";
+  railCollapseLeft.append(icon("chevronLeft"));
+  railHeadActions.append(railCount, railCollapseLeft);
+  railHead.append(railModeLabel, railHeadActions);
   const newTaskButton = element("button", "launcher-ghost launcher-rail-new", "新建任务");
   newTaskButton.type = "button";
   newTaskButton.setAttribute("data-testid", "workspace-new");
@@ -734,7 +767,17 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   railScroll.append(todayGroup, earlierGroup, railEmpty);
 
   const leftRail = element("aside", "launcher-rail launcher-rail-left");
-  leftRail.append(railHead, newTaskButton, railScroll);
+  // A collapsed rail keeps a narrow strip with this button, so the way back is
+  // in the same place the collapse control was.
+  const railExpand = element("button", "launcher-icon-button launcher-rail-expand");
+  railExpand.type = "button";
+  railExpand.setAttribute("data-testid", "workspace-rail-left-expand");
+  railExpand.setAttribute("aria-label", "展开任务栏");
+  railExpand.setAttribute("aria-expanded", "false");
+  railExpand.title = "展开任务栏";
+  railExpand.append(icon("chevronRight"));
+  railExpand.hidden = true;
+  leftRail.append(railExpand, railHead, newTaskButton, railScroll);
 
   // --- workspace right rail: source/target language and task actions ---
   const rightRail = element("aside", "launcher-rail launcher-rail-right");
@@ -813,10 +856,34 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   actionRow.append(runAction, retranslateAction, deleteAction);
   actionSection.append(actionRow);
 
-  rightRail.append(sourceGroup, targetGroup, pairLine, langStatus, actionSection);
+  const railCollapse = element("button", "launcher-ghost launcher-rail-collapse", "收起侧边栏 ›");
+  railCollapse.type = "button";
+  railCollapse.setAttribute("data-testid", "workspace-rail-collapse");
+  railCollapse.setAttribute("aria-label", "收起侧边栏");
+  rightRail.append(railCollapse, sourceGroup, targetGroup, pairLine, langStatus, actionSection);
 
   const workspace = element("div", "launcher-workspace");
   workspace.append(leftRail, centerRoot, rightRail);
+  workspace.dataset["rail"] = "open";
+  workspace.dataset["railLeft"] = "open";
+
+  function applyLeftRail(): void {
+    workspace.dataset["railLeft"] = leftRailCollapsed ? "collapsed" : "open";
+    railExpand.hidden = !leftRailCollapsed;
+    railCollapseLeft.setAttribute("aria-expanded", leftRailCollapsed ? "false" : "true");
+    const label = leftRailCollapsed ? "展开任务栏" : "收起任务栏";
+    railCollapseLeft.setAttribute("aria-label", label);
+    railCollapseLeft.title = label;
+  }
+
+  function applyRightRail(): void {
+    workspace.dataset["rail"] = rightRailCollapsed ? "collapsed" : "open";
+    rightRail.hidden = rightRailCollapsed;
+    railToggle.setAttribute("aria-pressed", rightRailCollapsed ? "true" : "false");
+    const label = rightRailCollapsed ? "展开侧边栏" : "收起侧边栏";
+    railToggle.setAttribute("aria-label", label);
+    railToggle.title = label;
+  }
 
   // Real keycaps, matching the prototype's hint row.
   const hintChip = (key: string, label: string): HTMLElement => {
@@ -896,6 +963,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   let view: View = "home";
   let workspaceMode: ModeId = "subtitle";
   let workspaceJobId: string | null = null;
+  let rightRailCollapsed = false;
+  let leftRailCollapsed = false;
+  let jobErrorOpen = false;
   let center: Center = "empty";
   let activeJob: { id: string; cancelRequested: boolean } | null = null;
   let jobProjection: JobProjection | null = null;
@@ -1191,6 +1261,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     shell.dataset["view"] = view;
     homeView.hidden = view !== "home";
     workspace.hidden = view !== "workspace";
+    railToggle.hidden = view !== "workspace";
+    applyRightRail();
+    applyLeftRail();
     centerRoot.dataset["center"] = center;
     panelHost.hidden = center !== "create";
     createBar.hidden = center !== "create";
@@ -1268,7 +1341,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     workspaceMode = modeOfJob(job);
     workspaceJobId = jobId;
     view = "workspace";
-    if (isTerminal(jobState(job)) && job.document_id !== null) {
+    // A failed or interrupted Job has no readable result yet: keep the card,
+    // where the error expands into the stage-level retry. Only a succeeded Job
+    // opens the document directly.
+    if (jobState(job) === "succeeded" && job.document_id !== null) {
       await openReadOnlyDocument(job.document_id);
       return;
     }
@@ -1309,6 +1385,37 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobBar.setAttribute("aria-valuemax", String(total));
   }
 
+  function renderJobErrorDetail(error: JobProjection["error"]): void {
+    jobErrorDetail.replaceChildren();
+    if (error === null) return;
+    const message = errorLabel(error);
+    const meta = element("dl", "launcher-job-error-meta");
+    const rows: Array<[string, string]> = [
+      ["失败阶段", STAGE_LABELS[error.stage] ?? error.stage],
+      ["错误码", error.code],
+      ["错误说明", message],
+      ["可自动重试", error.retryable ? "是" : "否"],
+    ];
+    for (const [key, value] of rows) {
+      meta.append(element("dt", undefined, key), element("dd", undefined, value));
+    }
+    const hint = element(
+      "p",
+      "launcher-job-error-hint",
+      "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
+    );
+    const actions = element("div", "launcher-job-error-actions");
+    const resume = element("button", "launcher-primary", "从失败阶段重试");
+    resume.type = "button";
+    resume.dataset["action"] = "resume";
+    resume.setAttribute("data-testid", "job-error-resume");
+    const close = element("button", "launcher-ghost", "收起");
+    close.type = "button";
+    close.dataset["action"] = "close";
+    actions.append(resume, close);
+    jobErrorDetail.append(meta, hint, actions);
+  }
+
   function renderJobCard(projection: JobProjection | null): void {
     if (projection !== null && activeJob !== null) {
       const state = effectiveState(projection.state);
@@ -1318,12 +1425,29 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       jobProgress.textContent = formatProgress(projection.progress);
       cancelButton.hidden = isTerminal(state);
       if (state === "failed") {
+        const error = projection.error;
         jobError.hidden = false;
-        jobError.textContent = projection.error !== null ? errorLabel(projection.error) : "失败";
+        jobError.textContent = `${error !== null ? errorLabel(error) : "失败"} · 查看详情`;
+        jobError.setAttribute("aria-expanded", jobErrorOpen ? "true" : "false");
+        jobErrorDetail.hidden = !jobErrorOpen;
+        renderJobErrorDetail(error);
       } else {
+        jobErrorOpen = false;
         jobError.hidden = true;
+        jobErrorDetail.hidden = true;
       }
       syncProgressBar(projection.progress);
+    }
+  }
+
+  async function resumeJob(job: JobSummary): Promise<void> {
+    try {
+      const summary = unwrap(await ipc.call("resume_job", { job_id: job.id }));
+      jobErrorOpen = false;
+      await startJob(summary);
+    } catch (error) {
+      langStatus.textContent = `未能继续任务：${errorText(error)}`;
+      renderRightRail();
     }
   }
 
@@ -1364,7 +1488,13 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   function openDocumentView(): void {
     if (disposed || jobStore === null) return;
     closeDocumentUnmount();
-    documentUnmount = mountDocumentView({ root: documentRoot, ipc, store: jobStore, edits });
+    documentUnmount = mountDocumentView({
+      root: documentRoot,
+      ipc,
+      store: jobStore,
+      edits,
+      saveExport: context.saveExport,
+    });
     center = "document";
     render();
   }
@@ -1389,6 +1519,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     activeJob = null;
     jobProjection = null;
     jobError.hidden = true;
+    jobErrorOpen = false;
+    jobErrorDetail.hidden = true;
     jobBar.hidden = true;
     cancelButton.disabled = false;
   }
@@ -1451,6 +1583,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     center = "job";
     view = "workspace";
     jobError.hidden = true;
+    jobErrorOpen = false;
     handleJobProjection(projectJobSnapshot(summary));
     void refreshJobs();
     if (summary.document_id !== null) {
@@ -2135,7 +2268,13 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       return;
     }
     if (disposed || jobStore !== store) return;
-    documentUnmount = mountDocumentView({ root: documentRoot, ipc, store, edits });
+    documentUnmount = mountDocumentView({
+      root: documentRoot,
+      ipc,
+      store,
+      edits,
+      saveExport: context.saveExport,
+    });
     center = "document";
     render();
   }
@@ -2169,8 +2308,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     runAction.disabled = true;
     try {
       if (resuming) {
-        const summary = unwrap(await ipc.call("resume_job", { job_id: job.id }));
-        await startJob(summary);
+        await resumeJob(job);
       } else {
         const summary = unwrap(await ipc.call("cancel_job", { job_id: job.id }));
         if (activeJob?.id === summary.id) {
@@ -2262,6 +2400,39 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     void context.openPreferences();
   };
   const historyListener = () => toggleOverlay("history");
+  const jobErrorListener = () => {
+    if (jobProjection === null) return;
+    jobErrorOpen = !jobErrorOpen;
+    renderJobCard(jobProjection);
+  };
+  const jobErrorDetailListener = (event: Event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const action = target.closest<HTMLElement>("[data-action]")?.dataset["action"];
+    if (action === "resume") {
+      const job = selectedJob();
+      if (job !== null) void resumeJob(job);
+    } else if (action === "close") {
+      jobErrorOpen = false;
+      if (jobProjection !== null) renderJobCard(jobProjection);
+    }
+  };
+  const railToggleListener = () => {
+    rightRailCollapsed = !rightRailCollapsed;
+    applyRightRail();
+  };
+  const railCollapseListener = () => {
+    rightRailCollapsed = true;
+    applyRightRail();
+  };
+  const railLeftCollapseListener = () => {
+    leftRailCollapsed = true;
+    applyLeftRail();
+  };
+  const railLeftExpandListener = () => {
+    leftRailCollapsed = false;
+    applyLeftRail();
+  };
   const inputListener = () => growInput();
   const videoPickListener = () => void onVideoPick();
   const videoRunListener = () => void onVideoRun();
@@ -2301,6 +2472,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   titlebarLabel.addEventListener("click", titleListener);
   titlebarLabel.addEventListener("keydown", titleKeyListener);
   historyButton.addEventListener("click", historyListener);
+  jobError.addEventListener("click", jobErrorListener);
+  jobErrorDetail.addEventListener("click", jobErrorDetailListener);
+  railToggle.addEventListener("click", railToggleListener);
+  railCollapse.addEventListener("click", railCollapseListener);
+  railCollapseLeft.addEventListener("click", railLeftCollapseListener);
+  railExpand.addEventListener("click", railLeftExpandListener);
   settingsButton.addEventListener("click", settingsListener);
   textarea.addEventListener("input", inputListener);
   textarea.addEventListener("keydown", submitKeyListener);
@@ -2342,6 +2519,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => titlebarLabel.removeEventListener("click", titleListener),
     () => titlebarLabel.removeEventListener("keydown", titleKeyListener),
     () => historyButton.removeEventListener("click", historyListener),
+    () => jobError.removeEventListener("click", jobErrorListener),
+    () => jobErrorDetail.removeEventListener("click", jobErrorDetailListener),
+    () => railToggle.removeEventListener("click", railToggleListener),
+    () => railCollapse.removeEventListener("click", railCollapseListener),
+    () => railCollapseLeft.removeEventListener("click", railLeftCollapseListener),
+    () => railExpand.removeEventListener("click", railLeftExpandListener),
     () => settingsButton.removeEventListener("click", settingsListener),
     () => textarea.removeEventListener("input", inputListener),
     () => textarea.removeEventListener("keydown", submitKeyListener),
@@ -2750,6 +2933,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     ".launcher-overlay",
     ".launcher-features",
     ".speech-surface",
+    // The title bar drags through Tauri's own `data-tauri-drag-region` handler,
+    // which also owns double-click maximize; a second `startDragging` here
+    // would race that handler.
+    ".launcher-header",
   ].join(", ");
   let startWindowDrag: (() => Promise<void>) | null = null;
   void import("@tauri-apps/api/window")

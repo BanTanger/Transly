@@ -15,6 +15,7 @@ and the public-network gate, not a live fetch.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import time
@@ -34,6 +35,7 @@ from transly_engine.video.resolve import (
     MediaError,
     MediaInfo,
     SubtitleTrack,
+    VideoFormat,
     assert_public_target,
 )
 from transly_engine.video.worker import (
@@ -78,8 +80,23 @@ class DependencyError(Exception):
         self.dependency = dependency
 
 
+# Host media tools are not bundled with the desktop package. A Finder-launched
+# app gets a minimal PATH, so a Homebrew or /usr/local install would otherwise be
+# invisible even though the same tool works in a terminal. Probe those two fixed
+# locations after PATH; a missing tool is still a classified pause, never a
+# fabricated success.
+_HOST_TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
+
+
 def _which(name: str) -> str | None:
-    return shutil.which(name)
+    found = shutil.which(name)
+    if found is not None:
+        return found
+    for directory in _HOST_TOOL_DIRS:
+        candidate = Path(directory) / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
 
 
 def real_space() -> Callable[[Path], int]:
@@ -377,6 +394,11 @@ def _info_from_dict(info: Mapping) -> MediaInfo:
 
     subtitles = _subtitle_tracks(info.get("subtitles"), MANUAL)
     automatic = _subtitle_tracks(info.get("automatic_captions"), AUTOMATIC)
+    formats = [
+        fmt
+        for fmt in (info.get("formats") or [])
+        if isinstance(fmt, Mapping) and fmt.get("url")
+    ]
     audio = tuple(
         AudioFormat(
             url=str(fmt["url"]),
@@ -384,8 +406,23 @@ def _info_from_dict(info: Mapping) -> MediaInfo:
             filesize=int(fmt["filesize"]) if fmt.get("filesize") is not None else None,
             http_headers=_http_headers(fmt),
         )
-        for fmt in (info.get("formats") or [])
-        if isinstance(fmt, Mapping) and fmt.get("url") and fmt.get("vcodec") in (None, "none")
+        for fmt in formats
+        if fmt.get("vcodec") in (None, "none")
+    )
+    video = tuple(
+        VideoFormat(
+            url=str(fmt["url"]),
+            width=int(fmt["width"]) if fmt.get("width") is not None else None,
+            height=int(fmt["height"]) if fmt.get("height") is not None else None,
+            filesize=int(fmt["filesize"]) if fmt.get("filesize") is not None else None,
+            vcodec=str(fmt.get("vcodec") or ""),
+            acodec=str(fmt.get("acodec") or ""),
+            ext=str(fmt.get("ext") or ""),
+            tbr=float(fmt["tbr"]) if fmt.get("tbr") is not None else None,
+            http_headers=_http_headers(fmt),
+        )
+        for fmt in formats
+        if fmt.get("vcodec") not in (None, "none")
     )
     duration_ms = None
     if info.get("duration") is not None:
@@ -399,6 +436,7 @@ def _info_from_dict(info: Mapping) -> MediaInfo:
         automatic_captions=automatic,
         bitmap_subtitle_tracks=(),
         audio_formats=audio,
+        video_formats=video,
         has_audio_track=bool(audio),
     )
 

@@ -55,6 +55,7 @@ struct SegmentOutline {
     source_text: String,
     source_lang: String,
     source_revision: u32,
+    origin_key: String,
     translatable: bool,
     flags_json: String,
 }
@@ -248,6 +249,7 @@ pub fn list_segments(
                 source_lang: row.get(5)?,
                 source_revision: u32::try_from(row.get::<_, i64>(6)?)
                     .map_err(|_| StoreError::Corrupt("segment.source_revision".into()))?,
+                origin_key: row.get(7)?,
                 translatable: row.get::<_, i64>(8)? != 0,
                 flags_json: row.get(9)?,
             });
@@ -299,6 +301,7 @@ pub fn list_segments(
             }
             _ => Vec::new(),
         };
+        let times = transly_core::origin_time_range(&outline.origin_key);
         let summary = SegmentSummary {
             id: Id::try_from(outline.id.clone()).map_err(StoreError::Corrupt)?,
             ordinal: outline.ordinal,
@@ -310,6 +313,8 @@ pub fn list_segments(
             translatable: outline.translatable,
             flags,
             block_count: counts.get(&outline.id).copied().unwrap_or(0),
+            start_ms: times.map(|(start, _)| start),
+            end_ms: times.map(|(_, end)| end),
             selected_translation: selected,
             stale_reasons,
         };

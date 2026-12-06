@@ -80,7 +80,8 @@ pub fn run() {
             speech_window::speech_bar_close_region,
             speech_window::speech_bar_resize,
             speech_window::speech_bar_save_position,
-            dialogs::desktop_pick_source
+            dialogs::desktop_pick_source,
+            dialogs::desktop_save_export
         ])
         .setup(|app| {
             // §6 diagnostics must be live before bootstrap and any other

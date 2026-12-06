@@ -28,6 +28,7 @@ from transly_engine.video.resolve import (
     MediaError,
     MediaInfo,
     SubtitleTrack,
+    VideoFormat,
     assert_public_addresses,
 )
 
@@ -164,6 +165,19 @@ def fixture_extractor(store: FixtureMediaStore):
             )
             for fmt in info.get("audio_formats", ())
         )
+        video = tuple(
+            VideoFormat(
+                url=fmt["url"],
+                width=fmt.get("width"),
+                height=fmt.get("height"),
+                filesize=fmt.get("filesize"),
+                vcodec=fmt.get("vcodec", ""),
+                acodec=fmt.get("acodec", ""),
+                ext=fmt.get("ext", ""),
+                tbr=fmt.get("tbr"),
+            )
+            for fmt in info.get("video_formats", ())
+        )
         return MediaInfo(
             kind="link",
             title=info.get("title", ""),
@@ -173,6 +187,7 @@ def fixture_extractor(store: FixtureMediaStore):
             automatic_captions=automatic,
             bitmap_subtitle_tracks=(),
             audio_formats=audio,
+            video_formats=video,
             has_audio_track=bool(audio),
         )
 

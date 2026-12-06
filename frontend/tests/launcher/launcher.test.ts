@@ -117,6 +117,78 @@ afterEach(() => {
 });
 
 describe("launcher surface", () => {
+  it("collapses and restores the right settings rail from the header", async () => {
+    const { root } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () =>
+        ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+      );
+      scriptReadHandlers(t);
+    });
+
+    const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
+    textarea.value = "こんにちは";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    await expect.poll(() => query<HTMLElement>(root, ".launcher").dataset["view"]).toBe("workspace");
+
+    const toggle = query<HTMLButtonElement>(root, '[data-testid="launcher-rail-toggle"]');
+    const workspace = query<HTMLElement>(root, ".launcher-workspace");
+    const rail = query<HTMLElement>(root, ".launcher-rail-right");
+    expect(toggle.hidden).toBe(false);
+    expect(rail.hidden).toBe(false);
+
+    toggle.click();
+    expect(workspace.dataset["rail"]).toBe("collapsed");
+    expect(rail.hidden).toBe(true);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+
+    toggle.click();
+    expect(workspace.dataset["rail"]).toBe("open");
+    expect(rail.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("collapses and restores the left task rail from its own head", async () => {
+    const { root } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () =>
+        ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+      );
+      scriptReadHandlers(t);
+    });
+
+    const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
+    textarea.value = "こんにちは";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    await expect.poll(() => query<HTMLElement>(root, ".launcher").dataset["view"]).toBe("workspace");
+
+    const workspace = query<HTMLElement>(root, ".launcher-workspace");
+    const collapse = query<HTMLButtonElement>(root, '[data-testid="workspace-rail-left-collapse"]');
+    const expand = query<HTMLButtonElement>(root, '[data-testid="workspace-rail-left-expand"]');
+    expect(workspace.dataset["railLeft"]).toBe("open");
+    expect(expand.hidden).toBe(true);
+
+    collapse.click();
+    expect(workspace.dataset["railLeft"]).toBe("collapsed");
+    expect(expand.hidden).toBe(false);
+    expect(collapse.getAttribute("aria-expanded")).toBe("false");
+
+    expand.click();
+    expect(workspace.dataset["railLeft"]).toBe("open");
+    expect(expand.hidden).toBe(true);
+    expect(collapse.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("makes the title bar the window drag region", () => {
+    const { root } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+    });
+    const header = query<HTMLElement>(root, "header.launcher-header");
+    // Tauri's injected script owns dragging and double-click maximize for a
+    // `data-tauri-drag-region`; the app must not also start its own drag.
+    expect(header.getAttribute("data-tauri-drag-region")).toBe("deep");
+  });
+
   it("creates a text job with the exact argument shape and opens the document in the workspace", async () => {
     const { transport, root, unmount } = mount((t) => {
       t.on("list_jobs", () => ok({ items: [], next_cursor: null }));

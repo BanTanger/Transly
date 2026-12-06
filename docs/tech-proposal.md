@@ -207,7 +207,7 @@ PDF 是本入口的文件变体，不增加第七个入口。其前置 Stage 为
 | 文本轨 `select_subtitle → parse_subtitle` | 内嵌、同名外挂或平台人工/自动字幕；subtitle 包解析五种格式 | 合法 cue 与映射完整后提交，命中即结束 | 无效候选按 #18 顺序试下一项；网络/登录错误不伪称无字幕 |
 | 图形轨 `extract_bitmap_subtitle → ocr_bitmap_subtitle` | ffmpeg 解出 PGS/VobSub 位图流，Python ocr 逐张识别 | 每张位图与其 PTS 成为 cue 后提交 | 位图损坏跳过该条并计数，不丢整轨；不导出空白 cue |
 | 画面字幕（仅本地） `detect_region → sample_frames → ocr_hardsub` | Python hardsub 以用户框选区域为主；可选自动建议只提供候选且必须确认。按 PTS 抽帧、32×8 哈希跳帧、识别、文本归一化去重并归并 cue | cue 按段提交，checkpoint 记录已处理 PTS | 区域无效、全黑或受保护内容停止；低置信行标注，不伪造文本；不自动启用区域 |
-| 音频兜底 `extract_audio → vad → transcribe` | 本地抽音轨，或链接只下音频 → 同一 ASR 与资源调度 | 临时音频登记 job_temp；ASR 边界可恢复 | 只有既无字幕轨也无画面文字才走；链接不下载视频画面 |
+| 音频兜底 `extract_audio → vad → transcribe` | 本地抽音轨，或链接只下音频 → 同一 ASR 与资源调度 | 临时音频登记 job_temp；ASR 边界可恢复 | 只有既无字幕轨也无画面文字才走；链接播放画面不参与字幕判定 |
 | 双路 `merge_cues` | core 纯函数：语言判定、偏移估计、覆盖率诊断、并集与相似度分流 | 合并结果作为一个单元提交，每条保留 source | 歧义按“都保留、双行”；模型不参与合并，不生成时间码 |
 | 合流 `segment → screen_keywords → translate →（可选 polish_translation）→ reflow_subtitles → export → cleanup` | 复用字幕与翻译实现；润色只在显式开启时按条改写文本 | final Translation、cue 与输出原子提交，随后删临时媒体、销毁 jar / grant | 重试需重新提供匹配 URL 和当次授权；清理后才显示终态；单条润色失败保留原译 |
 
@@ -215,7 +215,7 @@ PDF 是本入口的文件变体，不增加第七个入口。其前置 Stage 为
 
 1. 两种输入进同一 Job 队列，同一时刻一个运行；第二个任务排队并显示位置，不返回 `VL_BUSY`。
 2. 链接路径沿用的 yt-dlp 参数、浏览器矩阵、内存 cookie 与下载预算不变（`design/18-video-link.md` §yt-dlp 参数集）；本地路径不读任何浏览器会话。
-3. 画面字幕只在本地文件执行。链接不下载画面，因此链接没有画面字幕分支，也不存在“采样下载”的隐藏降级。
+3. 画面字幕只在本地文件执行。链接只缓存一份用于结果页播放的画面副本，没有画面字幕分支，也不存在“采样下载”的隐藏降级。
 4. `probe_media`、`extract_bitmap_subtitle`、`ocr_bitmap_subtitle`、`detect_region`、`sample_frames`、`ocr_hardsub`、`extract_audio`、`merge_cues`、`polish_translation` 是新 Stage 名，必须先落 `design/15-data-model.md` §2.7 的枚举与 registry，再写 handler。Python 不自造 Stage，也不新增第七管线。`polish_translation` 默认关闭，只改单条译文，不参与合并、不新建 cue、不改时间码与来源标记。
 5. 抽帧只在内存，单帧 ≤256 KiB、在途 ≤2；不写盘、不进 Asset。SRT 是产物，帧不是。
 

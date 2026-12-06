@@ -16,8 +16,8 @@ use crate::jobs::error::JobFailure;
 use crate::jobs::host::Host;
 use crate::jobs::store_ext;
 use crate::jobs::types::{
-    EditSourceArgs, JobIdArgs, ListJobsArgs, ListSegmentsArgs, ReadTextRangeArgs, ReorderArgs,
-    SelectTranslationArgs, SubmitManualArgs,
+    EditSourceArgs, JobIdArgs, ListJobsArgs, ListSegmentsArgs, ListTextBlocksArgs,
+    ReadTextRangeArgs, ReorderArgs, SelectTranslationArgs, SubmitManualArgs,
 };
 use crate::jobs::util::{label, now, sha256_str};
 
@@ -51,6 +51,20 @@ pub(crate) fn list_segments(
     host.db
         .list_segments(
             &args.document_id,
+            args.cursor,
+            args.limit,
+            args.document_revision,
+        )
+        .map_err(JobFailure::from)
+}
+
+pub(crate) fn list_text_blocks(
+    host: &Host,
+    args: ListTextBlocksArgs,
+) -> Result<transly_store::TextBlockPage, JobFailure> {
+    host.db
+        .list_text_blocks(
+            &args.segment_id,
             args.cursor,
             args.limit,
             args.document_revision,

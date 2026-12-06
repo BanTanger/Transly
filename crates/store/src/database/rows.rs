@@ -69,6 +69,48 @@ fn text(row: &Row<'_>, index: usize) -> Result<Value, StoreError> {
     Ok(Value::String(row.get::<_, String>(index)?))
 }
 
+/// Canonicalize a stored timestamp to the frozen `Time` shape (exactly three
+/// fractional digits). Older builds wrote micro/nanosecond fractions; a row
+/// written then must stay readable, or one legacy Job would hide the whole task
+/// list behind a decode error. The value is truncated, never rounded.
+pub(crate) fn canonical_time(value: String) -> String {
+    let Some(t_position) = value.find('T') else {
+        return value;
+    };
+    let Some(z_position) = value.rfind('Z') else {
+        return value;
+    };
+    if z_position <= t_position {
+        return value;
+    }
+    let head = &value[..z_position];
+    match head.rfind('.') {
+        Some(dot) if dot > t_position => {
+            let fraction = &head[dot + 1..];
+            if fraction.is_empty() || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+                return value;
+            }
+            let mut millis: String = fraction.chars().take(3).collect();
+            while millis.len() < 3 {
+                millis.push('0');
+            }
+            format!("{}.{}Z", &head[..dot], millis)
+        }
+        _ => format!("{head}.000Z"),
+    }
+}
+
+fn time_text(row: &Row<'_>, index: usize) -> Result<Value, StoreError> {
+    Ok(Value::String(canonical_time(row.get::<_, String>(index)?)))
+}
+
+fn opt_time_text(row: &Row<'_>, index: usize) -> Result<Value, StoreError> {
+    Ok(match row.get::<_, Option<String>>(index)? {
+        Some(value) => Value::String(canonical_time(value)),
+        None => Value::Null,
+    })
+}
+
 fn opt_text(row: &Row<'_>, index: usize) -> Result<Value, StoreError> {
     Ok(match row.get::<_, Option<String>>(index)? {
         Some(value) => Value::String(value),
@@ -130,8 +172,8 @@ pub(crate) fn row_to_document(row: &Row<'_>) -> Result<Document, StoreError> {
         ("revision", integer(row, 7)?),
         ("flags", json_column(row, 8)?),
         ("metadata", json_column(row, 9)?),
-        ("created_at", text(row, 10)?),
-        ("updated_at", text(row, 11)?),
+        ("created_at", time_text(row, 10)?),
+        ("updated_at", time_text(row, 11)?),
     ]))
 }
 
@@ -152,7 +194,7 @@ pub(crate) fn row_to_asset(row: &Row<'_>) -> Result<Asset, StoreError> {
         ("height_px", opt_integer(row, 12)?),
         ("duration_ms", opt_integer(row, 13)?),
         ("metadata", json_column(row, 14)?),
-        ("created_at", text(row, 15)?),
+        ("created_at", time_text(row, 15)?),
     ]))
 }
 
@@ -176,8 +218,8 @@ pub(crate) fn row_to_provider_profile(row: &Row<'_>) -> Result<ProviderProfile, 
         ("transport", json_column(row, 15)?),
         ("headers", json_column(row, 16)?),
         ("runtime", opt_json_column(row, 17)?),
-        ("created_at", text(row, 18)?),
-        ("updated_at", text(row, 19)?),
+        ("created_at", time_text(row, 18)?),
+        ("updated_at", time_text(row, 19)?),
     ]))
 }
 
@@ -193,8 +235,8 @@ pub(crate) fn row_to_segment(row: &Row<'_>) -> Result<Segment, StoreError> {
         ("origin_key", text(row, 7)?),
         ("translatable", boolean(row, 8)?),
         ("flags", json_column(row, 9)?),
-        ("created_at", text(row, 10)?),
-        ("updated_at", text(row, 11)?),
+        ("created_at", time_text(row, 10)?),
+        ("updated_at", time_text(row, 11)?),
     ]))
 }
 
@@ -238,7 +280,7 @@ pub(crate) fn row_to_translation(row: &Row<'_>) -> Result<Translation, StoreErro
         ("provenance", json_column(row, 15)?),
         ("qa", json_column(row, 16)?),
         ("is_selected", boolean(row, 17)?),
-        ("created_at", text(row, 18)?),
+        ("created_at", time_text(row, 18)?),
     ]))
 }
 
@@ -298,9 +340,9 @@ pub(crate) fn row_to_job(row: &Row<'_>) -> Result<Job, StoreError> {
         ("cancel_requested", boolean(row, 20)?),
         ("terminal_outcome", opt_text(row, 21)?),
         ("event_seq", integer(row, 22)?),
-        ("created_at", text(row, 23)?),
-        ("updated_at", text(row, 24)?),
-        ("finished_at", opt_text(row, 25)?),
+        ("created_at", time_text(row, 23)?),
+        ("updated_at", time_text(row, 24)?),
+        ("finished_at", opt_time_text(row, 25)?),
     ]))
 }
 
@@ -328,7 +370,7 @@ pub(crate) fn row_to_history_entry(row: &Row<'_>) -> Result<HistoryEntry, StoreE
         ("title", text(row, 3)?),
         ("snapshot", json_column(row, 4)?),
         ("snapshot_hash", text(row, 5)?),
-        ("saved_at", text(row, 6)?),
+        ("saved_at", time_text(row, 6)?),
     ]))
 }
 
@@ -350,6 +392,42 @@ pub(crate) fn row_to_settings(row: &Row<'_>) -> Result<SettingsRecord, StoreErro
             .map_err(|_| StoreError::Corrupt("settings.revision out of range".into()))?,
         default_provider_profile_id,
         value: serde_json::from_str(&row.get::<_, String>(2)?)?,
-        updated_at: Time::try_from(row.get::<_, String>(3)?).map_err(StoreError::Corrupt)?,
+        updated_at: Time::try_from(canonical_time(row.get::<_, String>(3)?))
+            .map_err(StoreError::Corrupt)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::canonical_time;
+
+    fn time(value: &str) -> String {
+        canonical_time(value.to_owned())
+    }
+
+    #[test]
+    fn legacy_nanosecond_timestamps_become_canonical_milliseconds() {
+        assert_eq!(
+            time("2026-12-06T10:59:00.293926000Z"),
+            "2026-12-06T10:59:00.293Z"
+        );
+        assert_eq!(
+            time("2026-12-06T10:59:00.293Z"),
+            "2026-12-06T10:59:00.293Z"
+        );
+        assert_eq!(
+            time("2026-12-06T10:59:00.2Z"),
+            "2026-12-06T10:59:00.200Z"
+        );
+        assert_eq!(
+            time("2026-12-06T10:59:00Z"),
+            "2026-12-06T10:59:00.000Z"
+        );
+    }
+
+    #[test]
+    fn a_malformed_timestamp_is_left_for_the_contract_to_reject() {
+        assert_eq!(time("not-a-time"), "not-a-time");
+        assert_eq!(time("2026-12-06T10:59:00.abcZ"), "2026-12-06T10:59:00.abcZ");
+    }
 }

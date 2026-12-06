@@ -18,8 +18,8 @@ use crate::jobs::types::{
     CreateAudioJobArgs, CreateImageJobArgs, CreateJobArgs, CreatePdfJobArgs, CreateSubtitleJobArgs,
     CreateTextJobArgs, CreateWebJobArgs,
     EditSourceArgs, ExportDocumentArgs,
-    JobIdArgs, ListJobsArgs, ListSegmentsArgs, ReadTextRangeArgs, ReorderArgs, RetranslateArgs,
-    SelectTranslationArgs, SubmitManualArgs,
+    JobIdArgs, ListJobsArgs, ListSegmentsArgs, ListTextBlocksArgs, ReadTextRangeArgs,
+    ReorderArgs, RetranslateArgs, SelectTranslationArgs, SubmitManualArgs,
 };
 
 #[derive(Deserialize)]
@@ -74,6 +74,7 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
             })
             .and_then(to_value),
         "list_segments" => call!(ListSegmentsArgs, edit::list_segments),
+        "list_text_blocks" => call!(ListTextBlocksArgs, edit::list_text_blocks),
         "read_text_range" => call!(ReadTextRangeArgs, edit::read_text_range),
         "edit_source" => call!(EditSourceArgs, edit::edit_source),
         "submit_manual_translation" => call!(SubmitManualArgs, edit::submit_manual),

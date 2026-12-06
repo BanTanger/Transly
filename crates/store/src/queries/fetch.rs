@@ -53,6 +53,27 @@ pub fn asset(connection: &Connection, id: &Id) -> Result<Option<Asset>, StoreErr
     )
 }
 
+/// The newest playable picture committed for one document, if any.
+///
+/// A link's downloaded picture is a persistent `source`-kind asset whose MIME
+/// starts with `video/`; the media scheme resolves it without exposing the
+/// file path or the asset id to the WebView.
+pub fn video_asset_for_document(
+    connection: &Connection,
+    document_id: &Id,
+) -> Result<Option<Asset>, StoreError> {
+    let mut statement = connection.prepare(&format!(
+        "SELECT {ASSET_COLUMNS} FROM asset \
+         WHERE document_id = ?1 AND mime_type LIKE 'video/%' \
+         ORDER BY created_at DESC LIMIT 1"
+    ))?;
+    let mut rows = statement.query(params![document_id.as_str()])?;
+    match rows.next()? {
+        Some(row) => Ok(Some(row_to_asset(row)?)),
+        None => Ok(None),
+    }
+}
+
 pub fn provider_profile(
     connection: &Connection,
     id: &Id,

@@ -163,6 +163,17 @@ pub struct ListSegmentsArgs {
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ListTextBlocksArgs {
+    pub segment_id: Id,
+    #[serde(default)]
+    pub cursor: Option<String>,
+    #[serde(default = "default_limit")]
+    pub limit: u32,
+    pub document_revision: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReadTextRangeArgs {
     pub entity_kind: TextEntityKind,
     pub entity_id: Id,

@@ -19,6 +19,7 @@ import type { ModelsClient } from "../ipc/models-client";
 import type { SpeechClient } from "../ipc/speech-client";
 import type { DocumentEditClient } from "../ipc/document-edit-client";
 import type { SourceClient } from "../ipc/source-client";
+import type { SaveExport } from "../ipc/export-client";
 
 export interface MountContext {
   readonly root: HTMLElement;
@@ -48,6 +49,8 @@ export interface MountContext {
    *  creation and the screen-capture session. The host builds it from the same
    *  transport. */
   readonly sources?: SourceClient;
+  /** T21 result export: opens the native save dialog for a produced artifact. */
+  readonly saveExport?: SaveExport;
   /** T21: the element the speech feature mounts into. The launcher re-homes the
    *  slot inside its 语音 section; the host mounts the feature into it once the
    *  launcher has placed it. */

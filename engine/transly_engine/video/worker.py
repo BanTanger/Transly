@@ -39,12 +39,14 @@ from transly_engine.video.resolve import (
     MediaInfo,
     SubtitleChoice,
     SubtitleTrack,
+    VideoFormat,
 )
 
 __all__ = [
     "AUDIO_TIMEOUT_SECONDS",
     "LANGUAGE_WAIT_SECONDS",
     "MAX_AUDIO_BYTES",
+    "MAX_VIDEO_BYTES",
     "METADATA_TIMEOUT_SECONDS",
     "MIN_FREE_SPACE",
     "PRE_DOWNLOAD_FREE_SPACE",
@@ -54,10 +56,12 @@ __all__ = [
     "SUBTITLE_CANDIDATE_TIMEOUT_SECONDS",
     "SUBTITLE_TOTAL_TIMEOUT_SECONDS",
     "SubtitleSelection",
+    "VideoPlayback",
     "assert_language_wait",
     "cleanup",
     "download_audio",
     "download_subtitle",
+    "download_video",
     "extract_audio",
     "extract_bitmap_subtitle",
     "language_match_level",
@@ -84,6 +88,12 @@ SOCKET_TIMEOUT_SECONDS = 20  # single socket connect/read
 
 # Best-audio format filter: prefer at most 160 kbit/s, never fall back to video.
 MAX_AUDIO_ABR = 160
+
+# Playback picture budget. A 1080p ten-minute video is typically 100-300 MiB;
+# the cap keeps one Job from filling the data volume. A picture over the cap is
+# best-effort skipped, not a Job failure: subtitles still translate.
+MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024
+MAX_VIDEO_HEIGHT = 1080
 
 # A downloader writes the URL's body to ``work_dir`` and returns the path.
 Downloader = Callable[[str, Path, tuple[tuple[str, str], ...]], Path]
@@ -360,6 +370,153 @@ def _select_audio_format(info: MediaInfo) -> AudioFormat | None:
     prefer = [fmt for fmt in formats if fmt.abr is not None and fmt.abr <= MAX_AUDIO_ABR]
     pool = prefer or formats
     return min(pool, key=lambda fmt: fmt.abr if fmt.abr is not None else 10_000)
+
+
+@dataclass(frozen=True, slots=True)
+class VideoPlayback:
+    """One downloaded and muxed picture, plus the audio file it reused."""
+
+    path: Path
+    mime_type: str
+    width: int | None
+    height: int | None
+    duration_ms: int | None
+    audio_path: Path | None = None
+
+
+def _is_avc(fmt: VideoFormat) -> bool:
+    codec = fmt.vcodec.lower()
+    return "avc" in codec or "h264" in codec
+
+
+def _video_target_ext(fmt: VideoFormat) -> str:
+    declared = fmt.ext.lower()
+    if declared in ("mp4", "m4v", "mov"):
+        return "mp4"
+    if declared == "webm":
+        return "webm"
+    if declared == "mkv":
+        return "mkv"
+    codec = fmt.vcodec.lower()
+    if any(marker in codec for marker in ("vp8", "vp9", "vp09")):
+        return "webm"
+    return "mp4"
+
+
+def _video_mime(ext: str) -> str:
+    return {
+        "mp4": "video/mp4",
+        "webm": "video/webm",
+        "mkv": "video/x-matroska",
+    }.get(ext, "video/mp4")
+
+
+def _select_video_format(info: MediaInfo) -> VideoFormat | None:
+    """Pick one playable picture, preferring an AVC stream at or below 1080p.
+
+    A combined format (video plus audio) is the cheapest path because it needs
+    no mux. If the site only exposes DASH, the best AVC video-only stream is
+    paired with the same audio format the ASR path uses.
+    """
+
+    formats = [fmt for fmt in info.video_formats if fmt.url]
+    if not formats:
+        return None
+    combined = [fmt for fmt in formats if fmt.acodec not in ("", "none")]
+    pool = combined or [fmt for fmt in formats if fmt.acodec in ("", "none")]
+    if not pool:
+        return None
+
+    def rank(fmt: VideoFormat) -> tuple[int, int, int, float]:
+        height = fmt.height or 0
+        within = 1 if height and height <= MAX_VIDEO_HEIGHT else 0
+        return (1 if _is_avc(fmt) else 0, within, height, fmt.tbr or 0.0)
+
+    return max(pool, key=rank)
+
+
+def _video_estimate(info: MediaInfo, video: VideoFormat, audio: AudioFormat | None) -> int:
+    estimated = video.filesize or 0
+    if estimated <= 0:
+        duration_s = (info.duration_ms or 0) / 1000
+        height = video.height or 720
+        # A conservative H.264 bitrate ladder when the extractor omits sizes.
+        bitrate = 4_500_000 if height > 720 else 2_500_000
+        estimated = int(duration_s * bitrate / 8)
+    if audio is not None:
+        if audio.filesize is not None:
+            estimated += int(audio.filesize)
+        else:
+            duration_s = (info.duration_ms or 0) / 1000
+            estimated += int(duration_s * 160_000 / 8)
+    return estimated
+
+
+def download_video(
+    info: MediaInfo,
+    work_dir: Path,
+    cancel: object,
+    downloader: Downloader,
+    ffmpeg: FFmpeg,
+    space: FreeSpace,
+    clock: Callable[[], float] = time.monotonic,
+) -> VideoPlayback:
+    """Download one picture for playback, muxing DASH streams when needed.
+
+    This is a best-effort cache, not a subtitle source: a missing, oversized or
+    unmergeable picture raises a classified ``MediaError`` that the caller turns
+    into "playback unavailable" without failing the Job.
+    """
+
+    _enforce_rate_limit(clock)
+    if info.duration_ms is not None and info.duration_ms > MAX_DURATION_MS:
+        raise MediaError(VideoLinkError.MEDIA_TOO_LARGE, detail="media exceeds 4 hours")
+    video = _select_video_format(info)
+    if video is None:
+        raise MediaError(VideoLinkError.EXTRACTION_FAILED, detail="no playable video format")
+    combined = video.acodec not in ("", "none")
+    audio = None if combined else _select_audio_format(info)
+    estimated = _video_estimate(info, video, audio)
+    if estimated > MAX_VIDEO_BYTES:
+        raise MediaError(VideoLinkError.MEDIA_TOO_LARGE, detail="picture exceeds 2 GiB")
+    duration_s = (info.duration_ms or 0) / 1000
+    needed = estimated + int(duration_s * 32_000) + PRE_DOWNLOAD_FREE_SPACE
+    _require_free_space(space, work_dir, needed)
+    if cancel is not None and getattr(cancel, "is_set", lambda: False)():
+        raise JobCancelled()
+
+    ext = _video_target_ext(video)
+    try:
+        video_path = downloader(video.url, work_dir, video.http_headers)
+        audio_path = None
+        if audio is not None:
+            audio_path = downloader(audio.url, work_dir, audio.http_headers)
+    except MediaError as error:
+        if error.code is VideoLinkError.RATE_LIMITED:
+            _mark_rate_limited(clock())
+        raise
+    if cancel is not None and getattr(cancel, "is_set", lambda: False)():
+        raise JobCancelled()
+
+    target = work_dir / f"playback-{video.width or 0}x{video.height or 0}.{ext}"
+    args = ["ffmpeg", "-nostdin", "-y", "-i", str(video_path)]
+    if audio_path is not None:
+        args.extend(["-i", str(audio_path)])
+    args.extend(["-c", "copy"])
+    if ext == "mp4":
+        args.extend(["-movflags", "+faststart"])
+    args.append(str(target))
+    code = ffmpeg(tuple(args), work_dir)
+    if code != 0 or not target.is_file():
+        raise MediaError(VideoLinkError.EXTRACTION_FAILED, detail="picture mux failed")
+    return VideoPlayback(
+        path=target,
+        mime_type=_video_mime(ext),
+        width=video.width,
+        height=video.height,
+        duration_ms=info.duration_ms,
+        audio_path=audio_path,
+    )
 
 
 def _require_free_space(space: FreeSpace, work_dir: Path, needed: int) -> None:

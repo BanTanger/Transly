@@ -38,6 +38,7 @@ __all__ = [
     "MediaInfo",
     "SubtitleChoice",
     "SubtitleTrack",
+    "VideoFormat",
     "assert_public_addresses",
     "assert_public_target",
     "is_public_address",
@@ -106,6 +107,28 @@ class AudioFormat:
 
 
 @dataclass(frozen=True, slots=True)
+class VideoFormat:
+    """One downloadable picture format for the link path.
+
+    A DASH asset usually has no audio (``acodec`` empty); the downloader pairs
+    it with one :class:`AudioFormat` and muxes the two. A combined format
+    (``acodec`` present) is downloaded as-is. The signed URL and its headers are
+    as short-lived as an :class:`AudioFormat`'s.
+    """
+
+    url: str
+    width: int | None = None
+    height: int | None = None
+    filesize: int | None = None
+    vcodec: str = ""
+    acodec: str = ""
+    ext: str = ""
+    tbr: float | None = None
+    # See ``SubtitleTrack.http_headers``; bilibili's CDN rejects a bare fetch.
+    http_headers: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class MediaInfo:
     """Resolved single-media metadata (in-memory, never serialized)."""
 
@@ -117,6 +140,7 @@ class MediaInfo:
     automatic_captions: tuple[SubtitleTrack, ...]
     bitmap_subtitle_tracks: tuple[int, ...]
     audio_formats: tuple[AudioFormat, ...]
+    video_formats: tuple[VideoFormat, ...] = ()
     has_audio_track: bool = True
     is_live: bool = False
     # Video frame dimensions, when the container carries a video stream. They

@@ -4113,6 +4113,14 @@ export const contractsSchema: AnySchemaObject =   {
             "minimum": 0.0,
             "type": "integer"
           },
+          "end_ms": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "flags": {
             "$ref": "#/$defs/SegmentFlags"
           },
@@ -4167,12 +4175,22 @@ export const contractsSchema: AnySchemaObject =   {
             },
             "type": "array"
           },
+          "start_ms": {
+            "description": "Source time range carried by the segment's origin locator. `None` for a text/document segment, which has no timeline to seek.",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "translatable": {
             "type": "boolean"
           }
         },
         "required": [
           "block_count",
+          "end_ms",
           "flags",
           "id",
           "kind",
@@ -4183,6 +4201,7 @@ export const contractsSchema: AnySchemaObject =   {
           "source_text",
           "source_text_ref",
           "stale_reasons",
+          "start_ms",
           "translatable"
         ],
         "type": "object"

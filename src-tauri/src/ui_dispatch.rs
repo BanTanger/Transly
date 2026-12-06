@@ -82,6 +82,73 @@ impl UiHost {
         Some((bytes, content_type(&relative)))
     }
 
+    /// Resolve one `transly://media/` request to the document's playable picture.
+    ///
+    /// A link Job commits its downloaded picture as a `video/*` asset; a local
+    /// video Job keeps the user's granted file and no copy. Both branches are
+    /// addressed by document id, so an absolute path never crosses the IPC
+    /// boundary. A link that never downloaded a picture, an audio-only media or
+    /// a missing local file answers `None` (404), never another file.
+    pub(crate) fn media_file(
+        &self,
+        document_id: &Id,
+    ) -> Option<(std::path::PathBuf, String)> {
+        let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+        let host = guard.as_ref()?;
+        let inner = host.host();
+        let document = inner.db.get_document_entity(document_id).ok()?;
+        if document.kind != transly_core::DocumentKind::Video {
+            return None;
+        }
+        if let Ok(Some(asset)) = inner.db.video_asset_for_document(document_id) {
+            let absolute = inner.assets.absolute(&asset.relative_path).ok()?;
+            if absolute.is_file() {
+                return Some((absolute, asset.mime_type));
+            }
+        }
+        let source = match &document.source_ref {
+            transly_core::SourceRef::Video(source) => source,
+            _ => return None,
+        };
+        let path = std::path::PathBuf::from(source.origin.as_str());
+        if !path.is_absolute() || !path.is_file() {
+            return None;
+        }
+        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        let mime = media_mime(&extension)?;
+        Some((path, mime.to_owned()))
+    }
+
+    /// Read one already-written export of the document's current revision.
+    ///
+    /// The file is addressed by the canonical deterministic export identity, so
+    /// the caller cannot ask for an arbitrary path. `None` means the export for
+    /// this `(document, revision, format)` has not been produced yet; the
+    /// WebView runs `export_document` first and asks again.
+    pub(crate) fn export_file(
+        &self,
+        document_id: &Id,
+        output_format: transly_core::OutputFormat,
+    ) -> Option<(String, Vec<u8>)> {
+        let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+        let host = guard.as_ref()?;
+        let inner = host.host();
+        let document = inner.db.get_document_entity(document_id).ok()?;
+        let asset_id = crate::jobs::export::export_asset_id(
+            document_id,
+            document.revision,
+            output_format,
+            None,
+        );
+        let asset = inner.db.get_asset(&asset_id).ok()?;
+        let absolute = inner.assets.absolute(&asset.relative_path).ok()?;
+        let bytes = std::fs::read(absolute).ok()?;
+        Some((
+            crate::jobs::export::export_suggested_name(document.title.as_str(), output_format),
+            bytes,
+        ))
+    }
+
     /// The canonical Settings row, or `None` when no host is mounted.
     pub fn settings_snapshot(&self) -> Option<transly_core::Settings> {
         let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -319,5 +386,17 @@ fn content_type(relative_path: &str) -> &'static str {
         "webp" => "image/webp",
         "pdf" => "application/pdf",
         _ => "application/octet-stream",
+    }
+}
+
+/// Closed picture types the result player can serve. A local grant with any
+/// other extension is refused instead of being guessed into `video/mp4`.
+fn media_mime(extension: &str) -> Option<&'static str> {
+    match extension {
+        "mp4" | "m4v" => Some("video/mp4"),
+        "mov" => Some("video/quicktime"),
+        "webm" => Some("video/webm"),
+        "mkv" => Some("video/x-matroska"),
+        _ => None,
     }
 }

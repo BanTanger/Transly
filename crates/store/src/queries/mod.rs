@@ -62,6 +62,16 @@ impl Database {
         })
     }
 
+    /// The newest downloaded picture for one document, or `None` for an
+    /// un-downloaded link or a local file that is served from its grant.
+    pub fn video_asset_for_document(
+        &self,
+        document_id: &Id,
+    ) -> Result<Option<transly_core::Asset>, StoreError> {
+        let document_id = document_id.clone();
+        self.read(move |connection| fetch::video_asset_for_document(connection, &document_id))
+    }
+
     pub fn get_document_subtitle_cues(
         &self,
         document_id: &Id,

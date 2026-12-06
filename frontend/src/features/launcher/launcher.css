@@ -422,6 +422,7 @@
    a delete affordance, and releasing past the threshold deletes it. */
 .launcher-task {
   position: relative;
+  flex: 0 0 auto;
   border-radius: var(--radius-control);
   overflow: hidden;
 }
@@ -602,7 +603,11 @@
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr) 232px;
+  /* One width per rail, so collapsing either side is one attribute on the
+     workspace and the two states compose. */
+  --rail-left: 248px;
+  --rail-right: 232px;
+  grid-template-columns: var(--rail-left) minmax(0, 1fr) var(--rail-right);
   width: 100%;
   box-sizing: border-box;
   text-align: left;
@@ -646,10 +651,44 @@
 .launcher-rail-head {
   flex: none;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-3) var(--space-2);
+}
+
+.launcher-rail-head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* The rail head's collapse control is 22px tall so it sits inside the title row
+   instead of stretching it; the strip's expand control keeps the full 28px. */
+.launcher-rail-toggle {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--radius-control);
+  color: var(--muted);
+}
+
+.launcher-rail-toggle:hover,
+.launcher-rail-toggle:focus-visible {
+  color: var(--ink);
+  background: var(--panel);
+}
+
+.launcher-rail-expand {
+  flex: none;
+  margin: var(--space-3) auto 0;
+}
+
+.launcher-rail-expand[hidden] {
+  display: none;
 }
 
 .launcher-rail-title {
@@ -1192,4 +1231,80 @@
   .launcher-mode:hover:not(:disabled) {
     transform: none;
   }
+}
+
+/* The right settings rail collapses from the header so a page image can use
+   the width; the document itself is already in the middle column. The left task
+   rail collapses from its own head and leaves a strip with the way back. */
+.launcher-workspace[data-rail="collapsed"] {
+  --rail-right: 0;
+}
+
+.launcher-workspace[data-rail-left="collapsed"] {
+  --rail-left: 44px;
+}
+
+.launcher-workspace[data-rail-left="collapsed"] .launcher-rail-left > :not(.launcher-rail-expand) {
+  display: none;
+}
+
+/* ---- failed Job: the error row opens the stage-level detail and resume ---- */
+
+.launcher-job-error {
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  cursor: pointer;
+}
+
+.launcher-job-error[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.launcher-job-error-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+}
+
+.launcher-job-error-meta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px var(--space-3);
+  margin: 0;
+  font-size: var(--text-small);
+}
+
+.launcher-job-error-meta dt {
+  color: var(--muted);
+}
+
+.launcher-job-error-meta dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.launcher-job-error-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+
+.launcher-job-error-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.launcher-rail-collapse {
+  align-self: flex-end;
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-micro);
 }

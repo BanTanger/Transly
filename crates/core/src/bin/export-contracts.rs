@@ -1306,6 +1306,8 @@ impl Sample {
             translatable: true,
             flags: self.segment_flags(),
             block_count: 1,
+            start_ms: None,
+            end_ms: None,
             selected_translation: Some(self.selected_translation()),
             stale_reasons: Vec::new(),
         }

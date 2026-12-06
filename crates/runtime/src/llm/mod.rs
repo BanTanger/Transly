@@ -41,7 +41,7 @@ pub use prompt::{template_sha256 as prompt_template_sha256, TEMPLATE_VERSION};
 pub use request::{
     ActualProvenance, CancelToken, ContextSegment, Endpoint, GlossaryEntry, NoObserver,
     TranslatedSegment, TranslationBatch, TranslationObserver, TranslationRequest,
-    TranslationSegment,
+    TranslationSegment, MAX_SEGMENTS,
 };
 
 /// No single translation request may outlive this, even when a profile asks for

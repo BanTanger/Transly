@@ -47,6 +47,10 @@
       "implementation": "transly_app::commands::jobs::invoke"
     },
     {
+      "name": "list_text_blocks",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
       "name": "read_text_range",
       "implementation": "transly_app::commands::jobs::invoke"
     },
