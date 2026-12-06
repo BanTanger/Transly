@@ -21,7 +21,7 @@
     "max_trace_length": 3
   },
   "source_sha256": {
-    "Cargo.lock": "f579169eb9101ab3149bbcbe5d0123b7f6ed45988130d4437ea4c5c5931ab632",
+    "Cargo.lock": "4cc7f53b3b1c449304efd3f6b12299ce69be389c8f8996552d573a0e600b35b6",
     "crates/store/src/database/write.rs": "ebd2ca7db6d81ba017f066ac211fa6543ff36e2ebc246cd6c36a8f6db7c3f161",
     "crates/store/src/database/mod.rs": "7748c2ee2e4299c26e51056ba090ef1c249251374f3440ae929b3c6f5f837d5d",
     "crates/store/src/queries/mod.rs": "b52a8b66d27a7d80f8e0bf57e448fccd2d081e2df799e98dcc1370f18bc26ed6",

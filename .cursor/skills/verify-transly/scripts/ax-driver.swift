@@ -20,9 +20,14 @@
 //   rect <needle>        print the geometry of every element matching <needle>
 //   click <needle>       click the centre of the best matching control
 //   clickat <x> <y>      click a screen point (ownership-guarded)
+//   hover <x> <y>        move the pointer without pressing (ownership-guarded)
 //   focus <needle>       focus the first matching element
 //   type-into <needle> <text>   focus that field, select all, type <text>
 //   selectall            send cmd+a to the focused field
+//   raise                bring the target to the front and prove it is there
+//   scroll <dx> <phase> <momentum>   post one continuous scroll event with the
+//                        given CGScrollPhase bits (began 1, changed 2, ended 4,
+//                        cancelled 8); the wheel sign matches DOM deltaX
 //   value <needle>       print the AXValue of the first match
 //
 // Exit codes: 0 done / 2 element or app not found / 3 accessibility unavailable
@@ -196,18 +201,46 @@ func refuseForeignWindow(_ app: NSRunningApplication) -> Never {
     exit(4)
 }
 
-func click(_ point: CGPoint) {
-    guard let source = CGEventSource(stateID: .hidSystemState) else { return }
-    if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
-        move.post(tap: .cghidEventTap)
-    }
+func moveMouse(_ point: CGPoint) {
+    guard let source = CGEventSource(stateID: .hidSystemState),
+          let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else { return }
+    move.post(tap: .cghidEventTap)
     usleep(80_000)
+}
+
+func click(_ point: CGPoint) {
+    moveMouse(point)
+    guard let source = CGEventSource(stateID: .hidSystemState) else { return }
     for type in [CGEventType.leftMouseDown, CGEventType.leftMouseUp] {
         if let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left) {
             event.post(tap: .cghidEventTap)
         }
         usleep(60_000)
     }
+}
+
+/// Post one continuous trackpad scroll with an explicit gesture phase.
+///
+/// `phase`/`momentum` use AppKit's NSEventPhase bits: began 1, stationary 2,
+/// changed 4, ended 8, cancelled 16, mayBegin 32, none 0. A real trackpad
+/// swipe is began -> changed... -> ended; holding sends no ended, which is
+/// exactly the case a delete must wait for.
+func postScroll(dx: Int32, phase: Int64, momentum: Int64) {
+    guard let source = CGEventSource(stateID: .hidSystemState),
+          let event = CGEvent(
+            scrollWheelEvent2Source: source,
+            units: .pixel,
+            wheelCount: 2,
+            wheel1: 0,
+            wheel2: dx,
+            wheel3: 0
+          ) else { return }
+    event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+    event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+    event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
+    event.setIntegerValueField(.scrollWheelEventScrollCount, value: 1)
+    event.post(tap: .cghidEventTap)
+    usleep(30_000)
 }
 
 func typeUnicode(_ text: String) {
@@ -305,7 +338,7 @@ let need = arguments[1]
 // Reads do not need the frontmost window; actions do. Keeping reads unguarded
 // lets a second instance stay in front while evidence is captured, and still
 // refuses to type or click into it.
-let ACTION_COMMANDS: Set<String> = ["click", "clickat", "type-into", "focus", "selectall"]
+let ACTION_COMMANDS: Set<String> = ["click", "clickat", "hover", "type-into", "focus", "selectall", "scroll"]
 if ACTION_COMMANDS.contains(need) {
     guard ensureFrontmost(app) else { refuseForeignWindow(app) }
 }
@@ -376,6 +409,9 @@ case "click":
 case "clickat":
     guard arguments.count >= 4, let x = Double(arguments[2]), let y = Double(arguments[3]) else { exit(64) }
     click(CGPoint(x: x, y: y))
+case "hover":
+    guard arguments.count >= 4, let x = Double(arguments[2]), let y = Double(arguments[3]) else { exit(64) }
+    moveMouse(CGPoint(x: x, y: y))
 case "focus":
     guard arguments.count >= 3 else { exit(64) }
     let needle = arguments[2]
@@ -394,6 +430,16 @@ case "type-into":
     pasteText(arguments[3])
 case "selectall":
     selectAll()
+case "raise":
+    if !ensureFrontmost(app) { refuseForeignWindow(app) }
+    print("raised pid=\(pid)")
+case "scroll":
+    guard arguments.count >= 5,
+          let dx = Int32(arguments[2]),
+          let phase = Int64(arguments[3]),
+          let momentum = Int64(arguments[4]) else { exit(64) }
+    postScroll(dx: dx, phase: phase, momentum: momentum)
+    print("scroll dx=\(dx) phase=\(phase) momentum=\(momentum)")
 case "value":
     guard arguments.count >= 3 else { exit(64) }
     guard let hit = interactive(app, arguments[2]) else { exit(2) }

@@ -109,6 +109,10 @@ node .cursor/skills/verify-transly/scripts/verify.mjs ax click 返回首页
 node .cursor/skills/verify-transly/scripts/verify.mjs ax type-into 要翻译的文本 "今日はいい天気ですね。"
 node .cursor/skills/verify-transly/scripts/verify.mjs ax clickat 640 420
 node .cursor/skills/verify-transly/scripts/verify.mjs ax window      # "<windowId> x y w h"
+node .cursor/skills/verify-transly/scripts/verify.mjs ax raise       # front the target and prove it
+node .cursor/skills/verify-transly/scripts/verify.mjs ax scroll 40 1 0    # began, fingers right
+node .cursor/skills/verify-transly/scripts/verify.mjs ax scroll 40 2 0    # changed (repeat for travel)
+node .cursor/skills/verify-transly/scripts/verify.mjs ax scroll 0 4 0     # ended = release
 node .cursor/skills/verify-transly/scripts/verify.mjs shot home      # window-only PNG
 node .cursor/skills/verify-transly/scripts/verify.mjs db "SELECT state FROM job;"
 ```
@@ -123,6 +127,32 @@ Rules that keep a run honest:
   gained a label), not a string that also exists while hidden.
 - Read side effects too: `db` (read-only) for jobs, documents, segments,
   translations, settings; the mock log for outbound model calls.
+
+### Two-finger gestures
+
+`ax scroll <dx> <phase> <momentum>` posts one continuous trackpad scroll with
+AppKit's `CGScrollPhase` bits: `1` began, `2` changed, `4` ended, `8`
+cancelled, `0` none. The Rust bridge forwards those phases to the launcher, so
+the WebView sees a real release edge. `dx` is the CGEvent wheel sign: positive
+is fingers right (the WebView then sees `deltaX < 0`), the only committing
+direction.
+
+Row delete, the exact requirement "holding must not delete":
+
+1. `ax raise`, then `ax hover <x> <y>` over the row (`ax rect <title>` prints
+   its screen geometry; the pointer position decides the target).
+2. `ax scroll 40 1 0` then several `ax scroll 40 2 0` until the row is over the
+   red strip and shows `松手删除`.
+3. `shot` mid-gesture. The job list must still contain the row, `hidden_job`
+   must have no row for it, and the list count must be unchanged.
+4. `ax scroll 0 4 0` to release. The row slides out (300ms), the item collapses
+   (240ms), then `hidden_job` gains the job and the list count drops by one.
+5. `ax scroll 0 8 0` (cancelled) instead must spring the row back and leave
+   `hidden_job` unchanged.
+
+A hold is a began/changed stream with no terminal phase: nothing deletes until
+step 4 for up to 1.8s, then the watchdog springs it back. Delete is a soft
+delete; assert on the visible count and `hidden_job`, not `count(*) FROM job`.
 
 One journey is scripted end to end:
 

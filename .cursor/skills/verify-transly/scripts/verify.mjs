@@ -680,8 +680,16 @@ async function cmdJourney(options) {
     }, 90000, 400);
     step("job-accepted", accepted, accepted ? "job card or document view appeared" : "no job state after 90 s");
 
-    // 4. the document view is the user-visible result
-    const finished = await waitFor(() => /返回首页/.test(dump(instance)), 120000, 500);
+    // 4. the document view is the user-visible result. `返回首页` mounts before
+    // the Job finishes, so wait for the rendered translation, not the chrome.
+    const finished = await waitFor(
+      () => {
+        const body = dump(instance);
+        return /返回首页/.test(body) && body.includes("【验证】");
+      },
+      120000,
+      500,
+    );
     const resultDump = dump(instance);
     evidence["03-document.ax.txt"] = writeEvidence(instance, "03-document.ax.txt", resultDump);
     evidence["03-document.png"] = screenshot(instance, "03-document");
