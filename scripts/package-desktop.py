@@ -424,6 +424,7 @@ def write_artifact_manifest(
     artifact["manifest_digest"] = (
         "sha256:" + build.sha256_file(ROOT / "build" / "desktop-resources" / "build-manifest.json")
     )
+    artifacts.mkdir(parents=True, exist_ok=True)
     path = artifacts / f"package-manifest-{variant}.json"
     path.write_text(json.dumps(artifact, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return path
