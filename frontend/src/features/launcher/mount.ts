@@ -122,6 +122,9 @@ const DROP_KIND: Readonly<Record<string, DroppedKind>> = {
   bmp: "image",
   tif: "image",
   tiff: "image",
+  gif: "image",
+  heic: "image",
+  heif: "image",
   pdf: "pdf",
 };
 
@@ -157,6 +160,7 @@ const ICON_PATHS = {
     '<path d="M13 8a5 5 0 1 1-1.46-3.54"/><path d="M13 2.8v2.7h-2.7"/>',
   trash:
     '<path d="M3.5 4.5h9M6.5 4.5V3h3v1.5M5 4.5l.55 8h4.9l.55-8"/>',
+  drop: '<path d="M8 2.4v8.2M4.7 7.4L8 10.7l3.3-3.3M3 13.4h10"/>',
 } as const;
 
 type IconName = keyof typeof ICON_PATHS;
@@ -385,6 +389,18 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   inputView.append(composerPlus, textarea, runButton);
   const inputError = element("p", "launcher-error");
   inputError.hidden = true;
+
+  // The native drag target: one full-window sheet that fades in on drag enter.
+  // It is inert to pointer events so the OS keeps the drag session.
+  const dropHint = element("div", "launcher-drop-hint");
+  dropHint.setAttribute("aria-hidden", "true");
+  const dropHintIcon = element("span", "launcher-drop-hint-icon");
+  dropHintIcon.append(icon("drop", 22));
+  dropHint.append(
+    dropHintIcon,
+    element("strong", "launcher-drop-hint-title", "松开开始翻译"),
+    element("span", "launcher-drop-hint-detail", "SRT · 音频 · 视频 · 图片 · PDF"),
+  );
 
   // --- six mode chips, one row ---
   const modes = element("div", "launcher-modes");
@@ -846,7 +862,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   // a history overlay exists to open.
   historyButton.hidden = !overlays.some((overlay) => overlay.spec.id === "history");
 
-  shell.append(header, homeView, workspace);
+  shell.append(header, homeView, workspace, dropHint);
   root.append(shell);
 
   let currentSettings: Settings | null = null;
@@ -869,6 +885,39 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   // a submitted task appears in both places without a second source.
   let jobs: readonly JobSummary[] = [];
   const documents = new Map<string, DocumentSummary | null>();
+
+  /** The OS preference wins over every per-component duration. */
+  function prefersReducedMotion(): boolean {
+    return (
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+  }
+
+  /** Play one Web Animation and settle even when it is skipped or cancelled. */
+  function animate(
+    node: HTMLElement,
+    keyframes: Keyframe[],
+    options: KeyframeAnimationOptions,
+  ): Promise<void> {
+    if (typeof node.animate !== "function" || prefersReducedMotion()) {
+      return Promise.resolve();
+    }
+    try {
+      return node.animate(keyframes, options).finished.then(
+        () => undefined,
+        () => undefined,
+      );
+    } catch {
+      return Promise.resolve();
+    }
+  }
+
+  /** The drop sheet is pure feedback; the OS drag session stays untouched. */
+  function setDragging(active: boolean): void {
+    shell.classList.toggle("is-dragging", active);
+    dropHint.setAttribute("aria-hidden", active ? "false" : "true");
+  }
 
   function effectiveState(state: JobState): JobState {
     if (activeJob?.cancelRequested === true) {
@@ -956,7 +1005,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   function taskRow(job: JobSummary, testId: string, selected: boolean): HTMLLIElement {
     const mode = modeOfJob(job);
     const state = jobState(job);
-    const item = element("li");
+    const item = element("li", "launcher-task");
     const row = element("button", `launcher-task-row${selected ? " is-selected" : ""}`);
     row.type = "button";
     row.setAttribute("data-testid", testId);
@@ -1429,7 +1478,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     const path = paths.find((candidate) => droppedKind(candidate) !== null);
     const kind = path === undefined ? null : droppedKind(path);
     if (path === undefined || kind === null) {
-      showDropMessage("拖入的文件类型不支持。支持 SRT、音频、视频、图片或 PDF。");
+      const name = paths[0]?.split("/").pop() ?? "";
+      showDropMessage(
+        name === ""
+          ? "拖入的文件类型不支持。支持 SRT、音频、视频、图片或 PDF。"
+          : `不支持「${name}」。支持 SRT、音频、视频、图片或 PDF。`,
+      );
       return;
     }
     inputError.hidden = true;
@@ -1735,8 +1789,97 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (newest !== undefined) void focusJob(newest.id);
   }
 
+  // --- two-finger back: a live slide, then the home surface enters ---
+  let backTravel = 0;
+  let backTimer: number | null = null;
+  let backNavigating = false;
+
+  /** The topmost sheet that a back gesture should close first. */
+  function openStep(): HTMLElement | null {
+    if (!featuresSection.hidden) return featuresSection;
+    for (const overlay of overlays) {
+      if (!overlay.section.hidden) return overlay.section;
+    }
+    return null;
+  }
+
+  function stopAnimations(element: HTMLElement): void {
+    if (typeof element.getAnimations !== "function") return;
+    for (const animation of element.getAnimations()) animation.cancel();
+  }
+
+  function resetBackGesture(): void {
+    backTravel = 0;
+    if (backTimer !== null) {
+      window.clearTimeout(backTimer);
+      backTimer = null;
+    }
+    workspace.style.transform = "";
+    workspace.style.opacity = "";
+  }
+
+  /** Back one step: close a sheet, else leave the workspace for home. */
+  async function goBack(): Promise<void> {
+    if (disposed || backNavigating) return;
+    const step = openStep();
+    if (step === null && view !== "workspace") return;
+    backNavigating = true;
+    try {
+      if (step !== null) {
+        await animate(
+          step,
+          [
+            { opacity: 1, transform: "translate(-50%, -50%)" },
+            { opacity: 0, transform: "translate(-50%, -50%) translateX(-20px)" },
+          ],
+          { duration: 140, easing: "ease-out" },
+        );
+        hideOverlay();
+        stopAnimations(step);
+        return;
+      }
+      const from = workspace.style.transform === "" ? "translateX(0)" : workspace.style.transform;
+      const fromOpacity = workspace.style.opacity === "" ? 1 : Number(workspace.style.opacity);
+      if (typeof workspace.animate !== "function" || prefersReducedMotion()) {
+        onHome();
+        return;
+      }
+      // Render home underneath a visual snapshot of the workspace, then move
+      // both at once. Hiding the workspace before the home exists would fade
+      // the whole window to its backdrop for two frames.
+      const ghost = workspace.cloneNode(true) as HTMLElement;
+      ghost.classList.add("launcher-exit-ghost");
+      ghost.setAttribute("aria-hidden", "true");
+      ghost.style.transform = from;
+      ghost.style.opacity = `${fromOpacity}`;
+      shell.append(ghost);
+      onHome();
+      await Promise.all([
+        animate(
+          ghost,
+          [
+            { transform: from, opacity: fromOpacity },
+            { transform: "translateX(72px)", opacity: 0 },
+          ],
+          { duration: 180, easing: "cubic-bezier(.32,.72,0,1)" },
+        ).finally(() => ghost.remove()),
+        animate(
+          homeView,
+          [
+            { transform: "translateX(-28px)", opacity: 0.4 },
+            { transform: "translateX(0)", opacity: 1 },
+          ],
+          { duration: 220, easing: "cubic-bezier(.22,1,.36,1)" },
+        ),
+      ]);
+    } finally {
+      backNavigating = false;
+    }
+  }
+
   function onHome(): void {
     if (disposed) return;
+    resetBackGesture();
     hideOverlay();
     resetJob();
     view = "home";
@@ -1855,10 +1998,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     }
   }
 
-  async function deleteJobById(jobId: string): Promise<void> {
-    if (disposed || edits === undefined) return;
+  async function deleteJobById(jobId: string): Promise<boolean> {
+    if (disposed || edits === undefined) return false;
     const job = jobs.find((item) => item.id === jobId);
-    if (job === undefined) return;
+    if (job === undefined) return false;
     deleteAction.disabled = true;
     try {
       await edits.deleteJob(jobId);
@@ -1870,9 +2013,13 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       }
       render();
       await refreshJobs();
+      return true;
     } catch (error) {
       langStatus.textContent = `未能删除任务：${errorText(error)}`;
       deleteAction.disabled = false;
+      // The swipe already removed the row visually; put it back.
+      render();
+      return false;
     }
   }
 
@@ -1883,7 +2030,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   function growInput(): void {
     textarea.style.height = "auto";
-    textarea.style.height = `${Math.min(Math.max(textarea.scrollHeight, 34), 120)}px`;
+    // One line is 22px. A taller empty field would top-align the text and sit
+    // above the composer's centre; the field only grows past one line on wrap.
+    textarea.style.height = `${Math.min(Math.max(textarea.scrollHeight || 22, 22), 120)}px`;
   }
 
   // --- listeners ---
@@ -2021,67 +2170,148 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     button.addEventListener("click", listener);
     disposers.push(() => button.removeEventListener("click", listener));
   }
-  // Two-finger swipe left returns home. macOS delivers a horizontal trackpad
-  // swipe to the WebView as a wheel event with deltaX; the shell has no history
-  // router, so the gesture calls the same path as the title.
-  let wheelTravel = 0;
-  let wheelTimer: number | null = null;
+  // Two-finger swipe left goes back one step. macOS delivers a horizontal
+  // trackpad swipe as a wheel event with deltaX; the workspace follows the
+  // swipe before it commits, and a sheet closes before the view changes.
   const onWheel = (event: WheelEvent): void => {
-    if (view !== "workspace") return;
-    if (overlays.some((overlay) => !overlay.section.hidden)) return;
-    if (!featuresSection.hidden) return;
+    if (backNavigating) return;
     if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.25) return;
     if (event.deltaX <= 0) return;
-    wheelTravel += event.deltaX;
-    if (wheelTimer !== null) window.clearTimeout(wheelTimer);
-    wheelTimer = window.setTimeout(() => {
-      wheelTravel = 0;
-      wheelTimer = null;
-    }, 250);
-    if (wheelTravel < 60) return;
-    wheelTravel = 0;
-    if (wheelTimer !== null) {
-      window.clearTimeout(wheelTimer);
-      wheelTimer = null;
+    const step = openStep();
+    if (step === null && view !== "workspace") return;
+    backTravel = Math.min(backTravel + event.deltaX, 160);
+    if (step === null) {
+      const shift = Math.min(backTravel * 0.45, 48);
+      workspace.style.transform = `translateX(${shift}px)`;
+      workspace.style.opacity = `${Math.max(0.6, 1 - shift / 160)}`;
     }
-    onHome();
+    if (backTimer !== null) window.clearTimeout(backTimer);
+    backTimer = window.setTimeout(() => {
+      backTimer = null;
+      if (backTravel >= 64) {
+        backTravel = 0;
+        void goBack();
+      } else {
+        resetBackGesture();
+      }
+    }, 220);
+    if (backTravel >= 64) {
+      backTravel = 0;
+      if (backTimer !== null) {
+        window.clearTimeout(backTimer);
+        backTimer = null;
+      }
+      void goBack();
+    }
   };
   shell.addEventListener("wheel", onWheel, { passive: true });
   disposers.push(() => shell.removeEventListener("wheel", onWheel));
 
-  // Three-finger horizontal swipes are consumed by macOS before the WebView
-  // sees them, so the closest reachable gesture on a task row is a two-finger
-  // swipe right. The right-rail trash button is the accessible equivalent.
-  let deleteTravel = 0;
-  let deleteJobId: string | null = null;
-  let deleteTimer: number | null = null;
+  // A two-finger swipe right on a task row slides the row over a red delete
+  // affordance. Crossing the threshold plays the row out, then the backend
+  // delete runs; the right-rail trash button remains the accessible path.
+  interface RowSwipe {
+    item: HTMLElement;
+    row: HTMLButtonElement;
+    jobId: string;
+    travel: number;
+    timer: number | null;
+  }
+  let rowSwipe: RowSwipe | null = null;
+
+  function clearRowSwipe(animateBack: boolean): void {
+    if (rowSwipe === null) return;
+    const { item, row, travel, timer } = rowSwipe;
+    rowSwipe = null;
+    if (timer !== null) window.clearTimeout(timer);
+    if (travel <= 0) {
+      item.classList.remove("is-swiping");
+      row.style.transform = "";
+      row.style.transition = "";
+      return;
+    }
+    if (animateBack && typeof row.animate === "function" && !prefersReducedMotion()) {
+      const playing = row.animate(
+        [{ transform: `translateX(${travel}px)` }, { transform: "translateX(0)" }],
+        { duration: 160, easing: "cubic-bezier(.23,1,.32,1)" },
+      );
+      void playing.finished.then(
+        () => {
+          item.classList.remove("is-swiping");
+          row.style.transform = "";
+          row.style.transition = "";
+        },
+        () => {
+          item.classList.remove("is-swiping");
+          row.style.transform = "";
+          row.style.transition = "";
+        },
+      );
+      return;
+    }
+    item.classList.remove("is-swiping");
+    row.style.transform = "";
+    row.style.transition = "";
+  }
+
+  async function playRowOut(swipe: RowSwipe): Promise<void> {
+    const { item, row, jobId, travel } = swipe;
+    rowSwipe = null;
+    if (swipe.timer !== null) window.clearTimeout(swipe.timer);
+    item.classList.add("is-deleting");
+    const start = Math.max(travel, 24);
+    await animate(
+      row,
+      [
+        { transform: `translateX(${start}px)`, opacity: 1 },
+        { transform: "translateX(110%)", opacity: 0 },
+      ],
+      { duration: 170, easing: "cubic-bezier(.32,.72,0,1)", fill: "forwards" },
+    );
+    const height = row.getBoundingClientRect().height;
+    await animate(
+      item,
+      [
+        { height: `${height}px`, opacity: 1 },
+        { height: "0px", opacity: 0 },
+      ],
+      { duration: 130, easing: "ease-out", fill: "forwards" },
+    );
+    const removed = await deleteJobById(jobId);
+    // A delete can be refused before it renders (no edit client, stale row).
+    // The row already played out, so put the list back when that happens.
+    if (!removed) render();
+  }
+
   const onRowWheel = (event: WheelEvent): void => {
     if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) * 1.25) return;
     if (event.deltaX >= 0) return;
-    const target = event.target;
-    if (!(target instanceof Element)) return;
-    const row = target.closest<HTMLElement>("[data-job-id]");
-    const jobId = row?.dataset["jobId"];
-    if (jobId === undefined) return;
-    if (deleteJobId !== jobId) {
-      deleteJobId = jobId;
-      deleteTravel = 0;
+    if (rowSwipe === null) {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const row = target.closest<HTMLButtonElement>("[data-job-id]");
+      const jobId = row?.dataset["jobId"];
+      if (row === null || jobId === undefined) return;
+      const item = row.closest<HTMLElement>(".launcher-task") ?? row;
+      rowSwipe = { item, row, jobId, travel: 0, timer: null };
+      item.classList.add("is-swiping");
+      row.style.transition = "none";
     }
-    deleteTravel -= event.deltaX;
-    if (deleteTimer !== null) window.clearTimeout(deleteTimer);
-    deleteTimer = window.setTimeout(() => {
-      deleteTravel = 0;
-      deleteJobId = null;
-      deleteTimer = null;
-    }, 250);
-    if (deleteTravel < 60) return;
-    deleteTravel = 0;
-    deleteJobId = null;
-    if (deleteTimer !== null) {
-      window.clearTimeout(deleteTimer);
-      deleteTimer = null;
+    const swipe = rowSwipe;
+    if (swipe === null) return;
+    swipe.travel = Math.min(swipe.travel + Math.max(0, -event.deltaX), 110);
+    swipe.row.style.transform = `translateX(${swipe.travel}px)`;
+    if (swipe.timer !== null) window.clearTimeout(swipe.timer);
+    if (swipe.travel >= 64) {
+      void playRowOut(swipe);
+      return;
     }
-    void deleteJobById(jobId);
+    swipe.timer = window.setTimeout(() => {
+      if (rowSwipe === null) return;
+      rowSwipe.timer = null;
+      if (rowSwipe.travel >= 64) void playRowOut(rowSwipe);
+      else clearRowSwipe(true);
+    }, 220);
   };
   homeList.addEventListener("wheel", onRowWheel, { passive: true });
   railScroll.addEventListener("wheel", onRowWheel, { passive: true });
@@ -2112,22 +2342,33 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   // The native drag-drop event is the only path that carries image paths. The
   // document capture phase stops the WebView from navigating to the file; the
-  // shell-level bubble listener alone was too late.
-  const preventDrop = (event: DragEvent): void => {
+  // shell-level bubble listener alone was too late. The same handlers drive the
+  // drop sheet so a drag has a visible enter state.
+  const onDocumentDrag = (event: DragEvent): void => {
     event.preventDefault();
+    if (event.type === "drop") {
+      setDragging(false);
+      return;
+    }
+    if (event.type === "dragleave" && event.relatedTarget !== null) return;
+    setDragging(true);
   };
-  document.addEventListener("dragenter", preventDrop, true);
-  document.addEventListener("dragover", preventDrop, true);
-  document.addEventListener("drop", preventDrop, true);
-  disposers.push(() => document.removeEventListener("dragenter", preventDrop, true));
-  disposers.push(() => document.removeEventListener("dragover", preventDrop, true));
-  disposers.push(() => document.removeEventListener("drop", preventDrop, true));
+  for (const type of ["dragenter", "dragover", "dragleave", "drop"] as const) {
+    document.addEventListener(type, onDocumentDrag, true);
+    disposers.push(() => document.removeEventListener(type, onDocumentDrag, true));
+  }
 
   let dragUnlisten: (() => void) | null = null;
   void import("@tauri-apps/api/webview")
     .then(async ({ getCurrentWebview }) => {
       const unlisten = await getCurrentWebview().onDragDropEvent((event) => {
-        if (event.payload.type === "drop") void onDroppedPaths(event.payload.paths);
+        const payload = event.payload;
+        if (payload.type === "drop") {
+          setDragging(false);
+          void onDroppedPaths(payload.paths);
+          return;
+        }
+        setDragging(payload.type !== "leave");
       });
       if (disposed) unlisten();
       else dragUnlisten = unlisten;
@@ -2139,6 +2380,44 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     dragUnlisten?.();
     dragUnlisten = null;
   });
+
+  // A macOS three-finger drag reaches the WebView as a normal pointer drag, so
+  // a drag that starts on any non-interactive surface moves the window. Inputs,
+  // buttons, task rows, the document and sheets keep their own gestures.
+  const DRAG_EXEMPT = [
+    "button",
+    "a",
+    "input",
+    "textarea",
+    "select",
+    "label",
+    "[role='button']",
+    "[role='textbox']",
+    "[contenteditable='true']",
+    ".launcher-task-list",
+    ".launcher-document",
+    ".launcher-overlay",
+    ".launcher-features",
+    ".speech-surface",
+  ].join(", ");
+  let startWindowDrag: (() => Promise<void>) | null = null;
+  void import("@tauri-apps/api/window")
+    .then(({ getCurrentWindow }) => {
+      if (disposed) return;
+      startWindowDrag = () => getCurrentWindow().startDragging();
+    })
+    .catch(() => {
+      /* Browser/test mounts have no native window. */
+    });
+  const onShellPointerDown = (event: PointerEvent): void => {
+    if (event.button !== 0 || event.isPrimary === false) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.closest(DRAG_EXEMPT) !== null) return;
+    void startWindowDrag?.();
+  };
+  shell.addEventListener("pointerdown", onShellPointerDown);
+  disposers.push(() => shell.removeEventListener("pointerdown", onShellPointerDown));
 
   // The theme lives in Settings, but this window is mounted before the
   // preferences window opens. Re-read it when this window regains focus so a
@@ -2175,6 +2454,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   return () => {
     disposed = true;
     resetJob();
+    resetBackGesture();
+    clearRowSwipe(false);
+    setDragging(false);
     for (const dispose of disposers) dispose();
     // The speech slot belongs to the host; only the launcher's own tree goes.
     root.textContent = "";

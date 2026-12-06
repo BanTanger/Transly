@@ -1044,6 +1044,34 @@ pub(crate) fn create_audio_job(
 
 const MAX_AUDIO_BYTES: u64 = 1024 * 1024 * 1024;
 
+/// HEIC/HEIF cannot be decoded by Pillow without a plugin. macOS has `sips`;
+/// convert into a temp PNG, read it, and always remove the temp file.
+#[cfg(target_os = "macos")]
+fn heic_to_png_bytes(source: &Path) -> Result<Vec<u8>, JobFailure> {
+    let converted = std::env::temp_dir().join(format!("transly-heic-{}.png", new_id()));
+    let status = std::process::Command::new("sips")
+        .args(["-s", "format", "png"])
+        .arg(source)
+        .arg("--out")
+        .arg(&converted)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    let result = match status {
+        Ok(status) if status.success() => {
+            std::fs::read(&converted).map_err(|_| JobFailure::invalid("image.format"))
+        }
+        _ => Err(JobFailure::invalid("image.format")),
+    };
+    let _ = std::fs::remove_file(&converted);
+    result
+}
+
+#[cfg(not(target_os = "macos"))]
+fn heic_to_png_bytes(_: &Path) -> Result<Vec<u8>, JobFailure> {
+    Err(JobFailure::invalid("image.format"))
+}
+
 /// Create an image/comic page Job from one picked image file.
 ///
 /// The page is copied into the Asset store; `detect_text`/`ocr` read the stored
@@ -1072,7 +1100,8 @@ pub(crate) fn create_image_job(
         .filter(|extension| {
             matches!(
                 extension.as_str(),
-                "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff"
+                "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" | "gif" | "heic"
+                    | "heif"
             )
         })
         .ok_or_else(|| JobFailure::invalid("image.format"))?;
@@ -1084,9 +1113,16 @@ pub(crate) fn create_image_job(
     if byte_size > MAX_IMAGE_BYTES {
         return Err(JobFailure::invalid("image.size"));
     }
-    let bytes = std::fs::read(source).map_err(|_| {
-        JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
-    })?;
+    // HEIC/HEIF is the iPhone default and Pillow cannot open it. macOS ships
+    // `sips`; convert once here so the OCR engine only ever sees a PNG.
+    let (extension, bytes) = if matches!(extension.as_str(), "heic" | "heif") {
+        ("png".to_owned(), heic_to_png_bytes(source)?)
+    } else {
+        let bytes = std::fs::read(source).map_err(|_| {
+            JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
+        })?;
+        (extension, bytes)
+    };
     let resolved = resolve_options(host, &args.options, &args.source_lang, args.target_lang.as_ref())?;
     let target_lang = resolved.options.target_lang.clone();
     let input_fingerprint =
@@ -1145,6 +1181,7 @@ pub(crate) fn create_image_job(
         "webp" => "image/webp",
         "bmp" => "image/bmp",
         "tif" | "tiff" => "image/tiff",
+        "gif" => "image/gif",
         _ => "application/octet-stream",
     };
     let document = Document {
@@ -2341,6 +2378,82 @@ mod tests {
         assert_eq!(document.kind, DocumentKind::Image);
         let job = host.host().db.get_job_entity(&summary.id).expect("job");
         assert_eq!(job.stage, Stage::DetectText);
+        host.shutdown();
+    }
+
+    #[test]
+    fn create_image_job_accepts_a_gif_page() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let image = workspace.path().join("page.gif");
+        std::fs::write(&image, b"GIF89a\x01\x00\x01\x00\x00\x00\x00;").expect("write image");
+        let host = hermetic_job_host(workspace.path());
+        let value = host
+            .invoke(
+                "create_image_job",
+                serde_json::json!({
+                    "client_request_id": Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap().as_str(),
+                    "image_path": image.to_string_lossy(),
+                    "source_lang": "ja",
+                    "target_lang": "zh-Hans",
+                    "options": {},
+                }),
+            )
+            .expect("create_image_job");
+        let summary: JobSummary = serde_json::from_value(value).expect("JobSummary");
+        let document = host
+            .host()
+            .db
+            .get_document_entity(&summary.document_id.expect("document_id"))
+            .expect("document");
+        assert_eq!(document.kind, DocumentKind::Image);
+        host.shutdown();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn create_image_job_converts_an_iphone_heic_page_to_png() {
+        const PNG: [u8; 75] = [
+            137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2,
+            8, 2, 0, 0, 0, 253, 212, 154, 115, 0, 0, 0, 18, 73, 68, 65, 84, 120, 156, 99, 228,
+            58, 17, 197, 192, 192, 192, 196, 0, 6, 0, 13, 234, 1, 48, 69, 215, 120, 140, 0, 0,
+            0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+        ];
+        let workspace = tempfile::tempdir().expect("workspace");
+        let png = workspace.path().join("page.png");
+        std::fs::write(&png, PNG).expect("write png");
+        let heic = workspace.path().join("page.heic");
+        let status = std::process::Command::new("sips")
+            .args(["-s", "format", "heic"])
+            .arg(&png)
+            .arg("--out")
+            .arg(&heic)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("run sips");
+        assert!(status.success(), "sips could not create a HEIC fixture");
+        assert_eq!(&heic_to_png_bytes(&heic).expect("convert heic")[..8], b"\x89PNG\r\n\x1a\n");
+
+        let host = hermetic_job_host(workspace.path());
+        let value = host
+            .invoke(
+                "create_image_job",
+                serde_json::json!({
+                    "client_request_id": Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap().as_str(),
+                    "image_path": heic.to_string_lossy(),
+                    "source_lang": "ja",
+                    "target_lang": "zh-Hans",
+                    "options": {},
+                }),
+            )
+            .expect("create_image_job from heic");
+        let summary: JobSummary = serde_json::from_value(value).expect("JobSummary");
+        let document = host
+            .host()
+            .db
+            .get_document_entity(&summary.document_id.expect("document_id"))
+            .expect("document");
+        assert_eq!(document.kind, DocumentKind::Image);
         host.shutdown();
     }
 

@@ -254,6 +254,7 @@
   flex: 1 1 auto;
   min-width: 0;
   box-sizing: border-box;
+  height: 22px;
   min-height: 22px;
   max-height: 120px;
   align-self: center;
@@ -417,6 +418,40 @@
   overflow-y: auto;
 }
 
+/* A task row is its own swipe target: a two-finger swipe right slides it over
+   a delete affordance, and crossing the threshold plays the row out. */
+.launcher-task {
+  position: relative;
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+
+.launcher-task::before {
+  content: "删除";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding-inline: var(--space-3);
+  background: var(--danger);
+  color: var(--on-danger);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--dur-press) var(--ease-out);
+}
+
+.launcher-task.is-swiping::before {
+  opacity: 1;
+  visibility: visible;
+}
+
+.launcher-task-row {
+  position: relative;
+  z-index: 1;
+}
+
 .launcher-tasks-empty {
   margin: 0;
   padding: var(--space-2) 0;
@@ -562,6 +597,21 @@
   box-sizing: border-box;
   text-align: left;
   overflow: hidden;
+}
+
+/* The visual-only copy of the workspace that slides out while home enters.
+   It must paint the same backdrop the shell does, or home shows through. */
+.launcher-exit-ghost {
+  position: absolute;
+  top: var(--window-bar-height, 38px);
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+  background-color: var(--bg);
+  background-image: var(--backdrop);
 }
 
 .launcher-rail {
@@ -1045,6 +1095,60 @@
 .launcher-feature-badge.is-gap {
   background: var(--chip);
   color: var(--muted);
+}
+
+/* ---- native file drop: one full-window target with a clear enter state ---- */
+
+.launcher-drop-hint {
+  position: absolute;
+  inset: 10px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  box-sizing: border-box;
+  border: 1.5px dashed var(--accent);
+  border-radius: var(--radius-window);
+  background: var(--bg);
+  color: var(--ink);
+  opacity: 0;
+  visibility: hidden;
+  transform: scale(0.985);
+  pointer-events: none;
+  transition: opacity var(--dur-press) var(--ease-out),
+    transform var(--dur-enter) var(--ease-out),
+    visibility 0s linear var(--dur-press);
+}
+
+.launcher.is-dragging .launcher-drop-hint {
+  opacity: 1;
+  visibility: visible;
+  transform: scale(1);
+  transition: opacity var(--dur-press) var(--ease-out),
+    transform var(--dur-enter) var(--ease-out),
+    visibility 0s;
+}
+
+.launcher-drop-hint-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.launcher-drop-hint-title {
+  font-size: var(--text-h2);
+  font-weight: 600;
+}
+
+.launcher-drop-hint-detail {
+  color: var(--muted);
+  font-size: var(--text-small);
 }
 
 /* ---- floating overlays (glossary, searchable history) ---- */

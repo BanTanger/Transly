@@ -13,7 +13,10 @@ fn filters(kind: &str) -> Option<(&'static str, &'static [&'static str])> {
         "subtitle" => Some(("字幕文件", &["srt"])),
         "video" => Some(("视频文件", &["mp4", "mkv", "mov", "webm", "avi", "m4v"])),
         "audio" => Some(("音频文件", &["mp3", "m4a", "wav", "flac", "aac", "ogg", "opus"])),
-        "image" => Some(("图片文件", &["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"])),
+        "image" => Some((
+            "图片文件",
+            &["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "heic", "heif"],
+        )),
         "pdf" => Some(("PDF 文件", &["pdf"])),
         _ => None,
     }
