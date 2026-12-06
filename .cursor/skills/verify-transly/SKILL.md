@@ -190,7 +190,17 @@ TRANSLY_VISION_OCR=1 /Applications/Transly.app/Contents/MacOS/transly-app
 
 The worker sends the page image to the profile's vision model (or its translate
 model when no vision model is set), writes the same `ocr-<job>.json`, and the
-real segmentation, translation and persistence follow. The local adapter stays
+real segmentation, translation and persistence follow. Load the operator's env
+file for the provider key so a test run never prompts for the keychain:
+
+```bash
+set -a; . ~/.omp/agent/.env; set +a
+TRANSLY_VISION_OCR=1 TRANSLY_PROVIDER_API_KEY="$TOKENHUB_API_KEY" \
+  /Applications/Transly.app/Contents/MacOS/transly-app
+```
+
+The translation stage budgets its reply from the batch size, so a page with two
+dozen blocks does not need a raised profile `max_tokens`. The local adapter stays
 the default; the env is the explicit operator test seam and sends the image to
 the configured provider. A request rejection, empty reply or provider without
 image input still fails the Job with a classified OCR error.
