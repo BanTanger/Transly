@@ -171,6 +171,11 @@ def build_sidecar(root: Path, python: Path) -> Path:
             # ENGINE_NOT_READY. Name every engine module explicitly; the list is
             # computed from the source tree so a new module cannot be forgotten.
             *engine_hidden_imports(root),
+            # The ASR adapter imports sherpa-onnx lazily, so static analysis
+            # cannot see it. Without its native libraries the packaged engine
+            # pauses on every transcription while the dev engine passes.
+            "--collect-all",
+            "sherpa_onnx",
             str(root / "engine" / "entry.py"),
         ],
         env=env,
@@ -184,7 +189,20 @@ def build_sidecar(root: Path, python: Path) -> Path:
         raise build.BuildError("PyInstaller onedir has no _internal contents")
     stage_fonts(root, internal)
     build.assert_native_arch(executable)
+    # Ad-hoc sign the engine here, not only the finished .app. `tauri dev`
+    # copies this directory into target/<profile>/ and runs it unsigned; macOS
+    # then SIGKILLs it on the first unsigned page (SIGKILL, CODESIGNING /
+    # Invalid Page) as soon as a stage loads a dylib, which looks like an
+    # engine crash with no diagnostics.
+    sign_engine(engine_dir)
     return resources
+
+
+def sign_engine(engine_dir: Path) -> None:
+    if sys.platform != "darwin":
+        return
+    executable = engine_dir / "transly-engine"
+    run(["codesign", "--force", "--deep", "--sign", "-", str(executable)])
 
 
 def stage_fonts(root: Path, internal: Path) -> None:

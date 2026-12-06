@@ -14,6 +14,31 @@ use std::time::{Duration, Instant};
 
 const STDERR_LINE_MAX: usize = 8 * 1024;
 
+/// Directories a GUI app's launchd PATH leaves out but the engine needs.
+///
+/// Video and OCR stages shell out to the system ``ffprobe``/``ffmpeg``; a
+/// packaged app starts with ``/usr/bin:/bin:/usr/sbin:/sbin``, so a Homebrew
+/// install is invisible and every media stage would pause on a missing
+/// dependency. These are prepended, never used to replace the inherited PATH.
+#[cfg(target_os = "macos")]
+const ENGINE_PATH_PREFIXES: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
+#[cfg(not(target_os = "macos"))]
+const ENGINE_PATH_PREFIXES: &[&str] = &[];
+
+/// Prepend the tool directories once, keeping the inherited PATH order after them.
+fn engine_search_path(current: Option<&std::ffi::OsStr>) -> std::ffi::OsString {
+    let mut directories: Vec<std::path::PathBuf> =
+        ENGINE_PATH_PREFIXES.iter().map(std::path::PathBuf::from).collect();
+    if let Some(value) = current {
+        for directory in std::env::split_paths(value) {
+            if !directories.contains(&directory) {
+                directories.push(directory);
+            }
+        }
+    }
+    std::env::join_paths(directories).unwrap_or_else(|_| std::ffi::OsString::new())
+}
+
 pub(crate) enum TransportEvent {
     Frame(IncomingFrame),
     Ended(EngineFailure),
@@ -102,6 +127,7 @@ impl Transport {
         for (key, value) in launch.environment() {
             command.env(key, value);
         }
+        command.env("PATH", engine_search_path(std::env::var_os("PATH").as_deref()));
         command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -287,5 +313,36 @@ fn read_capped_line<R: BufRead>(
             }
             return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn engine_search_path_keeps_homebrew_tools_visible() {
+        let path = engine_search_path(Some(OsStr::new("/usr/bin:/bin")));
+        let directories: Vec<_> = std::env::split_paths(&path).collect();
+        if cfg!(target_os = "macos") {
+            assert_eq!(directories[0], std::path::PathBuf::from("/opt/homebrew/bin"));
+            assert!(directories.contains(&std::path::PathBuf::from("/usr/local/bin")));
+        }
+        assert!(directories.contains(&std::path::PathBuf::from("/usr/bin")));
+        assert!(directories.contains(&std::path::PathBuf::from("/bin")));
+    }
+
+    #[test]
+    fn engine_search_path_does_not_duplicate_an_existing_prefix() {
+        let path = engine_search_path(Some(OsStr::new("/opt/homebrew/bin:/usr/bin")));
+        let directories: Vec<_> = std::env::split_paths(&path).collect();
+        assert_eq!(
+            directories
+                .iter()
+                .filter(|entry| entry.to_str() == Some("/opt/homebrew/bin"))
+                .count(),
+            1
+        );
     }
 }
