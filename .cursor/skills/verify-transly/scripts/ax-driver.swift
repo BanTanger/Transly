@@ -1,0 +1,404 @@
+// PID-targeted accessibility driver for a dev-run Transly window.
+//
+// Why a fork of frontend/tests/e2e-runner/ui-driver.swift: that driver finds the
+// app by bundle id `com.transly.app`, and a `cargo tauri dev` binary has no
+// LaunchServices bundle record (only an embedded plist). Once the user's own
+// Transly instance is open, a bundle-id lookup is ambiguous and `.first` may
+// resolve to *their* window. This copy takes the pid this verification run
+// launched, verifies the executable, and refuses to type or click while another
+// process owns the frontmost window.
+//
+//   TRANSLY_VERIFY_PID=<pid> [TRANSLY_VERIFY_APP=<abs path>] ax-driver <cmd> [args]
+//
+//   frontmost            print "pid=<n> ours=<true|false>" for the frontmost layer-0 window
+//   path                 print the target executable path
+//   window               print "<id> <x> <y> <w> <h>" of the target's main window
+//   move <x> <y>         move that window (keeps a shared desktop legible)
+//   dump                 print "role | title | description | placeholder | value"
+//   texts                print every AXStaticText value, one per line
+//   buttons              print AXButton / AXLink rows
+//   rect <needle>        print the geometry of every element matching <needle>
+//   click <needle>       click the centre of the best matching control
+//   clickat <x> <y>      click a screen point (ownership-guarded)
+//   focus <needle>       focus the first matching element
+//   type-into <needle> <text>   focus that field, select all, type <text>
+//   selectall            send cmd+a to the focused field
+//   value <needle>       print the AXValue of the first match
+//
+// Exit codes: 0 done / 2 element or app not found / 3 accessibility unavailable
+// / 4 another process owns the frontmost window (refused, nothing sent).
+
+import Cocoa
+import ApplicationServices
+
+func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else {
+        return nil
+    }
+    return value
+}
+
+func text(_ element: AXUIElement, _ name: String) -> String {
+    if let value = attribute(element, name) as? String { return value }
+    if let value = attribute(element, name) as? NSAttributedString { return value.string }
+    return ""
+}
+
+func children(_ element: AXUIElement) -> [AXUIElement] {
+    (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+}
+
+struct Found {
+    let element: AXUIElement
+    let role: String
+    let title: String
+    let value: String
+    let description: String
+    let placeholder: String
+}
+
+func collect(_ element: AXUIElement, depth: Int = 0, into hits: inout [Found]) {
+    guard depth <= 24 else { return }
+    hits.append(
+        Found(
+            element: element,
+            role: text(element, kAXRoleAttribute),
+            title: text(element, kAXTitleAttribute),
+            value: text(element, kAXValueAttribute),
+            description: text(element, kAXDescriptionAttribute),
+            placeholder: text(element, kAXPlaceholderValueAttribute)
+        )
+    )
+    for child in children(element) { collect(child, depth: depth + 1, into: &hits) }
+}
+
+func elements(_ app: NSRunningApplication) -> [Found] {
+    var hits: [Found] = []
+    collect(AXUIElementCreateApplication(app.processIdentifier), into: &hits)
+    return hits
+}
+
+func matches(_ found: Found, _ needle: String) -> Bool {
+    found.title.contains(needle)
+        || found.value.contains(needle)
+        || found.description.contains(needle)
+        || found.placeholder.contains(needle)
+}
+
+let INTERACTIVE: Set<String> = [
+    "AXButton", "AXPopUpButton", "AXCheckBox", "AXTextField", "AXTextArea",
+    "AXMenuItem", "AXComboBox", "AXRadioButton", "AXLink",
+]
+
+func interactive(_ app: NSRunningApplication, _ needle: String) -> Found? {
+    let all = elements(app).filter { matches($0, needle) }
+    return all.first(where: { INTERACTIVE.contains($0.role) }) ?? all.first
+}
+
+func rank(_ title: String, _ needle: String) -> Int {
+    if title == needle { return 0 }
+    if title.contains(needle) { return 1 }
+    return 2
+}
+
+func frame(_ element: AXUIElement) -> (CGPoint, CGSize) {
+    var position = CGPoint.zero
+    var size = CGSize.zero
+    if let value = attribute(element, kAXPositionAttribute) {
+        AXValueGetValue(value as! AXValue, .cgPoint, &position)
+    }
+    if let value = attribute(element, kAXSizeAttribute) {
+        AXValueGetValue(value as! AXValue, .cgSize, &size)
+    }
+    return (position, size)
+}
+
+func mainWindow(_ app: NSRunningApplication) -> AXUIElement? {
+    let appElement = AXUIElementCreateApplication(app.processIdentifier)
+    guard let windows = attribute(appElement, kAXWindowsAttribute) as? [AXUIElement] else {
+        return nil
+    }
+    var best: AXUIElement?
+    var bestArea: CGFloat = 0
+    for window in windows {
+        let (_, size) = frame(window)
+        let area = size.width * size.height
+        if area > bestArea {
+            bestArea = area
+            best = window
+        }
+    }
+    return best
+}
+
+/// The frontmost normal window on screen, whoever owns it.
+func frontmostWindow() -> (pid: pid_t, bounds: CGRect)? {
+    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+        return nil
+    }
+    for entry in list {
+        let layer = entry[kCGWindowLayer as String] as? Int ?? -1
+        if layer != 0 { continue }
+        let owner = entry[kCGWindowOwnerPID as String] as? pid_t ?? -1
+        guard let raw = entry[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+        let bounds = CGRect(
+            x: raw["X"] ?? 0,
+            y: raw["Y"] ?? 0,
+            width: raw["Width"] ?? 0,
+            height: raw["Height"] ?? 0
+        )
+        return (owner, bounds)
+    }
+    return nil
+}
+
+/// True only when a layer-0 window of our pid is the frontmost one.
+func oursIsFrontmost(_ pid: pid_t) -> Bool {
+    guard let front = frontmostWindow() else { return false }
+    return front.pid == pid
+}
+
+func appElement(_ app: NSRunningApplication) -> AXUIElement {
+    AXUIElementCreateApplication(app.processIdentifier)
+}
+
+/// Bring the target to the front and prove the window server agrees. Two
+/// processes can share one bundle id, so activation alone is not proof.
+@discardableResult
+func ensureFrontmost(_ app: NSRunningApplication) -> Bool {
+    let element = appElement(app)
+    let options: NSApplication.ActivationOptions = [.activateAllWindows, .activateIgnoringOtherApps]
+    for _ in 0..<40 {
+        // Raise the window itself first: another process can share this bundle
+        // id, and `activate` alone may leave both windows where they were.
+        if let window = mainWindow(app) {
+            AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        }
+        NSRunningApplication(processIdentifier: app.processIdentifier)?.activate(options: options)
+        AXUIElementSetAttributeValue(element, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        if oursIsFrontmost(app.processIdentifier) {
+            usleep(150_000)
+            return true
+        }
+        usleep(150_000)
+    }
+    return oursIsFrontmost(app.processIdentifier)
+}
+
+func refuseForeignWindow(_ app: NSRunningApplication) -> Never {
+    let front = frontmostWindow()
+    let owner = front.map { String($0.pid) } ?? "none"
+    FileHandle.standardError.write(
+        Data("frontmost window belongs to pid \(owner), not \(app.processIdentifier); refused\n".utf8)
+    )
+    exit(4)
+}
+
+func click(_ point: CGPoint) {
+    guard let source = CGEventSource(stateID: .hidSystemState) else { return }
+    if let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
+        move.post(tap: .cghidEventTap)
+    }
+    usleep(80_000)
+    for type in [CGEventType.leftMouseDown, CGEventType.leftMouseUp] {
+        if let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left) {
+            event.post(tap: .cghidEventTap)
+        }
+        usleep(60_000)
+    }
+}
+
+func typeUnicode(_ text: String) {
+    guard let source = CGEventSource(stateID: .hidSystemState) else { return }
+    for chunk in stride(from: 0, to: text.count, by: 20) {
+        let start = text.index(text.startIndex, offsetBy: chunk)
+        let end = text.index(start, offsetBy: min(20, text.count - chunk))
+        let piece = Array(String(text[start..<end]).utf16)
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) else {
+            continue
+        }
+        down.keyboardSetUnicodeString(stringLength: piece.count, unicodeString: piece)
+        down.post(tap: .cghidEventTap)
+        guard let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else {
+            continue
+        }
+        up.keyboardSetUnicodeString(stringLength: piece.count, unicodeString: piece)
+        up.post(tap: .cghidEventTap)
+        usleep(30_000)
+    }
+}
+
+func selectAll() {
+    guard let source = CGEventSource(stateID: .hidSystemState) else { return }
+    if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
+        down.flags = .maskCommand
+        down.post(tap: .cghidEventTap)
+    }
+    usleep(60_000)
+    if let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
+        up.flags = .maskCommand
+        up.post(tap: .cghidEventTap)
+    }
+    usleep(120_000)
+}
+
+/// WKWebView filters CGEvent Unicode typing, so the real user path is paste.
+/// System Events is the proven key path for a WKWebView text control.
+func pasteText(_ text: String) {
+    let pasteboard = NSPasteboard.general
+    pasteboard.clearContents()
+    pasteboard.setString(text, forType: .string)
+    for key in ["a", "v"] {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        task.arguments = [
+            "-e",
+            "tell application \"System Events\" to keystroke \"\(key)\" using command down",
+        ]
+        try? task.run()
+        task.waitUntilExit()
+        usleep(220_000)
+    }
+    usleep(180_000)
+}
+
+/// Find the text field a person would type into and focus it.
+func focusField(_ app: NSRunningApplication, _ needle: String) -> Found? {
+    let field = elements(app).first {
+        matches($0, needle) && ($0.role == "AXTextField" || $0.role == "AXTextArea" || $0.role == "AXComboBox")
+    }
+    guard let field else { return nil }
+    AXUIElementSetAttributeValue(field.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    return field
+}
+
+let arguments = CommandLine.arguments
+guard arguments.count >= 2 else {
+    FileHandle.standardError.write(Data("usage: ax-driver <command> [args]\n".utf8))
+    exit(64)
+}
+guard let pidText = ProcessInfo.processInfo.environment["TRANSLY_VERIFY_PID"],
+      let pid = pid_t(pidText) else {
+    FileHandle.standardError.write(Data("TRANSLY_VERIFY_PID is not set\n".utf8))
+    exit(64)
+}
+guard let app = NSRunningApplication(processIdentifier: pid) else {
+    FileHandle.standardError.write(Data("pid \(pid) is not running\n".utf8))
+    exit(2)
+}
+if let expected = ProcessInfo.processInfo.environment["TRANSLY_VERIFY_APP"] {
+    let actual = app.executableURL?.resolvingSymlinksInPath().path ?? ""
+    let want = URL(fileURLWithPath: expected).resolvingSymlinksInPath().path
+    if actual != want {
+        FileHandle.standardError.write(
+            Data("pid \(pid) runs \(actual), expected \(want); refused\n".utf8))
+        exit(2)
+    }
+}
+guard AXIsProcessTrusted() else {
+    FileHandle.standardError.write(Data("accessibility permission is not granted\n".utf8))
+    exit(3)
+}
+let need = arguments[1]
+// Reads do not need the frontmost window; actions do. Keeping reads unguarded
+// lets a second instance stay in front while evidence is captured, and still
+// refuses to type or click into it.
+let ACTION_COMMANDS: Set<String> = ["click", "clickat", "type-into", "focus", "selectall"]
+if ACTION_COMMANDS.contains(need) {
+    guard ensureFrontmost(app) else { refuseForeignWindow(app) }
+}
+
+switch need {
+case "frontmost":
+    let front = frontmostWindow()
+    let owner = front.map { String($0.pid) } ?? "none"
+    print("pid=\(owner) ours=\(owner == String(pid))")
+case "path":
+    print(app.executableURL?.path ?? "unknown")
+case "window":
+    guard let window = mainWindow(app) else {
+        FileHandle.standardError.write(Data("no window for pid \(pid)\n".utf8))
+        exit(2)
+    }
+    let number = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        .flatMap { $0 as? [[String: Any]] }?
+        .first { ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }
+        .flatMap { $0[kCGWindowNumber as String] as? Int } ?? 0
+    let (position, size) = frame(window)
+    print("\(number) \(Int(position.x)) \(Int(position.y)) \(Int(size.width)) \(Int(size.height))")
+case "move":
+    guard arguments.count >= 4, let x = Double(arguments[2]), let y = Double(arguments[3]) else { exit(64) }
+    guard let window = mainWindow(app) else { exit(2) }
+    var point = CGPoint(x: x, y: y)
+    guard let value = AXValueCreate(.cgPoint, &point) else { exit(2) }
+    let status = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value)
+    if status != .success {
+        FileHandle.standardError.write(Data("window move rejected with \(status.rawValue)\n".utf8))
+        exit(2)
+    }
+    print("moved to \(Int(x)),\(Int(y))")
+case "dump":
+    for found in elements(app) where !found.title.isEmpty || !found.value.isEmpty {
+        print("\(found.role) | \(found.title) | \(found.description) | \(found.placeholder) | \(found.value.prefix(160))")
+    }
+case "texts":
+    for found in elements(app) where found.role == "AXStaticText" {
+        if !found.value.isEmpty { print(found.value) }
+    }
+case "buttons":
+    for found in elements(app) where found.role == "AXButton" || found.role == "AXLink" {
+        print("\(found.role) | \(found.title) | \(found.description) | \(found.value)")
+    }
+case "rect":
+    guard arguments.count >= 3 else { exit(64) }
+    let needle = arguments[2]
+    for hit in elements(app).filter({ matches($0, needle) }) {
+        let (position, size) = frame(hit.element)
+        print("\(hit.role) pos=\(Int(position.x)),\(Int(position.y)) size=\(Int(size.width))x\(Int(size.height)) value=\(hit.value)")
+    }
+case "click":
+    guard arguments.count >= 3 else { exit(64) }
+    let needle = arguments[2]
+    // A placeholder that carries the button label must not outrank the button.
+    let candidates = elements(app)
+        .filter { matches($0, needle) && INTERACTIVE.contains($0.role) }
+        .enumerated()
+        .sorted { rank($0.element.title, needle) < rank($1.element.title, needle) }
+        .map { $0.element }
+    guard let first = candidates.first else {
+        FileHandle.standardError.write(Data("no pressable element contains \(needle)\n".utf8))
+        exit(2)
+    }
+    let (position, size) = frame(first.element)
+    click(CGPoint(x: position.x + size.width / 2, y: position.y + size.height / 2))
+case "clickat":
+    guard arguments.count >= 4, let x = Double(arguments[2]), let y = Double(arguments[3]) else { exit(64) }
+    click(CGPoint(x: x, y: y))
+case "focus":
+    guard arguments.count >= 3 else { exit(64) }
+    let needle = arguments[2]
+    guard let hit = interactive(app, needle) else { exit(2) }
+    AXUIElementSetAttributeValue(hit.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+case "type-into":
+    guard arguments.count >= 4 else { exit(64) }
+    guard let field = focusField(app, arguments[2]) else {
+        FileHandle.standardError.write(Data("no text field matches \(arguments[2])\n".utf8))
+        exit(2)
+    }
+    let (position, size) = frame(field.element)
+    click(CGPoint(x: position.x + size.width / 2, y: position.y + size.height / 2))
+    usleep(150_000)
+    selectAll()
+    pasteText(arguments[3])
+case "selectall":
+    selectAll()
+case "value":
+    guard arguments.count >= 3 else { exit(64) }
+    guard let hit = interactive(app, arguments[2]) else { exit(2) }
+    print(hit.value)
+default:
+    FileHandle.standardError.write(Data("unknown command \(need)\n".utf8))
+    exit(64)
+}

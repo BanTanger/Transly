@@ -1,0 +1,39 @@
+{
+  "command": [
+    "cargo",
+    "+1.95.0",
+    "test",
+    "--offline",
+    "--locked",
+    "-p",
+    "transly-store",
+    "--test",
+    "verify_target_language",
+    "--",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "cargo": "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "coverage": {
+    "language_matrix": 196,
+    "operation_traces": 168,
+    "max_trace_length": 3
+  },
+  "source_sha256": {
+    "Cargo.lock": "f579169eb9101ab3149bbcbe5d0123b7f6ed45988130d4437ea4c5c5931ab632",
+    "crates/store/src/database/write.rs": "ebd2ca7db6d81ba017f066ac211fa6543ff36e2ebc246cd6c36a8f6db7c3f161",
+    "crates/store/src/database/mod.rs": "7748c2ee2e4299c26e51056ba090ef1c249251374f3440ae929b3c6f5f837d5d",
+    "crates/store/src/queries/mod.rs": "b52a8b66d27a7d80f8e0bf57e448fccd2d081e2df799e98dcc1370f18bc26ed6",
+    "crates/core/src/entities.rs": "4cc87f78f8a7f12c21f72a79e9a9a452878d77531f255b9517e4190c06b17fa0",
+    "crates/core/src/values.rs": "b6ef1b81e3612ad88e0daa0f35b99958431132e972235886c132cde18fccb8c9"
+  },
+  "outcomes": [
+    {
+      "name": "baseline",
+      "exit_code": 0,
+      "expected_marker": null
+    }
+  ],
+  "scratch_removed_on_exit": true
+}
