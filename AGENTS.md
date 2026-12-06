@@ -18,3 +18,7 @@ Five canonical triage roles: `needs-triage`, `needs-info`, `ready-for-agent`,
 ### Domain docs
 
 Single-context: `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
+
+## Agent mode
+
+非平凡任务（多文件改动、迁移、定位不清的 bug）先读 `skill://poteto-mode`，按它匹配的 playbook 执行；它负责读原则、开子代理和验证。简单问答、单命令操作不触发。
