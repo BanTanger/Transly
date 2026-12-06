@@ -1,10 +1,11 @@
-/* Launcher surface: one input-first home, six modes, the in-place Job card and
-   the full-window result document.
+/* Launcher surface: one input-first home, six modes, the in-place Job card, the
+   three latest Jobs and the full-window result document.
 
    Every colour, radius, spacing step and duration comes from tokens.css; this
    file never hardcodes a hex, a radius or a duration. The composition mirrors
-   docs/ui/transly-demo: a white title bar, a centered hero + 62px composer, a
-   row of six mode pills, and a task dock pinned to the window bottom. */
+   docs/ui/transly-demo: a transparent title bar over the theme backdrop, a
+   centered hero + 62px composer, a row of six mode chips, and three recent
+   cards under them. */
 
 .launcher {
   position: relative;
@@ -15,11 +16,10 @@
   min-height: 0;
   height: 100%;
   padding: 0;
-  /* Matches the original prototype: a soft accent glow at the top of a white
-     window. */
-  background:
-    radial-gradient(900px 420px at 50% 0%, var(--accent-soft), transparent 62%),
-    var(--panel);
+  /* The theme owns the backdrop layer; quiet is a soft accent glow, every
+     other theme falls back to a plain page colour. */
+  background-color: var(--bg);
+  background-image: var(--backdrop);
   color: var(--ink);
   overflow: hidden;
 }
@@ -77,8 +77,7 @@
   width: 100%;
   height: var(--window-bar-height, 38px);
   padding-inline: 80px var(--space-4);
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
+  background: transparent;
 }
 
 .launcher-titlebar-label {
@@ -100,6 +99,32 @@
   align-items: center;
   gap: var(--space-1);
   margin-left: auto;
+}
+
+/* Icon-only header actions: the clock (history) and the sliders (settings). */
+.launcher-icon-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--ink-2);
+}
+
+.launcher-icon-button:hover:not(:disabled) {
+  background: var(--chip);
+  color: var(--ink);
+}
+
+.launcher-lang-chip {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--chip);
+  color: var(--ink-2);
+  font-size: var(--text-small);
 }
 
 .launcher-back {
@@ -304,50 +329,6 @@
   color: var(--ink-2);
 }
 
-.launcher-input-meta {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-
-.launcher-select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--chip);
-  color: var(--ink-2);
-  font-size: var(--text-small);
-  text-align: center;
-}
-
-.launcher-select-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-.launcher-select-wrap::after {
-  content: "";
-  width: 5px;
-  height: 5px;
-  margin-left: -12px;
-  margin-right: 6px;
-  border-right: 1.5px solid var(--muted);
-  border-bottom: 1.5px solid var(--muted);
-  transform: rotate(45deg) translateY(-1px);
-  pointer-events: none;
-}
-
-.launcher-target {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--text-micro);
-}
-
 .launcher-error {
   margin: 0;
   padding: var(--space-1) var(--space-2);
@@ -371,10 +352,11 @@
   display: inline-flex;
   flex-direction: row;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   padding: 8px 12px;
   border-width: 0.5px;
   border-color: var(--line);
+  border-radius: var(--radius-control);
   background: var(--panel);
   color: var(--ink-2);
   font-size: var(--text-small);
@@ -383,21 +365,13 @@
     color var(--dur-press) var(--ease-out);
 }
 
-/* The icon rides on ::before so the button's textContent stays the plain label
-   (the E2E contract asserts exactly "字幕"/"音频"/…). */
-.launcher-mode::before {
-  font-size: 15px;
-  line-height: 1;
+/* The icon is a real element before the label, so the button's textContent
+   stays the plain label (the E2E contract asserts exactly "字幕"/"音频"/…). */
+.launcher-mode svg {
+  flex: none;
   color: var(--ink-2);
   transition: color var(--dur-press) var(--ease-out);
 }
-
-.launcher-mode[data-mode="subtitle"]::before { content: "▤"; }
-.launcher-mode[data-mode="audio"]::before { content: "♪"; }
-.launcher-mode[data-mode="link"]::before { content: "↗"; }
-.launcher-mode[data-mode="speech"]::before { content: "◉"; }
-.launcher-mode[data-mode="screen"]::before { content: "▣"; }
-.launcher-mode[data-mode="video"]::before { content: "▶"; }
 
 .launcher-mode:hover:not(:disabled) {
   transform: translateY(-1px);
@@ -405,7 +379,7 @@
   color: var(--ink);
 }
 
-.launcher-mode:hover:not(:disabled)::before {
+.launcher-mode:hover:not(:disabled) svg {
   color: var(--accent);
 }
 
@@ -415,7 +389,7 @@
   color: var(--accent);
 }
 
-.launcher-mode[data-active="true"]::before {
+.launcher-mode[data-active="true"] svg {
   color: var(--accent);
 }
 
@@ -630,44 +604,57 @@
   align-self: flex-start;
 }
 
-/* ---- task dock: pinned to the window bottom ---- */
+/* ---- the three latest Jobs, under the modes ---- */
 
 .launcher-recent {
-  flex: 0 0 auto;
-  margin-top: var(--space-4);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--line);
+  width: 100%;
   text-align: left;
 }
 
-.launcher-recent-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: 6px;
-}
-
-.launcher-recent-head .launcher-section-title {
-  font-size: var(--text-small);
-  color: var(--ink-2);
-}
-
-.launcher-recent-count {
-  color: var(--muted);
-  font-size: var(--text-micro);
-  white-space: nowrap;
-}
-
 .launcher-recent-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
   list-style: none;
   margin: 0;
   padding: 0;
+}
+
+.launcher-recent-list > li {
+  min-width: 0;
+}
+
+.launcher-recent-card {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  background: var(--panel);
+  border: 0.5px solid var(--line);
+  border-radius: var(--radius-card);
+  text-align: left;
+}
+
+.launcher-recent-card:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.launcher-recent-thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-control);
+  background: var(--chip);
+  color: var(--ink-2);
+}
+
+.launcher-recent-card .launcher-task-copy {
   gap: 2px;
-  max-height: 156px;
-  overflow: auto;
 }
 
 .launcher-task-row {
@@ -754,10 +741,17 @@
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   margin: 0;
   color: var(--muted);
   font-size: var(--text-micro);
+}
+
+/* The prototype separates the four global hints with middle dots. */
+.launcher-hint > * + *::before {
+  content: "·";
+  margin-inline-end: var(--space-1);
+  color: var(--muted);
 }
 
 .launcher-hint-chip,
@@ -794,6 +788,12 @@
   border-radius: var(--radius-card);
   box-shadow: var(--shadow-window);
   transform: translate(-50%, -50%);
+}
+
+@media (max-width: 720px) {
+  .launcher-recent-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

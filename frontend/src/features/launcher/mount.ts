@@ -33,7 +33,6 @@ import type {
   JobError,
   JobState,
   JobSummary,
-  Lang,
   Pipeline,
   Settings,
 } from "../../generated/types";
@@ -103,6 +102,34 @@ const MODE_ICON: Record<ModeId, string> = {
   video: "▶",
 };
 
+/** Header actions and mode chips draw inline line icons; the paths live here. */
+const ICON_PATHS = {
+  clock: '<circle cx="8" cy="8" r="6"/><path d="M8 4.6v3.8l2.4 1.4"/>',
+  sliders:
+    '<path d="M2.5 4h2.6M7.4 4h6.1M2.5 8h6.6M11.9 8h1.6M2.5 12h1.1M6.4 12h7.1"/><circle cx="6" cy="4" r="1.6"/><circle cx="10.5" cy="8" r="1.6"/><circle cx="5" cy="12" r="1.6"/>',
+  captions:
+    '<rect x="1.8" y="3.2" width="12.4" height="9.6" rx="2"/><path d="M4.6 6.6h2.2M4.6 9.4h4.8"/>',
+  audio: '<path d="M2 7v2M5 4.8v6.4M8 6.4v3.2M11 3.4v9.2M14 6.6v2.8"/>',
+  link: '<path d="M6.2 9.8l3.6-3.6"/><path d="M7.4 4.8l.7-.7a2.6 2.6 0 013.7 3.7l-.7.7"/><path d="M8.6 11.2l-.7.7a2.6 2.6 0 01-3.7-3.7l.7-.7"/>',
+  speech:
+    '<rect x="6" y="2.4" width="4" height="7" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 008.4 0M8 12v1.8"/>',
+  screen:
+    '<rect x="1.8" y="2.8" width="12.4" height="9" rx="1.6"/><path d="M5.6 14h4.8M8 11.8V14"/>',
+  video: '<rect x="1.8" y="3.4" width="9.2" height="9.2" rx="2"/><path d="M11 7l3.2-1.8v5.6L11 9z"/>',
+} as const;
+
+type IconName = keyof typeof ICON_PATHS;
+
+/** The chip and the recent thumb use the same icon for one mode. */
+const MODE_ICON_NAME: Record<ModeId, IconName> = {
+  subtitle: "captions",
+  audio: "audio",
+  link: "link",
+  speech: "speech",
+  screen: "screen",
+  video: "video",
+};
+
 /**
  * Modes whose chip needs the injected source client to do anything. Every mode
  * has a real backend on this branch; a build that mounts the launcher without
@@ -117,12 +144,32 @@ const BACKED_BY_SOURCES: ReadonlySet<ModeId> = new Set<ModeId>([
   "video",
 ]);
 
-const SOURCE_LANGS: readonly { value: Lang; label: string }[] = [
-  { value: "auto", label: "自动检测" },
-  { value: "ja", label: "日本語" },
-  { value: "en", label: "English" },
-  { value: "zh-Hans", label: "中文" },
-];
+const LANG_CHIP_LABELS: Record<string, string> = {
+  "zh-Hans": "中文",
+  ja: "日本語",
+  en: "English",
+};
+
+/** Short language pair label for one recent card. */
+const LANG_SHORT_LABELS: Record<string, string> = {
+  ja: "日语",
+  en: "英语",
+  "zh-Hans": "中文",
+  auto: "自动",
+  und: "自动",
+};
+
+const KIND_LABELS: Record<DocumentKind, string> = {
+  subtitle: "字幕",
+  audio: "音频",
+  web: "链接",
+  speech: "语音",
+  text: "文本",
+  image: "图片",
+  comic: "漫画",
+  pdf: "PDF",
+  video: "视频",
+};
 
 const STATE_LABELS: Record<JobState, string> = {
   queued: "排队中",
@@ -145,18 +192,6 @@ const STAGE_LABELS: Record<string, string> = {
   cleanup: "清理",
 };
 
-const TARGET_LANG_LABELS: Record<string, string> = {
-  "zh-Hans": "简体中文",
-  ja: "日本語",
-  en: "English",
-};
-
-const QUALITY_LABELS: Record<string, string> = {
-  fast: "快速",
-  standard: "标准",
-  refined: "精修",
-};
-
 /** One tag with an optional class and text, so the layout below stays legible. */
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -167,6 +202,13 @@ function element<K extends keyof HTMLElementTagNameMap>(
   if (className !== undefined) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
+}
+
+/** One stroke icon parsed from the static path map; 16px unless a chip asks smaller. */
+function icon(name: IconName, size = 16): SVGSVGElement {
+  const host = document.createElement("span");
+  host.innerHTML = `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
+  return host.firstElementChild as SVGSVGElement;
 }
 
 function formatProgress(progress: JobProjection["progress"]): string {
@@ -210,8 +252,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const shell = element("div", "launcher");
   shell.dataset["view"] = "input";
 
-  // --- title bar: app name + demo badge on the left, global actions on the
-  // right. macOS traffic lights sit in the 80px gutter the CSS reserves. ---
+  // --- title bar: app name on the left, global actions on the right. macOS
+  // traffic lights sit in the 80px gutter the CSS reserves. ---
   const header = element("header", "launcher-header");
   const titlebarLabel = element("div", "launcher-titlebar-label");
   titlebarLabel.append(element("span", "launcher-appname", "Transly 译界"));
@@ -220,10 +262,21 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   homeButton.setAttribute("data-testid", "launcher-home");
   homeButton.hidden = true;
   const headerActions = element("div", "launcher-actions");
-  const settingsButton = element("button", "launcher-ghost", "设置");
+  const historyButton = element("button", "launcher-icon-button");
+  historyButton.type = "button";
+  historyButton.setAttribute("data-testid", "launcher-history");
+  historyButton.setAttribute("aria-label", "历史");
+  historyButton.title = "历史（⌘J）";
+  historyButton.append(icon("clock"));
+  historyButton.hidden = true;
+  const settingsButton = element("button", "launcher-icon-button");
   settingsButton.type = "button";
   settingsButton.setAttribute("data-testid", "launcher-settings");
-  headerActions.append(settingsButton);
+  settingsButton.setAttribute("aria-label", "设置");
+  settingsButton.title = "设置（⌘,）";
+  settingsButton.append(icon("sliders"));
+  const langChip = element("span", "launcher-lang-chip", "中文");
+  headerActions.append(historyButton, settingsButton, langChip);
   header.append(homeButton, titlebarLabel, headerActions);
 
   // --- home surface: centered hero + composer, six modes, keyboard hints ---
@@ -235,7 +288,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   hero.append(heading, lede);
 
   // Composer: one 62px line — a decorative "+", the input, and the ⌘↵ submit.
-  // The language and resolved target live on a secondary line under it.
   const inputView = element("div", "launcher-input");
   const composerPlus = element("span", "launcher-input-plus", "+");
   composerPlus.setAttribute("aria-hidden", "true");
@@ -250,18 +302,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   runButton.setAttribute("aria-label", "开始翻译");
   runButton.append(element("kbd", undefined, "⌘↵"));
   inputView.append(composerPlus, textarea, runButton);
-  const inputFoot = element("div", "launcher-input-meta");
-  const langSelect = element("select", "launcher-select");
-  langSelect.setAttribute("data-testid", "launcher-source-lang");
-  for (const option of SOURCE_LANGS) {
-    const item = element("option", undefined, option.label);
-    item.value = option.value;
-    langSelect.append(item);
-  }
-  const targetLine = element("p", "launcher-target");
-  const langWrap = element("span", "launcher-select-wrap");
-  langWrap.append(langSelect);
-  inputFoot.append(langWrap, targetLine);
   const inputError = element("p", "launcher-error");
   inputError.hidden = true;
 
@@ -274,10 +314,13 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const unavailableReason = (mode: ModeId): string | undefined =>
     BACKED_BY_SOURCES.has(mode) && sources === undefined ? "接入中" : undefined;
   for (const mode of MODES) {
-    const button = element("button", "launcher-mode", mode.label);
+    const button = element("button", "launcher-mode");
     button.type = "button";
     button.dataset["mode"] = mode.id;
     button.setAttribute("data-testid", `mode-${mode.id}`);
+    // The icon is an element, then the plain label, so the button's textContent
+    // stays exactly the label the E2E contract asserts.
+    button.append(icon(MODE_ICON_NAME[mode.id], 15), document.createTextNode(mode.label));
     const reason = unavailableReason(mode.id);
     if (reason !== undefined) {
       button.disabled = true;
@@ -521,17 +564,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   cancelButton.setAttribute("data-testid", "job-cancel");
   jobCard.append(jobHead, jobBar, jobError, cancelButton);
 
-  // --- task dock: pinned to the window bottom ---
+  // --- recent: the three latest Jobs, as cards under the modes ---
   const recent = element("section", "launcher-recent");
-  const recentHead = element("div", "launcher-recent-head");
-  const recentHeading = element("h2", "launcher-section-title", "任务进度");
-  const recentCount = element("span", "launcher-recent-count", "暂无任务");
-  recentHead.append(recentHeading, recentCount);
+  recent.hidden = true;
   const historyList = element("ul", "launcher-recent-list");
   historyList.setAttribute("data-testid", "history-list");
-  const recentEmpty = element("p", "launcher-note", "还没有任务。开始一次翻译后，进度会显示在这里。");
-  recentEmpty.hidden = true;
-  recent.append(recentHead, historyList, recentEmpty);
+  recent.append(historyList);
 
   // Real keycaps, matching the prototype's hint row.
   const hintChip = (key: string, label: string): HTMLElement => {
@@ -552,7 +590,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   homeInner.append(
     hero,
     inputView,
-    inputFoot,
     inputError,
     modes,
     subtitlePanel,
@@ -562,13 +599,14 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     speechPanel,
     screenPanel,
     jobCard,
+    recent,
     hint,
   );
   home.append(homeInner);
 
   const documentRoot = element("div", "launcher-document");
   documentRoot.hidden = true;
-  column.append(home, recent, documentRoot);
+  column.append(home, documentRoot);
 
   // --- glossary and history overlays (T23) ---
   // The app layer builds the descriptors and only offers one whose client is
@@ -584,6 +622,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     overlaySections.push(section);
   }
   overlaySections.forEach((section) => shell.append(section));
+  // The header is built before the overlay list, so the clock only appears once
+  // a history overlay exists to open.
+  historyButton.hidden = !overlays.some((overlay) => overlay.spec.id === "history");
 
   shell.append(header, column);
   root.append(shell);
@@ -602,7 +643,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   let subtitleBusy = false;
   let audioBusy = false;
   // One local projection of `list_jobs` plus the document summary that names
-  // each row. Both the mode queue and the bottom dock read this one list, so a
+  // each row. Both the mode queue and the recent cards read this one list, so a
   // submitted task appears in both places without a second source.
   let jobs: readonly JobSummary[] = [];
   const documents = new Map<string, DocumentSummary | null>();
@@ -635,9 +676,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     shell.dataset["view"] = next;
     const showDocument = next === "document";
     home.hidden = showDocument;
-    recent.hidden = showDocument;
     documentRoot.hidden = !showDocument;
     homeButton.hidden = !showDocument;
+    // The recent cards live on the home surface; renderRecents() owns whether
+    // they show at all, so a document view never forces them visible.
+    renderRecents();
     // The overlays belong to the home surface; switching to the result
     // document closes whichever one is open.
     if (showDocument) hideOverlay();
@@ -714,11 +757,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     return "";
   }
 
-  function taskRow(job: JobSummary, testId: "history-item" | "mode-queue-item"): HTMLLIElement {
+  function taskRow(job: JobSummary): HTMLLIElement {
     const mode = modeOfJob(job);
     const state = jobState(job);
     const li = element("li", "launcher-task-row");
-    li.setAttribute("data-testid", testId);
+    li.setAttribute("data-testid", "mode-queue-item");
     li.dataset["jobId"] = job.id;
     li.dataset["mode"] = mode;
     li.dataset["state"] = state;
@@ -736,6 +779,54 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     return li;
   }
 
+  function modeLabel(mode: ModeId): string {
+    return MODES.find((item) => item.id === mode)?.label ?? mode;
+  }
+
+  function shortLang(lang: string): string {
+    return LANG_SHORT_LABELS[lang] ?? lang;
+  }
+
+  /** The card's second line: live progress while it runs, else the language pair. */
+  function recentMeta(job: JobSummary): string {
+    const state = jobState(job);
+    const running =
+      state === "running" || state === "queued" || state.startsWith("waiting");
+    if (running) {
+      const progress =
+        activeJob?.id === job.id && jobProjection !== null ? jobProjection.progress : job.progress;
+      if (progress.total !== null && progress.total > 0) {
+        const percent = Math.round((progress.completed / progress.total) * 100);
+        return `${STATE_LABELS[state] ?? state} ${Math.min(100, Math.max(0, percent))}%`;
+      }
+    }
+    const doc = documentOf(job);
+    if (doc === null) return modeLabel(modeOfJob(job));
+    return `${shortLang(doc.source_lang)} → ${shortLang(doc.target_lang)} · ${KIND_LABELS[doc.kind]}`;
+  }
+
+  function recentCard(job: JobSummary): HTMLLIElement {
+    const mode = modeOfJob(job);
+    const state = jobState(job);
+    const item = element("li");
+    const card = element("button", "launcher-recent-card");
+    card.type = "button";
+    card.setAttribute("data-testid", "history-item");
+    card.dataset["jobId"] = job.id;
+    card.dataset["state"] = state;
+    const thumb = element("span", "launcher-recent-thumb");
+    thumb.setAttribute("aria-hidden", "true");
+    thumb.append(icon(MODE_ICON_NAME[mode], 15));
+    const copy = element("span", "launcher-task-copy");
+    copy.append(
+      element("span", "launcher-task-title", jobTitle(job)),
+      element("span", "launcher-task-meta", recentMeta(job)),
+    );
+    card.append(thumb, copy);
+    item.append(card);
+    return item;
+  }
+
   function renderQueues(): void {
     for (const [mode, block] of queueBlocks) {
       const rows = jobs
@@ -746,16 +837,15 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
           return rank(jobState(left)) - rank(jobState(right));
         })
         .slice(0, 6);
-      block.list.replaceChildren(...rows.map((job) => taskRow(job, "mode-queue-item")));
+      block.list.replaceChildren(...rows.map((job) => taskRow(job)));
       block.empty.hidden = rows.length > 0;
     }
   }
 
-  function renderDock(): void {
-    const rows = jobs.slice(0, 6);
-    historyList.replaceChildren(...rows.map((job) => taskRow(job, "history-item")));
-    recentCount.textContent = jobs.length > 0 ? `${jobs.length} 条` : "暂无任务";
-    recentEmpty.hidden = rows.length > 0;
+  function renderRecents(): void {
+    const rows = jobs.slice(0, 3);
+    historyList.replaceChildren(...rows.map((job) => recentCard(job)));
+    recent.hidden = view !== "input" || rows.length === 0;
   }
 
   async function refreshJobs(): Promise<void> {
@@ -785,12 +875,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       );
       if (disposed) return;
       renderQueues();
-      renderDock();
+      renderRecents();
     } catch {
       if (disposed) return;
-      historyList.replaceChildren();
-      recentCount.textContent = "暂无任务";
-      recentEmpty.hidden = false;
+      recent.hidden = true;
     }
   }
 
@@ -820,14 +908,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     }
   }
 
-  function renderTargetLine(): void {
-    if (currentSettings === null) {
-      targetLine.textContent = "";
-      return;
-    }
-    const lang = TARGET_LANG_LABELS[currentSettings.target_lang] ?? currentSettings.target_lang;
-    const quality = QUALITY_LABELS[currentSettings.quality] ?? currentSettings.quality;
-    targetLine.textContent = `目标语言：${lang} · 质量：${quality}`;
+  function renderLanguageChip(): void {
+    const language = currentSettings === null ? "zh-Hans" : currentSettings.ui_language;
+    langChip.textContent = LANG_CHIP_LABELS[language] ?? "中文";
   }
 
   async function refreshSettings(): Promise<void> {
@@ -840,7 +923,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       if (disposed) return;
       currentSettings = null;
     }
-    renderTargetLine();
+    renderLanguageChip();
   }
 
   function syncProgressBar(progress: JobProjection["progress"]): void {
@@ -896,7 +979,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
           : job,
       );
       renderQueues();
-      renderDock();
+      renderRecents();
     }
     renderJobCard(projection);
     if (
@@ -1038,7 +1121,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         await ipc.call("create_text_job", {
           client_request_id: newId(),
           text,
-          source_lang: langSelect.value,
+          source_lang: "auto",
           options: {},
         }),
       );
@@ -1099,7 +1182,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     run.disabled = true;
     status.textContent = `正在创建${label}任务…`;
     try {
-      const request = { client_request_id: newId(), source_lang: langSelect.value, options: {} };
+      const request = { client_request_id: newId(), source_lang: "auto", options: {} };
       const summary =
         mode === "subtitle"
           ? await sources.createSubtitleJob({ ...request, srt_path: path })
@@ -1252,7 +1335,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     screenRun.disabled = true;
     screenStatus.textContent = `正在创建${label}任务…`;
     try {
-      const request = { client_request_id: newId(), source_lang: langSelect.value, options: {} };
+      const request = { client_request_id: newId(), source_lang: "auto", options: {} };
       const summary =
         kind === "image"
           ? await sources.createImageJob({ ...request, image_path: path })
@@ -1317,6 +1400,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const settingsListener = () => {
     void context.openPreferences();
   };
+  const historyListener = () => toggleOverlay("history");
   const inputListener = () => growInput();
   const videoPickListener = () => void onVideoPick();
   const videoRunListener = () => void onVideoRun();
@@ -1339,6 +1423,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   runButton.addEventListener("click", runListener);
   cancelButton.addEventListener("click", cancelListener);
   homeButton.addEventListener("click", homeListener);
+  historyButton.addEventListener("click", historyListener);
   settingsButton.addEventListener("click", settingsListener);
   textarea.addEventListener("input", inputListener);
   videoPick.addEventListener("click", videoPickListener);
@@ -1363,6 +1448,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => runButton.removeEventListener("click", runListener),
     () => cancelButton.removeEventListener("click", cancelListener),
     () => homeButton.removeEventListener("click", homeListener),
+    () => historyButton.removeEventListener("click", historyListener),
     () => settingsButton.removeEventListener("click", settingsListener),
     () => textarea.removeEventListener("input", inputListener),
     () => videoPick.removeEventListener("click", videoPickListener),
@@ -1427,9 +1513,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   });
   disposers.push(stopThemeWatch);
 
-  // Queued Jobs are not on the active Job's event channel, so the dock and the
-  // mode queues poll the canonical list. The active Job still repaints from its
-  // own events between polls.
+  // Queued Jobs are not on the active Job's event channel, so the recent cards
+  // and the mode queues poll the canonical list. The active Job still repaints
+  // from its own events between polls.
   const jobsTimer = window.setInterval(() => {
     if (!disposed && view === "input") void refreshJobs();
   }, 1500);

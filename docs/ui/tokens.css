@@ -31,11 +31,16 @@
   --ease-out: cubic-bezier(.23, 1, .32, 1);
   --ease-drawer: cubic-bezier(.32, .72, 0, 1);
   --ease-soft: cubic-bezier(.22, 1, .36, 1);
+
+  /* The decorative page backdrop a surface paints behind its content; each
+     theme overrides it, every other theme keeps none. */
+  --backdrop: none;
 }
 
 /* A. 静默中性（默认） */
 [data-theme="quiet"] {
   --bg: #F5F5F7;
+  --backdrop: radial-gradient(900px 420px at 50% 0%, var(--accent-soft), transparent 62%);
   --panel: #FFFFFF;
   --sunk: #F0F0F3;
   --ink: #0A0A0B;
@@ -54,6 +59,7 @@
 /* B. 液态玻璃 */
 [data-theme="liquid"] {
   --bg: #0A0A0C;
+  --backdrop: radial-gradient(760px 460px at 2% -8%, rgba(96,88,255,.34), transparent 64%), radial-gradient(640px 420px at 98% -4%, rgba(0,170,255,.20), transparent 62%), radial-gradient(820px 560px at 58% 112%, rgba(255,80,150,.15), transparent 66%);
   --panel: #15151C;
   --sunk: #101017;
   --ink: #F5F5F7;

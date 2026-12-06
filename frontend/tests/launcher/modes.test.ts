@@ -165,7 +165,7 @@ describe("launcher modes", () => {
     unmount();
   });
 
-  it("requests the canonical job list for the dock and the mode queues", async () => {
+  it("requests the canonical job list for the recent cards and the mode queues", async () => {
     const { transport, unmount } = mountWithSources(async () => null);
     await expect.poll(() => transport.commands().includes("list_jobs")).toBe(true);
     expect(callArgs(transport, "list_jobs")).toEqual({ limit: 20 });
@@ -174,7 +174,6 @@ describe("launcher modes", () => {
 
   it("picks a subtitle file, then creates the subtitle Job only after submit", async () => {
     const { transport, root, picks, unmount } = mountWithSources(async () => "/media/剧集.srt");
-    query<HTMLSelectElement>(root, '[data-testid="launcher-source-lang"]').value = "ja";
     query<HTMLButtonElement>(root, '[data-testid="mode-subtitle"]').click();
 
     // Opening the mode never starts a task or opens a native picker.
@@ -201,7 +200,7 @@ describe("launcher modes", () => {
       "srt_path",
     ]);
     expect(args["srt_path"]).toBe("/media/剧集.srt");
-    expect(args["source_lang"]).toBe("ja");
+    expect(args["source_lang"]).toBe("auto");
     expect(args["options"]).toEqual({});
     expect(args["client_request_id"]).toEqual(expect.any(String));
     unmount();
@@ -209,7 +208,6 @@ describe("launcher modes", () => {
 
   it("picks an audio file, then creates the audio Job only after submit", async () => {
     const { transport, root, picks, unmount } = mountWithSources(async () => "/media/录音.mp3");
-    query<HTMLSelectElement>(root, '[data-testid="launcher-source-lang"]').value = "en";
     query<HTMLButtonElement>(root, '[data-testid="mode-audio"]').click();
     expect(picks).toEqual([]);
     expect(transport.commands()).not.toContain("create_audio_job");
@@ -230,7 +228,7 @@ describe("launcher modes", () => {
       "source_lang",
     ]);
     expect(args["audio_path"]).toBe("/media/录音.mp3");
-    expect(args["source_lang"]).toBe("en");
+    expect(args["source_lang"]).toBe("auto");
     expect(args["options"]).toEqual({});
     unmount();
   });
@@ -337,7 +335,7 @@ describe("launcher modes", () => {
     unmount();
   });
 
-  it("expands a mode into its own queue and keeps the dock in sync", async () => {
+  it("expands a mode into its own queue and keeps the recent cards in sync", async () => {
     const transport = new FakeTransport();
     scriptCommands(transport);
     transport.on("list_jobs", () =>

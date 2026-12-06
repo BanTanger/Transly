@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { mountLauncher, type LauncherMountContext } from "../../src/features/launcher/mount";
-import { launcherOverlays } from "../../src/app/launcher-overlays";
+import { launcherOverlays, type OverlaySpec } from "../../src/app/launcher-overlays";
 import type { MountContext, Unmount } from "../../src/app/mount-contract";
 import type { Settings, Theme } from "../../src/generated/types";
 import type { SettingsClient } from "../../src/ipc/settings-client";
@@ -25,7 +25,8 @@ function context(
   root: HTMLElement,
   ipc: MountContext["ipc"],
   settings: SettingsClient,
-): MountContext {
+  overlays?: readonly OverlaySpec[],
+): LauncherMountContext {
   const unused = async (): Promise<never> => {
     throw new Error("unused");
   };
@@ -45,6 +46,7 @@ function context(
     openPreferences: async () => {},
     windowLabel: "launcher",
     title: "Transly",
+    ...(overlays === undefined ? {} : { overlays }),
   };
 }
 
@@ -119,9 +121,7 @@ describe("launcher surface", () => {
     });
 
     const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
-    const select = query<HTMLSelectElement>(root, '[data-testid="launcher-source-lang"]');
     textarea.value = "こんにちは";
-    select.value = "ja";
     query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
 
     const card = query<HTMLElement>(root, '[data-testid="job-card"]');
@@ -133,7 +133,7 @@ describe("launcher surface", () => {
     expect(args["client_request_id"]).toEqual(expect.any(String));
     expect(args["client_request_id"]).not.toBe("");
     expect(args["text"]).toBe("こんにちは");
-    expect(args["source_lang"]).toBe("ja");
+    expect(args["source_lang"]).toBe("auto");
     expect(args["options"]).toEqual({});
 
     // The snapshot (0/1200) painted the progress row.
@@ -255,7 +255,7 @@ describe("launcher surface", () => {
     unmount();
   });
 
-  it("renders at most the recent six and a reopen shows the previous job", async () => {
+  it("renders at most the recent three and a reopen shows the previous job", async () => {
     const first = mount((t) => {
       t.on("list_jobs", () =>
         ok({
@@ -270,15 +270,15 @@ describe("launcher surface", () => {
 
     await expect
       .poll(() => first.root.querySelectorAll('[data-testid="history-item"]').length)
-      .toBe(6);
+      .toBe(3);
     const items = [...first.root.querySelectorAll<HTMLElement>('[data-testid="history-item"]')];
-    expect(items.length).toBe(6);
+    expect(items.length).toBe(3);
     await expect
       .poll(() =>
         items.filter((item) => (item.querySelector(".launcher-task-title")?.textContent ?? "") !== "")
           .length,
       )
-      .toBe(6);
+      .toBe(3);
     for (const item of items) {
       expect(item.querySelector(".launcher-task-meta")?.textContent).toBeTruthy();
       expect(item.querySelector(".launcher-task-title")?.textContent).toBeTruthy();
@@ -320,7 +320,7 @@ describe("launcher surface", () => {
     unmount();
   });
 
-  it("mounts wired overlays without header buttons and keeps history on ⌘J", () => {
+  it("mounts wired overlays and keeps history on ⌘J", () => {
     const transport = new FakeTransport()
       .on("list_jobs", () => ok({ items: [], next_cursor: null }))
       .on("glossary_list", () => ok({ items: [] }))
@@ -342,9 +342,9 @@ describe("launcher surface", () => {
     const unmount = mountLauncher(launcherContext);
 
     expect(root.querySelector('[data-testid="launcher-glossary-toggle"]')).toBeNull();
-    expect(root.querySelector('[data-testid="launcher-history-toggle"]')).toBeNull();
     expect(root.querySelector(".launcher-demo-badge")).toBeNull();
-    expect(root.querySelector(".launcher-lang-chip")).toBeNull();
+    expect(root.querySelector('[data-testid="launcher-history"]')).not.toBeNull();
+    expect(root.querySelector(".launcher-lang-chip")?.textContent).toBe("中文");
     const glossarySection = query<HTMLElement>(root, '[data-testid="launcher-glossary"]');
     const historySection = query<HTMLElement>(root, '[data-testid="launcher-history-panel"]');
     expect(glossarySection.hidden).toBe(true);
@@ -367,11 +367,12 @@ describe("launcher surface", () => {
 
     expect(root.querySelector('[data-testid="launcher-history-panel"]')).toBeNull();
     expect(root.querySelector('[data-testid="launcher-glossary"]')).toBeNull();
+    expect(query<HTMLButtonElement>(root, '[data-testid="launcher-history"]').hidden).toBe(true);
 
     unmount();
   });
 
-  it("opens the wired history overlay from the keyboard with no header button", () => {
+  it("opens the wired history overlay from the keyboard", () => {
     const transport = new FakeTransport()
       .on("list_jobs", () => ok({ items: [], next_cursor: null }))
       .on("history_list", () => ok({ items: [] }));
@@ -388,13 +389,49 @@ describe("launcher surface", () => {
     });
 
     expect(root.querySelector('[data-testid="launcher-glossary"]')).toBeNull();
-    expect(root.querySelector('[data-testid="launcher-history-toggle"]')).toBeNull();
+    expect(root.querySelector('[data-testid="launcher-history"]')).not.toBeNull();
     const historySection = query<HTMLElement>(root, '[data-testid="launcher-history-panel"]');
     expect(historySection.hidden).toBe(true);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true }));
     expect(historySection.hidden).toBe(false);
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true }));
     expect(historySection.hidden).toBe(true);
+
+    unmount();
+  });
+
+  it("opens history from the header clock and keeps settings on the header sliders", () => {
+    const transport = new FakeTransport().on("list_jobs", () =>
+      ok({ items: [], next_cursor: null }),
+    );
+    const root = document.createElement("div");
+    const ipc = createIpc(transport);
+    const settings: SettingsClient = {
+      get: async () => defaultSettings as Settings,
+      set: async (value) => value,
+      reset: async () => defaultSettings as Settings,
+    };
+    const openPreferences = vi.fn(async () => {});
+    const unmount = mountLauncher({
+      ...context(root, ipc, settings, launcherOverlays({ history: { list: async () => [] } })),
+      openPreferences,
+    });
+
+    const historyButton = query<HTMLButtonElement>(root, '[data-testid="launcher-history"]');
+    expect(historyButton.hidden).toBe(false);
+    expect(historyButton.getAttribute("aria-label")).toBe("历史");
+    const historySection = query<HTMLElement>(root, '[data-testid="launcher-history-panel"]');
+    expect(historySection.hidden).toBe(true);
+
+    historyButton.click();
+    expect(historySection.hidden).toBe(false);
+    historyButton.click();
+    expect(historySection.hidden).toBe(true);
+
+    const settingsButton = query<HTMLButtonElement>(root, '[data-testid="launcher-settings"]');
+    expect(settingsButton.getAttribute("aria-label")).toBe("设置");
+    settingsButton.click();
+    expect(openPreferences).toHaveBeenCalledTimes(1);
 
     unmount();
   });

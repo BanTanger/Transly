@@ -68,7 +68,8 @@ Transly 是一个翻译客户端：字幕、音频、链接、图片、语音、
 
 ## 7. 色彩
 
-- 只用语义变量：`--bg`、`--panel`、`--ink`、`--ink-2`、`--muted`、`--line`、`--accent`、`--on-accent`、`--accent-soft`、`--chip`。
+- 只用语义变量：`--bg`、`--panel`、`--ink`、`--ink-2`、`--muted`、`--line`、`--accent`、`--on-accent`、`--accent-soft`、`--chip`、`--backdrop`。
+- 启动器背景只用 `--backdrop`：静默中性是一层强调色微光，液态玻璃是三向极光；其余主题留空。
 - 一个界面只有一个强调色，只用于当前状态、主按钮、进度。
 - 禁止在组件里写 hex；新增颜色先改 `tokens.css` 并说明用途。
 - 六套主题：静默中性（默认）、液态玻璃、纸面、瑞士网格、终端、便当。主题只换 token 与少量圆角/字族，不换结构。
