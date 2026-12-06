@@ -39,13 +39,14 @@ pub fn handle<R: Runtime>(
     }
 }
 
-/// `transly://drop/stage`: read the promised image from the macOS drag
-/// pasteboard and stage it as a temp PNG. The launcher calls this from a
-/// pathless native drop, then creates the normal image Job from the path.
+/// `transly://drop/stage`: read what a pathless macOS drag carries. A browser
+/// image is staged as a temp PNG (`path`); a dragged link answers its `url`; a
+/// dragged text selection answers `text`. The launcher then runs the same
+/// creators it uses for a picked file, a pasted link or a typed sentence.
 ///
 /// The URL is only reachable from the app's own WebView; the scheme handler has
-/// no remote navigation. A drop with no image data, or a non-macOS build, is a
-/// 404 and the launcher keeps its explicit rejection message.
+/// no remote navigation. A drop with none of the three, or a non-macOS build, is
+/// a 404 and the launcher keeps its explicit rejection message.
 #[cfg(target_os = "macos")]
 fn stage_drop<R: Runtime>(
     context: UriSchemeContext<'_, R>,
@@ -54,10 +55,16 @@ fn stage_drop<R: Runtime>(
     if path != "/stage" {
         return not_found();
     }
-    let Some(staged) = crate::pasteboard::stage_drag_png(context.app_handle()) else {
+    let body = if let Some(staged) = crate::pasteboard::stage_drag_png(context.app_handle()) {
+        serde_json::json!({ "path": staged.to_string_lossy() })
+    } else if let Some(url) = crate::pasteboard::drag_url() {
+        serde_json::json!({ "url": url })
+    } else if let Some(text) = crate::pasteboard::drag_text() {
+        serde_json::json!({ "text": text })
+    } else {
         return not_found();
     };
-    let body = serde_json::json!({ "path": staged.to_string_lossy() }).to_string();
+    let body = body.to_string();
     Response::builder()
         .status(StatusCode::OK)
         .header("Content-Type", "application/json")

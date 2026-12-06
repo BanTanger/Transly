@@ -18,7 +18,7 @@
 use objc2::AllocAnyThread;
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardNameDrag,
-    NSPasteboardType, NSPasteboardTypePNG, NSPasteboardTypeTIFF,
+    NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF, NSPasteboardTypeURL,
 };
 use objc2_foundation::{NSDictionary, NSString};
 
@@ -26,8 +26,8 @@ use objc2_foundation::{NSDictionary, NSString};
 ///
 /// Safari and Chrome publish `public.png` for an image drag. Some apps publish
 /// only TIFF; AppKit converts that to PNG here. A drag that carries only a
-/// remote URL and no image data returns `None`; the launcher then keeps its
-/// explicit "save the file first" message instead of fabricating a job.
+/// remote URL and no image data returns `None`; the caller then reads the URL
+/// or text through [`drag_url`] / [`drag_text`] instead of rejecting the drop.
 pub fn drag_png() -> Option<Vec<u8>> {
     // SAFETY: the two pasteboard constants are documented AppKit statics; the
     // pasteboard lookup and data reads are Objective-C messages on that live
@@ -45,6 +45,41 @@ pub fn drag_png() -> Option<Vec<u8>> {
         // PNG encode.
         let png = rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &properties)?;
         Some(png.to_vec())
+    }
+}
+
+/// The URL a drag publishes (`public.url`). Safari and Chrome put a dragged
+/// link here, and a dragged page image publishes both this and PNG data (the
+/// image is preferred, so this is only read when no image exists).
+pub fn drag_url() -> Option<String> {
+    // SAFETY: `public.url` is a plain string pasteboard type; the read is an
+    // Objective-C message on the live drag pasteboard.
+    unsafe {
+        let pasteboard = NSPasteboard::pasteboardWithName(NSPasteboardNameDrag);
+        let value = pasteboard.stringForType(NSPasteboardTypeURL)?;
+        let url = value.to_string();
+        (!url.trim().is_empty()).then_some(url)
+    }
+}
+
+/// Plain text a drag carries (a selected paragraph or snippet), bounded so one
+/// accidental page drag cannot build a huge response body.
+pub fn drag_text() -> Option<String> {
+    const MAX_DRAG_TEXT_BYTES: usize = 256 * 1024;
+    // SAFETY: the plain-string type and the drag pasteboard are the same
+    // AppKit reads as above; the string is copied out before the drag ends.
+    unsafe {
+        let pasteboard = NSPasteboard::pasteboardWithName(NSPasteboardNameDrag);
+        let value = pasteboard.stringForType(NSPasteboardTypeString)?;
+        let mut text = value.to_string();
+        if text.len() > MAX_DRAG_TEXT_BYTES {
+            let mut cut = MAX_DRAG_TEXT_BYTES;
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            text.truncate(cut);
+        }
+        (!text.trim().is_empty()).then_some(text)
     }
 }
 

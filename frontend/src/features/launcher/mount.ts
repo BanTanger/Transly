@@ -255,9 +255,35 @@ const STATE_LABELS: Record<JobState, string> = {
 
 const STAGE_LABELS: Record<string, string> = {
   ingest: "接收",
+  resolve_link: "解析链接",
+  extract_web: "提取正文",
+  fetch_images: "获取配图",
+  select_subtitle: "选择字幕",
+  download_subtitle: "下载字幕",
+  parse_subtitle: "解析字幕",
+  probe_media: "探测媒体",
+  extract_bitmap_subtitle: "提取图形字幕",
+  ocr_bitmap_subtitle: "识别图形字幕",
+  detect_region: "检测字幕区域",
+  sample_frames: "抽帧",
+  ocr_hardsub: "识别硬字幕",
+  download_audio: "下载音频",
+  extract_audio: "提取音频",
+  merge_cues: "合并字幕",
+  capture_input: "接收输入",
+  capture_audio: "录制音频",
+  vad: "语音检测",
+  transcribe: "转写",
+  render_pages: "渲染页面",
+  detect_text: "检测文字",
+  ocr: "识别文字",
   segment: "分段",
+  screen_keywords: "关键词筛查",
   translate: "翻译中",
   polish_translation: "精修",
+  repair_image: "修复配图",
+  typeset: "排版",
+  reflow_subtitles: "重排字幕",
   export: "导出",
   cleanup: "清理",
 };
@@ -401,7 +427,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   dropHint.append(
     dropHintIcon,
     element("strong", "launcher-drop-hint-title", "松开开始翻译"),
-    element("span", "launcher-drop-hint-detail", "SRT · 音频 · 视频 · 图片 · PDF"),
+    element("span", "launcher-drop-hint-detail", "SRT · 音频 · 视频 · 图片 · PDF · 链接 · 文本"),
   );
 
   // --- six mode chips, one row ---
@@ -1482,20 +1508,29 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
 
   const UNSUPPORTED_DROP = "拖入的文件类型不支持。支持 SRT、音频、视频、图片或 PDF。";
+  const UNREADABLE_DROP = "拖入的内容无法识别。请拖入文件、链接或文本。";
 
   /**
-   * A browser starts an image drag as a file promise: the native drop carries
-   * no path. Rust reads the promised PNG from the drag pasteboard and stages it
-   * under the app cache; this returns that path, or null when there is no image.
+   * A browser starts a drag with no file path: an image arrives as a PNG
+   * promise, a link as `public.url`, a text selection as plain text. Rust reads
+   * the live drag pasteboard and answers one of the three; the launcher runs
+   * the same creators a picked file, a pasted link or a typed sentence would.
    */
-  async function stageDroppedImage(): Promise<string | null> {
+  type StagedDrop = { path: string } | { url: string } | { text: string };
+
+  async function stageDroppedContent(): Promise<StagedDrop | null> {
     try {
       const response = await fetch("transly://drop/stage", { cache: "no-store" });
       if (!response.ok) return null;
       const body: unknown = await response.json();
       if (typeof body !== "object" || body === null) return null;
       const path = (body as { path?: unknown }).path;
-      return typeof path === "string" && path !== "" ? path : null;
+      if (typeof path === "string" && path !== "") return { path };
+      const url = (body as { url?: unknown }).url;
+      if (typeof url === "string" && url !== "") return { url };
+      const text = (body as { text?: unknown }).text;
+      if (typeof text === "string" && text !== "") return { text };
+      return null;
     } catch {
       return null;
     }
@@ -1508,12 +1543,22 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     const kind = path === undefined ? null : droppedKind(path);
     if (path === undefined || kind === null) {
       if (paths.length === 0) {
-        const staged = await stageDroppedImage();
-        if (staged !== null) {
-          await onDroppedPaths([staged]);
+        const staged = await stageDroppedContent();
+        if (staged !== null && "path" in staged) {
+          await onDroppedPaths([staged.path]);
           return;
         }
-        showDropMessage(UNSUPPORTED_DROP);
+        if (staged !== null) {
+          // A dragged link or text is what a paste would be: put it in the
+          // composer and run the same submit, so one gesture still starts the
+          // Job the drop sheet promised.
+          inputError.hidden = true;
+          textarea.value = "url" in staged ? staged.url : staged.text;
+          growInput();
+          await onRun();
+          return;
+        }
+        showDropMessage(UNREADABLE_DROP);
         return;
       }
       const name = paths[0]?.split("/").pop() ?? "";
@@ -2198,6 +2243,14 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   // --- listeners ---
   const runListener = () => void onRun();
+  /** ⌘↵ / Ctrl+↵ is the shortcut the submit button prints; it must submit. */
+  const submitKeyListener = (event: KeyboardEvent): void => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    if (!event.metaKey && !event.ctrlKey) return;
+    event.preventDefault();
+    if (runButton.disabled) return;
+    void onRun();
+  };
   const cancelListener = () => void onCancel();
   const titleListener = () => onHome();
   const titleKeyListener = (event: KeyboardEvent): void => {
@@ -2250,6 +2303,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   historyButton.addEventListener("click", historyListener);
   settingsButton.addEventListener("click", settingsListener);
   textarea.addEventListener("input", inputListener);
+  textarea.addEventListener("keydown", submitKeyListener);
   videoPick.addEventListener("click", videoPickListener);
   videoRun.addEventListener("click", videoRunListener);
   videoUrl.addEventListener("input", videoUrlListener);
@@ -2290,6 +2344,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => historyButton.removeEventListener("click", historyListener),
     () => settingsButton.removeEventListener("click", settingsListener),
     () => textarea.removeEventListener("input", inputListener),
+    () => textarea.removeEventListener("keydown", submitKeyListener),
     () => videoPick.removeEventListener("click", videoPickListener),
     () => videoRun.removeEventListener("click", videoRunListener),
     () => videoUrl.removeEventListener("input", videoUrlListener),
@@ -2643,12 +2698,24 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
 
   let dragUnlisten: (() => void) | null = null;
+  let focusWindow: (() => Promise<void>) | null = null;
   void import("@tauri-apps/api/webview")
     .then(async ({ getCurrentWebview }) => {
       const unlisten = await getCurrentWebview().onDragDropEvent((event) => {
         const payload = event.payload;
         if (payload.type === "drop") {
           setDragging(false);
+          // The drop lands on a window macOS has not made key yet, and an
+          // unfocused WKWebView keeps painting the pre-drop frame: the
+          // composer's placeholder and the error text stay blank until the
+          // window is clicked. Activating here repaints and matches what the
+          // drop means anyway. It waits past the drag session because macOS
+          // ignores an activation made while it is still ending the drag.
+          window.setTimeout(() => {
+            void focusWindow?.().catch(() => {
+              /* Browser/test mounts have no native window. */
+            });
+          }, 120);
           void onDroppedPaths(payload.paths);
           return;
         }
@@ -2688,7 +2755,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   void import("@tauri-apps/api/window")
     .then(({ getCurrentWindow }) => {
       if (disposed) return;
-      startWindowDrag = () => getCurrentWindow().startDragging();
+      const window = getCurrentWindow();
+      startWindowDrag = () => window.startDragging();
+      if (typeof window.setFocus === "function") {
+        focusWindow = () => window.setFocus();
+      }
     })
     .catch(() => {
       /* Browser/test mounts have no native window. */

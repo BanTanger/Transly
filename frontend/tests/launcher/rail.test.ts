@@ -26,6 +26,7 @@ const drag = vi.hoisted(() => ({
 
 const windowDrag = vi.hoisted(() => ({
   startDragging: vi.fn(async () => {}),
+  setFocus: vi.fn(async () => {}),
 }));
 
 vi.mock("@tauri-apps/api/webview", () => ({
@@ -38,7 +39,10 @@ vi.mock("@tauri-apps/api/webview", () => ({
 }));
 
 vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: () => ({ startDragging: windowDrag.startDragging }),
+  getCurrentWindow: () => ({
+    startDragging: windowDrag.startDragging,
+    setFocus: windowDrag.setFocus,
+  }),
 }));
 
 function query<T extends Element>(root: ParentNode, selector: string): T {
@@ -328,15 +332,94 @@ describe("launcher rail and view gestures", () => {
       );
 
       await expect.poll(() => drag.handler).not.toBeNull();
+      windowDrag.setFocus.mockClear();
       const fire = drag.handler as unknown as (event: any) => void;
-      // A browser drag arrives with no file path; the scheme stages the
-      // promised image and the normal image Job path continues.
       fire({ payload: { type: "drop", paths: [], position: { x: 0, y: 0 } } });
 
       await expect.poll(() => transport.commands().includes("create_image_job")).toBe(true);
       const call = transport.calls.find((entry) => entry.command === "create_image_job");
       expect(fetchMock).toHaveBeenCalledWith("transly://drop/stage", { cache: "no-store" });
       expect(call?.args["image_path"]).toBe("/tmp/transly-drops/drop-1.png");
+      // The drop lands on a window the OS has not keyed; the launcher raises it
+      // so the WebView repaints the post-drop frame instead of the stale one.
+      await vi.waitFor(() => expect(windowDrag.setFocus).toHaveBeenCalled());
+      expect(query<HTMLElement>(root, ".launcher-error").hidden).toBe(true);
+      unmount();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("runs a dragged link as the same Job a pasted link creates", async () => {
+    drag.handler = null;
+    const transport = new FakeTransport();
+    script(transport, () => []);
+    transport.on("create_web_job", () => ok(makeJobSummary({ id: "web-job", state: "queued" })));
+    const originalFetch = globalThis.fetch;
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ url: "https://example.com/article" }),
+    }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    try {
+      const root = document.createElement("div");
+      const unmount = mountLauncher(
+        context(
+          root,
+          createIpc(transport),
+          createSettingsClient(transport),
+          edits(() => {}),
+          createSourceClient(transport, async () => null),
+        ),
+      );
+
+      await expect.poll(() => drag.handler).not.toBeNull();
+      (drag.handler as unknown as (event: any) => void)({
+        payload: { type: "drop", paths: [], position: { x: 0, y: 0 } },
+      });
+
+      await expect.poll(() => transport.commands().includes("create_web_job")).toBe(true);
+      const call = transport.calls.find((entry) => entry.command === "create_web_job");
+      expect(call?.args["url"]).toBe("https://example.com/article");
+      expect(query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value).toBe("");
+      expect(query<HTMLElement>(root, ".launcher-error").hidden).toBe(true);
+      unmount();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("runs dragged text as a text Job instead of rejecting it", async () => {
+    drag.handler = null;
+    const transport = new FakeTransport();
+    script(transport, () => []);
+    transport.on("create_text_job", () => ok(makeJobSummary({ id: "text-job", state: "queued" })));
+    const originalFetch = globalThis.fetch;
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ text: "今日はいい天気ですね。" }),
+    }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    try {
+      const root = document.createElement("div");
+      const unmount = mountLauncher(
+        context(
+          root,
+          createIpc(transport),
+          createSettingsClient(transport),
+          edits(() => {}),
+          createSourceClient(transport, async () => null),
+        ),
+      );
+
+      await expect.poll(() => drag.handler).not.toBeNull();
+      (drag.handler as unknown as (event: any) => void)({
+        payload: { type: "drop", paths: [], position: { x: 0, y: 0 } },
+      });
+
+      await expect.poll(() => transport.commands().includes("create_text_job")).toBe(true);
+      const call = transport.calls.find((entry) => entry.command === "create_text_job");
+      expect(call?.args["text"]).toBe("今日はいい天気ですね。");
       expect(query<HTMLElement>(root, ".launcher-error").hidden).toBe(true);
       unmount();
     } finally {

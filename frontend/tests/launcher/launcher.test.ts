@@ -181,6 +181,54 @@ describe("launcher surface", () => {
     unmount();
   });
 
+  it("submits the composer from ⌘↵ like the button it prints", async () => {
+    const { transport, root, unmount } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () =>
+        ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+      );
+      scriptReadHandlers(t);
+    });
+
+    const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
+    textarea.value = "こんにちは";
+    textarea.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+
+    await expect.poll(() => transport.commands().includes("create_text_job")).toBe(true);
+    expect(runJobArgs(transport)["text"]).toBe("こんにちは");
+    unmount();
+  });
+
+  it("shows a video stage by its Chinese name, not the raw stage id", async () => {
+    const { transport, root, unmount } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () =>
+        ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+      );
+      scriptReadHandlers(t);
+    });
+
+    const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
+    textarea.value = "こんにちは";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    await expect
+      .poll(() => query<HTMLElement>(root, '[data-testid="job-card"]').dataset["state"])
+      .toBe("running");
+
+    transport.latestChannel.emit(makeJobEvent({ event_seq: 12, stage: "download_audio" }));
+    await expect
+      .poll(() => query<HTMLElement>(root, '[data-testid="job-stage"]').textContent)
+      .toBe("下载音频");
+    unmount();
+  });
+
   it("sends a pasted video link to the video pipeline instead of translating the URL", async () => {
     const url =
       "https://www.bilibili.com/video/BV1Wb1czGEh2/?spm_id_from=333.1387.homepage.video_card.click";
