@@ -563,14 +563,25 @@
   color: var(--ink-2);
 }
 
-/* ---- keyboard hints ---- */
+/* ---- keyboard hints: the window's bottom edge ---- */
+
+/* A footer in the shell's own column, not a line inside the centered content,
+   so it never scrolls with the task list and never squeezes the hero. */
+.launcher-hint-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* Padding follows the window width; the row wraps rather than clip. */
+  padding: var(--space-2) clamp(var(--space-3), 3vw, var(--space-5)) var(--space-3);
+}
 
 .launcher-hint {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1) var(--space-2);
   margin: 0;
   color: var(--muted);
   font-size: var(--text-micro);

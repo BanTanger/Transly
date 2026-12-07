@@ -1831,6 +1831,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -1880,6 +1881,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -1929,6 +1931,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -1978,6 +1981,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -2027,6 +2031,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -2076,6 +2081,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -2124,6 +2130,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -2174,6 +2181,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -2224,6 +2232,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -2273,6 +2282,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 20,
             "position": null,
@@ -2322,6 +2332,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -2371,6 +2382,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -2420,6 +2432,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -2469,6 +2482,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -2518,6 +2532,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -2569,6 +2584,7 @@ export const fixtures: readonly ContractFixture[] = [
     value:       {
         "calibration_enabled": false,
         "font_scale": 2.0,
+        "height_px": 148,
         "locked": true,
         "opacity": 92,
         "position": null,
@@ -2583,6 +2599,7 @@ export const fixtures: readonly ContractFixture[] = [
     value:       {
         "calibration_enabled": false,
         "font_scale": 1.0,
+        "height_px": 148,
         "locked": true,
         "opacity": 92,
         "position": null,
@@ -3788,6 +3805,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -3837,6 +3855,7 @@ export const fixtures: readonly ContractFixture[] = [
           "speech_bar": {
             "calibration_enabled": false,
             "font_scale": 1.0,
+            "height_px": 148,
             "locked": true,
             "opacity": 92,
             "position": null,
@@ -3896,6 +3915,7 @@ export const fixtures: readonly ContractFixture[] = [
     value:       {
         "calibration_enabled": false,
         "font_scale": 1.0,
+        "height_px": 148,
         "locked": true,
         "opacity": 92,
         "position": null,

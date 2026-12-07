@@ -38,7 +38,8 @@ Single-context: `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
 | 跨语言契约、UI/Stage 注册表、模型目录只能由生成器产出，禁止手改 | `scripts/gate.py` 跑 `generate-contracts/check.py`、`generate-ui-registry.py --check`、`generate-pipeline-registry.py --check`、`build-model-catalog.py --verify --offline` |
 | 分层：`transly-core` 不依赖 Tauri/SQLite/同层 crate；frontend 的 feature 不互相 import；前端不引入 UI 框架 | `scripts/check-dependencies.py`（含 `--self-test` 的植入违规用例） |
 | 包审计只认“由被审提交、干净工作树构建”的产物 | `scripts/audit-package.py` 的 `--expect-commit`（默认 HEAD）与 `source_dirty` 检查 |
-| 测试必须在干净 checkout 上可跑；需要外部密钥/权重时显式跳过并写明原因，不得假装通过 | `scripts/gate.py` 跑全量测试；测试内的 `eprintln!` 跳过 + `TRANSLY_*` 前提 |
+|测试必须在干净 checkout 上可跑；需要外部密钥/权重时显式跳过并写明原因，不得假装通过|`scripts/gate.py` 跑全量测试；测试内的 `eprintln!` 跳过 + `TRANSLY_*` 前提|
+|产品版本只由 `scripts/set-version.py` 写入（Cargo.toml/Cargo.lock/tauri.conf.json/package.json/pyproject.toml 五处必须一致）|`scripts/gate.py` 的 `version` 门；合并 main 后由 `.github/workflows/release.yml` 自动升版并出双端包|
 
 新增规则时，先找“让错误写法编译不过”或“让 CI 失败”的执行者；找不到才写成上表之外的文档说明。
 

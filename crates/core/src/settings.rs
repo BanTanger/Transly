@@ -207,6 +207,9 @@ impl Validate for FloatingBall {
 pub struct SpeechBar {
     #[schemars(range(min = 360, max = 1200))]
     pub width_px: u16,
+    #[schemars(range(min = 96, max = 320))]
+    #[serde(default = "default_speech_bar_height")]
+    pub height_px: u16,
     #[schemars(range(min = 0.85, max = 1.6))]
     pub font_scale: f64,
     #[schemars(range(min = 40, max = 100))]
@@ -218,10 +221,15 @@ pub struct SpeechBar {
     pub calibration_enabled: bool,
 }
 
+fn default_speech_bar_height() -> u16 {
+    148
+}
+
 impl Default for SpeechBar {
     fn default() -> Self {
         Self {
             width_px: 720,
+            height_px: 148,
             font_scale: 1.0,
             opacity: 92,
             text_color: SpeechBarTextColor::FollowTheme,
@@ -235,6 +243,7 @@ impl Default for SpeechBar {
 impl Validate for SpeechBar {
     fn validate(&self) -> Validation {
         if !(360..=1200).contains(&self.width_px)
+            || !(96..=320).contains(&self.height_px)
             || !self.font_scale.is_finite()
             || !(0.85..=1.6).contains(&self.font_scale)
             || !(40..=100).contains(&self.opacity)

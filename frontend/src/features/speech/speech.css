@@ -53,110 +53,332 @@
   cursor: pointer;
 }
 
-/* The subtitle bar: an always-on-top, transparent, non-focus-stealing window.
- * Height is content-driven: the element lays out at its natural height within
- * the §22 floor and ceiling, and the view mirrors that height onto the window.
- */
+/* The subtitle bar: an always-on-top, content-driven card. It follows the
+ * live theme tokens and keeps one accent for the play button and the ready
+ * state. The idle surface is a file loader, never a text box. */
 .speech-bar {
   position: relative;
   display: flex;
   flex-direction: column;
-  /* `#app` is a `display:flex; flex-direction:column; height:100%` shell, so
-   * the bar is its flex child. Without `flex:none` the shell stretches the bar
-   * to the window height, `offsetHeight` echoes the window instead of the
-   * content, and the cue is squeezed to 0 px. The bar lays out at its own
-   * content height (bounded by the §22 floor and ceiling) and the view mirrors
-   * that height onto the window. */
   flex: none;
   min-height: 96px;
   max-height: 320px;
-  padding: 8px;
+  padding: 9px 12px 12px;
   box-sizing: border-box;
-  border-radius: 10px;
-  background: var(--ink);
-  color: var(--bg);
-  font-size: calc(17px * var(--speech-font-scale, 1));
+  border-radius: var(--radius-card);
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--panel) 93%, transparent);
+  box-shadow: var(--shadow-window);
+  backdrop-filter: blur(22px) saturate(1.2);
+  color: var(--ink);
+  font-size: calc(13px * var(--speech-font-scale, 1));
   user-select: none;
+}
+
+.speech-bar [hidden] {
+  display: none !important;
 }
 
 /* The drag handle: the undecorated bar's only way to move. Tauri treats the
  * `data-tauri-drag-region` attribute as a native drag start. */
 .speech-bar-drag {
-  height: 14px;
-  min-height: 14px;
+  width: 36px;
+  height: 4px;
+  min-height: 4px;
+  margin: 0 auto 6px;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
   cursor: grab;
-  border-radius: 6px;
 }
 
-/* The cue and the play/nudge/calibrate controls set `display:flex`, which
- * overrides the UA `[hidden] { display:none }` rule by author-origin
- * precedence. Scope `[hidden]` back over the bar's flex surfaces so the idle
- * controls really disappear and the cue really collapses before a session. */
-.speech-bar [hidden] {
-  display: none !important;
+.speech-bar-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 32px;
 }
 
+.speech-bar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.speech-bar-mark {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-control);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.speech-bar-copy {
+  min-width: 0;
+}
+
+.speech-bar-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.speech-bar-sub {
+  margin: 1px 0 0;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.speech-bar-exit {
+  margin-left: auto;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.speech-bar-exit:hover {
+  background: var(--chip);
+  color: var(--ink);
+}
+
+.speech-bar-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The idle file loader. A whole-row target keeps the action obvious without
+ * spending a second header button. */
+.speech-bar-drop {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--ink) 4%, transparent);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--dur-press) var(--ease-out),
+    border-color var(--dur-press) var(--ease-out);
+}
+
+.speech-bar-drop:hover,
+.speech-bar-drop:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  outline: none;
+}
+
+.speech-bar[data-drag="over"] .speech-bar-drop {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.speech-bar[data-drag="over"] {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-window), 0 0 0 2px var(--accent-soft);
+}
+
+/* Eight resize bands sit inside the card edge. They stay invisible until the
+ * pointer is over the bar, so the resting frame stays clean. */
+.speech-bar-resize {
+  position: absolute;
+  z-index: 5;
+  background: transparent;
+  transition: background var(--dur-press) var(--ease-out);
+}
+
+.speech-bar:hover .speech-bar-resize {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.speech-bar-resize--n { top: 0; left: 14px; right: 14px; height: 6px; cursor: ns-resize; }
+.speech-bar-resize--s { bottom: 0; left: 14px; right: 14px; height: 6px; cursor: ns-resize; }
+.speech-bar-resize--w { left: 0; top: 14px; bottom: 14px; width: 6px; cursor: ew-resize; }
+.speech-bar-resize--e { right: 0; top: 14px; bottom: 14px; width: 6px; cursor: ew-resize; }
+.speech-bar-resize--nw { top: 0; left: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+.speech-bar-resize--ne { top: 0; right: 0; width: 14px; height: 14px; cursor: nesw-resize; }
+.speech-bar-resize--sw { bottom: 0; left: 0; width: 14px; height: 14px; cursor: nesw-resize; }
+.speech-bar-resize--se { bottom: 0; right: 0; width: 14px; height: 14px; cursor: nwse-resize; }
+
+/* The current cue. The source line is secondary; only the translated line
+ * carries the 15 px reading size. */
 .speech-bar-cue {
   display: flex;
-  flex: 1 1 auto;
   flex-direction: column;
   gap: 2px;
+  padding: 10px 4px 12px;
   overflow: hidden;
 }
 
 .speech-bar-line {
-  font-size: calc(17px * var(--speech-font-scale, 1));
-  line-height: 1.25;
+  font-size: calc(15px * var(--speech-font-scale, 1));
+  line-height: 1.55;
+}
+
+.speech-bar-line--source {
+  font-size: calc(11px * var(--speech-font-scale, 1));
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
+.speech-bar-line--current {
+  font-weight: 560;
+}
+
+/* The four text presets. The card keeps its theme surface; the cue gets a
+ * scrim only when the user picks a fixed color, so white/black/yellow stay
+ * readable over the video behind the bar. */
+.speech-bar[data-text-color="white"] .speech-bar-cue {
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: rgba(0, 0, 0, 0.46);
+  color: #ffffff;
+}
+
+.speech-bar[data-text-color="black"] .speech-bar-cue {
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: rgba(255, 255, 255, 0.9);
+  color: #141414;
+}
+
+.speech-bar[data-text-color="black"] .speech-bar-line--source {
+  color: #56565e;
+}
+
+.speech-bar[data-text-color="warm_yellow"] .speech-bar-cue {
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: rgba(0, 0, 0, 0.46);
+  color: #f5d76e;
+}
+
+.speech-bar[data-text-color="warm_yellow"] .speech-bar-line--source {
+  color: #e8d9a5;
+}
+
+/* The transport row: status, clock, then the icon controls. */
+.speech-bar-transport {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
 }
 
 .speech-bar-status {
-  font-size: 12px;
-  color: #e8c15a;
-  min-height: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--chip);
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 600;
 }
 
-/* The four text presets. `follow_theme` draws its ink and panel from the live
- * theme (the bar carries `data-theme`), so it is never the same rendering as
- * the fixed `white` preset. */
-.speech-bar[data-text-color="follow_theme"] {
-  color: var(--ink, #f5f5f7);
-  background: var(--panel, rgba(18, 18, 18, 0.85));
+.speech-bar-status::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
-.speech-bar[data-text-color="white"] {
-  color: #ffffff;
-  background: rgba(18, 18, 18, 0.85);
+.speech-bar-status[data-status="time_only"]::before,
+.speech-bar-status[data-status="mismatch"]::before {
+  background: var(--muted);
 }
 
-.speech-bar[data-text-color="black"] {
-  background: rgba(255, 255, 255, 0.9);
-  color: #1a1a1a;
-}
-
-.speech-bar[data-text-color="warm_yellow"] {
-  color: #f5d76e;
+.speech-bar-time {
+  font-size: 11px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
 }
 
 .speech-bar-controls {
   display: flex;
-  gap: 6px;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
   flex-wrap: wrap;
 }
 
 .speech-bar-controls button {
-  padding: 4px 8px;
-  font-size: 12px;
-  border-radius: 5px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-2);
+  display: grid;
+  place-items: center;
   cursor: pointer;
+  transition:
+    background var(--dur-press) var(--ease-out),
+    color var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
 }
 
-/* The persistent exit handle: a click area no smaller than 28 px. */
-.speech-bar-exit {
-  min-width: 28px;
-  min-height: 28px;
-  border: none;
-  background: #b33030;
-  color: #fff;
+.speech-bar-controls button:hover {
+  background: var(--chip);
+  color: var(--ink);
+}
+
+.speech-bar-controls button:active {
+  transform: scale(0.94);
+}
+
+.speech-bar-controls button.speech-bar-play {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.speech-bar-controls button.speech-bar-play:hover {
+  color: var(--on-accent);
+  filter: brightness(1.06);
+}
+
+/* The style sheet floats over the cue inside the same window, so the native
+ * bar never needs a second window or a clipped popover. */
+.speech-bar-popover {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 52px;
+  z-index: 3;
+  padding: 12px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  box-shadow: var(--shadow-window);
 }
 
 .speech-bar-style {
@@ -166,18 +388,12 @@
   align-items: center;
 }
 
-/* The style controls show only once a session is mounted; the import form
- * (still inside `.speech-bar-style`) is the idle surface. */
-.speech-bar-style:not(.speech-bar-style--active) .speech-bar-color,
-.speech-bar-style:not(.speech-bar-style--active) .speech-bar-field {
-  display: none;
-}
-
 .speech-bar-field {
   display: flex;
   gap: 4px;
   align-items: center;
   font-size: 11px;
+  color: var(--ink-2);
 }
 
 .speech-bar-field input {
@@ -185,19 +401,8 @@
   font-size: 11px;
 }
 
-.speech-bar-import-label {
-  font-size: 12px;
-}
-
-.speech-bar-import {
-  width: 100%;
-  resize: vertical;
-}
-
-.speech-bar-import-error {
-  color: #d64545;
-  font-size: 12px;
-  margin: 0;
+.speech-bar-color {
+  font-size: 11px;
 }
 
 /* The full-screen calibration region picker (its own transparent window). */

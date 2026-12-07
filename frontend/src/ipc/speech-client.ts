@@ -97,7 +97,10 @@ export interface SpeechClient {
   startCapture(source: AudioSourceKind, deviceId?: string): Promise<StartCaptureResult>;
   stopCapture(captureId: string): Promise<StopCaptureResult>;
   retainRecording(assetId: string): Promise<RetainResult>;
-  importSrt(srt: string): Promise<BarState>;
+  /** Open the native `.srt` picker and install the chosen file. */
+  pickSrt(): Promise<BarState | null>;
+  /** Install one SRT already chosen by a drag-drop. */
+  importSrtFile(path: string): Promise<BarState>;
   importDocument(documentId: string): Promise<BarState>;
   barPlay(): Promise<BarState>;
   barPause(): Promise<BarState>;
@@ -139,7 +142,9 @@ export function createSpeechClient(transport: IpcTransport): SpeechClient {
       read<StopCaptureResult>(transport, "desktop_stop_capture", { capture_id: captureId }),
     retainRecording: (assetId) =>
       read<RetainResult>(transport, "retain_recording", { asset_id: assetId }),
-    importSrt: (srt) => read<BarState>(transport, "speech_bar_import_srt", { srt }),
+    pickSrt: () => read<BarState | null>(transport, "speech_bar_pick_srt", {}),
+    importSrtFile: (path) =>
+      read<BarState>(transport, "speech_bar_import_srt_file", { path }),
     importDocument: (documentId) =>
       read<BarState>(transport, "speech_bar_mount_document", { document_id: documentId }),
     barPlay: () => read<BarState>(transport, "speech_bar_play", {}),

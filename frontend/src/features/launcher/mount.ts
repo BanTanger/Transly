@@ -388,6 +388,13 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   titlebarLabel.title = "返回首页";
   titlebarLabel.append(element("span", "launcher-appname", "Transly 译界"));
   const headerActions = element("div", "launcher-actions");
+  const barButton = element("button", "launcher-icon-button");
+  barButton.type = "button";
+  barButton.setAttribute("data-testid", "launcher-subtitle-bar");
+  barButton.setAttribute("aria-label", "字幕条");
+  barButton.title = "字幕条（悬浮字幕）";
+  barButton.append(icon("captions"));
+  barButton.hidden = context.speech === undefined;
   const historyButton = element("button", "launcher-icon-button");
   historyButton.type = "button";
   historyButton.setAttribute("data-testid", "launcher-history");
@@ -409,7 +416,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   settingsButton.setAttribute("aria-label", "设置");
   settingsButton.title = "设置（⌘,）";
   settingsButton.append(icon("sliders"));
-  headerActions.append(historyButton, railToggle, settingsButton);
+  headerActions.append(barButton, historyButton, railToggle, settingsButton);
   header.append(titlebarLabel, headerActions);
 
   // --- home surface: centered hero + composer, six modes, task list, hints ---
@@ -900,8 +907,14 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     element("span", "launcher-hint-plain", "拖拽文件"),
   );
 
+  // The hint row rides the window's bottom edge, outside the centered column:
+  // it stays put as the task list grows and gives the list the height the
+  // window has left. Its width and wrapping follow the window, not this column.
+  const hintBar = element("footer", "launcher-hint-bar");
+  hintBar.append(hint);
+
   const homeInner = element("div", "launcher-main-inner");
-  homeInner.append(hero, inputView, inputError, modes, homeTasks, hint);
+  homeInner.append(hero, inputView, inputError, modes, homeTasks);
   homeView.append(homeInner);
 
   // --- glossary and history overlays (T23) ---
@@ -956,7 +969,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   // a history overlay exists to open.
   historyButton.hidden = !overlays.some((overlay) => overlay.spec.id === "history");
 
-  shell.append(header, homeView, workspace, dropHint);
+  shell.append(header, homeView, workspace, hintBar, dropHint);
   root.append(shell);
 
   let currentSettings: Settings | null = null;
@@ -1025,6 +1038,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   function isTerminal(state: JobState): boolean {
     return state === "succeeded" || state === "failed" || state === "cancelled";
+  }
+
+  /** Any overlay above the home surface hides the composer behind it. */
+  function overlayVisible(): boolean {
+    return !featuresSection.hidden || overlays.some((overlay) => !overlay.section.hidden);
   }
 
   /** Show one overlay at a time; a second click on the same overlay closes it. */
@@ -1260,6 +1278,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (view === "workspace" && shell.dataset["view"] !== "workspace") hideOverlay();
     shell.dataset["view"] = view;
     homeView.hidden = view !== "home";
+    hintBar.hidden = view !== "home";
     workspace.hidden = view !== "workspace";
     railToggle.hidden = view !== "workspace";
     applyRightRail();
@@ -2381,10 +2400,16 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   // --- listeners ---
   const runListener = () => void onRun();
-  /** ⌘↵ / Ctrl+↵ is the shortcut the submit button prints; it must submit. */
+  /**
+   * ⌘↵ / Ctrl+↵ is the shortcut the submit button prints, so it belongs to the
+   * focused window instead of the composer's caret. It stays inert whenever the
+   * composer is off screen (workspace) or covered (an overlay), so it never
+   * submits text the user cannot see.
+   */
   const submitKeyListener = (event: KeyboardEvent): void => {
     if (event.key !== "Enter" || event.isComposing) return;
     if (!event.metaKey && !event.ctrlKey) return;
+    if (view !== "home" || overlayVisible()) return;
     event.preventDefault();
     if (runButton.disabled) return;
     void onRun();
@@ -2398,6 +2423,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   };
   const settingsListener = () => {
     void context.openPreferences();
+  };
+  const barListener = () => {
+    void context.speech?.barOpen().catch(() => {
+      /* a failed open leaves the launcher view as it was */
+    });
   };
   const historyListener = () => toggleOverlay("history");
   const jobErrorListener = () => {
@@ -2471,6 +2501,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   cancelButton.addEventListener("click", cancelListener);
   titlebarLabel.addEventListener("click", titleListener);
   titlebarLabel.addEventListener("keydown", titleKeyListener);
+  barButton.addEventListener("click", barListener);
   historyButton.addEventListener("click", historyListener);
   jobError.addEventListener("click", jobErrorListener);
   jobErrorDetail.addEventListener("click", jobErrorDetailListener);
@@ -2480,7 +2511,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   railExpand.addEventListener("click", railLeftExpandListener);
   settingsButton.addEventListener("click", settingsListener);
   textarea.addEventListener("input", inputListener);
-  textarea.addEventListener("keydown", submitKeyListener);
+  document.addEventListener("keydown", submitKeyListener);
   videoPick.addEventListener("click", videoPickListener);
   videoRun.addEventListener("click", videoRunListener);
   videoUrl.addEventListener("input", videoUrlListener);
@@ -2518,6 +2549,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => cancelButton.removeEventListener("click", cancelListener),
     () => titlebarLabel.removeEventListener("click", titleListener),
     () => titlebarLabel.removeEventListener("keydown", titleKeyListener),
+    () => barButton.removeEventListener("click", barListener),
     () => historyButton.removeEventListener("click", historyListener),
     () => jobError.removeEventListener("click", jobErrorListener),
     () => jobErrorDetail.removeEventListener("click", jobErrorDetailListener),
@@ -2527,7 +2559,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => railExpand.removeEventListener("click", railLeftExpandListener),
     () => settingsButton.removeEventListener("click", settingsListener),
     () => textarea.removeEventListener("input", inputListener),
-    () => textarea.removeEventListener("keydown", submitKeyListener),
+    () => document.removeEventListener("keydown", submitKeyListener),
     () => videoPick.removeEventListener("click", videoPickListener),
     () => videoRun.removeEventListener("click", videoRunListener),
     () => videoUrl.removeEventListener("input", videoUrlListener),

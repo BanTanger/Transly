@@ -65,6 +65,7 @@ const DIRECT_COMMANDS: ReadonlySet<string> = new Set([
   "speech_bar_close_region",
   "speech_bar_resize",
   "speech_bar_save_position",
+  "speech_bar_pick_srt",
   "ui_status",
   "ui_commands",
 ]);

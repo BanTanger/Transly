@@ -2,19 +2,22 @@
  * The subtitle-bar view (T33). It renders the bar session the Rust side owns:
  * the current cue (at most two lines) from one monotonic clock, the play/pause
  * and ±0.5 s nudge gestures (buttons and arrow keys), the optional calibration
- * region picker and a persistent exit handle.
+ * region picker and a persistent close handle.
  *
- * Every style knob (width, font scale, opacity, the four text colors, the
- * position) is read from and written back to `desktop.speech_bar`; the
- * `follow_theme` preset renders with the live `Settings.theme`. While
- * calibration is on, a low-frequency timer drives `speech_bar_sample` so the
- * 10-second "仅按时间" and 2-second stillness rules observe real time.
+ * The bar loads a user-picked `.srt` file. The native picker and the read live
+ * in Rust, so the path never enters the WebView and no file is copied. A file
+ * dropped on the bar goes through the same read command. Every style knob
+ * (width, font scale, opacity, the four text colors, the position) is read from
+ * and written back to `desktop.speech_bar`; `follow_theme` paints the cue with
+ * the live theme. While calibration is on, a low-frequency timer drives
+ * `speech_bar_sample` so the 10-second "仅按时间" and 2-second stillness rules
+ * observe real time.
  */
 
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Unmount } from "../../app/mount-contract";
 import type { BarPosition, Settings, SpeechBarTextColor } from "../../generated/types";
 import type { SpeechMountContext } from "./mount";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 
 const TEXT_COLORS: readonly SpeechBarTextColor[] = [
   "follow_theme",
@@ -35,7 +38,7 @@ const POLL_MS = 100;
  * this only drives one sample per interval while calibration is on. */
 const SAMPLE_MS = 500;
 
-/** The exit handle's minimum hit area (the §22 contract, ≥28 px). */
+/** The close handle's minimum hit area (the §22 contract, ≥28 px). */
 const EXIT_MIN_PX = 28;
 
 function parseEntry(messageKey: string): number | null {
@@ -49,10 +52,42 @@ function messageOf(error: unknown): string {
     if (typeof key === "string") {
       const entry = parseEntry(key);
       if (entry !== null) return `第 ${entry} 条字幕格式错误`;
-      return key;
+      const known: Record<string, string> = {
+        "error.srt_file_type": "只支持 .srt 文件",
+        "error.srt_file_unreadable": "无法读取这个 SRT 文件",
+        "error.srt_file_too_large": "SRT 文件超过 8 MB",
+        "error.srt_file_encoding": "SRT 需要 UTF-8 编码",
+      };
+      return known[key] ?? key;
     }
   }
   return error instanceof Error ? error.message : "字幕格式错误";
+}
+
+function clockLabel(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
+const ICONS = {
+  captions:
+    '<rect x="1.8" y="3.2" width="12.4" height="9.6" rx="2"/><path d="M4.6 6.6h2.2M4.6 9.4h4.8"/>',
+  close: '<path d="M4 4l8 8M12 4l-8 8"/>',
+  play: '<path d="M5.2 3.4l7.2 4.6-7.2 4.6z" fill="currentColor" stroke="none"/>',
+  pause:
+    '<rect x="4" y="3" width="3" height="10" rx="1" fill="currentColor" stroke="none"/><rect x="9" y="3" width="3" height="10" rx="1" fill="currentColor" stroke="none"/>',
+  back: '<path d="M3.5 6.5H8a3.5 3.5 0 110 7H5.5"/><path d="M5.5 4L3 6.5 5.5 9"/>',
+  forward: '<path d="M12.5 6.5H8a3.5 3.5 0 100 7h2.5"/><path d="M10.5 4L13 6.5 10.5 9"/>',
+  calibrate:
+    '<path d="M2.5 5.5v-2a1 1 0 011-1h2M10.5 2.5h2a1 1 0 011 1v2M13.5 10.5v2a1 1 0 01-1 1h-2M5.5 13.5h-2a1 1 0 01-1-1v-2"/><circle cx="8" cy="8" r="1.8"/>',
+  style: '<path d="M2.5 4.5h11M2.5 8h7M2.5 11.5h9"/><circle cx="12" cy="8" r="1.6"/>',
+  file: '<path d="M10 13V4m0 0L6.5 7.5M10 4l3.5 3.5"/><path d="M3.5 12.5v3a1.5 1.5 0 001.5 1.5h10a1.5 1.5 0 001.5-1.5v-3"/>',
+} as const;
+
+function svg(paths: string): string {
+  return `<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
 }
 
 export function mountBarView(context: SpeechMountContext): Unmount {
@@ -63,7 +98,8 @@ export function mountBarView(context: SpeechMountContext): Unmount {
 
   const bar = document.createElement("div");
   bar.className = "speech-bar";
-  bar.setAttribute("data-text-color", "follow_theme");
+  bar.dataset.state = "idle";
+  bar.dataset.textColor = "follow_theme";
   root.appendChild(bar);
 
   let disposed = false;
@@ -72,96 +108,177 @@ export function mountBarView(context: SpeechMountContext): Unmount {
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let currentSettings: Settings | null = null;
   /** The last height applied to the window, so the poll never re-sends it. */
-  let lastHeight: number | null = null;
+  let applyingGeometry = false;
 
-  // The drag handle sits above the cue so an undecorated bar can still move;
+  // The drag handle sits above the header so an undecorated bar can still move;
   // Tauri treats `data-tauri-drag-region` as a native drag start.
   const dragEl = document.createElement("div");
   dragEl.className = "speech-bar-drag";
   dragEl.setAttribute("data-tauri-drag-region", "");
   bar.appendChild(dragEl);
 
-  const cueEl = document.createElement("div");
-  cueEl.className = "speech-bar-cue";
-  bar.appendChild(cueEl);
-
-  const statusEl = document.createElement("div");
-  statusEl.className = "speech-bar-status";
-  bar.appendChild(statusEl);
-
-  const controls = document.createElement("div");
-  controls.className = "speech-bar-controls";
-  bar.appendChild(controls);
+  const head = document.createElement("div");
+  head.className = "speech-bar-head";
+  head.setAttribute("data-tauri-drag-region", "");
+  const brand = document.createElement("div");
+  brand.className = "speech-bar-brand";
+  brand.setAttribute("data-tauri-drag-region", "");
+  const mark = document.createElement("span");
+  mark.className = "speech-bar-mark";
+  mark.setAttribute("data-tauri-drag-region", "");
+  mark.setAttribute("aria-hidden", "true");
+  mark.innerHTML = svg(ICONS.captions);
+  const copy = document.createElement("div");
+  copy.className = "speech-bar-copy";
+  copy.setAttribute("data-tauri-drag-region", "");
+  const title = document.createElement("p");
+  title.className = "speech-bar-title";
+  title.setAttribute("data-tauri-drag-region", "");
+  title.textContent = "字幕条";
+  const sub = document.createElement("p");
+  sub.className = "speech-bar-sub";
+  sub.setAttribute("data-tauri-drag-region", "");
+  sub.textContent = "加载 SRT 文件，或从结果文档挂载";
+  copy.append(title, sub);
+  brand.append(mark, copy);
 
   const button = (
     label: string,
     className: string,
     onClick: () => void,
+    paths: string,
   ): HTMLButtonElement => {
     const el = document.createElement("button");
     el.type = "button";
-    el.textContent = label;
     el.className = className;
+    el.innerHTML = svg(paths);
+    el.setAttribute("aria-label", label);
+    el.title = label;
     el.addEventListener("click", onClick);
     return el;
   };
 
+  const exit = button("关闭字幕条", "speech-bar-exit", () => {
+    void speech.barClose();
+  }, ICONS.close);
+  // The close handle keeps its ≥28 px hit area even before the stylesheet loads.
+  exit.style.minWidth = `${EXIT_MIN_PX}px`;
+  exit.style.minHeight = `${EXIT_MIN_PX}px`;
+  head.append(brand, exit);
+  bar.appendChild(head);
+
+  const startMove = (event: PointerEvent): void => {
+    const target = event.target as Element | null;
+    if (target?.closest("button") !== null && target?.closest("button") !== undefined) return;
+    event.preventDefault();
+    try {
+      void getCurrentWindow().startDragging().catch(() => {
+        /* a denied permission leaves the window in place */
+      });
+    } catch {
+      /* no Tauri window in jsdom */
+    }
+  };
+  dragEl.addEventListener("pointerdown", startMove);
+  head.addEventListener("pointerdown", startMove);
+
+  const body = document.createElement("div");
+  body.className = "speech-bar-body";
+  body.setAttribute("data-tauri-drag-region", "");
+  bar.appendChild(body);
+
+  // --- Idle: pick or drop one SRT file. The node stays across polls. ---
+  const dropzone = document.createElement("button");
+  dropzone.type = "button";
+  dropzone.className = "speech-bar-drop";
+  dropzone.setAttribute("aria-label", "加载 SRT 文件");
+  dropzone.innerHTML = `<span class="speech-bar-drop-icon" aria-hidden="true">${svg(ICONS.file)}</span>
+    <span class="speech-bar-drop-copy"><strong>加载 SRT 文件</strong><span>拖入 .srt，或点击选择 · UTF-8，单文件</span></span>`;
+  body.appendChild(dropzone);
+
+  const importError = document.createElement("p");
+  importError.className = "speech-bar-import-error";
+  importError.setAttribute("role", "alert");
+  importError.hidden = true;
+  body.appendChild(importError);
+
+  // --- Active: cue, status, time and transport. ---
+  const cueEl = document.createElement("div");
+  cueEl.className = "speech-bar-cue";
+  cueEl.hidden = true;
+  body.appendChild(cueEl);
+
+  const transport = document.createElement("div");
+  transport.className = "speech-bar-transport";
+  transport.hidden = true;
+  const statusEl = document.createElement("span");
+  statusEl.className = "speech-bar-status";
+  statusEl.setAttribute("role", "status");
+  const timeEl = document.createElement("span");
+  timeEl.className = "speech-bar-time";
+  const controls = document.createElement("div");
+  controls.className = "speech-bar-controls";
+  transport.append(statusEl, timeEl, controls);
+  body.appendChild(transport);
+
   const togglePlay = button("播放 / 暂停", "speech-bar-play", () => {
     void speech.barToggle();
-  });
-  const nudgeLeft = button("−0.5s", "speech-bar-nudge", () => {
+  }, ICONS.play);
+  const nudgeLeft = button("后退 0.5 秒", "speech-bar-nudge", () => {
     void speech.barNudge(-500);
-  });
-  const nudgeRight = button("＋0.5s", "speech-bar-nudge", () => {
+  }, ICONS.back);
+  const nudgeRight = button("前进 0.5 秒", "speech-bar-nudge", () => {
     void speech.barNudge(500);
-  });
+  }, ICONS.forward);
   const calibrate = button("画面校准", "speech-bar-calibrate", () => {
     void speech.barOpenRegion().catch(() => {
       /* a failure leaves calibration off; the next poll renders the remedy */
     });
-  });
-  const exit = button("退出挂载", "speech-bar-exit", () => {
-    void speech.barClose();
-  });
-  // The exit handle keeps its ≥28 px hit area even before the stylesheet loads.
-  exit.style.minWidth = `${EXIT_MIN_PX}px`;
-  exit.style.minHeight = `${EXIT_MIN_PX}px`;
+  }, ICONS.calibrate);
+  const styleToggle = button("字幕样式", "speech-bar-style-toggle", () => {
+    stylePopover.hidden = !stylePopover.hidden;
+  }, ICONS.style);
+  controls.append(togglePlay, nudgeLeft, nudgeRight, calibrate, styleToggle);
 
-  controls.append(togglePlay, nudgeLeft, nudgeRight, calibrate);
-  // The exit handle is persistent (idle and active) so an undecorated bar with
-  // no taskbar entry can always be closed before an SRT is imported.
-  bar.appendChild(exit);
-
+  // --- The style sheet floats over the cue inside the same window, so the
+  // native bar never grows a second window or clips the panel. ---
+  const stylePopover = document.createElement("div");
+  stylePopover.className = "speech-bar-popover";
+  stylePopover.hidden = true;
   const styleRow = document.createElement("div");
   styleRow.className = "speech-bar-style";
-  bar.appendChild(styleRow);
+  stylePopover.appendChild(styleRow);
+  bar.appendChild(stylePopover);
 
-  // --- The import surface (persistent, so the poll never clears it) ---
-  const importLabel = document.createElement("label");
-  importLabel.className = "speech-bar-import-label";
-  importLabel.textContent = "导入 SRT（仅解析进内存）";
-  const importTextarea = document.createElement("textarea");
-  importTextarea.className = "speech-bar-import-text";
-  importTextarea.rows = 6;
-  const importError = document.createElement("p");
-  importError.className = "speech-bar-import-error";
-  importError.setAttribute("role", "alert");
-  const importButton = button("挂载", "speech-bar-import", () => {
-    const srt = importTextarea.value;
-    if (srt.trim() === "") return;
-    importError.textContent = "";
-    void speech.importSrt(srt).then(
-      () => {
-        // A successful import flips the session active; the next refresh
-        // hides the import surface and shows the cue + style controls.
-        void refresh();
-      },
-      (error: unknown) => {
-        importError.textContent = messageOf(error);
-      },
-    );
-  });
-  styleRow.append(importLabel, importTextarea, importButton, importError);
+  // Eight native resize handles plus the header drag region: corners and
+  // edges resize, the header and top grip move. Tauri owns the pointer drag;
+  // the window bounds clamp to the §22 range.
+  const RESIZE_DIRECTIONS = [
+    ["n", "North"],
+    ["ne", "NorthEast"],
+    ["e", "East"],
+    ["se", "SouthEast"],
+    ["s", "South"],
+    ["sw", "SouthWest"],
+    ["w", "West"],
+    ["nw", "NorthWest"],
+  ] as const;
+  for (const [edge, direction] of RESIZE_DIRECTIONS) {
+    const handle = document.createElement("div");
+    handle.className = `speech-bar-resize speech-bar-resize--${edge}`;
+    handle.setAttribute("aria-hidden", "true");
+    handle.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      try {
+        void getCurrentWindow().startResizeDragging(direction).catch(() => {
+          /* no Tauri window in jsdom or a denied permission */
+        });
+      } catch {
+        /* no Tauri window in jsdom */
+      }
+    });
+    bar.appendChild(handle);
+  }
 
   // --- The style controls (built once settings load; never rebuilt) ---
   const buildStyleControls = (): void => {
@@ -234,120 +351,144 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     );
     styleRow.appendChild(
       numberField("位置 X", spec.position?.x ?? 0, 0, 1, 0.01, (next, value) => {
-        const position: BarPosition = { ...(value.desktop.speech_bar.position ?? { x: 0, y: 0 }), x: next };
+        const position: BarPosition = {
+          ...(value.desktop.speech_bar.position ?? { x: 0, y: 0 }),
+          x: next,
+        };
         value.desktop.speech_bar.position = position;
       }),
     );
     styleRow.appendChild(
       numberField("位置 Y", spec.position?.y ?? 0, 0, 1, 0.01, (next, value) => {
-        const position: BarPosition = { ...(value.desktop.speech_bar.position ?? { x: 0, y: 0 }), y: next };
+        const position: BarPosition = {
+          ...(value.desktop.speech_bar.position ?? { x: 0, y: 0 }),
+          y: next,
+        };
         value.desktop.speech_bar.position = position;
       }),
     );
   };
 
-  // The bar is content-driven: measure the content box (`scrollHeight`), which
-  // reflects the laid-out cue and import surface regardless of how the window
-  // shell stretches the flex child, then mirror that height onto the window
-  // within the §22 floor and ceiling. jsdom never lays out, so `scrollHeight`
-  // reports 0 and tests model the content with `offsetHeight`.
-  const contentHeight = (): number => {
-    const scrolled = bar.scrollHeight;
-    return scrolled > 0 ? scrolled : bar.offsetHeight;
-  };
-
-  const syncHeight = (): void => {
-    const desired = Math.min(Math.max(contentHeight(), 96), 320);
-    if (desired <= 0 || desired === lastHeight) return;
-    lastHeight = desired;
-    void speech.barApplyGeometry({ height: desired }).catch(() => {
-      /* a failed resize keeps the last frame */
-    });
-  };
-
   const applyStyle = (value: Settings): void => {
     currentSettings = value;
     const spec = value.desktop.speech_bar;
-    // The `follow_theme` preset draws from the live theme; the theme id is set
-    // on the bar so the tokens.css `[data-theme]` variables resolve.
     bar.dataset.theme = value.theme;
     bar.style.opacity = String(spec.opacity / 100);
     bar.style.width = `${spec.width_px}px`;
     bar.style.setProperty("--speech-font-scale", String(spec.font_scale));
     bar.dataset.textColor = spec.text_color;
-    // Width and position take effect immediately, not on the next open.
+    applyingGeometry = true;
     void speech
-      .barApplyGeometry({ width: spec.width_px, position: spec.position ?? undefined })
+      .barApplyGeometry({
+        width: spec.width_px,
+        height: spec.height_px,
+        position: spec.position ?? undefined,
+      })
+      .finally(() => {
+        applyingGeometry = false;
+      })
       .catch(() => {
         /* the window applies them on the next open if this fails */
       });
-    syncHeight();
   };
 
   const renderCue = (text: string | null): void => {
     cueEl.textContent = "";
     if (text !== null) {
       const lines = text.split("\n").slice(0, 2);
-      for (const line of lines) {
+      lines.forEach((line, index) => {
         const row = document.createElement("div");
-        row.className = "speech-bar-line";
+        const source = lines.length === 2 && index === 0;
+        row.className = `speech-bar-line${source ? " speech-bar-line--source" : " speech-bar-line--current"}`;
         row.textContent = line;
         cueEl.appendChild(row);
-      }
+      });
     }
-    syncHeight();
   };
 
   const renderStatus = (status: string): void => {
-    statusEl.textContent = "";
-    if (status === "time_only") {
-      statusEl.textContent = "仅按时间";
-    } else if (status === "mismatch") {
-      statusEl.textContent = "字幕可能不对应";
-    }
+    statusEl.dataset.status = status;
+    statusEl.textContent =
+      status === "time_only"
+        ? "仅按时间"
+        : status === "mismatch"
+          ? "字幕可能不对应"
+          : "跟读中";
   };
 
   const setActive = (active: boolean): void => {
-    // The import surface (a single persistent node) is the only idle content;
-    // the cue/status/controls/style show once a session is active. The exit
-    // handle is never hidden: it stays clickable in the idle state.
-    importLabel.hidden = active;
-    importTextarea.hidden = active;
-    importButton.hidden = active;
-    importError.hidden = active;
+    bar.dataset.state = active ? "active" : "idle";
+    dropzone.hidden = active;
+    importError.hidden = active || importError.textContent === "";
     cueEl.hidden = !active;
-    statusEl.hidden = !active;
-    controls.hidden = !active;
-    styleRow.classList.toggle("speech-bar-style--active", active);
-    syncHeight();
+    transport.hidden = !active;
+    if (!active) {
+      stylePopover.hidden = true;
+      sub.textContent = "加载 SRT 文件，或从结果文档挂载";
+    }
   };
 
-  const refresh = (): void => {
-    void (async () => {
-      try {
-        const state = await speech.barState();
-        if (disposed) return;
-        if (!state.session_active) {
-          setActive(false);
-          renderCue(null);
-          renderStatus("");
-          stopSampling();
-          return;
-        }
-        setActive(true);
-        renderCue(state.current);
-        renderStatus(state.status);
-        // Drive calibration sampling only while the session has it enabled.
-        if (state.calibration?.enabled === true) {
-          startSampling();
-        } else {
-          stopSampling();
-        }
-      } catch {
-        /* keep the last frame on a transient failure */
+  const refresh = async (): Promise<void> => {
+    try {
+      const state = await speech.barState();
+      if (disposed) return;
+      if (!state.session_active) {
+        setActive(false);
+        renderCue(null);
+        renderStatus("aligned");
+        timeEl.textContent = "00:00";
+        stopSampling();
+        return;
       }
-    })();
+      setActive(true);
+      sub.textContent =
+        state.cue_count > 0 ? `${state.cue_count} 条字幕 · 自动对齐` : "已挂载字幕";
+      renderCue(state.current);
+      renderStatus(state.status);
+      timeEl.textContent = clockLabel(state.clock_ms);
+      togglePlay.innerHTML = svg(state.playing ? ICONS.pause : ICONS.play);
+      togglePlay.setAttribute("aria-label", state.playing ? "暂停" : "播放");
+      togglePlay.title = state.playing ? "暂停" : "播放";
+      if (state.calibration?.enabled === true) {
+        startSampling();
+      } else {
+        stopSampling();
+      }
+    } catch {
+      /* keep the last frame on a transient failure */
+    }
   };
+
+  const report = (error: unknown): void => {
+    importError.textContent = messageOf(error);
+    importError.hidden = false;
+  };
+
+  const pickFile = async (): Promise<void> => {
+    importError.textContent = "";
+    importError.hidden = true;
+    try {
+      const state = await speech.pickSrt();
+      if (state !== null) await refresh();
+    } catch (error) {
+      report(error);
+    }
+  };
+
+  const loadDropped = async (path: string): Promise<void> => {
+    importError.textContent = "";
+    importError.hidden = true;
+    try {
+      await speech.importSrtFile(path);
+      await refresh();
+    } catch (error) {
+      report(error);
+    }
+  };
+
+  dropzone.addEventListener("click", () => {
+    void pickFile();
+  });
 
   const startSampling = (): void => {
     if (sampleTimer !== null) return;
@@ -384,6 +525,10 @@ export function mountBarView(context: SpeechMountContext): Unmount {
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === "Escape" && !stylePopover.hidden) {
+      stylePopover.hidden = true;
+      return;
+    }
     if (event.key === "ArrowLeft") {
       event.preventDefault();
       void speech.barNudge(-500);
@@ -402,8 +547,10 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     } catch {
       /* default style */
     }
-    refresh();
-    poll = setInterval(refresh, POLL_MS);
+    void refresh();
+    poll = setInterval(() => {
+      void refresh();
+    }, POLL_MS);
   })();
 
   // Persist the bar's position after a drag ends. The window emits `moved`
@@ -411,23 +558,78 @@ export function mountBarView(context: SpeechMountContext): Unmount {
   let unlistenMoved: (() => void) | null = null;
   try {
     const current = getCurrentWindow();
-    void current.onMoved(() => {
-      if (saveTimer !== null) clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => {
-        void speech.barSavePosition().catch(() => {
-          /* a rejected write keeps the live window as-is */
-        });
-      }, 300);
-    }).then((unlisten) => {
-      if (disposed) {
-        unlisten();
-      } else {
-        unlistenMoved = unlisten;
-      }
-    });
+    void current
+      .onMoved(() => {
+        if (saveTimer !== null) clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => {
+          void speech.barSavePosition().catch(() => {
+            /* a rejected write keeps the live window as-is */
+          });
+        }, 300);
+      })
+      .then((unlisten) => {
+        if (disposed) {
+          unlisten();
+        } else {
+          unlistenMoved = unlisten;
+        }
+      });
   } catch {
     /* jsdom/test: no Tauri window, so no move listener */
   }
+
+  let unlistenResized: (() => void) | null = null;
+  try {
+    const current = getCurrentWindow();
+    void current
+      .onResized(() => {
+        if (applyingGeometry) return;
+        if (saveTimer !== null) clearTimeout(saveTimer);
+        saveTimer = setTimeout(() => {
+          void speech.barSavePosition().catch(() => {
+            /* a rejected write keeps the live window as-is */
+          });
+        }, 300);
+      })
+      .then((unlisten) => {
+        if (disposed) {
+          unlisten();
+        } else {
+          unlistenResized = unlisten;
+        }
+      });
+  } catch {
+    /* jsdom/test: no Tauri window, so no resize listener */
+  }
+
+  // A file dropped anywhere on the bar goes through the same Rust read
+  // command as the native picker. The WebView only forwards the path Tauri
+  // hands it; the read, size cap and UTF-8 check stay in Rust.
+  let unlistenDrop: (() => void) | null = null;
+  void (async () => {
+    try {
+      const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+      const stop = await getCurrentWebview().onDragDropEvent((event) => {
+        const payload = event.payload as { type: string; paths?: string[] };
+        if (payload.type === "enter" || payload.type === "over") {
+          bar.dataset.drag = "over";
+        } else if (payload.type === "leave") {
+          delete bar.dataset.drag;
+        } else if (payload.type === "drop") {
+          delete bar.dataset.drag;
+          const path = payload.paths?.[0];
+          if (path !== undefined) void loadDropped(path);
+        }
+      });
+      if (disposed) {
+        stop();
+      } else {
+        unlistenDrop = stop;
+      }
+    } catch {
+      /* jsdom/test or a build without the webview drag API */
+    }
+  })();
 
   bar.addEventListener("keydown", onKeyDown);
   // The bar never steals focus, so the window body is the arrow-key target.
@@ -439,8 +641,12 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     if (saveTimer !== null) clearTimeout(saveTimer);
     stopSampling();
     if (unlistenMoved !== null) unlistenMoved();
+    if (unlistenResized !== null) unlistenResized();
+    if (unlistenDrop !== null) unlistenDrop();
     document.removeEventListener("keydown", onKeyDown);
     bar.removeEventListener("keydown", onKeyDown);
+    dragEl.removeEventListener("pointerdown", startMove);
+    head.removeEventListener("pointerdown", startMove);
     root.textContent = "";
   };
 }

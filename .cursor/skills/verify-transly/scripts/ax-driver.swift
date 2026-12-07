@@ -220,12 +220,37 @@ func oursIsFrontmost(_ pid: pid_t) -> Bool {
     return front.pid == pid
 }
 
-/// True when the frontmost window is this pid's *target* window. With several
-/// windows open (launcher plus Preferences) the pid alone proves nothing.
+/// The topmost on-screen window at this point, including always-on-top panels
+/// (the subtitle bar is layer > 0, so a layer-0-only lookup would never see it).
+func topWindowAt(_ point: CGPoint) -> (pid: pid_t, bounds: CGRect)? {
+    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
+        return nil
+    }
+    for entry in list {
+        guard (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0.01,
+              let raw = entry[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+        let bounds = CGRect(
+            x: raw["X"] ?? 0,
+            y: raw["Y"] ?? 0,
+            width: raw["Width"] ?? 0,
+            height: raw["Height"] ?? 0
+        )
+        if bounds.contains(point) {
+            return (entry[kCGWindowOwnerPID as String] as? pid_t ?? -1, bounds)
+        }
+    }
+    return nil
+}
+
+/// True when the window covering the target's centre belongs to this pid and
+/// has the target's bounds. With several windows open (launcher, Preferences,
+/// the always-on-top bar) the pid alone proves nothing.
 func targetIsFrontmost(_ app: NSRunningApplication) -> Bool {
-    guard let front = frontmostWindow(), front.pid == app.processIdentifier else { return false }
-    guard let window = targetWindow(app) else { return true }
+    guard let window = targetWindow(app) else { return false }
     let (position, size) = frame(window)
+    let centre = CGPoint(x: position.x + size.width / 2, y: position.y + size.height / 2)
+    guard let front = topWindowAt(centre), front.pid == app.processIdentifier else { return false }
     return abs(front.bounds.minX - position.x) <= 2
         && abs(front.bounds.minY - position.y) <= 2
         && abs(front.bounds.width - size.width) <= 2

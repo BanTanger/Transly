@@ -14,6 +14,8 @@
 //! renders it and forwards the gestures (play/pause, nudge, calibration,
 //! exit).
 
+use std::fs;
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -24,6 +26,7 @@ use tauri::{
     AppHandle, LogicalPosition, LogicalSize, Manager, Position, Runtime, Size, State, WebviewUrl,
     WebviewWindowBuilder,
 };
+use tauri_plugin_dialog::DialogExt;
 
 use transly_capture::{Capability, Display, PermissionStatus, Rect};
 use transly_core::{ApiError, BarPosition, ErrorCode, Label};
@@ -586,8 +589,8 @@ fn next_status(
     (next, mismatch)
 }
 
-/// Open (or focus) the bar window. The width comes from the canonical
-/// `desktop.speech_bar` setting; height is content-driven within §22 bounds.
+/// Open (or focus) the bar window. Width and height come from the canonical
+/// `desktop.speech_bar` setting; a manual resize persists there.
 pub fn open<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
         let _ = window.show();
@@ -602,13 +605,18 @@ pub fn open<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         .map(|settings| settings.desktop.speech_bar.width_px as f64)
         .unwrap_or(720.0);
     let width = width.clamp(spec.min_width as f64, spec.max_width as f64);
+    let height = settings
+        .as_ref()
+        .map(|settings| settings.desktop.speech_bar.height_px as f64)
+        .unwrap_or(spec.default_height as f64);
+    let height = height.clamp(spec.min_height as f64, spec.max_height as f64);
     let position = settings
         .as_ref()
         .and_then(|settings| settings.desktop.speech_bar.position);
-    let (x, y) = bar_position(app, position, width, spec.default_height as f64);
+    let (x, y) = bar_position(app, position, width, height);
     WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("index.html".into()))
         .title("Transly 字幕条")
-        .inner_size(width, spec.default_height as f64)
+        .inner_size(width, height)
         .min_inner_size(spec.min_width as f64, spec.min_height as f64)
         .max_inner_size(spec.max_width as f64, spec.max_height as f64)
         .resizable(true)
@@ -838,27 +846,37 @@ fn current_logical_size<R: Runtime>(window: &tauri::WebviewWindow<R>) -> (f64, f
 /// logical pixels (clamped to the §22 bounds); `position` is the normalized
 /// `[0, 1]` workspace pair from `desktop.speech_bar.position`. The WebView
 /// calls this for content-driven height, a width change and a position change.
+///
+/// The parameters are flat because `tauriTransport` invokes this command
+/// directly (`DIRECT_COMMANDS`), not through `ui_invoke`; a nested `args`
+/// parameter would make every resize fail deserialization while the view kept
+/// its 96 px idle height and clipped the SRT import.
 #[tauri::command]
-pub fn speech_bar_resize(app: AppHandle, args: GeometryArgs) -> Value {
+pub fn speech_bar_resize(
+    app: AppHandle,
+    width: Option<f64>,
+    height: Option<f64>,
+    position: Option<BarPosition>,
+) -> Value {
     let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
         return geometry_fail("speech_bar.window_missing");
     };
     let spec = speech_bar_spec();
-    let (mut width, mut height) = current_logical_size(&window);
-    if let Some(next) = args.width {
-        width = next.clamp(spec.min_width as f64, spec.max_width as f64);
+    let (mut current_width, mut current_height) = current_logical_size(&window);
+    if let Some(next) = width {
+        current_width = next.clamp(spec.min_width as f64, spec.max_width as f64);
     }
-    if let Some(next) = args.height {
-        height = next.clamp(spec.min_height as f64, spec.max_height as f64);
+    if let Some(next) = height {
+        current_height = next.clamp(spec.min_height as f64, spec.max_height as f64);
     }
     if window
-        .set_size(Size::Logical(LogicalSize::new(width, height)))
+        .set_size(Size::Logical(LogicalSize::new(current_width, current_height)))
         .is_err()
     {
         return geometry_fail("speech_bar.resize_failed");
     }
-    if let Some(position) = args.position {
-        let (x, y) = bar_position(&app, Some(position), width, height);
+    if let Some(position) = position {
+        let (x, y) = bar_position(&app, Some(position), current_width, current_height);
         if window
             .set_position(Position::Logical(LogicalPosition::new(x, y)))
             .is_err()
@@ -896,17 +914,51 @@ pub fn speech_bar_save_position(app: AppHandle, state: State<'_, crate::ui_dispa
     let Some(mut settings) = state.settings_snapshot() else {
         return geometry_fail("error.host_unavailable");
     };
+    let spec = speech_bar_spec();
     settings.desktop.speech_bar.position = Some(BarPosition { x, y });
+    settings.desktop.speech_bar.width_px =
+        width.round().clamp(spec.min_width as f64, spec.max_width as f64) as u16;
+    settings.desktop.speech_bar.height_px =
+        height.round().clamp(spec.min_height as f64, spec.max_height as f64) as u16;
     match state.replace_settings(settings) {
         Ok(_) => json!({ "schema_version": 1, "ok": true, "data": null }),
         Err(_) => geometry_fail("settings.write_failed"),
     }
 }
 
+/// Tauri command: open the native `.srt` picker and install the chosen file in
+/// one step. The path never crosses back into the WebView; cancel is a normal
+/// `data: null` reply rather than an error.
+#[tauri::command]
+pub async fn speech_bar_pick_srt(
+    app: AppHandle,
+    state: State<'_, crate::ui_dispatch::UiHost>,
+) -> Result<Value, String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .add_filter("字幕文件", &["srt"])
+            .blocking_pick_file()
+            .and_then(|path| path.into_path().ok())
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(path) = picked else {
+        return Ok(json!({ "schema_version": 1, "ok": true, "data": null }));
+    };
+    Ok(crate::ui_dispatch::invoke_envelope(
+        &state,
+        "speech_bar_import_srt_file",
+        Some(json!({ "path": path.to_string_lossy() })),
+    ))
+}
+
 /// Handle one `speech_bar_*` command for the bar surface.
 pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, ApiError> {
     match command {
         "speech_bar_import_srt" => import_srt(host, arguments),
+        "speech_bar_import_srt_file" => import_srt_file(host, arguments),
         "speech_bar_mount_document" => mount_document(host, arguments),
         "speech_bar_play" => play(host),
         "speech_bar_pause" => pause(host),
@@ -932,6 +984,12 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
 #[serde(deny_unknown_fields)]
 struct ImportArgs {
     srt: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportFileArgs {
+    path: String,
 }
 
 #[derive(Deserialize)]
@@ -962,20 +1020,64 @@ struct CalibrationArgs {
     rect: Option<Rect>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GeometryArgs {
-    #[serde(default)]
-    width: Option<f64>,
-    #[serde(default)]
-    height: Option<f64>,
-    #[serde(default)]
-    position: Option<BarPosition>,
-}
+/// The largest SRT this build reads into memory. A 4-hour film is far under
+/// this; the cap stops a mis-picked binary from stalling the bar.
+const SRT_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 fn import_srt(host: &Host, arguments: Value) -> Result<Value, ApiError> {
     let args: ImportArgs = decode(arguments)?;
-    let cues = parse_srt(&args.srt).map_err(srt_parse_api_error)?;
+    install_srt(host, &args.srt)
+}
+
+/// Read one user-picked SRT and install it. The path never leaves Rust, the
+/// bytes are not copied, and no row records the file.
+fn import_srt_file(host: &Host, arguments: Value) -> Result<Value, ApiError> {
+    let args: ImportFileArgs = decode(arguments)?;
+    let srt = read_srt_file(&args.path)?;
+    install_srt(host, &srt)
+}
+
+fn read_srt_file(path: &str) -> Result<String, ApiError> {
+    let path = Path::new(path);
+    let is_srt = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.eq_ignore_ascii_case("srt"))
+        .unwrap_or(false);
+    if !is_srt {
+        return Err(api_error(
+            ErrorCode::InvalidArgument,
+            "error.srt_file_type",
+            false,
+        ));
+    }
+    let metadata = fs::metadata(path).map_err(|_| {
+        api_error(ErrorCode::SourceUnavailable, "error.srt_file_unreadable", false)
+    })?;
+    if !metadata.is_file() {
+        return Err(api_error(
+            ErrorCode::SourceUnavailable,
+            "error.srt_file_unreadable",
+            false,
+        ));
+    }
+    if metadata.len() > SRT_MAX_BYTES {
+        return Err(api_error(
+            ErrorCode::InvalidArgument,
+            "error.srt_file_too_large",
+            false,
+        ));
+    }
+    let bytes = fs::read(path).map_err(|_| {
+        api_error(ErrorCode::SourceUnavailable, "error.srt_file_unreadable", false)
+    })?;
+    String::from_utf8(bytes).map_err(|_| {
+        api_error(ErrorCode::InvalidArgument, "error.srt_file_encoding", false)
+    })
+}
+
+fn install_srt(host: &Host, srt: &str) -> Result<Value, ApiError> {
+    let cues = parse_srt(srt).map_err(srt_parse_api_error)?;
     let session = BarSession::new(cues);
     *host
         .speech_window
@@ -1587,6 +1689,70 @@ mod tests {
     }
 
     #[test]
+    fn import_srt_file_reads_the_picked_path_and_installs_it() {
+        use std::sync::Arc;
+        use transly_capture::FakePlatform;
+        use transly_runtime::engine::EngineLaunch;
+
+        let root = tempfile::tempdir().expect("data root");
+        let path = root.path().join("movie.srt");
+        std::fs::write(&path, "1\n00:00:00,000 --> 00:00:02,000\nhello\n").expect("write srt");
+        let platform = Arc::new(FakePlatform::new());
+        let config = crate::jobs::JobHostConfig::new(
+            root.path().to_path_buf(),
+            EngineLaunch::new("python3"),
+        )
+        .with_capture(platform)
+        .without_worker();
+        let host = crate::jobs::JobHost::open_hermetic(config).expect("hermetic host");
+
+        let state = host
+            .invoke(
+                "speech_bar_import_srt_file",
+                json!({ "path": path.to_string_lossy() }),
+            )
+            .expect("import file");
+        assert_eq!(state["session_active"], true);
+        assert_eq!(state["cue_count"], 1);
+        assert_eq!(state["current"], "hello");
+    }
+
+    #[test]
+    fn read_srt_file_rejects_wrong_type_encoding_and_oversize() {
+        let root = tempfile::tempdir().expect("data root");
+        let text = root.path().join("movie.vtt");
+        std::fs::write(&text, "WEBVTT").expect("write");
+        assert_eq!(
+            read_srt_file(&text.to_string_lossy())
+                .expect_err("reject wrong type")
+                .message_key
+                .as_str(),
+            "error.srt_file_type"
+        );
+
+        let bad = root.path().join("bad.srt");
+        std::fs::write(&bad, [0xff, 0xfe, 0x00]).expect("write");
+        assert_eq!(
+            read_srt_file(&bad.to_string_lossy())
+                .expect_err("reject encoding")
+                .message_key
+                .as_str(),
+            "error.srt_file_encoding"
+        );
+
+        let huge = root.path().join("huge.srt");
+        let file = std::fs::File::create(&huge).expect("create");
+        file.set_len(SRT_MAX_BYTES + 1).expect("extend");
+        assert_eq!(
+            read_srt_file(&huge.to_string_lossy())
+                .expect_err("reject oversize")
+                .message_key
+                .as_str(),
+            "error.srt_file_too_large"
+        );
+    }
+
+    #[test]
     fn restores_a_persisted_position_and_defaults_to_bottom_center() {
         let origin = (0.0, 0.0);
         let display = (1440.0, 900.0);
@@ -1684,9 +1850,13 @@ mod tests {
             "missing drag permission: {permissions:?}"
         );
         assert!(
+            permissions.contains(&"core:window:allow-start-resize-dragging"),
+            "missing resize permission: {permissions:?}"
+        );
+        assert!(
             permissions.contains(&"core:event:allow-listen"),
             "missing moved-listener permission: {permissions:?}"
         );
-        assert_eq!(permissions.len(), 2, "unexpected over-grant: {permissions:?}");
+        assert_eq!(permissions.len(), 3, "unexpected over-grant: {permissions:?}");
     }
 }

@@ -131,16 +131,14 @@ describe("subtitle bar view", () => {
         ? activeBarState("内容")
         : data({ session_active: false, cue_count: 0, clock_ms: 0, playing: false, current: null, calibration: null, status: "aligned" }),
     );
-    transport.on("speech_bar_import_srt", () => {
+    transport.on("speech_bar_pick_srt", () => {
       imported = true;
       return activeBarState("内容");
     });
     const root = mount(transport);
     await settle();
 
-    root.querySelector<HTMLTextAreaElement>(".speech-bar-import-text")!.value =
-      "1\n00:00:00,000 --> 00:00:02,000\n内容\n";
-    (root.querySelector(".speech-bar-import") as HTMLButtonElement).click();
+    (root.querySelector(".speech-bar-drop") as HTMLButtonElement).click();
     await settle();
 
     const select = root.querySelector<HTMLSelectElement>(".speech-bar-color");
@@ -153,7 +151,7 @@ describe("subtitle bar view", () => {
     expect(writtenRef.value?.desktop.speech_bar.text_color).toBe("warm_yellow");
   });
 
-  it("keeps the import textarea stable across polls", async () => {
+  it("keeps the file loader stable across polls", async () => {
     const transport = new FakeTransport();
     transport.on("settings_get", () => data(defaultSettings));
     transport.on("speech_bar_get_state", () =>
@@ -162,15 +160,13 @@ describe("subtitle bar view", () => {
     const root = mount(transport);
     await settle();
 
-    const textarea = root.querySelector<HTMLTextAreaElement>(".speech-bar-import-text");
-    expect(textarea).not.toBeNull();
-    textarea!.value = "1\n00:00:00,000 --> 00:00:02,000\n正在输入\n";
+    const dropzone = root.querySelector<HTMLButtonElement>(".speech-bar-drop");
+    expect(dropzone).not.toBeNull();
+    expect(dropzone!.getAttribute("aria-label")).toBe("加载 SRT 文件");
     await settle();
 
-    // The 100 ms poll must not replace the node or clear the user's text.
-    const after = root.querySelector<HTMLTextAreaElement>(".speech-bar-import-text");
-    expect(after).toBe(textarea);
-    expect(after!.value).toContain("正在输入");
+    // The 100 ms poll must not replace the loader or reset its label.
+    expect(root.querySelector(".speech-bar-drop")).toBe(dropzone);
   });
 
   it("surfaces the malformed entry index on import failure", async () => {
@@ -179,7 +175,7 @@ describe("subtitle bar view", () => {
     transport.on("speech_bar_get_state", () =>
       data({ session_active: false, cue_count: 0, clock_ms: 0, playing: false, current: null, calibration: null, status: "aligned" }),
     );
-    transport.on("speech_bar_import_srt", () => ({
+    transport.on("speech_bar_pick_srt", () => ({
       schema_version: 1,
       ok: false,
       error: { code: "INVALID_ARGUMENT", message_key: "speech_bar.srt_parse_failed.2", retryable: false },
@@ -187,11 +183,30 @@ describe("subtitle bar view", () => {
     const root = mount(transport);
     await settle();
 
-    root.querySelector<HTMLTextAreaElement>(".speech-bar-import-text")!.value = "bad";
-    (root.querySelector(".speech-bar-import") as HTMLButtonElement).click();
+    (root.querySelector(".speech-bar-drop") as HTMLButtonElement).click();
     await settle();
 
     expect(root.textContent).toContain("第 2 条字幕格式错误");
+  });
+
+  it("explains a picked file that is not an SRT", async () => {
+    const transport = new FakeTransport();
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("speech_bar_get_state", () =>
+      data({ session_active: false, cue_count: 0, clock_ms: 0, playing: false, current: null, calibration: null, status: "aligned" }),
+    );
+    transport.on("speech_bar_pick_srt", () => ({
+      schema_version: 1,
+      ok: false,
+      error: { code: "INVALID_ARGUMENT", message_key: "error.srt_file_type", retryable: false },
+    }));
+    const root = mount(transport);
+    await settle();
+
+    (root.querySelector(".speech-bar-drop") as HTMLButtonElement).click();
+    await settle();
+
+    expect(root.textContent).toContain("只支持 .srt 文件");
   });
 
   it("nudges ±0.5s with the arrow keys", async () => {
@@ -312,7 +327,7 @@ describe("subtitle bar view", () => {
     expect(exit).not.toBeNull();
     expect(exit!.hidden).toBe(false);
     // The play/nudge/calibrate controls stay hidden, only the exit persists.
-    expect(root.querySelector<HTMLElement>(".speech-bar-controls")!.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>(".speech-bar-transport")!.hidden).toBe(true);
   });
 
   it("scopes [hidden] over the flex surfaces so idle controls really disappear", () => {
@@ -327,7 +342,7 @@ describe("subtitle bar view", () => {
     expect(css).toMatch(/\.speech-bar \[hidden\]\s*\{[^}]*display:\s*none\s*!important/);
   });
 
-  it("resizes the window to fit a two-line cue", async () => {
+  it("applies the persisted height instead of measuring content", async () => {
     const transport = new FakeTransport();
     transport.on("settings_get", () => data(defaultSettings));
     transport.on("speech_bar_get_state", () => activeBarState("第一行\n第二行"));
@@ -337,39 +352,12 @@ describe("subtitle bar view", () => {
       return data(null);
     });
     const root = mount(transport);
-    const bar = root.querySelector<HTMLElement>(".speech-bar");
-    expect(bar).not.toBeNull();
-    // jsdom does not lay out, so model a two-line content height.
-    Object.defineProperty(bar, "offsetHeight", { configurable: true, get: () => 140 });
     await settle();
 
     const heightCalls = resizeCalls.filter((call) => call.height !== undefined);
     expect(heightCalls.length).toBeGreaterThan(0);
-    expect(heightCalls[0]?.height).toBe(140);
-  });
-
-  it("measures the content box, not the flex-stretched window, for height", async () => {
-    const transport = new FakeTransport();
-    transport.on("settings_get", () => data(defaultSettings));
-    transport.on("speech_bar_get_state", () => activeBarState("第一行\n第二行"));
-    const resizeCalls: Array<Record<string, unknown>> = [];
-    transport.on("speech_bar_resize", (args) => {
-      resizeCalls.push(args);
-      return data(null);
-    });
-    const root = mount(transport);
-    const bar = root.querySelector<HTMLElement>(".speech-bar");
-    expect(bar).not.toBeNull();
-    // Model the flex-shrink bug: the `#app` shell stretches the bar to the
-    // 96px window height while the content still needs 200px. The bar must
-    // measure the content (scrollHeight), not the window-echoed offsetHeight.
-    Object.defineProperty(bar, "offsetHeight", { configurable: true, get: () => 96 });
-    Object.defineProperty(bar, "scrollHeight", { configurable: true, get: () => 200 });
-    await settle();
-
-    const heightCalls = resizeCalls.filter((call) => call.height !== undefined);
-    expect(heightCalls.length).toBeGreaterThan(0);
-    expect(heightCalls[0]?.height).toBe(200);
+    expect(heightCalls[0]?.height).toBe(defaultSettings.desktop.speech_bar.height_px);
+    expect(root.querySelectorAll(".speech-bar-resize")).toHaveLength(8);
   });
 
   it("applies a width change immediately", async () => {

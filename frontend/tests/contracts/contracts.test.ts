@@ -95,6 +95,7 @@ describe("default settings", () => {
     });
     expect(typed.desktop.speech_bar).toEqual({
       width_px: 720,
+      height_px: 148,
       font_scale: 1.0,
       opacity: 92,
       text_color: "follow_theme",

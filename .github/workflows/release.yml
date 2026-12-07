@@ -1,0 +1,323 @@
+name: release
+
+# Every merge to main cuts a patch release: the version is bumped and committed,
+# the tag is pushed, Windows and macOS packages are built from that tag, and the
+# draft release is published only when both builds succeed.
+#
+# The bump commit is pushed with GITHUB_TOKEN, which never re-triggers workflows,
+# so the release commit cannot loop back into another release.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump to apply on top of the latest v* tag"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.guard.outputs.skip }}
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out main with tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Skip release commits
+        id: guard
+        shell: bash
+        run: |
+          subject=$(git log -1 --pretty=%s)
+          if [[ "${{ github.event_name }}" == "push" && "$subject" == "chore(release):"* ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cut the next version
+        id: version
+        if: steps.guard.outputs.skip != 'true'
+        shell: bash
+        env:
+          BUMP: ${{ github.event.inputs.bump }}
+        run: |
+          set -euo pipefail
+          bump="${BUMP:-patch}"
+          latest=$(git tag --list 'v*' --sort=-v:refname | head -n 1 || true)
+          base="${latest#v}"
+          base="${base:-0.0.0}"
+          version=$(python3 scripts/set-version.py --bump "$bump" --base "$base")
+          version="${version#version=}"
+          python3 scripts/set-version.py --check
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Cutting v$version (previous tag: ${latest:-none})"
+
+      - name: Commit and tag the release
+        if: steps.guard.outputs.skip != 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml Cargo.lock src-tauri/tauri.conf.json frontend/package.json engine/pyproject.toml
+          if git diff --cached --quiet; then
+            echo "the version bump staged nothing" >&2
+            exit 1
+          fi
+          git commit -m "chore(release): $TAG"
+          git tag "$TAG"
+          git push origin HEAD:main
+          git push origin "refs/tags/$TAG"
+
+      - name: Open the draft release
+        if: steps.guard.outputs.skip != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG already exists"
+          else
+            gh release create "$TAG" --draft --title "Transly $TAG" --generate-notes
+          fi
+
+  windows:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      LLAMA_CPP_TAG: b8360
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+          run_install: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Install the Tauri CLI
+        shell: pwsh
+        run: |
+          $tag = "tauri-cli-v2.13.0"
+          $archive = Join-Path $env:RUNNER_TEMP "cargo-tauri.zip"
+          $expanded = Join-Path $env:RUNNER_TEMP "cargo-tauri"
+          $url = "https://github.com/tauri-apps/tauri/releases/download/$tag/cargo-tauri-x86_64-pc-windows-msvc.zip"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $expanded -Force
+          $bin = Join-Path $env:USERPROFILE ".cargo\bin"
+          New-Item -ItemType Directory -Force -Path $bin | Out-Null
+          Copy-Item (Join-Path $expanded "cargo-tauri.exe") (Join-Path $bin "cargo-tauri.exe") -Force
+          & (Join-Path $bin "cargo-tauri.exe") --version
+
+      - name: Stage the Windows llama.cpp runtime
+        shell: pwsh
+        run: |
+          $tag = $env:LLAMA_CPP_TAG
+          $archive = Join-Path $env:RUNNER_TEMP "llama.zip"
+          $expanded = Join-Path $env:RUNNER_TEMP "llama"
+          $url = "https://github.com/ggml-org/llama.cpp/releases/download/$tag/llama-$tag-bin-win-vulkan-x64.zip"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $expanded -Force
+          $runtime = "staging/llama/vulkan"
+          New-Item -ItemType Directory -Force -Path $runtime | Out-Null
+          Copy-Item -Path (Join-Path $expanded "*") -Destination $runtime -Recurse -Force
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/ggml-org/llama.cpp/$tag/LICENSE" -OutFile (Join-Path $runtime "LICENSE")
+          if (-not (Test-Path (Join-Path $runtime "llama-server.exe"))) {
+            throw "llama-server.exe was not staged"
+          }
+
+      - name: Build the NSIS installer
+        shell: pwsh
+        run: |
+          $python = (python -c "import sys; print(sys.executable)")
+          if (-not $python) { throw "python is unavailable" }
+          python scripts/package-desktop.py --target x86_64-pc-windows-msvc --profile release --variant A --python "$python"
+
+      - name: Collect the release assets
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem "target/release/bundle/nsis/Transly_*_x64-setup.exe" | Select-Object -First 1
+          if (-not $installer) { throw "the NSIS installer was not produced" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item $installer.FullName (Join-Path "dist" $installer.Name)
+          Copy-Item "artifacts/package-manifest-A.json" (Join-Path "dist" "Transly_$($env:VERSION)_x64.manifest.json")
+          Get-ChildItem dist -File | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($_.Name)"
+          } | Out-File -Encoding ascii dist\SHA256SUMS-windows.txt
+          Get-Content dist\SHA256SUMS-windows.txt
+
+      - name: Keep the installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: dist/*
+
+      - name: Upload the installer to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload $env:TAG (Get-ChildItem dist -File | ForEach-Object { $_.FullName }) --clobber
+
+  macos:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    # macos-14 is the arm64 runner; the packager rejects cross-architecture
+    # builds, so pinning this image is what keeps the macOS asset arm64.
+    runs-on: macos-14
+    timeout-minutes: 120
+    env:
+      LLAMA_CPP_TAG: b8360
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - name: Check out the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+          run_install: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Install the Tauri CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/cargo-tauri.zip"
+          curl -fsSL -o "$archive" "https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v2.13.0/cargo-tauri-aarch64-apple-darwin.zip"
+          unzip -o "$archive" -d "$RUNNER_TEMP/cargo-tauri" >/dev/null
+          mkdir -p "$HOME/.cargo/bin"
+          cp "$RUNNER_TEMP/cargo-tauri/cargo-tauri" "$HOME/.cargo/bin/cargo-tauri"
+          chmod +x "$HOME/.cargo/bin/cargo-tauri"
+          cargo tauri --version
+
+      - name: Stage the macOS llama.cpp runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p staging/llama/metal
+          archive="$RUNNER_TEMP/llama.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_CPP_TAG/llama-$LLAMA_CPP_TAG-bin-macos-arm64.tar.gz"
+          tar xzf "$archive" -C "$RUNNER_TEMP"
+          cp -R "$RUNNER_TEMP/llama-$LLAMA_CPP_TAG/." staging/llama/metal/
+          test -x staging/llama/metal/llama-server
+          test -f staging/llama/metal/LICENSE
+
+      - name: Build the macOS release package
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/package-desktop.py --target aarch64-apple-darwin --profile release --variant A --python "$(command -v python)"
+
+      - name: Collect the release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp artifacts/Transly-A.zip "dist/Transly_${VERSION}_aarch64.app.zip"
+          # Rename only artifact_name so the shipped manifest points at the file
+          # the release actually carries; the digest is unchanged.
+          jq --arg name "Transly_${VERSION}_aarch64.app.zip" '.artifact_name = $name' \
+            artifacts/package-manifest-A.json > "dist/Transly_${VERSION}_aarch64.manifest.json"
+          (cd dist && shasum -a 256 * > SHA256SUMS-macos.txt)
+          cat dist/SHA256SUMS-macos.txt
+
+      - name: Keep the app archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-release
+          path: dist/*
+
+      - name: Upload the app archive to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" dist/* --clobber
+
+  publish:
+    needs: [prepare, windows, macos]
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: gh release edit "$TAG" --draft=false

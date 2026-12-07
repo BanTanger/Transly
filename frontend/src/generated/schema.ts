@@ -4501,6 +4501,13 @@ export const contractsSchema: AnySchemaObject =   {
             "minimum": 0.85,
             "type": "number"
           },
+          "height_px": {
+            "default": 148,
+            "format": "uint16",
+            "maximum": 320.0,
+            "minimum": 96.0,
+            "type": "integer"
+          },
           "locked": {
             "type": "boolean"
           },

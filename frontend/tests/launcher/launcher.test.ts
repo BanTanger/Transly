@@ -189,6 +189,30 @@ describe("launcher surface", () => {
     expect(header.getAttribute("data-tauri-drag-region")).toBe("deep");
   });
 
+  it("keeps the keyboard hints on the window's bottom edge, not in the scrolling home column", async () => {
+    const { root } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () =>
+        ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+      );
+      scriptReadHandlers(t);
+    });
+
+    const shell = query<HTMLElement>(root, ".launcher");
+    const bar = query<HTMLElement>(root, ".launcher-hint-bar");
+    // A sibling of the views, so the hint row stays pinned to the window
+    // bottom while the task list scrolls above it.
+    expect(bar.parentElement).toBe(shell);
+    expect(root.querySelector(".launcher-main-inner .launcher-hint")).toBeNull();
+    expect(bar.hidden).toBe(false);
+
+    // The workspace owns the bottom edge, so the home hints leave with home.
+    query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "こんにちは";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    await expect.poll(() => shell.dataset["view"]).toBe("workspace");
+    expect(bar.hidden).toBe(true);
+  });
+
   it("creates a text job with the exact argument shape and opens the document in the workspace", async () => {
     const { transport, root, unmount } = mount((t) => {
       t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
@@ -253,7 +277,7 @@ describe("launcher surface", () => {
     unmount();
   });
 
-  it("submits the composer from ⌘↵ like the button it prints", async () => {
+  it("submits from ⌘↵ with the window focused, not the composer caret", async () => {
     const { transport, root, unmount } = mount((t) => {
       t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
       t.on("create_text_job", () =>
@@ -264,17 +288,68 @@ describe("launcher surface", () => {
 
     const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
     textarea.value = "こんにちは";
-    textarea.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Enter",
-        metaKey: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+    expect(document.activeElement).not.toBe(textarea);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true }));
 
     await expect.poll(() => transport.commands().includes("create_text_job")).toBe(true);
     expect(runJobArgs(transport)["text"]).toBe("こんにちは");
+    // One window listener, one job: the shortcut never double-submits.
+    expect(transport.commands().filter((command) => command === "create_text_job")).toHaveLength(
+      1,
+    );
+    unmount();
+  });
+
+  it("keeps ⌘↵ inert while an overlay covers the composer", async () => {
+    const transport = new FakeTransport()
+      .on("list_jobs", () => ok({ items: [], next_cursor: null }))
+      .on("create_text_job", () =>
+        ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+      )
+      .on("history_list", () => ok({ items: [] }));
+    const root = document.createElement("div");
+    const ipc = createIpc(transport);
+    const settings: SettingsClient = {
+      get: async () => defaultSettings as Settings,
+      set: async (value) => value,
+      reset: async () => defaultSettings as Settings,
+    };
+    const unmount = mountLauncher({
+      ...context(root, ipc, settings),
+      overlays: launcherOverlays({ history: createHistoryClient(transport) }),
+    });
+
+    query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "こんにちは";
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true }));
+    expect(query<HTMLElement>(root, '[data-testid="launcher-history-panel"]').hidden).toBe(false);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true }));
+    expect(transport.commands()).not.toContain("create_text_job");
+
+    // Closing the overlay returns the shortcut to the composer.
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true }));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true }));
+    await expect.poll(() => transport.commands().includes("create_text_job")).toBe(true);
+    unmount();
+  });
+
+  it("keeps ⌘↵ inert on the workspace surface where no composer is shown", async () => {
+    const { transport, root, unmount } = mount(
+      (t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+        t.on("create_text_job", () =>
+          ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+        );
+      },
+      { sources: true },
+    );
+
+    query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "こんにちは";
+    query<HTMLButtonElement>(root, '[data-testid="mode-subtitle"]').click();
+    expect(query<HTMLElement>(root, ".launcher").dataset["view"]).toBe("workspace");
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }));
+    expect(transport.commands()).not.toContain("create_text_job");
     unmount();
   });
 

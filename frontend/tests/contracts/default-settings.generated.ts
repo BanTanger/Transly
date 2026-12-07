@@ -22,6 +22,7 @@ export const defaultSettings =   {
       "speech_bar": {
         "calibration_enabled": false,
         "font_scale": 1.0,
+        "height_px": 148,
         "locked": true,
         "opacity": 92,
         "position": null,

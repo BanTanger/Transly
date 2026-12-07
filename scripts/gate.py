@@ -68,6 +68,11 @@ def gates(root: Path) -> tuple[Gate, ...]:
             ("cargo",),
         ),
         Gate(
+            "version",
+            "every recorded product version agrees",
+            (python, "scripts/set-version.py", "--check"),
+        ),
+        Gate(
             "deps-self-test",
             "the dependency gate rejects every planted violation",
             (python, "scripts/check-dependencies.py", "--self-test"),
