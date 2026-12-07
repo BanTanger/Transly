@@ -547,6 +547,9 @@ async function cmdLaunch(options) {
 
   saveInstance(instance);
   const driverEnv = { ...process.env, TRANSLY_VERIFY_PID: String(instance.pid), TRANSLY_VERIFY_APP: APP_BIN };
+  // `job_host_ready` precedes the first AX window by a few hundred ms. Waiting
+  // here keeps doctor and the journeys from treating that gap as a dead window.
+  await waitFor(() => tryRun(DRIVER_BIN, ["window"], { env: driverEnv }).ok, 15000, 250);
   const before = tryRun(DRIVER_BIN, ["window"], { env: driverEnv });
   // Pin the window away from the default centre: a second Transly instance
   // (same bundle id) would otherwise sit exactly on top of this one.
@@ -674,7 +677,15 @@ async function cmdJourney(options) {
     });
     step("doctor", true, health.trim().split("\n").pop());
 
-    // 1. the home screen a user lands on
+    // 1. the home screen a user lands on. The window can exist before the
+    // WebView paints, so wait for the composer instead of sampling once.
+    await waitFor(() => {
+      try {
+        return dump(instance).includes("要翻什么？");
+      } catch {
+        return false;
+      }
+    }, 20000, 300);
     const homeDump = dump(instance);
     evidence["01-home.ax.txt"] = writeEvidence(instance, "01-home.ax.txt", homeDump);
     evidence["01-home.png"] = screenshot(instance, "01-home");
