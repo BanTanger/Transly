@@ -7,7 +7,7 @@ description = "Developer-only scenario driver; never shipped inside the user pac
 
 [dependencies]
 transly-core = { path = "../../crates/core" }
-transly-capture = { path = "../../crates/capture" }
+transly-capture = { path = "../../crates/capture", features = ["fixture"] }
 transly-runtime = { path = "../../crates/runtime" }
 transly-store = { path = "../../crates/store" }
 transly-app = { path = "../../src-tauri" }

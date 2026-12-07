@@ -193,6 +193,45 @@ def cargo_violations(root: Path) -> list:
     return check_cargo(direct, closure, lock_graph)
 
 
+FIXTURE_FEATURE = 'feature "fixture"'
+
+
+def fixture_feature_violations(graph: str) -> list:
+    """Crates whose `fixture` feature is enabled in a `cargo tree -e features` graph.
+
+    Test and driver doubles live behind a per-crate `fixture` feature (see
+    `crates/capture/src/fixture.rs`). The shipped binary must never enable one:
+    that is how the app once injected `FakePlatform` and reported success while
+    no frame was ever captured.
+    """
+    violations = []
+    for line in graph.splitlines():
+        if FIXTURE_FEATURE not in line:
+            continue
+        owner = line.split(" feature ", 1)[0].strip()
+        violations.append(f"{APP} enables the {owner} `fixture` feature: {line.strip()}")
+    return violations
+
+
+def check_fixture_features(root: Path) -> list:
+    command = [
+        "cargo",
+        "tree",
+        "-p",
+        APP,
+        "-e",
+        "features",
+        "--edges",
+        "normal",
+        "--prefix",
+        "none",
+    ]
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or "cargo tree failed")
+    return fixture_feature_violations(result.stdout)
+
+
 def import_specifiers(source: str) -> list:
     return IMPORT_PATTERN.findall(source)
 
@@ -519,6 +558,25 @@ def self_test() -> int:
         f"{CORE} must not depend on rusqlite",
     )
 
+    _expect(
+        failures,
+        "shipped app enabling a crate fixture feature is rejected",
+        fixture_feature_violations(
+            'transly-app v0.1.0 (/repo/src-tauri)\n'
+            'transly-capture feature "fixture"\n'
+            "transly-capture v0.1.0 (/repo/crates/capture)\n"
+        ),
+        f"{APP} enables the transly-capture `fixture` feature",
+    )
+    _expect(
+        failures,
+        "shipped app without fixture features passes",
+        fixture_feature_violations(
+            'transly-app v0.1.0 (/repo/src-tauri)\n'
+            "transly-capture v0.1.0 (/repo/crates/capture)\n"
+        ),
+    )
+
     with tempfile.TemporaryDirectory() as temporary:
         workspace = Path(temporary)
         (workspace / "Cargo.toml").write_text(
@@ -640,7 +698,11 @@ def main(argv=None) -> int:
 
     root = Path(arguments.root).resolve()
     try:
-        violations = cargo_violations(root) + check_frontend(root / "frontend")
+        violations = (
+            cargo_violations(root)
+            + check_frontend(root / "frontend")
+            + check_fixture_features(root)
+        )
     except (OSError, RuntimeError, KeyError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

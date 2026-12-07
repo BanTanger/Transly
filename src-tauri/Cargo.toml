@@ -35,3 +35,6 @@ block2 = "0.6"
 
 [dev-dependencies]
 tempfile.workspace = true
+# The app is the shipped binary; its tests still drive the scriptable capture
+# platform, which only exists behind the capture crate's `fixture` feature.
+transly-capture = { path = "../crates/capture", features = ["fixture"] }

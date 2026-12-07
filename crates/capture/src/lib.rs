@@ -4,12 +4,15 @@
 //! shortcut registration.
 //!
 //! This crate is `#![deny(unsafe_code)]`: the OS FFI lives behind [`Platform`],
-//! implemented by the app host (or, for tests and the non-interactive driver, by
-//! the [`fixture::FakePlatform`]). Everything else is platform-independent logic
-//! with deterministic behaviour.
+//! implemented by the app host. Test and driver doubles live in the
+//! `fixture` module, which is compiled only under
+//! `cfg(any(test, feature = "fixture"))`; everything else is
+//! platform-independent logic with deterministic behaviour.
 
 pub mod audio;
 pub mod clipboard;
+pub mod clock;
+#[cfg(any(test, feature = "fixture"))]
 pub mod fixture;
 pub mod geometry;
 pub mod permissions;
@@ -37,7 +40,9 @@ pub use audio::{
 pub use clipboard::{
     assist, should_restore, ClipboardPlatform, ClipboardSnapshot,
 };
-pub use fixture::{FakeClock, FakePlatform, SystemClock};
+#[cfg(any(test, feature = "fixture"))]
+pub use fixture::{FakeClock, FakePlatform};
+pub use clock::SystemClock;
 pub use geometry::{Display, DisplayId, DisplayLayout, Rect, Region};
 pub use permissions::{
     Capability, PermissionPlatform, PermissionStatus, PermissionTracker,

@@ -3,13 +3,17 @@
 //!
 //! Every OS touch is recorded so a test can assert *observable behaviour*: how
 //! many times a permission prompt was opened, whether the clipboard was
-//! restored, whether a conflicting shortcut kept its old binding. The shipped
-//! app swaps this for the real FFI-backed platform.
+//! restored, whether a conflicting shortcut kept its old binding.
+//!
+//! This module is compiled only under `cfg(any(test, feature = "fixture"))`.
+//! The shipped app links the real FFI-backed platform from
+//! [`crate::product_platform`]; a product file that tried to inject these
+//! doubles would not compile. Do not lift the gate to make a product path build.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use transly_core::Accelerator;
 
@@ -31,29 +35,6 @@ const FIXTURE_PNG: &[u8] = &[
     0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 252, 207, 192, 80, 15,
     0, 4, 133, 1, 128, 132, 169, 140, 33, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
 ];
-
-/// A real monotonic clock (millisecond resolution).
-pub struct SystemClock {
-    start: Instant,
-}
-
-impl SystemClock {
-    pub fn new() -> Self {
-        Self {
-            start: Instant::now(),
-        }
-    }
-}
-
-impl Clock for SystemClock {
-    fn now_millis(&self) -> u64 {
-        self.start.elapsed().as_millis() as u64
-    }
-
-    fn sleep(&self, duration: Duration) {
-        std::thread::sleep(duration);
-    }
-}
 
 /// A clock that advances only when `sleep` is called, for deterministic waits.
 #[derive(Default)]
