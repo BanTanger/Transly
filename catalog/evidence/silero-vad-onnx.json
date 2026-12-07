@@ -1,0 +1,22 @@
+{
+  "entry": "silero-vad-onnx",
+  "retrieved_at": "2026-12-04T16:35:57Z",
+  "tree_api": "https://huggingface.co/api/models/onnx-community/silero-vad/tree/e71cae966052b992a7eca6b17738916ce0eca4ec?recursive=true",
+  "commit": "e71cae966052b992a7eca6b17738916ce0eca4ec",
+  "members": {
+    "onnx/model_int8.onnx": {
+      "size_bytes": 639383,
+      "sha256": "90b026c95f054d59d7bf79387b0ed93c8950f35a4d8b741cd78d4bb23a7d2776",
+      "digest_source": "hf_lfs_oid",
+      "url": "https://huggingface.co/onnx-community/silero-vad/resolve/e71cae966052b992a7eca6b17738916ce0eca4ec/onnx/model_int8.onnx",
+      "git_blob_sha1": null
+    },
+    "LICENSE": {
+      "size_bytes": 1075,
+      "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b",
+      "digest_source": "pinned_download",
+      "url": "https://huggingface.co/onnx-community/silero-vad/resolve/e71cae966052b992a7eca6b17738916ce0eca4ec/LICENSE",
+      "git_blob_sha1": "0bf5e90cac691b999d4a35044f97167d7bbbf0b9"
+    }
+  }
+}

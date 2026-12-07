@@ -1,0 +1,78 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-01-s01",
+      "source_text": "おはようございます、田中部長。今日の会議は十時からです。",
+      "translations": [
+        "早上好，田中部長。今天的会议从十点开始。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-01-s02",
+      "source_text": "おはよう。資料はもう席に置いてありますか。",
+      "translations": [
+        "早上好。资料已经放到座位上了吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-01-s03",
+      "source_text": "はい、部長の机の上に置きました。",
+      "translations": [
+        "是的，已经放在部长的桌上了。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-01-s04",
+      "source_text": "ありがとう。先輩にも声をかけてください。",
+      "translations": [
+        "谢谢。也请跟前辈说一声。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-01-s05",
+      "source_text": "かしこまりました。すぐに連絡します。",
+      "translations": [
+        "明白了。我马上联系。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-01-s06",
+      "source_text": "部長、お茶をお持ちしましょうか。",
+      "translations": [
+        "部长，要我给您倒杯茶吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-01-s07",
+      "source_text": "いや、大丈夫です。会議の準備を優先してください。",
+      "translations": [
+        "不用了。请优先准备会议。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-01-s08",
+      "source_text": "承知しました。では、十分後に会議室でお待ちします。",
+      "translations": [
+        "知道了。那么十分钟后在会议室等您。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "asr": null
+}

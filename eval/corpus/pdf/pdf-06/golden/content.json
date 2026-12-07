@@ -1,0 +1,209 @@
+{
+  "segments": [
+    {
+      "segment_id": "pdf-06-s01",
+      "source_text": "品名",
+      "translations": [
+        "品名"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-06-b01",
+          "reading_order": 0,
+          "source_text": "品名",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-06-s02",
+      "source_text": "数量",
+      "translations": [
+        "数量"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-06-b02",
+          "reading_order": 1,
+          "source_text": "数量",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-06-s03",
+      "source_text": "保管場所",
+      "translations": [
+        "保管场所"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-06-b03",
+          "reading_order": 2,
+          "source_text": "保管場所",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-06-s04",
+      "source_text": "木材",
+      "translations": [
+        "木材"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-06-b04",
+          "reading_order": 3,
+          "source_text": "木材",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-06-s05",
+      "source_text": "十二束",
+      "translations": [
+        "十二捆"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-06-b05",
+          "reading_order": 4,
+          "source_text": "十二束",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-06-s06",
+      "source_text": "北倉庫",
+      "translations": [
+        "北仓库"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-06-b06",
+          "reading_order": 5,
+          "source_text": "北倉庫",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-06-s07",
+      "source_text": "鉄板",
+      "translations": [
+        "铁板"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-06-b07",
+          "reading_order": 6,
+          "source_text": "鉄板",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-06-s08",
+      "source_text": "八枚",
+      "translations": [
+        "八张"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-06-b08",
+          "reading_order": 7,
+          "source_text": "八枚",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-06-s09",
+      "source_text": "東倉庫",
+      "translations": [
+        "东仓库"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-06-b09",
+          "reading_order": 8,
+          "source_text": "東倉庫",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-06-s10",
+      "source_text": "涂料",
+      "translations": [
+        "涂料"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-06-b10",
+          "reading_order": 9,
+          "source_text": "涂料",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-06-s11",
+      "source_text": "二十缶",
+      "translations": [
+        "二十罐"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-06-b11",
+          "reading_order": 10,
+          "source_text": "二十缶",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-06-s12",
+      "source_text": "南倉庫",
+      "translations": [
+        "南仓库"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-06-b12",
+          "reading_order": 11,
+          "source_text": "南倉庫",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": []
+}

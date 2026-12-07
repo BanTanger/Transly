@@ -1,0 +1,31 @@
+[package]
+name = "transly-runtime"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Engine and llama supervision, model install, hardware probe, queues, leases and provider adapters"
+
+[dependencies]
+transly-core = { path = "../core" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+reqwest.workspace = true
+base64 = "0.22"
+fs2.workspace = true
+url.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_SystemInformation"] }
+
+[dev-dependencies]
+tempfile.workspace = true

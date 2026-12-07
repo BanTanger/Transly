@@ -1,0 +1,144 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-16-s01",
+      "source_text": "シオン、外でざわざわ聞こえる。",
+      "translations": [
+        "紫苑，外面传来吵吵嚷嚷的声音。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-16-s02",
+      "source_text": "ナギ、風だよ。木が揺れてる。",
+      "translations": [
+        "凪，是风。树在摇。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-16-s03",
+      "source_text": "シオン、ちょっと寒いね。",
+      "translations": [
+        "紫苑，有点冷呢。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-16-s04",
+      "source_text": "うん。ナギ、上着を着たほうがいい。",
+      "translations": [
+        "嗯。凪，最好穿上外套。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-16-s05",
+      "source_text": "フウもまだ帰ってないの。",
+      "translations": [
+        "风也还没回来吗。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-16-s06",
+      "source_text": "シオン、フウは図書館だって。",
+      "translations": [
+        "紫苑，风说在图书馆。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-16-s07",
+      "source_text": "ナギ、迎えに行こうか。",
+      "translations": [
+        "凪，我们去接他吧。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-16-s08",
+      "source_text": "うん。シオンとナギで行く。",
+      "translations": [
+        "嗯。紫苑和凪一起去。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.シオン",
+      "source": "シオン",
+      "preferred_target": "紫苑",
+      "allowed_targets": [
+        "紫苑"
+      ],
+      "notes": "主角名字，统一译作紫苑"
+    },
+    {
+      "term_id": "pn.ナギ",
+      "source": "ナギ",
+      "preferred_target": "凪",
+      "allowed_targets": [
+        "凪"
+      ],
+      "notes": "配角名字，统一译作凪"
+    },
+    {
+      "term_id": "pn.フウ",
+      "source": "フウ",
+      "preferred_target": "风",
+      "allowed_targets": [
+        "风"
+      ],
+      "notes": "配角名字，统一译作风"
+    }
+  ],
+  "asr": {
+    "transcript": "シオン、外でざわざわ聞こえる。 ナギ、風だよ。木が揺れてる。 シオン、ちょっと寒いね。 うん。ナギ、上着を着たほうがいい。 フウもまだ帰ってないの。 シオン、フウは図書館だって。 ナギ、迎えに行こうか。 うん。シオンとナギで行く。",
+    "speech_intervals_ms": [
+      [
+        900,
+        4050
+      ],
+      [
+        4850,
+        7850
+      ],
+      [
+        8650,
+        11650
+      ],
+      [
+        12450,
+        15900
+      ],
+      [
+        19300,
+        22300
+      ],
+      [
+        23100,
+        26100
+      ],
+      [
+        26900,
+        29900
+      ],
+      [
+        30700,
+        33700
+      ]
+    ],
+    "language": "ja",
+    "status": "pending_recording"
+  }
+}

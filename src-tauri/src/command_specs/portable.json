@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "surface": "preferences",
+  "commands": [
+    {"name": "glossary_list", "implementation": "transly_app::commands::portable::invoke"},
+    {"name": "glossary_upsert", "implementation": "transly_app::commands::portable::invoke"},
+    {"name": "glossary_delete", "implementation": "transly_app::commands::portable::invoke"},
+    {"name": "history_list", "implementation": "transly_app::commands::portable::invoke"},
+    {"name": "portable_export", "implementation": "transly_app::commands::portable::invoke"},
+    {"name": "portable_import", "implementation": "transly_app::commands::portable::invoke"}
+  ]
+}

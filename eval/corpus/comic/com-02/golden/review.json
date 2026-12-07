@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "sample_id": "com-02",
+  "feature": "comic",
+  "status": "pending",
+  "checks": [
+    {
+      "scope": "transcript",
+      "status": "pending",
+      "reviewer": null,
+      "method": null,
+      "reviewed_at": null,
+      "golden_sha256": "ff4e840373c903948ce26d247a04b4e3085b0c5b4345429e2a4ec5b2bff46776"
+    },
+    {
+      "scope": "regions",
+      "status": "pending",
+      "reviewer": null,
+      "method": null,
+      "reviewed_at": null,
+      "golden_sha256": "ff4e840373c903948ce26d247a04b4e3085b0c5b4345429e2a4ec5b2bff46776"
+    },
+    {
+      "scope": "reference_translations",
+      "status": "pending",
+      "reviewer": null,
+      "method": null,
+      "reviewed_at": null,
+      "golden_sha256": "ff4e840373c903948ce26d247a04b4e3085b0c5b4345429e2a4ec5b2bff46776"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Noto Sans CJK JP,48,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,60,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.90,0:00:08.10,Default,,0,0,0,,The recipe says two cups of flour, but the bag is almost empty.
+Dialogue: 0,0:00:08.90,0:00:16.10,Default,,0,0,0,,Then we need to buy more before the shop closes at eight.
+Dialogue: 0,0:00:16.90,0:00:24.10,Default,,0,0,0,,Actually, the recipe is not precise about the milk either.
+Dialogue: 0,0:00:24.90,0:00:31.65,Default,,0,0,0,,Let us use one and a half cups and see.
+Dialogue: 0,0:00:32.45,0:00:39.65,Default,,0,0,0,,Fine. The oven needs twenty minutes to heat.
+Dialogue: 0,0:00:40.45,0:00:46.75,Default,,0,0,0,,We have fifteen minutes, not twenty.
+Dialogue: 0,0:00:47.55,0:00:50.70,Default,,0,0,0,,Then start now.
+Dialogue: 0,0:00:51.50,0:00:54.50,Default,,0,0,0,,I already did.

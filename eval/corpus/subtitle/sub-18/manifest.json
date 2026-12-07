@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "corpus_revision": "1",
+  "id": "sub-18",
+  "feature": "subtitle",
+  "suite": [
+    "full"
+  ],
+  "source_language": "ja",
+  "target_language": "zh-Hans",
+  "difficulty": "hard",
+  "tags": [
+    "asr_required",
+    "noisy_audio",
+    "honorific",
+    "high_name_density"
+  ],
+  "source_sentence_count": 8,
+  "proper_noun_occurrence_count": 9,
+  "proper_noun_unique_count": 3,
+  "source": {
+    "kind": "original",
+    "uri": "urn:transly:corpus:sub-18",
+    "author": "Transly evaluation corpus authors",
+    "acquired_at": "2026-12-05",
+    "license": "CC0-1.0",
+    "attribution": "",
+    "modified": false,
+    "rights_files": [
+      "rights/CC0-1.0.txt",
+      "rights/declaration.txt"
+    ]
+  },
+  "inputs": [
+    {
+      "path": "input/noise.json",
+      "role": "derived",
+      "media_type": "application/json",
+      "provenance": "authored",
+      "sha256": "bac93b28857f61ac31daba285472aa3348fb4039585a768394b0e60610126c5d"
+    }
+  ],
+  "variants": [
+    "end_to_end",
+    "gold_text",
+    "gold_translation"
+  ],
+  "expected_routes": [
+    "asr",
+    "translate",
+    "subtitle_reflow",
+    "export"
+  ],
+  "required_metrics": [
+    "rubric",
+    "proper_noun",
+    "chrf",
+    "cps",
+    "line_length",
+    "timing",
+    "asr_cer"
+  ],
+  "golden": {
+    "content": "golden/content.json",
+    "layout": "golden/layout.json",
+    "reference_author": "Transly evaluation corpus authors",
+    "reviewer": null,
+    "review": "golden/review.json"
+  },
+  "human_review": {
+    "record": "golden/review.json",
+    "scopes": [
+      "transcript",
+      "timing_windows",
+      "reference_translations",
+      "layout_monolingual",
+      "layout_bilingual"
+    ],
+    "status": "pending"
+  },
+  "recording": {
+    "status": "pending_contribution",
+    "synthesis": false,
+    "consent_record": null,
+    "contributor": null,
+    "gap": "NOT VERIFIED: human recording not available"
+  },
+  "gaps": [
+    "NOT VERIFIED: human recording not available for sub-18",
+    "NOT VERIFIED: human review not available for sub-18"
+  ],
+  "files_sha256": {
+    "input/noise.json": "bac93b28857f61ac31daba285472aa3348fb4039585a768394b0e60610126c5d",
+    "golden/content.json": "45fbecc71a0f97b46d77e0719d32ff6cb2842b1a0d185b06069e6048594c46dd",
+    "golden/layout.json": "bfd58e0ff07136ac730430e3ca32e3dad6248230541bab86e70f681389aadd5c",
+    "golden/review.json": "d02df0f4c50e98d1235e363ee2f8eba371d030cd0e94ae9537ecda47478c36c1",
+    "rights/CC0-1.0.txt": "338f9b40b2c93d253f1ffbabdfedd94ec4db55a34ee199663c963179176911de",
+    "rights/declaration.txt": "26fa035610092136fbc41e20640f20407e56a7186cceff31316792998dc4e424"
+  }
+}

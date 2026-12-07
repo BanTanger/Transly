@@ -1,0 +1,7 @@
+/* Standalone document window wrapper. The result surface styles live in
+   components/document/doc-view.css so the launcher and this window cannot drift. */
+
+.document-placeholder {
+  padding: var(--space-5);
+  color: var(--muted);
+}

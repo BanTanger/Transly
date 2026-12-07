@@ -18,3 +18,27 @@ Five canonical triage roles: `needs-triage`, `needs-info`, `ready-for-agent`,
 ### Domain docs
 
 Single-context: `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
+
+## Agent mode
+
+非平凡任务（多文件改动、迁移、定位不清的 bug）先读 `skill://poteto-mode`，按它匹配的 playbook 执行；它负责读原则、开子代理和验证。简单问答、单命令操作不触发。
+
+## Gates
+
+推送前跑 `python3 scripts/gate.py --all`；CI 跑的是同一条命令（`.github/workflows/verify.yml`），
+所以本地绿就等于 PR 绿。新增检查只加一行 `GATES`，不要在 CI 里再写一份命令。
+
+## Rules and what enforces them
+
+只收录“没有检查就会重复犯”的规则。判断类规则留在 `poteto-mode`，不在这里重复。
+
+| 规则 | 执行者 |
+|---|---|
+| 测试替身只放在 `cfg(any(test, feature = "fixture"))` 后面；发布包不得启用任何 crate 的 `fixture` feature | 编译期 `cfg` 门（`crates/capture/src/fixture.rs`）+ `scripts/check-dependencies.py` 检查 `cargo tree -p transly-app -e features` |
+| 跨语言契约、UI/Stage 注册表、模型目录只能由生成器产出，禁止手改 | `scripts/gate.py` 跑 `generate-contracts/check.py`、`generate-ui-registry.py --check`、`generate-pipeline-registry.py --check`、`build-model-catalog.py --verify --offline` |
+| 分层：`transly-core` 不依赖 Tauri/SQLite/同层 crate；frontend 的 feature 不互相 import；前端不引入 UI 框架 | `scripts/check-dependencies.py`（含 `--self-test` 的植入违规用例） |
+| 包审计只认“由被审提交、干净工作树构建”的产物 | `scripts/audit-package.py` 的 `--expect-commit`（默认 HEAD）与 `source_dirty` 检查 |
+| 测试必须在干净 checkout 上可跑；需要外部密钥/权重时显式跳过并写明原因，不得假装通过 | `scripts/gate.py` 跑全量测试；测试内的 `eprintln!` 跳过 + `TRANSLY_*` 前提 |
+
+新增规则时，先找“让错误写法编译不过”或“让 CI 失败”的执行者；找不到才写成上表之外的文档说明。
+

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "surface": "preferences",
+  "commands": [
+    {"name": "settings_get", "implementation": "transly_app::commands::settings::invoke"},
+    {"name": "settings_set", "implementation": "transly_app::commands::settings::invoke"},
+    {"name": "settings_reset", "implementation": "transly_app::commands::settings::invoke"}
+  ]
+}

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>App shell</title>
+</head>
+<body>
+  <div id="root">
+    <p>Loading…</p>
+  </div>
+  <script type="module">
+    // The article body is fetched and rendered by JavaScript at runtime.
+    import('./app.js').then((app) => app.mount(document.getElementById('root')));
+  </script>
+</body>
+</html>

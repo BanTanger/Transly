@@ -1,0 +1,73 @@
+{
+  "segments": [
+    {
+      "segment_id": "com-06-s01",
+      "source_text": "切符は二枚買った。",
+      "translations": [
+        "买了两张票。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-06-b01",
+          "reading_order": 0,
+          "source_text": "切符は二枚買った。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-06-s02",
+      "source_text": "三時のは？",
+      "translations": [
+        "三点的呢？"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-06-b02",
+          "reading_order": 1,
+          "source_text": "三時のは？",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-06-s03",
+      "source_text": "三時のは満席。",
+      "translations": [
+        "三点的满座了。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-06-b03",
+          "reading_order": 2,
+          "source_text": "三時のは満席。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-06-s04",
+      "source_text": "じゃあ四時にしよう。",
+      "translations": [
+        "那改四点吧。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-06-b04",
+          "reading_order": 3,
+          "source_text": "じゃあ四時にしよう。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": []
+}

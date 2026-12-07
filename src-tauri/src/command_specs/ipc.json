@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "surface": "host",
+  "commands": [
+    {"name": "desktop_subscribe", "implementation": "transly_app::ui_dispatch::desktop_subscribe"},
+    {"name": "desktop_ack", "implementation": "transly_app::ui_dispatch::desktop_ack"}
+  ]
+}

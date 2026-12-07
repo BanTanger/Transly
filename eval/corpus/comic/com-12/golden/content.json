@@ -1,0 +1,101 @@
+{
+  "segments": [
+    {
+      "segment_id": "com-12-s01",
+      "source_text": "カナタ、三時のバスはもう出たけれど、四時二十分の便に乗れば夕方の市場には間に合うし、その時間ならソラもアサヒも一緒に行けると聞いている。",
+      "translations": [
+        "彼方，三点的巴士已经开走了，不过坐四点二十分那班就能赶上傍晚的市场，而且听说那个时间空和朝日也能一起去。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-12-b01",
+          "reading_order": 0,
+          "source_text": "カナタ、三時のバスはもう出たけれど、四時二十分の便に乗れば夕方の市場には間に合うし、その時間ならソラもアサヒも一緒に行けると聞いている。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-12-s02",
+      "source_text": "ソラ、次は四時二十分だ。",
+      "translations": [
+        "空，下一班是四点二十分。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-12-b02",
+          "reading_order": 1,
+          "source_text": "ソラ、次は四時二十分だ。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-12-s03",
+      "source_text": "カナタ、ソラ、アサヒがそっちでざわざわしてる。",
+      "translations": [
+        "彼方、空，朝日在那邊吵吵嚷嚷的。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-12-b03",
+          "reading_order": 2,
+          "source_text": "カナタ、ソラ、アサヒがそっちでざわざわしてる。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-12-s04",
+      "source_text": "ソラ、カナタ、アサヒ、静かに。",
+      "translations": [
+        "空、彼方、朝日，安静。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-12-b04",
+          "reading_order": 3,
+          "source_text": "ソラ、カナタ、アサヒ、静かに。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.カナタ",
+      "source": "カナタ",
+      "preferred_target": "彼方",
+      "allowed_targets": [
+        "彼方"
+      ],
+      "notes": "主角名字，统一译作彼方"
+    },
+    {
+      "term_id": "pn.ソラ",
+      "source": "ソラ",
+      "preferred_target": "空",
+      "allowed_targets": [
+        "空"
+      ],
+      "notes": "配角名字，统一译作空"
+    },
+    {
+      "term_id": "pn.アサヒ",
+      "source": "アサヒ",
+      "preferred_target": "朝日",
+      "allowed_targets": [
+        "朝日"
+      ],
+      "notes": "配角名字，统一译作朝日"
+    }
+  ]
+}

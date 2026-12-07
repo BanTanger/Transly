@@ -1,0 +1,32 @@
+[package]
+name = "transly-capture"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Screenshot, selection, clipboard, audio and display geometry for macOS and Windows"
+
+[dependencies]
+transly-core = { path = "../core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Media",
+    "Win32_Media_Audio",
+    "Win32_Media_Multimedia",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+] }
+
+[features]
+# Compiles the scriptable `fixture` module. Enabled by this crate's own tests,
+# the app's tests and the developer driver; never by the shipped app.
+fixture = []
+
+[dev-dependencies]
+# Integration tests link the crate as a dependency, so `cfg(test)` alone does not
+# reach `fixture`. A self dev-dependency turns the feature on for test builds
+# only, and leaves `cargo build -p transly-app --release` without it.
+transly-capture = { path = ".", features = ["fixture"] }

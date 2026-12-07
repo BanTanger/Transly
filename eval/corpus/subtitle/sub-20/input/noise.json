@@ -1,0 +1,6 @@
+{
+  "snr_db": 10,
+  "clean_source": "input/clean-sub-20.wav",
+  "mix": "deterministic additive noise at fixed 10 dB SNR",
+  "status": "pending_contribution"
+}

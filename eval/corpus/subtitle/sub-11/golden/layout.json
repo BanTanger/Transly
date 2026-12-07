@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-11-c01",
+      "segment_id": "sub-11-s01",
+      "start_ms": 900,
+      "end_ms": 8100,
+      "source_text": "Mira, the archive closes at six, and Theo still has the only key, so we should call him before the front desk starts its evening shift, the guard locks the west corridor and the reading room lights go off.",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        7800,
+        8400
+      ]
+    },
+    {
+      "cue_id": "sub-11-c02",
+      "segment_id": "sub-11-s02",
+      "start_ms": 8900,
+      "end_ms": 14900,
+      "source_text": "Right, June. I will call Theo now.",
+      "allowed_start_ms": [
+        8600,
+        9200
+      ],
+      "allowed_end_ms": [
+        14600,
+        15200
+      ]
+    },
+    {
+      "cue_id": "sub-11-c03",
+      "segment_id": "sub-11-s03",
+      "start_ms": 15700,
+      "end_ms": 22750,
+      "source_text": "Mira, tell Theo to bring the blue folder.",
+      "allowed_start_ms": [
+        15400,
+        16000
+      ],
+      "allowed_end_ms": [
+        22450,
+        23050
+      ]
+    },
+    {
+      "cue_id": "sub-11-c04",
+      "segment_id": "sub-11-s04",
+      "start_ms": 23550,
+      "end_ms": 29250,
+      "source_text": "June, he knows about the folder.",
+      "allowed_start_ms": [
+        23250,
+        23850
+      ],
+      "allowed_end_ms": [
+        28950,
+        29550
+      ]
+    },
+    {
+      "cue_id": "sub-11-c05",
+      "segment_id": "sub-11-s05",
+      "start_ms": 30050,
+      "end_ms": 35900,
+      "source_text": "Mira, I still want to remind him.",
+      "allowed_start_ms": [
+        29750,
+        30350
+      ],
+      "allowed_end_ms": [
+        35600,
+        36200
+      ]
+    },
+    {
+      "cue_id": "sub-11-c06",
+      "segment_id": "sub-11-s06",
+      "start_ms": 36700,
+      "end_ms": 43450,
+      "source_text": "Fine. Theo, June says bring the folder.",
+      "allowed_start_ms": [
+        36400,
+        37000
+      ],
+      "allowed_end_ms": [
+        43150,
+        43750
+      ]
+    },
+    {
+      "cue_id": "sub-11-c07",
+      "segment_id": "sub-11-s07",
+      "start_ms": 44250,
+      "end_ms": 51450,
+      "source_text": "Thank you, Mira. June, are you coming too?",
+      "allowed_start_ms": [
+        43950,
+        44550
+      ],
+      "allowed_end_ms": [
+        51150,
+        51750
+      ]
+    },
+    {
+      "cue_id": "sub-11-c08",
+      "segment_id": "sub-11-s08",
+      "start_ms": 52250,
+      "end_ms": 59450,
+      "source_text": "Yes, Theo. June and Mira will meet you at the desk.",
+      "allowed_start_ms": [
+        51950,
+        52550
+      ],
+      "allowed_end_ms": [
+        59150,
+        59750
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-11-c01",
+        "start_ms": 900,
+        "end_ms": 8100,
+        "lines": [
+          "Mira, the archive closes at six, and Theo still has the only key, so we should call him before the front desk starts its evening shift, the guard locks the west corridor and the reading room lights go off."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-11-c02",
+        "start_ms": 8900,
+        "end_ms": 14900,
+        "lines": [
+          "Right, June. I will call Theo now."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-11-c03",
+        "start_ms": 15700,
+        "end_ms": 22750,
+        "lines": [
+          "Mira, tell Theo to bring the blue folder."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-11-c04",
+        "start_ms": 23550,
+        "end_ms": 29250,
+        "lines": [
+          "June, he knows about the folder."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-11-c05",
+        "start_ms": 30050,
+        "end_ms": 35900,
+        "lines": [
+          "Mira, I still want to remind him."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-11-c06",
+        "start_ms": 36700,
+        "end_ms": 43450,
+        "lines": [
+          "Fine. Theo, June says bring the folder."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-11-c07",
+        "start_ms": 44250,
+        "end_ms": 51450,
+        "lines": [
+          "Thank you, Mira. June, are you coming too?"
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      },
+      {
+        "cue_id": "sub-11-c08",
+        "start_ms": 52250,
+        "end_ms": 59450,
+        "lines": [
+          "Yes, Theo. June and Mira will meet you at the desk."
+        ],
+        "cps_limit": 20,
+        "line_char_limit": 42
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-11-c01",
+        "start_ms": 900,
+        "end_ms": 8100,
+        "lines": [
+          "Mira, the archive closes at six, and Theo still has the only key, so we should call him before the front desk starts its evening shift, the guard locks the west corridor and the reading room lights go off.",
+          "米拉，档案馆六点关门，西奥还有唯一的钥匙，所以我们得在前台开始晚班、保安锁上西廊之前给他打电话。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-11-c02",
+        "start_ms": 8900,
+        "end_ms": 14900,
+        "lines": [
+          "Right, June. I will call Theo now.",
+          "对，琼。我现在就给西奥打电话。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-11-c03",
+        "start_ms": 15700,
+        "end_ms": 22750,
+        "lines": [
+          "Mira, tell Theo to bring the blue folder.",
+          "米拉，告诉西奥带上蓝色文件夹。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-11-c04",
+        "start_ms": 23550,
+        "end_ms": 29250,
+        "lines": [
+          "June, he knows about the folder.",
+          "琼，他知道文件夹的事。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-11-c05",
+        "start_ms": 30050,
+        "end_ms": 35900,
+        "lines": [
+          "Mira, I still want to remind him.",
+          "米拉，我还是想提醒他一下。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-11-c06",
+        "start_ms": 36700,
+        "end_ms": 43450,
+        "lines": [
+          "Fine. Theo, June says bring the folder.",
+          "好吧。西奥，琼说带上文件夹。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-11-c07",
+        "start_ms": 44250,
+        "end_ms": 51450,
+        "lines": [
+          "Thank you, Mira. June, are you coming too?",
+          "谢谢你，米拉。琼，你也来吗？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-11-c08",
+        "start_ms": 52250,
+        "end_ms": 59450,
+        "lines": [
+          "Yes, Theo. June and Mira will meet you at the desk.",
+          "是的，西奥。琼和米拉会在前台等你。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

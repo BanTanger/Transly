@@ -1,0 +1,368 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "family",
+    "role",
+    "origin",
+    "architecture",
+    "runtime",
+    "runtime_build",
+    "format",
+    "quant",
+    "files",
+    "size_bytes",
+    "aggregate_sha256",
+    "license",
+    "minimum_hardware",
+    "chat_template",
+    "entrypoint",
+    "dependencies"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,95}$"
+    },
+    "family": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 96
+    },
+    "role": {
+      "enum": [
+        "translate",
+        "asr",
+        "ocr",
+        "detect",
+        "inpaint"
+      ]
+    },
+    "origin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "repo",
+        "revision",
+        "provenance"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "huggingface",
+            "modelscope",
+            "local"
+          ]
+        },
+        "repo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provenance": {
+          "enum": [
+            "catalog",
+            "user_verified"
+          ]
+        }
+      }
+    },
+    "architecture": {
+      "type": "string",
+      "minLength": 1
+    },
+    "runtime": {
+      "enum": [
+        "llama.cpp",
+        "sherpa-onnx",
+        "whisper.cpp",
+        "ctranslate2",
+        "transformers",
+        "onnxruntime",
+        "torchscript"
+      ]
+    },
+    "runtime_build": {
+      "type": "string",
+      "minLength": 1
+    },
+    "format": {
+      "enum": [
+        "gguf",
+        "whisper-ggml",
+        "onnx",
+        "ctranslate2",
+        "safetensors",
+        "torchscript"
+      ]
+    },
+    "quant": {
+      "enum": [
+        "Q4_K_M",
+        "Q4_K_S",
+        "IQ4_XS",
+        "Q5_0",
+        "Q8_0",
+        "int8",
+        "int8_float16",
+        "fp16",
+        "fp32"
+      ]
+    },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/file"
+      }
+    },
+    "size_bytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "aggregate_sha256": {
+      "$ref": "#/$defs/hash"
+    },
+    "entrypoint": {
+      "type": "string",
+      "minLength": 1
+    },
+    "dependencies": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "license": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code_id",
+        "weights_id",
+        "text_path",
+        "text_sha256",
+        "source_url",
+        "requires_acceptance",
+        "restrictions"
+      ],
+      "properties": {
+        "code_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "weights_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text_sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "source_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "requires_acceptance": {
+          "type": "boolean"
+        },
+        "restrictions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "minimum_hardware": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "os",
+          "arch",
+          "backend",
+          "ram_bytes",
+          "available_ram_bytes",
+          "device_budget_bytes",
+          "ctx_limit",
+          "cpu_features"
+        ],
+        "properties": {
+          "os": {
+            "enum": [
+              "macos",
+              "windows"
+            ]
+          },
+          "arch": {
+            "enum": [
+              "aarch64",
+              "x86_64"
+            ]
+          },
+          "backend": {
+            "enum": [
+              "metal",
+              "cuda",
+              "vulkan",
+              "rocm",
+              "cpu"
+            ]
+          },
+          "ram_bytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "available_ram_bytes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "device_budget_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ctx_limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cpu_features": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "enum": [
+                "avx2",
+                "neon"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "chat_template": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "template_id",
+        "sha256",
+        "thinking",
+        "max_context_tokens"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "none",
+            "embedded_verified",
+            "bundled"
+          ]
+        },
+        "template_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/hash"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "thinking": {
+          "enum": [
+            "off",
+            "not_applicable"
+          ]
+        },
+        "max_context_tokens": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  },
+  "$defs": {
+    "hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "kind",
+        "sha256",
+        "size_bytes",
+        "shard_index",
+        "shard_count",
+        "sources"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180,
+          "pattern": "^[\\u0020-\\u007E]+$"
+        },
+        "kind": {
+          "enum": [
+            "weights",
+            "config",
+            "tokenizer",
+            "vocabulary",
+            "license",
+            "template"
+          ]
+        },
+        "sha256": {
+          "$ref": "#/$defs/hash"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "shard_index": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "shard_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sources": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "format": "uri"
+          }
+        }
+      }
+    }
+  }
+}

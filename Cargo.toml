@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = [
+    "src-tauri",
+    "crates/core",
+    "crates/capture",
+    "crates/runtime",
+    "crates/store",
+    "tools/driver",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.84"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = { version = "0.8", features = ["uuid1", "chrono"] }
+sha2 = "0.10"
+uuid = { version = "1", features = ["v7", "serde"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+backtrace = "0.3"
+thiserror = "2"
+tempfile = "3"
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "stream", "system-proxy"] }
+libc = "0.2"
+fs2 = "0.4"
+rustix = { version = "1", features = ["fs"] }
+url = "2"
+base64 = "0.22"
+unicode-normalization = "0.1"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_Storage_FileSystem"] }

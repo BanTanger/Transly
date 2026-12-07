@@ -1,0 +1,40 @@
+[package]
+name = "transly-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Transly desktop shell: Tauri commands, windows, tray and pipeline assembly"
+
+[lib]
+name = "transly_app"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+unicode-normalization.workspace = true
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
+transly-core = { path = "../crates/core" }
+transly-capture = { path = "../crates/capture" }
+transly-runtime = { path = "../crates/runtime" }
+transly-store = { path = "../crates/store" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+sha2.workspace = true
+chrono.workspace = true
+fs2.workspace = true
+backtrace.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSEvent", "NSPasteboard", "NSBitmapImageRep", "block2"] }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSDictionary"] }
+block2 = "0.6"
+
+[dev-dependencies]
+tempfile.workspace = true
+# The app is the shipped binary; its tests still drive the scriptable capture
+# platform, which only exists behind the capture crate's `fixture` feature.
+transly-capture = { path = "../crates/capture", features = ["fixture"] }

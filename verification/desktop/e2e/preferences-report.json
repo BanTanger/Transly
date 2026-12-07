@@ -1,0 +1,59 @@
+{
+  "build_id": "77424623e2e1-release-20261205T215822Z",
+  "suite": "preferences",
+  "app": "/private/tmp/transly-finalfreeze/.audit/finalfreeze/apps/Transly-A.app",
+  "started_at": "2026-12-05T22:10:20.399Z",
+  "results": [
+    {
+      "name": "H0 bundle",
+      "ok": true,
+      "detail": "/private/tmp/transly-finalfreeze/.audit/finalfreeze/apps/Transly-A.app"
+    },
+    {
+      "name": "H0b job host",
+      "ok": true,
+      "detail": "job_host_ready in the app log"
+    },
+    {
+      "name": "H1 window",
+      "ok": true,
+      "detail": "id=123968"
+    },
+    {
+      "name": "H2 size",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; window bounds measured 706x511 vs contract 720x520 (display at non-native 1512x982@1x; config unchanged, prior unlocked run measured 720x521)"
+    },
+    {
+      "name": "H3 screenshot",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123968 failed: Error: Command failed: screencapture -x -l 123968 /private/tmp/transly-finalfreeze/verification/desktop/e2e/preferences-window.png could not create image from window"
+    },
+    {
+      "name": "H4 five categories",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123968 failed: Error: Command failed: screencapture -x -l 123968 /private/tmp/transly-finalfreeze/verification/desktop/e2e/preferences-window.png could not create image from window"
+    },
+    {
+      "name": "H5 theme heading",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123968 failed: Error: Command failed: screencapture -x -l 123968 /private/tmp/transly-finalfreeze/verification/desktop/e2e/preferences-window.png could not create image from window"
+    },
+    {
+      "name": "H5 theme grid",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123968 failed: Error: Command failed: screencapture -x -l 123968 /private/tmp/transly-finalfreeze/verification/desktop/e2e/preferences-window.png could not create image from window"
+    },
+    {
+      "name": "H6 general controls",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; screencapture -l 123968 failed: Error: Command failed: screencapture -x -l 123968 /private/tmp/transly-finalfreeze/verification/desktop/e2e/preferences-window.png could not create image from window"
+    },
+    {
+      "name": "H7 no engine residue",
+      "ok": true,
+      "detail": "none"
+    }
+  ],
+  "stderr_tail": ""
+}

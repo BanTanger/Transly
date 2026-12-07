@@ -1,0 +1,678 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { mountLauncher, type LauncherMountContext } from "../../src/features/launcher/mount";
+import { launcherOverlays, type OverlaySpec } from "../../src/app/launcher-overlays";
+import type { MountContext, Unmount } from "../../src/app/mount-contract";
+import type { Settings, Theme } from "../../src/generated/types";
+import type { SettingsClient } from "../../src/ipc/settings-client";
+import type { ProviderClient } from "../../src/ipc/provider-client";
+import { createGlossaryClient } from "../../src/ipc/glossary-client";
+import { createHistoryClient } from "../../src/ipc/history-client";
+import { createIpc } from "../../src/ipc/adapter";
+import { createSourceClient } from "../../src/ipc/source-client";
+import { ok } from "../../src/ipc/envelope";
+import { FakeTransport } from "../ipc/fake-transport";
+import {
+  DOCUMENT_ID,
+  JOB_ID,
+  makeDocumentSummary,
+  makeJobEvent,
+  makeJobSummary,
+  makeSegmentSummary,
+} from "../ipc/fixtures";
+import { defaultSettings } from "../contracts/default-settings.generated";
+
+function context(
+  root: HTMLElement,
+  ipc: MountContext["ipc"],
+  settings: SettingsClient,
+  overlays?: readonly OverlaySpec[],
+  sources?: MountContext["sources"],
+): LauncherMountContext {
+  const unused = async (): Promise<never> => {
+    throw new Error("unused");
+  };
+  const providers: ProviderClient = {
+    list: unused,
+    get: unused,
+    upsert: unused,
+    setSecret: unused,
+    clearSecret: unused,
+    test: unused,
+  };
+  return {
+    root,
+    ipc,
+    settings,
+    providers,
+    openPreferences: async () => {},
+    windowLabel: "launcher",
+    title: "Transly",
+    ...(overlays === undefined ? {} : { overlays }),
+    ...(sources === undefined ? {} : { sources }),
+  };
+}
+
+interface Harness {
+  transport: FakeTransport;
+  root: HTMLElement;
+  unmount: Unmount;
+}
+
+/** `setup` registers command handlers before the feature mounts and fetches the job list. */
+function mount(
+  setup: (transport: FakeTransport) => void,
+  options: { readonly sources?: boolean } = {},
+): Harness {
+  const transport = new FakeTransport();
+  setup(transport);
+  const root = document.createElement("div");
+  const ipc = createIpc(transport);
+  const settings: SettingsClient = {
+    get: async () => defaultSettings as Settings,
+    set: async (value) => value,
+    reset: async () => defaultSettings as Settings,
+  };
+  const sources = options.sources === true ? createSourceClient(transport) : undefined;
+  const unmount = mountLauncher(context(root, ipc, settings, undefined, sources));
+  return { transport, root, unmount };
+}
+
+function scriptReadHandlers(transport: FakeTransport): void {
+  transport.on("get_document", () => ok(makeDocumentSummary({ revision: 4 })));
+  transport.on("list_segments", () =>
+    ok({
+      document_id: DOCUMENT_ID,
+      document_revision: 4,
+      items: [makeSegmentSummary(0)],
+      next_cursor: null,
+    }),
+  );
+  transport.on("desktop_subscribe", () =>
+    ok({ subscription_id: "sub-1", snapshot: makeJobSummary(), event_seq: 0 }),
+  );
+  transport.on("desktop_ack", () => ok(null));
+}
+
+function query<T extends Element>(root: HTMLElement, selector: string): T {
+  const element = root.querySelector<T>(selector);
+  if (element === null) throw new Error(`missing ${selector}`);
+  return element;
+}
+
+function runJobArgs(transport: FakeTransport): Readonly<Record<string, unknown>> {
+  const call = transport.calls.find((entry) => entry.command === "create_text_job");
+  if (call === undefined) throw new Error("create_text_job was not called");
+  return call.args;
+}
+
+function listJobsArgs(transport: FakeTransport): Readonly<Record<string, unknown>> {
+  const call = transport.calls.find((entry) => entry.command === "list_jobs");
+  if (call === undefined) throw new Error("list_jobs was not called");
+  return call.args;
+}
+
+afterEach(() => {
+  delete document.documentElement.dataset.theme;
+});
+
+describe("launcher surface", () => {
+  it("collapses and restores the right settings rail from the header", async () => {
+    const { root } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () =>
+        ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+      );
+      scriptReadHandlers(t);
+    });
+
+    const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
+    textarea.value = "こんにちは";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    await expect.poll(() => query<HTMLElement>(root, ".launcher").dataset["view"]).toBe("workspace");
+
+    const toggle = query<HTMLButtonElement>(root, '[data-testid="launcher-rail-toggle"]');
+    const workspace = query<HTMLElement>(root, ".launcher-workspace");
+    const rail = query<HTMLElement>(root, ".launcher-rail-right");
+    expect(toggle.hidden).toBe(false);
+    expect(rail.hidden).toBe(false);
+
+    toggle.click();
+    expect(workspace.dataset["rail"]).toBe("collapsed");
+    expect(rail.hidden).toBe(true);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+
+    toggle.click();
+    expect(workspace.dataset["rail"]).toBe("open");
+    expect(rail.hidden).toBe(false);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("collapses and restores the left task rail from its own head", async () => {
+    const { root } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () =>
+        ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+      );
+      scriptReadHandlers(t);
+    });
+
+    const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
+    textarea.value = "こんにちは";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    await expect.poll(() => query<HTMLElement>(root, ".launcher").dataset["view"]).toBe("workspace");
+
+    const workspace = query<HTMLElement>(root, ".launcher-workspace");
+    const collapse = query<HTMLButtonElement>(root, '[data-testid="workspace-rail-left-collapse"]');
+    const expand = query<HTMLButtonElement>(root, '[data-testid="workspace-rail-left-expand"]');
+    expect(workspace.dataset["railLeft"]).toBe("open");
+    expect(expand.hidden).toBe(true);
+
+    collapse.click();
+    expect(workspace.dataset["railLeft"]).toBe("collapsed");
+    expect(expand.hidden).toBe(false);
+    expect(collapse.getAttribute("aria-expanded")).toBe("false");
+
+    expand.click();
+    expect(workspace.dataset["railLeft"]).toBe("open");
+    expect(expand.hidden).toBe(true);
+    expect(collapse.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("makes the title bar the window drag region", () => {
+    const { root } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+    });
+    const header = query<HTMLElement>(root, "header.launcher-header");
+    // Tauri's injected script owns dragging and double-click maximize for a
+    // `data-tauri-drag-region`; the app must not also start its own drag.
+    expect(header.getAttribute("data-tauri-drag-region")).toBe("deep");
+  });
+
+  it("creates a text job with the exact argument shape and opens the document in the workspace", async () => {
+    const { transport, root, unmount } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () =>
+        ok(
+          makeJobSummary({
+            id: JOB_ID,
+            state: "running",
+            document_id: DOCUMENT_ID,
+            progress: { completed: 0, total: 1200, unit: "segment" },
+          }),
+        ),
+      );
+      scriptReadHandlers(t);
+    });
+
+    const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
+    textarea.value = "こんにちは";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+
+    const card = query<HTMLElement>(root, '[data-testid="job-card"]');
+    await expect.poll(() => card.dataset["state"]).toBe("running");
+    // Running a job moves the view into the workspace with the card in the center.
+    expect(query<HTMLElement>(root, ".launcher").dataset["view"]).toBe("workspace");
+    expect(card.hidden).toBe(false);
+
+    // Exact argument shape, no extra or missing keys.
+    const args = runJobArgs(transport);
+    expect(Object.keys(args).sort()).toEqual(["client_request_id", "options", "source_lang", "text"]);
+    expect(args["client_request_id"]).toEqual(expect.any(String));
+    expect(args["client_request_id"]).not.toBe("");
+    expect(args["text"]).toBe("こんにちは");
+    expect(args["source_lang"]).toBe("auto");
+    expect(args["options"]).toEqual({ target_lang: "zh-Hans" });
+
+    // The snapshot (0/1200) painted the progress row.
+    const progress = query<HTMLElement>(root, '[data-testid="job-progress"]');
+    expect(progress.textContent).toBe("0/1200");
+
+    // A progress event advances the projection and the card in one frame.
+    transport.latestChannel.emit(
+      makeJobEvent({ event_seq: 11, progress: { completed: 12, total: 1200, unit: "segment" } }),
+    );
+    await expect.poll(() => progress.textContent).toBe("12/1200");
+    await expect
+      .poll(() => transport.calls.some((call) => call.command === "desktop_ack"))
+      .toBe(true);
+
+    // Success mounts the result document in the workspace center.
+    transport.latestChannel.emit(
+      makeJobEvent({
+        event_seq: 12,
+        state: "succeeded",
+        progress: { completed: 1200, total: 1200, unit: "segment" },
+      }),
+    );
+    await expect.poll(() => root.querySelector('[data-testid="document-view"]')).not.toBeNull();
+    expect(card.hidden).toBe(true);
+    expect(query<HTMLElement>(root, ".launcher").dataset["view"]).toBe("workspace");
+    expect(root.querySelector('[data-testid="launcher-source-lang"]')).toBeNull();
+
+    unmount();
+  });
+
+  it("submits the composer from ⌘↵ like the button it prints", async () => {
+    const { transport, root, unmount } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () =>
+        ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+      );
+      scriptReadHandlers(t);
+    });
+
+    const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
+    textarea.value = "こんにちは";
+    textarea.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+
+    await expect.poll(() => transport.commands().includes("create_text_job")).toBe(true);
+    expect(runJobArgs(transport)["text"]).toBe("こんにちは");
+    unmount();
+  });
+
+  it("shows a video stage by its Chinese name, not the raw stage id", async () => {
+    const { transport, root, unmount } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () =>
+        ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+      );
+      scriptReadHandlers(t);
+    });
+
+    const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
+    textarea.value = "こんにちは";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    await expect
+      .poll(() => query<HTMLElement>(root, '[data-testid="job-card"]').dataset["state"])
+      .toBe("running");
+
+    transport.latestChannel.emit(makeJobEvent({ event_seq: 12, stage: "download_audio" }));
+    await expect
+      .poll(() => query<HTMLElement>(root, '[data-testid="job-stage"]').textContent)
+      .toBe("下载音频");
+    unmount();
+  });
+
+  it("sends a pasted video link to the video pipeline instead of translating the URL", async () => {
+    const url =
+      "https://www.bilibili.com/video/BV1Wb1czGEh2/?spm_id_from=333.1387.homepage.video_card.click";
+    const { transport, root, unmount } = mount(
+      (t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+        t.on("create_job", () =>
+          ok(makeJobSummary({ id: JOB_ID, pipeline: "video_link", stage: "probe_media" })),
+        );
+        scriptReadHandlers(t);
+      },
+      { sources: true },
+    );
+
+    const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
+    textarea.value = url;
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+
+    await expect
+      .poll(() => transport.calls.some((call) => call.command === "create_job"))
+      .toBe(true);
+    const call = transport.calls.find((entry) => entry.command === "create_job");
+    if (call === undefined) throw new Error("create_job was not called");
+    expect(call.args["pipeline"]).toBe("video_link");
+    expect(call.args["input_ref"]).toEqual({
+      type: "video",
+      url,
+      browser: "none",
+      profile_ref: "none",
+      media_path: null,
+    });
+    expect(call.args["source_lang"]).toBe("auto");
+    expect(call.args["options"]).toEqual({ target_lang: "zh-Hans" });
+    expect(transport.calls.some((entry) => entry.command === "create_text_job")).toBe(false);
+    expect(textarea.value).toBe("");
+    unmount();
+  });
+
+  it("sends every other pasted link to the page pipeline", async () => {
+    const { transport, root, unmount } = mount(
+      (t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+        t.on("create_web_job", () =>
+          ok(makeJobSummary({ id: JOB_ID, pipeline: "web_link", stage: "resolve_link" })),
+        );
+        scriptReadHandlers(t);
+      },
+      { sources: true },
+    );
+
+    const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
+    textarea.value = "https://example.com/slow-mornings";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+
+    await expect
+      .poll(() => transport.calls.some((call) => call.command === "create_web_job"))
+      .toBe(true);
+    const call = transport.calls.find((entry) => entry.command === "create_web_job");
+    if (call === undefined) throw new Error("create_web_job was not called");
+    expect(call.args["url"]).toBe("https://example.com/slow-mornings");
+    expect(transport.calls.some((entry) => entry.command === "create_text_job")).toBe(false);
+    unmount();
+  });
+
+  it("never renders success after cancel, including a late succeeded event", async () => {
+    const { transport, root, unmount } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () =>
+        ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+      );
+      t.on("cancel_job", () => ok(makeJobSummary({ id: JOB_ID, state: "cancelling" })));
+      scriptReadHandlers(t);
+    });
+
+    query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "文本";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+
+    const card = query<HTMLElement>(root, '[data-testid="job-card"]');
+    await expect.poll(() => card.dataset["state"]).toBe("running");
+
+    query<HTMLButtonElement>(root, '[data-testid="job-cancel"]').click();
+    // The card flips to 取消中 before any canonical event arrives.
+    expect(card.dataset["state"]).toBe("cancelling");
+
+    // A late success event advances progress but must not paint "succeeded".
+    transport.latestChannel.emit(
+      makeJobEvent({
+        event_seq: 20,
+        state: "succeeded",
+        progress: { completed: 1200, total: 1200, unit: "segment" },
+      }),
+    );
+    const progress = query<HTMLElement>(root, '[data-testid="job-progress"]');
+    await expect.poll(() => progress.textContent).toBe("1200/1200");
+    expect(card.dataset["state"]).toBe("cancelling");
+    expect(root.querySelector('[data-testid="document-view"]')).toBeNull();
+
+    // The canonical cancellation arrives and pins 已取消.
+    transport.latestChannel.emit(
+      makeJobEvent({
+        event_seq: 21,
+        state: "cancelled",
+        progress: { completed: 1200, total: 1200, unit: "segment" },
+      }),
+    );
+    await expect.poll(() => card.dataset["state"]).toBe("cancelled");
+
+    unmount();
+  });
+
+  it("pages more than 100 segments page by page and never duplicates rows", async () => {
+    const cursors = ["", "c1", "c2"];
+    const pages: Record<string, number[]> = {
+      "": Array.from({ length: 50 }, (_, index) => index),
+      c1: Array.from({ length: 50 }, (_, index) => 50 + index),
+      c2: Array.from({ length: 20 }, (_, index) => 100 + index),
+    };
+    const { root, unmount } = mount((t) => {
+      t.on("list_jobs", () =>
+        ok({
+          items: [makeJobSummary({ id: JOB_ID, document_id: DOCUMENT_ID, state: "succeeded" })],
+          next_cursor: null,
+        }),
+      );
+      t.on("get_document", () => ok(makeDocumentSummary({ revision: 4, segment_count: 120 })));
+      t.on("list_segments", (args) => {
+        const cursor = (args["cursor"] as string | null) ?? "";
+        const index = cursors.indexOf(cursor);
+        const next = index >= 0 && index + 1 < cursors.length ? (cursors[index + 1] ?? null) : null;
+        return ok({
+          document_id: DOCUMENT_ID,
+          document_revision: Number(args["document_revision"] ?? 4),
+          items: (pages[cursor] ?? []).map((ordinal) => makeSegmentSummary(ordinal)),
+          next_cursor: next,
+        });
+      });
+      t.on("desktop_ack", () => ok(null));
+    });
+
+    await expect
+      .poll(() => root.querySelectorAll('[data-testid="home-task"]').length)
+      .toBe(1);
+
+    query<HTMLElement>(root, '[data-testid="home-task"]').click();
+    await expect
+      .poll(() => root.querySelectorAll('[data-testid="segment-row"]').length)
+      .toBe(50);
+
+    const more = query<HTMLButtonElement>(root, '[data-testid="document-more"]');
+    more.click();
+    await expect
+      .poll(() => root.querySelectorAll('[data-testid="segment-row"]').length)
+      .toBe(100);
+
+    more.click();
+    await expect
+      .poll(() => root.querySelectorAll('[data-testid="segment-row"]').length)
+      .toBe(120);
+
+    const ids = [...root.querySelectorAll<HTMLElement>('[data-testid="segment-row"]')].map(
+      (row) => row.dataset["segmentId"],
+    );
+    expect(new Set(ids).size).toBe(120);
+    expect(more.hidden).toBe(true);
+
+    unmount();
+  });
+
+  it("lists every known job on the home and opens the clicked task in the workspace", async () => {
+    const { transport, root, unmount } = mount((t) => {
+      t.on("list_jobs", () =>
+        ok({
+          items: Array.from({ length: 8 }, (_, index) =>
+            makeJobSummary({ id: `job-${index}`, document_id: DOCUMENT_ID, state: "succeeded" }),
+          ),
+          next_cursor: null,
+        }),
+      );
+      t.on("get_document", () => ok(makeDocumentSummary({ revision: 4 })));
+      t.on("list_segments", () =>
+        ok({
+          document_id: DOCUMENT_ID,
+          document_revision: 4,
+          items: [makeSegmentSummary(0)],
+          next_cursor: null,
+        }),
+      );
+      t.on("desktop_ack", () => ok(null));
+    });
+
+    await expect
+      .poll(() => root.querySelectorAll('[data-testid="home-task"]').length)
+      .toBe(8);
+    // The full list is requested, not the old three-card preview.
+    expect(listJobsArgs(transport)).toEqual({ limit: 100 });
+    expect(query<HTMLElement>(root, ".launcher-tasks-count").textContent).toBe("8 条");
+    expect(root.querySelectorAll('[data-testid="history-item"]').length).toBe(0);
+    expect(root.querySelectorAll(".launcher-recent-card").length).toBe(0);
+
+    const items = [...root.querySelectorAll<HTMLElement>('[data-testid="home-task"]')];
+    for (const item of items) {
+      expect(item.querySelector(".launcher-task-meta")?.textContent).toBeTruthy();
+      expect(item.querySelector(".launcher-task-title")?.textContent).toBeTruthy();
+      expect(item.querySelector("svg")).not.toBeNull();
+      expect(item.querySelector(".launcher-task-state")?.textContent).toBeTruthy();
+    }
+
+    items[0]?.click();
+    await expect
+      .poll(() => query<HTMLElement>(root, ".launcher").dataset["view"])
+      .toBe("workspace");
+    await expect
+      .poll(() => root.querySelectorAll('[data-testid="workspace-task"]').length)
+      .toBe(8);
+    const selected = query<HTMLElement>(root, '[data-testid="workspace-task"][aria-current="true"]');
+    expect(selected.dataset["jobId"]).toBe("job-0");
+    expect(selected.classList.contains("is-selected")).toBe(true);
+
+    unmount();
+  });
+
+  it("refuses empty text without issuing a command", async () => {
+    const { transport, root, unmount } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+    });
+
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+
+    const error = query<HTMLElement>(root, ".launcher-error");
+    await expect.poll(() => error.hidden).toBe(false);
+    expect(error.textContent).toContain("请输入");
+    expect(transport.commands()).not.toContain("create_text_job");
+
+    unmount();
+  });
+
+  it("mounts wired overlays and keeps history on ⌘J", () => {
+    const transport = new FakeTransport()
+      .on("list_jobs", () => ok({ items: [], next_cursor: null }))
+      .on("glossary_list", () => ok({ items: [] }))
+      .on("history_list", () => ok({ items: [] }));
+    const root = document.createElement("div");
+    const ipc = createIpc(transport);
+    const settings: SettingsClient = {
+      get: async () => defaultSettings as Settings,
+      set: async (value) => value,
+      reset: async () => defaultSettings as Settings,
+    };
+    const launcherContext: LauncherMountContext = {
+      ...context(root, ipc, settings),
+      overlays: launcherOverlays({
+        glossary: createGlossaryClient(transport),
+        history: createHistoryClient(transport),
+      }),
+    };
+    const unmount = mountLauncher(launcherContext);
+
+    expect(root.querySelector('[data-testid="launcher-glossary-toggle"]')).toBeNull();
+    expect(root.querySelector(".launcher-demo-badge")).toBeNull();
+    expect(root.querySelector('[data-testid="launcher-history"]')).not.toBeNull();
+    // The home no longer carries the UI-language chip.
+    expect(root.querySelector(".launcher-lang-chip")).toBeNull();
+    const glossarySection = query<HTMLElement>(root, '[data-testid="launcher-glossary"]');
+    const historySection = query<HTMLElement>(root, '[data-testid="launcher-history-panel"]');
+    expect(glossarySection.hidden).toBe(true);
+    expect(historySection.hidden).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true }));
+    expect(historySection.hidden).toBe(false);
+    expect(glossarySection.hidden).toBe(true);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true }));
+    expect(historySection.hidden).toBe(true);
+
+    unmount();
+  });
+
+  it("renders no overlay when the host wires no client", () => {
+    const { root, unmount } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+    });
+
+    expect(root.querySelector('[data-testid="launcher-history-panel"]')).toBeNull();
+    expect(root.querySelector('[data-testid="launcher-glossary"]')).toBeNull();
+    expect(query<HTMLButtonElement>(root, '[data-testid="launcher-history"]').hidden).toBe(true);
+
+    unmount();
+  });
+
+  it("opens the wired history overlay from the keyboard", () => {
+    const transport = new FakeTransport()
+      .on("list_jobs", () => ok({ items: [], next_cursor: null }))
+      .on("history_list", () => ok({ items: [] }));
+    const root = document.createElement("div");
+    const ipc = createIpc(transport);
+    const settings: SettingsClient = {
+      get: async () => defaultSettings as Settings,
+      set: async (value) => value,
+      reset: async () => defaultSettings as Settings,
+    };
+    const unmount = mountLauncher({
+      ...context(root, ipc, settings),
+      overlays: launcherOverlays({ history: createHistoryClient(transport) }),
+    });
+
+    expect(root.querySelector('[data-testid="launcher-glossary"]')).toBeNull();
+    expect(root.querySelector('[data-testid="launcher-history"]')).not.toBeNull();
+    const historySection = query<HTMLElement>(root, '[data-testid="launcher-history-panel"]');
+    expect(historySection.hidden).toBe(true);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true }));
+    expect(historySection.hidden).toBe(false);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "j", metaKey: true }));
+    expect(historySection.hidden).toBe(true);
+
+    unmount();
+  });
+
+  it("opens history from the header clock and keeps settings on the header sliders", () => {
+    const transport = new FakeTransport().on("list_jobs", () =>
+      ok({ items: [], next_cursor: null }),
+    );
+    const root = document.createElement("div");
+    const ipc = createIpc(transport);
+    const settings: SettingsClient = {
+      get: async () => defaultSettings as Settings,
+      set: async (value) => value,
+      reset: async () => defaultSettings as Settings,
+    };
+    const openPreferences = vi.fn(async () => {});
+    const unmount = mountLauncher({
+      ...context(root, ipc, settings, launcherOverlays({ history: { list: async () => [] } })),
+      openPreferences,
+    });
+
+    const historyButton = query<HTMLButtonElement>(root, '[data-testid="launcher-history"]');
+    expect(historyButton.hidden).toBe(false);
+    expect(historyButton.getAttribute("aria-label")).toBe("历史");
+    const historySection = query<HTMLElement>(root, '[data-testid="launcher-history-panel"]');
+    expect(historySection.hidden).toBe(true);
+
+    historyButton.click();
+    expect(historySection.hidden).toBe(false);
+    historyButton.click();
+    expect(historySection.hidden).toBe(true);
+
+    const settingsButton = query<HTMLButtonElement>(root, '[data-testid="launcher-settings"]');
+    expect(settingsButton.getAttribute("aria-label")).toBe("设置");
+    settingsButton.click();
+    expect(openPreferences).toHaveBeenCalledTimes(1);
+
+    unmount();
+  });
+
+  it("applies the saved theme and refreshes it when the launcher regains focus", async () => {
+    let theme: Theme = "liquid";
+    const transport = new FakeTransport().on("list_jobs", () =>
+      ok({ items: [], next_cursor: null }),
+    );
+    const root = document.createElement("div");
+    const settings: SettingsClient = {
+      get: async () => ({ ...defaultSettings, theme }) as Settings,
+      set: async (value) => value,
+      reset: async () => defaultSettings as Settings,
+    };
+    const unmount = mountLauncher(context(root, createIpc(transport), settings));
+
+    await expect.poll(() => document.documentElement.dataset.theme).toBe("liquid");
+
+    theme = "paper";
+    window.dispatchEvent(new Event("focus"));
+    await expect.poll(() => document.documentElement.dataset.theme).toBe("paper");
+
+    unmount();
+  });
+});

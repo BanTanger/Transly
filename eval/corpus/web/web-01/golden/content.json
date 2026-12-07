@@ -1,0 +1,277 @@
+{
+  "segments": [
+    {
+      "segment_id": "web-01-s01",
+      "source_text": "市立図書館の開館時間が変わります",
+      "translations": [
+        "市立图书馆的开馆时间将有所调整"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-01-s02",
+      "source_text": "市立図書館は来月から、平日の開館時間を午前九時から午後八時までに延長します。佐藤さんによると、夜間の利用を望む声が昨年から増えていたということです。",
+      "translations": [
+        "市立图书馆将从下个月起，把工作日的开馆时间延长为上午九点到晚上八点。据佐藤女士介绍，希望夜间使用的意见从去年开始增多。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-01-s03",
+      "source_text": "館長の田中さんは、学生と仕事帰りの利用者が増えることを期待していると話しました。田中さんは「静かに勉強できる場所を長く提供したい」と説明しました。",
+      "translations": [
+        "馆长田中先生说，期待学生和下班后来馆的人增加。田中先生解释说：“我们希望更长时间地提供可以安静学习的地方。”"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-01-s04",
+      "source_text": "土曜日と日曜日はこれまで通り午後六時に閉館します。祝日は開館しますが、整理日は休館します。",
+      "translations": [
+        "周六和周日仍按以往下午六点闭馆。节假日开馆，整理日休馆。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-01-s05",
+      "source_text": "利用者カードの更新は受付で行えます。混雑を避けるため、平日の午前中に来館することをおすすめします。",
+      "translations": [
+        "借阅证的更新可在一楼服务台办理。为避免拥挤，建议在工作日上午来馆。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-01-s06",
+      "source_text": "詳しい日程は館内の掲示と公式サイトでお知らせします。問い合わせは受付の佐藤さんまでお願いします。",
+      "translations": [
+        "详细日程将通过馆内告示和官方网站通知。咨询请联系服务台的佐藤女士。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-01-s07",
+      "source_text": "延長の対象は平日だけで、日曜日はこれまで通り午後五時に閉館します。夜間の警備は外部の会社に委託する予定で、職員の勤務時間も一部入れ替わります。",
+      "translations": [
+        "延长对象仅为工作日，周日仍按以往下午五点闭馆。夜间警卫视计划委托外部公司，职员的勤务时间也会部分调整。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-01-s08",
+      "source_text": "利用者からは歓迎の声が出ている一方で、夜間の帰り道が心配だという意見も届いています。市は駅までの道に街灯を増やす方針で、九月の議会に案を出す予定です。",
+      "translations": [
+        "使用者中既有欢迎的声音，也有人担心夜间回家的路。市里计划增加通往车站的道路照明，并将在九月议会提出方案。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-01-s09",
+      "source_text": "館長の田中さんは、開館時間だけでなく、返却期限の延長や一度に借りられる冊数の増加もあわせて検討していると説明しました。",
+      "translations": [
+        "馆长田中先生说明，不仅开馆时间，延长借阅期限和增加一次可借册数也在一并研究。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-01-s10",
+      "source_text": "館内には、小さな声で話せる予約制の部屋が二つあります。一回一時間までで、三人以上で利用する場合は前日までの申し込みが必要です。",
+      "translations": [
+        "馆内有两间可小声交谈的预约制房间。一次限一小时，三人以上使用需提前一天申请。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-01-s11",
+      "source_text": "新しい時間に合わせて、九月からは最寄りのバス停の時刻表も変わります。案内は正面入口と市の広報に掲載し、希望者には受付で印刷したものをお渡しします。",
+      "translations": [
+        "配合新的时间，九月起最近公交站的时刻表也会变化。通知将张贴在正门和市公报上，需要的可在服务台领取打印件。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-01-s12",
+      "source_text": "佐藤さんは、夜間の利用が増えれば職員を一人増やす必要があるとも話しています。市の担当者は、まず半年間の利用状況を見てから判断すると答えました。",
+      "translations": [
+        "佐藤女士还说，如果夜间使用增加，可能需要增加一名职员。市里的负责人回答说，先观察半年的使用情况再作判断。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-01-s13",
+      "source_text": "図書館の正面には、新しい時間を記した大きな掲示が九月一日から出ます。点字と英語の案内も同時に用意し、受付でも同じ内容を配ります。",
+      "translations": [
+        "图书馆正门将从九月一日起张贴写有新时间的大告示。同时准备盲文和英文指引，服务台也发放同样内容。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "web-01-s14",
+      "source_text": "休館日は毎月第二月曜日で、返却ポストは終日利用できます。返却された本は、翌朝に職員が確認してから棚に戻します。",
+      "translations": [
+        "休馆日为每月第二个周一，还书箱全天可用。归还的书由职员次日早晨确认后再放回书架。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "web_units": [
+    {
+      "unit_id": "web-01-title",
+      "segment_id": "web-01-s01",
+      "source_text": "市立図書館の開館時間が変わります",
+      "label": "body",
+      "dom_path": "body/article/h1",
+      "ordinal": 0
+    },
+    {
+      "unit_id": "web-01-p02",
+      "segment_id": "web-01-s02",
+      "source_text": "市立図書館は来月から、平日の開館時間を午前九時から午後八時までに延長します。佐藤さんによると、夜間の利用を望む声が昨年から増えていたということです。",
+      "label": "body",
+      "dom_path": "body/article/p[1]",
+      "ordinal": 1
+    },
+    {
+      "unit_id": "web-01-p03",
+      "segment_id": "web-01-s03",
+      "source_text": "館長の田中さんは、学生と仕事帰りの利用者が増えることを期待していると話しました。田中さんは「静かに勉強できる場所を長く提供したい」と説明しました。",
+      "label": "body",
+      "dom_path": "body/article/p[2]",
+      "ordinal": 2
+    },
+    {
+      "unit_id": "web-01-p04",
+      "segment_id": "web-01-s04",
+      "source_text": "土曜日と日曜日はこれまで通り午後六時に閉館します。祝日は開館しますが、整理日は休館します。",
+      "label": "body",
+      "dom_path": "body/article/p[3]",
+      "ordinal": 3
+    },
+    {
+      "unit_id": "web-01-p05",
+      "segment_id": "web-01-s05",
+      "source_text": "利用者カードの更新は受付で行えます。混雑を避けるため、平日の午前中に来館することをおすすめします。",
+      "label": "body",
+      "dom_path": "body/article/p[4]",
+      "ordinal": 4
+    },
+    {
+      "unit_id": "web-01-p06",
+      "segment_id": "web-01-s06",
+      "source_text": "詳しい日程は館内の掲示と公式サイトでお知らせします。問い合わせは受付の佐藤さんまでお願いします。",
+      "label": "body",
+      "dom_path": "body/article/p[5]",
+      "ordinal": 5
+    },
+    {
+      "unit_id": "web-01-p07",
+      "segment_id": "web-01-s07",
+      "source_text": "延長の対象は平日だけで、日曜日はこれまで通り午後五時に閉館します。夜間の警備は外部の会社に委託する予定で、職員の勤務時間も一部入れ替わります。",
+      "label": "body",
+      "dom_path": "body/article/p[6]",
+      "ordinal": 6
+    },
+    {
+      "unit_id": "web-01-p08",
+      "segment_id": "web-01-s08",
+      "source_text": "利用者からは歓迎の声が出ている一方で、夜間の帰り道が心配だという意見も届いています。市は駅までの道に街灯を増やす方針で、九月の議会に案を出す予定です。",
+      "label": "body",
+      "dom_path": "body/article/p[7]",
+      "ordinal": 7
+    },
+    {
+      "unit_id": "web-01-p09",
+      "segment_id": "web-01-s09",
+      "source_text": "館長の田中さんは、開館時間だけでなく、返却期限の延長や一度に借りられる冊数の増加もあわせて検討していると説明しました。",
+      "label": "body",
+      "dom_path": "body/article/p[8]",
+      "ordinal": 8
+    },
+    {
+      "unit_id": "web-01-p10",
+      "segment_id": "web-01-s10",
+      "source_text": "館内には、小さな声で話せる予約制の部屋が二つあります。一回一時間までで、三人以上で利用する場合は前日までの申し込みが必要です。",
+      "label": "body",
+      "dom_path": "body/article/p[9]",
+      "ordinal": 9
+    },
+    {
+      "unit_id": "web-01-p11",
+      "segment_id": "web-01-s11",
+      "source_text": "新しい時間に合わせて、九月からは最寄りのバス停の時刻表も変わります。案内は正面入口と市の広報に掲載し、希望者には受付で印刷したものをお渡しします。",
+      "label": "body",
+      "dom_path": "body/article/p[10]",
+      "ordinal": 10
+    },
+    {
+      "unit_id": "web-01-p12",
+      "segment_id": "web-01-s12",
+      "source_text": "佐藤さんは、夜間の利用が増えれば職員を一人増やす必要があるとも話しています。市の担当者は、まず半年間の利用状況を見てから判断すると答えました。",
+      "label": "body",
+      "dom_path": "body/article/p[11]",
+      "ordinal": 11
+    },
+    {
+      "unit_id": "web-01-p13",
+      "segment_id": "web-01-s13",
+      "source_text": "図書館の正面には、新しい時間を記した大きな掲示が九月一日から出ます。点字と英語の案内も同時に用意し、受付でも同じ内容を配ります。",
+      "label": "body",
+      "dom_path": "body/article/p[12]",
+      "ordinal": 12
+    },
+    {
+      "unit_id": "web-01-p14",
+      "segment_id": "web-01-s14",
+      "source_text": "休館日は毎月第二月曜日で、返却ポストは終日利用できます。返却された本は、翌朝に職員が確認してから棚に戻します。",
+      "label": "body",
+      "dom_path": "body/article/p[13]",
+      "ordinal": 13
+    },
+    {
+      "unit_id": "nav-1",
+      "segment_id": null,
+      "source_text": "ホーム",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[1]",
+      "ordinal": 14
+    },
+    {
+      "unit_id": "nav-2",
+      "segment_id": null,
+      "source_text": "お知らせ",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[2]",
+      "ordinal": 15
+    },
+    {
+      "unit_id": "nav-3",
+      "segment_id": null,
+      "source_text": "アクセス",
+      "label": "boilerplate",
+      "dom_path": "body/nav/a[3]",
+      "ordinal": 16
+    },
+    {
+      "unit_id": "footer",
+      "segment_id": null,
+      "source_text": "市立図書館 〒160-0000 東京都新宿区",
+      "label": "boilerplate",
+      "dom_path": "body/footer/p",
+      "ordinal": 17
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "transly-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "test:e2e": "node tests/e2e-runner/host.mjs",
+    "preview": "vite preview",
+    "test:e2e:preferences": "node tests/e2e-runner/preferences.mjs",
+    "test:e2e:launcher": "node tests/e2e-runner/launcher.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "ajv": "8.17.1",
+    "ajv-formats": "3.0.1"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.1",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

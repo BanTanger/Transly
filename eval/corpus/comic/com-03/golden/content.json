@@ -1,0 +1,73 @@
+{
+  "segments": [
+    {
+      "segment_id": "com-03-s01",
+      "source_text": "雨、やんだね。",
+      "translations": [
+        "雨停了呢。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-03-b01",
+          "reading_order": 0,
+          "source_text": "雨、やんだね。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-03-s02",
+      "source_text": "まだ濡れてる。",
+      "translations": [
+        "还湿着。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-03-b02",
+          "reading_order": 1,
+          "source_text": "まだ濡れてる。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-03-s03",
+      "source_text": "傘、持ってきた？",
+      "translations": [
+        "带伞了吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-03-b03",
+          "reading_order": 2,
+          "source_text": "傘、持ってきた？",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-03-s04",
+      "source_text": "持ってきたよ。",
+      "translations": [
+        "带了。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-03-b04",
+          "reading_order": 3,
+          "source_text": "持ってきたよ。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": []
+}

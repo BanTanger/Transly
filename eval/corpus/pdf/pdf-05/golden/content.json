@@ -1,0 +1,175 @@
+{
+  "segments": [
+    {
+      "segment_id": "pdf-05-s01",
+      "source_text": "第一節では、調査の目的と範囲を述べる。",
+      "translations": [
+        "第一节说明调查的目的和范围。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-05-b01",
+          "reading_order": 0,
+          "source_text": "第一節では、調査の目的と範囲を述べる。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-05-s02",
+      "source_text": "第二節では、建物の現状を写真と図で示す。",
+      "translations": [
+        "第二节用照片和图示说明建筑的现状。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-05-b02",
+          "reading_order": 1,
+          "source_text": "第二節では、建物の現状を写真と図で示す。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-05-s03",
+      "source_text": "第三節では、修繕の優先順位を整理する。",
+      "translations": [
+        "第三节整理修缮的优先顺序。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-05-b03",
+          "reading_order": 2,
+          "source_text": "第三節では、修繕の優先順位を整理する。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-05-s04",
+      "source_text": "第四節では、費用の概算と工期を示す。",
+      "translations": [
+        "第四节给出费用的概算和工期。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-05-b04",
+          "reading_order": 3,
+          "source_text": "第四節では、費用の概算と工期を示す。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-05-s05",
+      "source_text": "第五節では、保存か解体かの判断基準を述べる。",
+      "translations": [
+        "第五节说明保存或拆除的判断标准。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-05-b05",
+          "reading_order": 4,
+          "source_text": "第五節では、保存か解体かの判断基準を述べる。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-05-s06",
+      "source_text": "第六節では、今後の調査予定をまとめる。",
+      "translations": [
+        "第六节汇总今后的调查计划。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-05-b06",
+          "reading_order": 5,
+          "source_text": "第六節では、今後の調査予定をまとめる。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-05-s07",
+      "source_text": "付録には、現地で撮影した写真を収める。",
+      "translations": [
+        "附录收录现场拍摄的照片。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-05-b07",
+          "reading_order": 6,
+          "source_text": "付録には、現地で撮影した写真を収める。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-05-s08",
+      "source_text": "付録の写真には、撮影日と場所を記録した。",
+      "translations": [
+        "附录照片记录了拍摄日期和地点。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-05-b08",
+          "reading_order": 7,
+          "source_text": "付録の写真には、撮影日と場所を記録した。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-05-s09",
+      "source_text": "本文の数値は、現地調査の記録に基づく。",
+      "translations": [
+        "正文中的数值基于现场调查记录。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-05-b09",
+          "reading_order": 8,
+          "source_text": "本文の数値は、現地調査の記録に基づく。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-05-s10",
+      "source_text": "引用した資料は、参考文献に一覧で示す。",
+      "translations": [
+        "引用的资料在参考文献中列出。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-05-b10",
+          "reading_order": 9,
+          "source_text": "引用した資料は、参考文献に一覧で示す。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": []
+}

@@ -2,6 +2,7 @@
 *.log
 .env
 .env.*
+!.env.example
 node_modules/
 dist/
 build/
@@ -12,3 +13,21 @@ target/
 __pycache__/
 *.pyc
 .venv/
+.audit/
+.pytest_cache/
+eval/eval-runs/*
+!eval/eval-runs/README.md
+!eval/eval-runs/.gitignore
+eval/baselines/*
+!eval/baselines/README.md
+!eval/baselines/.gitignore
+src-tauri/gen/
+.memsearch/
+.venv-build/
+transly-engine.spec
+packaging/build-manifest.json
+staging/llama/
+artifacts/
+
+# Local engine venv used by integration tests and packaging
+/engine/.venv

@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "sample_id": "sub-11",
+  "feature": "subtitle",
+  "status": "pending",
+  "checks": [
+    {
+      "scope": "transcript",
+      "status": "pending",
+      "reviewer": null,
+      "method": null,
+      "reviewed_at": null,
+      "golden_sha256": "c34180abaae26607c3bf9d19c6e3d60b0c75c151c86b5bb033f8067efb058787"
+    },
+    {
+      "scope": "timing_windows",
+      "status": "pending",
+      "reviewer": null,
+      "method": null,
+      "reviewed_at": null,
+      "golden_sha256": "c34180abaae26607c3bf9d19c6e3d60b0c75c151c86b5bb033f8067efb058787"
+    },
+    {
+      "scope": "reference_translations",
+      "status": "pending",
+      "reviewer": null,
+      "method": null,
+      "reviewed_at": null,
+      "golden_sha256": "c34180abaae26607c3bf9d19c6e3d60b0c75c151c86b5bb033f8067efb058787"
+    },
+    {
+      "scope": "layout_monolingual",
+      "status": "pending",
+      "reviewer": null,
+      "method": null,
+      "reviewed_at": null,
+      "golden_sha256": "c34180abaae26607c3bf9d19c6e3d60b0c75c151c86b5bb033f8067efb058787"
+    },
+    {
+      "scope": "layout_bilingual",
+      "status": "pending",
+      "reviewer": null,
+      "method": null,
+      "reviewed_at": null,
+      "golden_sha256": "c34180abaae26607c3bf9d19c6e3d60b0c75c151c86b5bb033f8067efb058787"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Transly 只在你明确开始截图、划词区域 OCR 或画面校准时读取屏幕内容。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Transly 只在你开始麦克风录制时读取音频，用于本地语音识别与翻译。</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Transly 只在你开始系统音频录制时读取所选应用的音频，用于本地语音识别与翻译。</string>
+	<key>NSInputMonitoringUsageDescription</key>
+	<string>Transly 的全局热键需要监听按键；只有“选中后显示”开启时才监听鼠标事件。</string>
+</dict>
+</plist>

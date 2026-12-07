@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-10-c01",
+      "segment_id": "sub-10-s01",
+      "start_ms": 900,
+      "end_ms": 4500,
+      "source_text": "エマ、明日の電車は八時十五分発だよ。",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        4200,
+        4800
+      ]
+    },
+    {
+      "cue_id": "sub-10-c02",
+      "segment_id": "sub-10-s02",
+      "start_ms": 5300,
+      "end_ms": 9350,
+      "source_text": "ノア、それは早すぎる。七時半に家を出るの？",
+      "allowed_start_ms": [
+        5000,
+        5600
+      ],
+      "allowed_end_ms": [
+        9050,
+        9650
+      ]
+    },
+    {
+      "cue_id": "sub-10-c03",
+      "segment_id": "sub-10-s03",
+      "start_ms": 10150,
+      "end_ms": 13900,
+      "source_text": "うん。エマの家から駅まで二十分かかる。",
+      "allowed_start_ms": [
+        9850,
+        10450
+      ],
+      "allowed_end_ms": [
+        13600,
+        14200
+      ]
+    },
+    {
+      "cue_id": "sub-10-c04",
+      "segment_id": "sub-10-s04",
+      "start_ms": 14700,
+      "end_ms": 18150,
+      "source_text": "分かった。ノア、切符はもう買った？",
+      "allowed_start_ms": [
+        14400,
+        15000
+      ],
+      "allowed_end_ms": [
+        17850,
+        18450
+      ]
+    },
+    {
+      "cue_id": "sub-10-c05",
+      "segment_id": "sub-10-s05",
+      "start_ms": 18950,
+      "end_ms": 21950,
+      "source_text": "二枚買ったよ。ユウの分も。",
+      "allowed_start_ms": [
+        18650,
+        19250
+      ],
+      "allowed_end_ms": [
+        21650,
+        22250
+      ]
+    },
+    {
+      "cue_id": "sub-10-c06",
+      "segment_id": "sub-10-s06",
+      "start_ms": 22750,
+      "end_ms": 25750,
+      "source_text": "ユウも来るの？",
+      "allowed_start_ms": [
+        22450,
+        23050
+      ],
+      "allowed_end_ms": [
+        25450,
+        26050
+      ]
+    },
+    {
+      "cue_id": "sub-10-c07",
+      "segment_id": "sub-10-s07",
+      "start_ms": 26550,
+      "end_ms": 29850,
+      "source_text": "うん、エマとノアとユウで行こう。",
+      "allowed_start_ms": [
+        26250,
+        26850
+      ],
+      "allowed_end_ms": [
+        29550,
+        30150
+      ]
+    },
+    {
+      "cue_id": "sub-10-c08",
+      "segment_id": "sub-10-s08",
+      "start_ms": 30650,
+      "end_ms": 34400,
+      "source_text": "じゃあ、八時に駅の改札で待ち合わせね。",
+      "allowed_start_ms": [
+        30350,
+        30950
+      ],
+      "allowed_end_ms": [
+        34100,
+        34700
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-10-c01",
+        "start_ms": 900,
+        "end_ms": 4500,
+        "lines": [
+          "エマ、明日の電車は八時十五分発だよ。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-10-c02",
+        "start_ms": 5300,
+        "end_ms": 9350,
+        "lines": [
+          "ノア、それは早すぎる。七時半に家を出るの？"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-10-c03",
+        "start_ms": 10150,
+        "end_ms": 13900,
+        "lines": [
+          "うん。エマの家から駅まで二十分かかる。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-10-c04",
+        "start_ms": 14700,
+        "end_ms": 18150,
+        "lines": [
+          "分かった。ノア、切符はもう買った？"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-10-c05",
+        "start_ms": 18950,
+        "end_ms": 21950,
+        "lines": [
+          "二枚買ったよ。ユウの分も。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-10-c06",
+        "start_ms": 22750,
+        "end_ms": 25750,
+        "lines": [
+          "ユウも来るの？"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-10-c07",
+        "start_ms": 26550,
+        "end_ms": 29850,
+        "lines": [
+          "うん、エマとノアとユウで行こう。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-10-c08",
+        "start_ms": 30650,
+        "end_ms": 34400,
+        "lines": [
+          "じゃあ、八時に駅の改札で待ち合わせね。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-10-c01",
+        "start_ms": 900,
+        "end_ms": 4500,
+        "lines": [
+          "エマ、明日の電車は八時十五分発だよ。",
+          "艾玛，明天的电车八点十五分发车。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-10-c02",
+        "start_ms": 5300,
+        "end_ms": 9350,
+        "lines": [
+          "ノア、それは早すぎる。七時半に家を出るの？",
+          "诺亚，那太早了。七点半就要出门吗？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-10-c03",
+        "start_ms": 10150,
+        "end_ms": 13900,
+        "lines": [
+          "うん。エマの家から駅まで二十分かかる。",
+          "嗯。从艾玛家到车站要二十分钟。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-10-c04",
+        "start_ms": 14700,
+        "end_ms": 18150,
+        "lines": [
+          "分かった。ノア、切符はもう買った？",
+          "知道了。诺亚，票买好了吗？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-10-c05",
+        "start_ms": 18950,
+        "end_ms": 21950,
+        "lines": [
+          "二枚買ったよ。ユウの分も。",
+          "买了两张。阿优的也买了。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-10-c06",
+        "start_ms": 22750,
+        "end_ms": 25750,
+        "lines": [
+          "ユウも来るの？",
+          "阿优也来吗？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-10-c07",
+        "start_ms": 26550,
+        "end_ms": 29850,
+        "lines": [
+          "うん、エマとノアとユウで行こう。",
+          "嗯，艾玛、诺亚和阿优一起去。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-10-c08",
+        "start_ms": 30650,
+        "end_ms": 34400,
+        "lines": [
+          "じゃあ、八時に駅の改札で待ち合わせね。",
+          "那八点在车站检票口集合。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

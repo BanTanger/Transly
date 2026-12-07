@@ -1,0 +1,50 @@
+{
+  "entry": "whisper-turbo-ct2",
+  "retrieved_at": "2026-12-04T16:35:57Z",
+  "tree_api": "https://huggingface.co/api/models/deepdml/faster-whisper-large-v3-turbo-ct2/tree/4df90f75321148c3a29a9e2351b7ddf8f5b115a8?recursive=true",
+  "commit": "4df90f75321148c3a29a9e2351b7ddf8f5b115a8",
+  "members": {
+    "model.bin": {
+      "size_bytes": 1617884929,
+      "sha256": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da",
+      "digest_source": "hf_lfs_oid",
+      "url": "https://huggingface.co/deepdml/faster-whisper-large-v3-turbo-ct2/resolve/4df90f75321148c3a29a9e2351b7ddf8f5b115a8/model.bin",
+      "git_blob_sha1": null
+    },
+    "config.json": {
+      "size_bytes": 2263,
+      "sha256": "b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e",
+      "digest_source": "pinned_download",
+      "url": "https://huggingface.co/deepdml/faster-whisper-large-v3-turbo-ct2/resolve/4df90f75321148c3a29a9e2351b7ddf8f5b115a8/config.json",
+      "git_blob_sha1": "0351d1d6870005e865747b781b5d7c23ea0459cd"
+    },
+    "preprocessor_config.json": {
+      "size_bytes": 340,
+      "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+      "digest_source": "pinned_download",
+      "url": "https://huggingface.co/deepdml/faster-whisper-large-v3-turbo-ct2/resolve/4df90f75321148c3a29a9e2351b7ddf8f5b115a8/preprocessor_config.json",
+      "git_blob_sha1": "931c77a740890c46365c7ae0c9d350ba3cca908f"
+    },
+    "tokenizer.json": {
+      "size_bytes": 2710337,
+      "sha256": "297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd",
+      "digest_source": "pinned_download",
+      "url": "https://huggingface.co/deepdml/faster-whisper-large-v3-turbo-ct2/resolve/4df90f75321148c3a29a9e2351b7ddf8f5b115a8/tokenizer.json",
+      "git_blob_sha1": "17456db595adc78a973f97d69d8cb50bc87c0b1c"
+    },
+    "vocabulary.json": {
+      "size_bytes": 1068114,
+      "sha256": "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1",
+      "digest_source": "pinned_download",
+      "url": "https://huggingface.co/deepdml/faster-whisper-large-v3-turbo-ct2/resolve/4df90f75321148c3a29a9e2351b7ddf8f5b115a8/vocabulary.json",
+      "git_blob_sha1": "0adcd01e7c237205d593b707e66dd5d7bc785d2d"
+    },
+    "LICENSE": {
+      "size_bytes": 1063,
+      "sha256": "b5d65a59060e68c4ff940e1eddfa6f94b2d68fdf58ed7f4dd57721c997e35e9d",
+      "digest_source": "pinned_download",
+      "url": "https://raw.githubusercontent.com/openai/whisper/86098128c0b4f24f0e2aa2994de830614b474227/LICENSE",
+      "git_blob_sha1": null
+    }
+  }
+}

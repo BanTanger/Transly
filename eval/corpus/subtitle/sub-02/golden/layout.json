@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-02-c01",
+      "segment_id": "sub-02-s01",
+      "start_ms": 900,
+      "end_ms": 4800,
+      "source_text": "この箱、重さはだいたい三キロぐらいかな。",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        4500,
+        5100
+      ]
+    },
+    {
+      "cue_id": "sub-02-c02",
+      "segment_id": "sub-02-s02",
+      "start_ms": 5600,
+      "end_ms": 9350,
+      "source_text": "いや、五キロはあるよ。持ち上げてみて。",
+      "allowed_start_ms": [
+        5300,
+        5900
+      ],
+      "allowed_end_ms": [
+        9050,
+        9650
+      ]
+    },
+    {
+      "cue_id": "sub-02-c03",
+      "segment_id": "sub-02-s03",
+      "start_ms": 10150,
+      "end_ms": 13150,
+      "source_text": "本当だ。思ったより重い。",
+      "allowed_start_ms": [
+        9850,
+        10450
+      ],
+      "allowed_end_ms": [
+        12850,
+        13450
+      ]
+    },
+    {
+      "cue_id": "sub-02-c04",
+      "segment_id": "sub-02-s04",
+      "start_ms": 13950,
+      "end_ms": 17250,
+      "source_text": "中に本が十二冊入っているからね。",
+      "allowed_start_ms": [
+        13650,
+        14250
+      ],
+      "allowed_end_ms": [
+        16950,
+        17550
+      ]
+    },
+    {
+      "cue_id": "sub-02-c05",
+      "segment_id": "sub-02-s05",
+      "start_ms": 18050,
+      "end_ms": 21950,
+      "source_text": "十二冊か。一冊ずつ運んだほうが安全だね。",
+      "allowed_start_ms": [
+        17750,
+        18350
+      ],
+      "allowed_end_ms": [
+        21650,
+        22250
+      ]
+    },
+    {
+      "cue_id": "sub-02-c06",
+      "segment_id": "sub-02-s06",
+      "start_ms": 22750,
+      "end_ms": 25750,
+      "source_text": "そうしよう。台車は二台ある。",
+      "allowed_start_ms": [
+        22450,
+        23050
+      ],
+      "allowed_end_ms": [
+        25450,
+        26050
+      ]
+    },
+    {
+      "cue_id": "sub-02-c07",
+      "segment_id": "sub-02-s07",
+      "start_ms": 26550,
+      "end_ms": 29850,
+      "source_text": "じゃあ、一往復で六冊ずつ運ぼう。",
+      "allowed_start_ms": [
+        26250,
+        26850
+      ],
+      "allowed_end_ms": [
+        29550,
+        30150
+      ]
+    },
+    {
+      "cue_id": "sub-02-c08",
+      "segment_id": "sub-02-s08",
+      "start_ms": 30650,
+      "end_ms": 33650,
+      "source_text": "三十分で終わるといいね。",
+      "allowed_start_ms": [
+        30350,
+        30950
+      ],
+      "allowed_end_ms": [
+        33350,
+        33950
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-02-c01",
+        "start_ms": 900,
+        "end_ms": 4800,
+        "lines": [
+          "この箱、重さはだいたい三キロぐらいかな。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-02-c02",
+        "start_ms": 5600,
+        "end_ms": 9350,
+        "lines": [
+          "いや、五キロはあるよ。持ち上げてみて。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-02-c03",
+        "start_ms": 10150,
+        "end_ms": 13150,
+        "lines": [
+          "本当だ。思ったより重い。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-02-c04",
+        "start_ms": 13950,
+        "end_ms": 17250,
+        "lines": [
+          "中に本が十二冊入っているからね。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-02-c05",
+        "start_ms": 18050,
+        "end_ms": 21950,
+        "lines": [
+          "十二冊か。一冊ずつ運んだほうが安全だね。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-02-c06",
+        "start_ms": 22750,
+        "end_ms": 25750,
+        "lines": [
+          "そうしよう。台車は二台ある。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-02-c07",
+        "start_ms": 26550,
+        "end_ms": 29850,
+        "lines": [
+          "じゃあ、一往復で六冊ずつ運ぼう。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-02-c08",
+        "start_ms": 30650,
+        "end_ms": 33650,
+        "lines": [
+          "三十分で終わるといいね。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-02-c01",
+        "start_ms": 900,
+        "end_ms": 4800,
+        "lines": [
+          "この箱、重さはだいたい三キロぐらいかな。",
+          "这个箱子大概有三公斤重吧。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-02-c02",
+        "start_ms": 5600,
+        "end_ms": 9350,
+        "lines": [
+          "いや、五キロはあるよ。持ち上げてみて。",
+          "不，有五公斤。你试着抬一下。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-02-c03",
+        "start_ms": 10150,
+        "end_ms": 13150,
+        "lines": [
+          "本当だ。思ったより重い。",
+          "真的。比想象中重。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-02-c04",
+        "start_ms": 13950,
+        "end_ms": 17250,
+        "lines": [
+          "中に本が十二冊入っているからね。",
+          "因为里面装了十二本书。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-02-c05",
+        "start_ms": 18050,
+        "end_ms": 21950,
+        "lines": [
+          "十二冊か。一冊ずつ運んだほうが安全だね。",
+          "十二本啊。还是一本一本搬比较安全。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-02-c06",
+        "start_ms": 22750,
+        "end_ms": 25750,
+        "lines": [
+          "そうしよう。台車は二台ある。",
+          "就这么办。推车有两台。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-02-c07",
+        "start_ms": 26550,
+        "end_ms": 29850,
+        "lines": [
+          "じゃあ、一往復で六冊ずつ運ぼう。",
+          "那每趟搬六本吧。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-02-c08",
+        "start_ms": 30650,
+        "end_ms": 33650,
+        "lines": [
+          "三十分で終わるといいね。",
+          "希望三十分钟内能搬完。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

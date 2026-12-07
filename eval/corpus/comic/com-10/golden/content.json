@@ -1,0 +1,101 @@
+{
+  "segments": [
+    {
+      "segment_id": "com-10-s01",
+      "source_text": "ハル、この坂を上りきったところに古いパン屋があって、そこの窓から見える海は町でいちばんきれいだって祖母が言っていたけど、ハルはもうその店を知らないかもしれないね。",
+      "translations": [
+        "小春，这个坡走到顶有家老面包店，奶奶说从那里的窗户看到的海是镇上最美的，不过小春可能已经不知道那家店了吧。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-10-b01",
+          "reading_order": 0,
+          "source_text": "ハル、この坂を上りきったところに古いパン屋があって、そこの窓から見える海は町でいちばんきれいだって祖母が言っていたけど、ハルはもうその店を知らないかもしれないね。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-10-s02",
+      "source_text": "知ってるよ。ナツ、店はまだやってる。",
+      "translations": [
+        "我知道。夏，店还开着。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-10-b02",
+          "reading_order": 1,
+          "source_text": "知ってるよ。ナツ、店はまだやってる。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-10-s03",
+      "source_text": "ハル、ミナトも来る？",
+      "translations": [
+        "小春，港也来吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-10-b03",
+          "reading_order": 2,
+          "source_text": "ハル、ミナトも来る？",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-10-s04",
+      "source_text": "ナツ、ミナトも誘って明日行こう。",
+      "translations": [
+        "夏，也邀上港明天去吧。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-10-b04",
+          "reading_order": 3,
+          "source_text": "ナツ、ミナトも誘って明日行こう。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.ハル",
+      "source": "ハル",
+      "preferred_target": "小春",
+      "allowed_targets": [
+        "小春"
+      ],
+      "notes": "主角名字，统一译作小春"
+    },
+    {
+      "term_id": "pn.ナツ",
+      "source": "ナツ",
+      "preferred_target": "夏",
+      "allowed_targets": [
+        "夏"
+      ],
+      "notes": "配角名字，统一译作夏"
+    },
+    {
+      "term_id": "pn.ミナト",
+      "source": "ミナト",
+      "preferred_target": "港",
+      "allowed_targets": [
+        "港"
+      ],
+      "notes": "配角名字，统一译作港"
+    }
+  ]
+}

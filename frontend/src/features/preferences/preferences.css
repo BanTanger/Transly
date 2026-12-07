@@ -1,0 +1,376 @@
+/* Preferences surface (T22). Every colour and radius comes from tokens.css. */
+
+.preferences {
+  display: flex;
+  /* The surface owns the full window height; the backup view stacks below it
+     in the scrollable preferences shell, so it must never shrink to fit. */
+  flex: none;
+  height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  /* Floating panel surface per docs/ui/components.md §7: 14 px radius. */
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.prefs-categories {
+  flex: none;
+  width: 184px;
+  box-sizing: border-box;
+  padding: var(--space-4) var(--space-2);
+  border-right: 1px solid var(--line);
+  background: var(--sunk);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.prefs-category {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: var(--text-body);
+  text-align: left;
+  padding: 7px var(--space-3);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  transition: background var(--dur-press) var(--ease-out),
+    color var(--dur-press) var(--ease-out);
+}
+
+.prefs-category:hover {
+  background: var(--chip);
+  color: var(--ink);
+}
+
+.prefs-category.is-active {
+  background: var(--panel);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px var(--line);
+}
+
+.prefs-body {
+  flex: 1;
+  padding: var(--space-5) var(--space-6);
+  overflow: auto;
+  background: var(--bg);
+}
+
+.prefs-title {
+  margin: 0 0 var(--space-5);
+  font-size: var(--text-h1);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.prefs-section {
+  margin-bottom: var(--space-5);
+}
+
+.prefs-section-title {
+  margin: 0 0 var(--space-3);
+  color: var(--ink-2);
+  font-size: var(--text-h2);
+  font-weight: 600;
+}
+
+.prefs-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.prefs-label {
+  color: var(--ink);
+  font-size: var(--text-body);
+}
+
+.prefs-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.prefs-select-wrap::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-left: -16px;
+  margin-right: 7px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(45deg) translateY(-1px);
+  pointer-events: none;
+}
+
+.prefs-select,
+.prefs-input {
+  min-width: 168px;
+  appearance: none;
+  -webkit-appearance: none;
+  font: inherit;
+  font-size: var(--text-small);
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  padding: 5px 26px 5px 10px;
+  transition: border-color var(--dur-press) var(--ease-out),
+    box-shadow var(--dur-press) var(--ease-out);
+}
+
+.prefs-input {
+  padding-right: 10px;
+}
+
+.prefs-select:focus-visible,
+.prefs-input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.prefs-loading,
+.prefs-error {
+  color: var(--muted);
+  font-size: var(--text-body);
+}
+
+/* One grouped card, two columns per Apple Settings. */
+.theme-swatches {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.theme-swatch {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+  border-radius: var(--radius-control);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-press) var(--ease-out),
+    box-shadow var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+.theme-swatch:hover {
+  border-color: var(--line-strong);
+}
+
+.theme-swatch:active {
+  transform: scale(0.98);
+}
+
+.theme-swatch.is-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.theme-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  height: 30px;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.theme-preview-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.theme-preview-line {
+  width: 72%;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--ink-2);
+  opacity: 0.5;
+}
+
+.theme-preview-line.is-short {
+  width: 44%;
+}
+
+.theme-swatch-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--text-small);
+}
+
+.theme-swatch.is-active .theme-swatch-name {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.theme-swatch-check {
+  color: var(--accent);
+  font-size: var(--text-small);
+}
+
+/* ---- Apple-style switch: hidden checkbox + drawn track ---- */
+
+.prefs-switch-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.prefs-switch-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  margin: 0;
+  pointer-events: none;
+}
+
+.prefs-switch {
+  position: relative;
+  display: block;
+  width: 34px;
+  height: 20px;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong);
+  transition: background var(--dur-press) var(--ease-out);
+}
+
+.prefs-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--panel);
+  box-shadow: 0 1px 2px var(--line-strong);
+  transition: transform var(--dur-enter) var(--ease-soft);
+}
+
+.prefs-switch-input:checked + .prefs-switch {
+  background: var(--accent);
+}
+
+.prefs-switch-input:checked + .prefs-switch .prefs-switch-knob {
+  transform: translateX(14px);
+}
+
+.prefs-switch-input:focus-visible + .prefs-switch {
+  box-shadow: var(--focus-ring);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prefs-category,
+  .theme-swatch {
+    transition: none;
+  }
+}
+
+/* Inline, persistent failure. Not a toast: it stays until the next success. */
+.prefs-inline-error {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--sunk);
+  padding: var(--space-3);
+  margin-bottom: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.prefs-inline-title {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.prefs-inline-detail {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+.prefs-dismiss {
+  appearance: none;
+  align-self: flex-start;
+  font: inherit;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+}
+
+.prefs-note {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--muted);
+}
+
+.prefs-shortcut {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 190px);
+  grid-template-areas:
+    "label input"
+    "hint hint";
+  align-items: center;
+  column-gap: var(--space-4);
+  row-gap: var(--space-1);
+}
+
+.prefs-shortcut .prefs-label {
+  grid-area: label;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.prefs-shortcut .prefs-input {
+  grid-area: input;
+  min-width: 0;
+  inline-size: 100%;
+  box-sizing: border-box;
+}
+
+.prefs-shortcut .prefs-note {
+  grid-area: hint;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.prefs-shortcut .prefs-input {
+  min-width: 0;
+  inline-size: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prefs-inline-error,
+  .prefs-shortcut {
+    transition: none;
+  }
+}

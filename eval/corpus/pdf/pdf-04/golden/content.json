@@ -1,0 +1,175 @@
+{
+  "segments": [
+    {
+      "segment_id": "pdf-04-s01",
+      "source_text": "避難訓練は、毎年六月の第一週に全社員が参加して行われ、各部署の責任者は前日までに経路と非常口を確認し、訓練の結果を一か月後に掲示板で公開することになっている。",
+      "translations": [
+        "避难训练在每年六月第一周全员参加进行，各部门负责人须在前一天确认路线和紧急出口，训练结果在一个月后公布在公告栏。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-04-b01",
+          "reading_order": 0,
+          "source_text": "避難訓練は、毎年六月の第一週に全社員が参加して行われ、各部署の責任者は前日までに経路と非常口を確認し、訓練の結果を一か月後に掲示板で公開することになっている。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-04-s02",
+      "source_text": "訓練の前日には、各部署の責任者が経路を確認し、非常口の前に物がないことを確かめる。",
+      "translations": [
+        "训练前一天，各部门负责人确认路线，确保紧急出口前没有堆放物品。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-04-b02",
+          "reading_order": 1,
+          "source_text": "訓練の前日には、各部署の責任者が経路を確認し、非常口の前に物がないことを確かめる。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-04-s03",
+      "source_text": "当日は、放送の合図で一斉に階段を使い、一階の駐車場に集合する。",
+      "translations": [
+        "当天按广播信号统一走楼梯，在一楼停车场集合。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-04-b03",
+          "reading_order": 2,
+          "source_text": "当日は、放送の合図で一斉に階段を使い、一階の駐車場に集合する。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-04-s04",
+      "source_text": "エレベーターは使用しない。",
+      "translations": [
+        "不使用电梯。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-04-b04",
+          "reading_order": 3,
+          "source_text": "エレベーターは使用しない。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-04-s05",
+      "source_text": "各部署は人数を数え、本部に報告する。",
+      "translations": [
+        "各部门清点人数，向本部报告。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-04-b05",
+          "reading_order": 4,
+          "source_text": "各部署は人数を数え、本部に報告する。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-04-s06",
+      "source_text": "負傷者を想定した班は、担架の運び方を練習する。",
+      "translations": [
+        "负责伤员情景的班组练习担架搬运方法。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-04-b06",
+          "reading_order": 5,
+          "source_text": "負傷者を想定した班は、担架の運び方を練習する。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-04-s07",
+      "source_text": "訓練の後には、気づいた点を短い用紙に書いて提出する。",
+      "translations": [
+        "训练后把注意到的点写在简短表格上提交。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-04-b07",
+          "reading_order": 6,
+          "source_text": "訓練の後には、気づいた点を短い用紙に書いて提出する。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-04-s08",
+      "source_text": "昨年は、階段の途中で立ち止まる人が多かったという指摘があった。",
+      "translations": [
+        "去年有意见指出，很多人在楼梯中途停下。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-04-b08",
+          "reading_order": 7,
+          "source_text": "昨年は、階段の途中で立ち止まる人が多かったという指摘があった。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-04-s09",
+      "source_text": "今年は、前の人との間を空けすぎないよう注意する。",
+      "translations": [
+        "今年注意不要与前一个人拉开太大距离。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-04-b09",
+          "reading_order": 8,
+          "source_text": "今年は、前の人との間を空けすぎないよう注意する。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-04-s10",
+      "source_text": "結果は一か月後に掲示板で公開する。",
+      "translations": [
+        "结果将在一个月后公布在公告栏。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-04-b10",
+          "reading_order": 9,
+          "source_text": "結果は一か月後に掲示板で公開する。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": []
+}

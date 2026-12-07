@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>译界 Transly · 交互仿真</title>
+  <meta name="description" content="Transly 产品规格的静态 Web 仿真：六模式启动器、原地进度、结果文档、检查器、设置、历史与字幕条。">
+  <link rel="stylesheet" href="styles.css?v=20261204i">
+</head>
+<body data-theme="quiet">
+  <div class="app-shell" id="app-shell">
+    <header class="titlebar">
+      <div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div class="titlebar-label">
+        <span class="titlebar-app">Transly 译界</span>
+        <span class="demo-badge">模拟演示</span>
+      </div>
+      <nav class="titlebar-actions" aria-label="全局入口">
+        <a class="ghost-link" href="explain.html">功能说明</a>
+        <button type="button" class="icon-btn" id="open-history" title="历史（⌘J）" aria-label="历史">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.6v3.8l2.4 1.4"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="open-settings" title="设置（⌘,）" aria-label="设置">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/><circle cx="6" cy="4" r="1.6" fill="var(--panel)"/><circle cx="10.5" cy="8" r="1.6" fill="var(--panel)"/><circle cx="5" cy="12" r="1.6" fill="var(--panel)"/></svg>
+        </button>
+        <span class="lang-chip" title="界面语言">中文</span>
+      </nav>
+    </header>
+
+    <main class="screen" id="screen">
+      <!-- Launcher -->
+      <section class="view" id="view-launcher" aria-label="启动器">
+        <div class="launcher-col">
+          <div class="launcher-main">
+            <div class="launcher-hero">
+              <h1 class="launcher-h1">要翻什么？</h1>
+              <p class="launcher-sub">粘贴链接、拖入文件，或直接说一句话。</p>
+            </div>
+
+            <form class="composer" id="link-form" autocomplete="off">
+              <span class="composer-plus" aria-hidden="true">+</span>
+              <input id="link-input" name="url" type="url" inputmode="url"
+                     placeholder="粘贴链接、拖入文件，或按住说话"
+                     aria-label="网页链接">
+              <button class="composer-submit" type="submit" title="按 ⌘↵ 开始链接任务" aria-label="开始翻译">
+                <kbd>⌘↵</kbd>
+              </button>
+            </form>
+
+            <div class="mode-grid" id="mode-grid" role="group" aria-label="来源模式"></div>
+
+            <p class="kbd-hints">
+              <span><kbd>⌘J</kbd> 历史</span>
+              <span><kbd>⌘,</kbd> 设置</span>
+              <span>划词召唤</span>
+              <span>拖拽文件</span>
+              <span class="demo-foot">仿真演示，不调用真实模型</span>
+            </p>
+          </div>
+
+          <section class="task-dock" id="task-dock" aria-label="任务进度">
+            <div class="task-dock-head">
+              <h2>任务进度</h2>
+              <span id="task-count">暂无任务</span>
+            </div>
+            <div class="task-list" id="task-list" aria-live="polite"></div>
+          </section>
+        </div>
+      </section>
+
+      <!-- Mode history: one type of task at a time -->
+      <section class="view mode-history-view" id="view-mode-history" aria-label="按类型的历史记录" hidden>
+        <div class="mode-history-wrap">
+          <header class="mode-history-head">
+            <button type="button" class="ghost-btn back-btn" id="mode-history-back">← 返回</button>
+            <div class="mode-history-title">
+              <h2 id="mode-history-title">字幕</h2>
+              <p id="mode-history-sub">这个来源的历史记录</p>
+            </div>
+            <button type="button" class="primary-btn" id="mode-history-new">新建任务</button>
+          </header>
+          <div class="mode-history-list" id="mode-history-list"></div>
+          <p class="mode-history-note">历史只保存本机任务。示例记录带“示例”标记，打开时只跑内置样例，不写入历史。</p>
+        </div>
+      </section>
+
+      <!-- In-place progress -->
+      <section class="view" id="view-progress" aria-label="任务进度" hidden>
+        <div class="progress-stage">
+          <article class="progress-card" id="progress-card" aria-live="polite">
+            <div class="progress-head">
+              <span class="progress-icon" id="progress-icon" aria-hidden="true"></span>
+              <div>
+                <h2 id="progress-title">正在处理</h2>
+                <p class="progress-note" id="progress-note"></p>
+              </div>
+            </div>
+            <ol class="steps" id="progress-steps"></ol>
+            <div class="progress-actions" id="progress-actions"></div>
+            <p class="progress-demo">模拟执行 · 不产生真实模型调用</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- Result document -->
+      <section class="view view-doc" id="view-document" aria-label="结果文档" hidden>
+        <header class="doc-topbar">
+          <button type="button" class="ghost-btn back-btn" id="doc-back" title="返回启动器">← 返回</button>
+          <div class="doc-heading">
+            <h2 id="doc-title">结果文档</h2>
+            <span class="doc-lang" id="doc-lang"></span>
+          </div>
+          <div class="doc-actions">
+            <button type="button" class="ghost-btn" id="doc-inspector-btn" aria-expanded="false" aria-controls="inspector">检查器</button>
+            <button type="button" class="primary-btn" id="doc-export-btn">导出</button>
+          </div>
+        </header>
+        <div class="doc-body">
+          <div class="doc-scroll" id="doc-scroll">
+            <article class="doc-content" id="doc-content"></article>
+          </div>
+          <aside class="inspector" id="inspector" aria-label="检查器" aria-hidden="true">
+            <div class="inspector-head">
+              <h3>检查器</h3>
+              <button type="button" class="icon-btn" id="inspector-close" aria-label="关闭检查器">×</button>
+            </div>
+            <div class="inspector-body" id="inspector-body"></div>
+          </aside>
+        </div>
+        <footer class="doc-statusbar">
+          <span id="doc-status-left">—</span>
+          <span id="doc-status-right"></span>
+        </footer>
+      </section>
+    </main>
+  </div>
+
+  <!-- Mode panel: opens from a mode button or ?mode=, never auto-starts -->
+  <div class="overlay" id="mode-overlay" hidden>
+    <div class="modal mode-modal" role="dialog" aria-modal="true" aria-labelledby="mode-title">
+      <header class="modal-head">
+        <div>
+          <h2 id="mode-title">模式</h2>
+          <p class="modal-sub" id="mode-summary"></p>
+        </div>
+        <button type="button" class="icon-btn" data-close="mode-overlay" aria-label="关闭">×</button>
+      </header>
+      <div class="modal-body" id="mode-body"></div>
+      <footer class="modal-foot" id="mode-foot"></footer>
+    </div>
+  </div>
+
+  <!-- Settings: 720x520, five categories -->
+  <div class="overlay" id="settings-overlay" hidden>
+    <div class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <header class="modal-head">
+        <h2 id="settings-title">设置</h2>
+        <button type="button" class="icon-btn" data-close="settings-overlay" aria-label="关闭设置">×</button>
+      </header>
+      <div class="settings-body">
+        <nav class="settings-nav" id="settings-nav" aria-label="设置分类"></nav>
+        <div class="settings-panel" id="settings-panel"></div>
+      </div>
+      <footer class="settings-foot">
+        <span>开关即时生效，没有保存按钮。</span>
+        <span class="settings-theme-note">主题：<b id="settings-theme-name">静默中性</b></span>
+      </footer>
+    </div>
+  </div>
+
+  <!-- History: 680px searchable panel -->
+  <div class="overlay" id="history-overlay" hidden>
+    <div class="modal history-modal" role="dialog" aria-modal="true" aria-labelledby="history-title">
+      <header class="modal-head history-head">
+        <h2 id="history-title">历史</h2>
+        <button type="button" class="icon-btn" data-close="history-overlay" aria-label="关闭历史">×</button>
+      </header>
+      <div class="history-search-row">
+        <input type="search" id="history-search" placeholder="搜索标题、语言或类型" aria-label="搜索历史">
+        <span class="history-count" id="history-count"></span>
+      </div>
+      <div class="history-list" id="history-list"></div>
+      <footer class="history-foot">只读本地记录。演示产生的记录保存在本浏览器的 localStorage。</footer>
+    </div>
+  </div>
+
+  <!-- Subtitle bar simulation -->
+  <div class="overlay" id="bar-overlay" hidden>
+    <div class="modal bar-modal" role="dialog" aria-modal="true" aria-labelledby="bar-title">
+      <header class="modal-head">
+        <div>
+          <h2 id="bar-title">字幕条</h2>
+          <p class="modal-sub">独立置顶窗口的产品语义；此处用页面内窗口仿真。</p>
+        </div>
+        <button type="button" class="icon-btn" data-close="bar-overlay" aria-label="退出挂载">×</button>
+      </header>
+      <div class="modal-body bar-body" id="bar-body"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <div class="sr-only" aria-live="polite" id="live-region"></div>
+
+  <script type="module" src="app.js?v=20261204i"></script>
+</body>
+</html>

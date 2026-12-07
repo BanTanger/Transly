@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-15-c01",
+      "segment_id": "sub-15-s01",
+      "start_ms": 900,
+      "end_ms": 8100,
+      "source_text": "アキは朝の六時半に起きて、台所でケンとモモの分のおにぎりを三つ握り、それから誰にも言わずに一人で駅までの長い坂道を歩いて、まだ眠っている町の屋根の向こうに少しずつ白んでいく空を見ていた。",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        7800,
+        8400
+      ]
+    },
+    {
+      "cue_id": "sub-15-c02",
+      "segment_id": "sub-15-s02",
+      "start_ms": 8900,
+      "end_ms": 11900,
+      "source_text": "アキ、今日は早いね。",
+      "allowed_start_ms": [
+        8600,
+        9200
+      ],
+      "allowed_end_ms": [
+        11600,
+        12200
+      ]
+    },
+    {
+      "cue_id": "sub-15-c03",
+      "segment_id": "sub-15-s03",
+      "start_ms": 12700,
+      "end_ms": 15850,
+      "source_text": "うん、ケン。モモはまだ寝てる。",
+      "allowed_start_ms": [
+        12400,
+        13000
+      ],
+      "allowed_end_ms": [
+        15550,
+        16150
+      ]
+    },
+    {
+      "cue_id": "sub-15-c04",
+      "segment_id": "sub-15-s04",
+      "start_ms": 16650,
+      "end_ms": 19650,
+      "source_text": "アキ、おにぎりありがとう。",
+      "allowed_start_ms": [
+        16350,
+        16950
+      ],
+      "allowed_end_ms": [
+        19350,
+        19950
+      ]
+    },
+    {
+      "cue_id": "sub-15-c05",
+      "segment_id": "sub-15-s05",
+      "start_ms": 23050,
+      "end_ms": 26650,
+      "source_text": "ケン、三つあるから二つ食べていいよ。",
+      "allowed_start_ms": [
+        22750,
+        23350
+      ],
+      "allowed_end_ms": [
+        26350,
+        26950
+      ]
+    },
+    {
+      "cue_id": "sub-15-c06",
+      "segment_id": "sub-15-s06",
+      "start_ms": 27450,
+      "end_ms": 30450,
+      "source_text": "モモの分は？",
+      "allowed_start_ms": [
+        27150,
+        27750
+      ],
+      "allowed_end_ms": [
+        30150,
+        30750
+      ]
+    },
+    {
+      "cue_id": "sub-15-c07",
+      "segment_id": "sub-15-s07",
+      "start_ms": 31250,
+      "end_ms": 34250,
+      "source_text": "モモの分は一つ残してある。",
+      "allowed_start_ms": [
+        30950,
+        31550
+      ],
+      "allowed_end_ms": [
+        33950,
+        34550
+      ]
+    },
+    {
+      "cue_id": "sub-15-c08",
+      "segment_id": "sub-15-s08",
+      "start_ms": 35050,
+      "end_ms": 38050,
+      "source_text": "アキ、やさしいね。",
+      "allowed_start_ms": [
+        34750,
+        35350
+      ],
+      "allowed_end_ms": [
+        37750,
+        38350
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-15-c01",
+        "start_ms": 900,
+        "end_ms": 8100,
+        "lines": [
+          "アキは朝の六時半に起きて、台所でケンとモモの分のおにぎりを三つ握り、それから誰にも言わずに一人で駅までの長い坂道を歩いて、まだ眠っている町の屋根の向こうに少しずつ白んでいく空を見ていた。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-15-c02",
+        "start_ms": 8900,
+        "end_ms": 11900,
+        "lines": [
+          "アキ、今日は早いね。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-15-c03",
+        "start_ms": 12700,
+        "end_ms": 15850,
+        "lines": [
+          "うん、ケン。モモはまだ寝てる。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-15-c04",
+        "start_ms": 16650,
+        "end_ms": 19650,
+        "lines": [
+          "アキ、おにぎりありがとう。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-15-c05",
+        "start_ms": 23050,
+        "end_ms": 26650,
+        "lines": [
+          "ケン、三つあるから二つ食べていいよ。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-15-c06",
+        "start_ms": 27450,
+        "end_ms": 30450,
+        "lines": [
+          "モモの分は？"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-15-c07",
+        "start_ms": 31250,
+        "end_ms": 34250,
+        "lines": [
+          "モモの分は一つ残してある。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-15-c08",
+        "start_ms": 35050,
+        "end_ms": 38050,
+        "lines": [
+          "アキ、やさしいね。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-15-c01",
+        "start_ms": 900,
+        "end_ms": 8100,
+        "lines": [
+          "アキは朝の六時半に起きて、台所でケンとモモの分のおにぎりを三つ握り、それから誰にも言わずに一人で駅までの長い坂道を歩いて、まだ眠っている町の屋根の向こうに少しずつ白んでいく空を見ていた。",
+          "阿秋早上六点半起床，在厨房给健和桃桃捏了三个饭团，然后谁也没说，一个人走过通往车站的长长坡道，看着还在沉睡的小镇屋顶上方渐渐泛白的天空。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-15-c02",
+        "start_ms": 8900,
+        "end_ms": 11900,
+        "lines": [
+          "アキ、今日は早いね。",
+          "阿秋，今天真早啊。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-15-c03",
+        "start_ms": 12700,
+        "end_ms": 15850,
+        "lines": [
+          "うん、ケン。モモはまだ寝てる。",
+          "嗯，健。桃桃还在睡。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-15-c04",
+        "start_ms": 16650,
+        "end_ms": 19650,
+        "lines": [
+          "アキ、おにぎりありがとう。",
+          "阿秋，谢谢你的饭团。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-15-c05",
+        "start_ms": 23050,
+        "end_ms": 26650,
+        "lines": [
+          "ケン、三つあるから二つ食べていいよ。",
+          "健，有三个，你可以吃两个。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-15-c06",
+        "start_ms": 27450,
+        "end_ms": 30450,
+        "lines": [
+          "モモの分は？",
+          "桃桃的呢？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-15-c07",
+        "start_ms": 31250,
+        "end_ms": 34250,
+        "lines": [
+          "モモの分は一つ残してある。",
+          "桃桃的留了一个。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-15-c08",
+        "start_ms": 35050,
+        "end_ms": 38050,
+        "lines": [
+          "アキ、やさしいね。",
+          "阿秋，你真温柔。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

@@ -1,0 +1,54 @@
+{
+  "build_id": "77424623e2e1-release-20261205T215822Z",
+  "suite": "quick-result",
+  "started_at": "2026-12-05T22:10:38.339Z",
+  "results": [
+    {
+      "name": "Q0 registry in sync",
+      "ok": true,
+      "detail": "generate-ui-registry --check"
+    },
+    {
+      "name": "Q1 quick_result mount listed",
+      "ok": true,
+      "detail": "backup,document,glossary,history,launcher,preferences,quick_result,speech"
+    },
+    {
+      "name": "Q2 quick_result commands registered",
+      "ok": true,
+      "detail": "desktop_quick_result_start,desktop_quick_result_status,desktop_quick_result_cancel,desktop_quick_result_close,quick_result_trigger,quick_result_close_window"
+    },
+    {
+      "name": "Q3 bundle",
+      "ok": true,
+      "detail": "/private/tmp/transly-finalfreeze/.audit/finalfreeze/apps/Transly-A.app"
+    },
+    {
+      "name": "Q4 job host",
+      "ok": true,
+      "detail": "job_host_ready"
+    },
+    {
+      "name": "Q5 overlay text",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; AX driver failed: Error: spawnSync /var/folders/lq/6zwjcw7j78n4x1kv164fbszw0000ks/T/transly-ui-driver ETIMEDOUT"
+    },
+    {
+      "name": "Q6 screenshot OCR overlay",
+      "ok": null,
+      "detail": "NOT VERIFIED: no OCR model and no calibrated screen region"
+    },
+    {
+      "name": "Q7 cancel then late result",
+      "ok": null,
+      "detail": "NOT VERIFIED: this suite drives no cancel/late-result window interaction"
+    },
+    {
+      "name": "Q8 no engine residue",
+      "ok": true,
+      "detail": "none"
+    }
+  ],
+  "app": "/private/tmp/transly-finalfreeze/.audit/finalfreeze/apps/Transly-A.app",
+  "stderr_tail": "transly-app info engine_ready generation=1\ntransly-app info job_host_ready\ntransly-app warn startup_hotkey_conflicts [Launcher, Selection]\n"
+}

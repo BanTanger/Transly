@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "surface": "speech",
+  "commands": [
+    {"name": "retain_recording", "implementation": "transly_app::commands::speech::invoke"}
+  ]
+}

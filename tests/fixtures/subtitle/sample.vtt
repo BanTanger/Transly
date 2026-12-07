@@ -1,0 +1,13 @@
+WEBVTT - Transly acceptance fixture
+Kind: captions
+Language: ja
+
+NOTE The first cue carries a voice and the second inline word stamps.
+
+00:00:00.500 --> 00:00:01.000
+<v Speaker>おはよう</v>
+
+cue-2
+00:00:01.200 --> 00:00:03.400 align:start
+<00:00:01.200>明日<00:00:01.800>起きます。
+今日は晴れです。

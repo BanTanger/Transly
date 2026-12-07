@@ -1,0 +1,44 @@
+{
+  "build_id": "77424623e2e1-release-20261205T215822Z",
+  "suite": "glossary-history",
+  "started_at": "2026-12-05T22:10:25.955Z",
+  "results": [
+    {
+      "name": "G0 registry in sync",
+      "ok": true,
+      "detail": "generate-ui-registry --check"
+    },
+    {
+      "name": "G1 glossary mount listed",
+      "ok": true,
+      "detail": "backup,document,glossary,history,launcher,preferences,quick_result,speech"
+    },
+    {
+      "name": "G2 history mount listed",
+      "ok": true,
+      "detail": "backup,document,glossary,history,launcher,preferences,quick_result,speech"
+    },
+    {
+      "name": "G3 bundle",
+      "ok": true,
+      "detail": "/private/tmp/transly-finalfreeze/.audit/finalfreeze/apps/Transly-A.app"
+    },
+    {
+      "name": "G4 job host",
+      "ok": true,
+      "detail": "job_host_ready"
+    },
+    {
+      "name": "G5 overlay buttons",
+      "ok": null,
+      "detail": "NOT VERIFIED: session locked; AX list-buttons returned no overlay buttons (术语=false 历史=false)"
+    },
+    {
+      "name": "G6 no engine residue",
+      "ok": true,
+      "detail": "none"
+    }
+  ],
+  "app": "/private/tmp/transly-finalfreeze/.audit/finalfreeze/apps/Transly-A.app",
+  "stderr_tail": "transly-app info engine_ready generation=1\ntransly-app info job_host_ready\ntransly-app warn startup_hotkey_conflicts [Launcher, Selection]\n"
+}

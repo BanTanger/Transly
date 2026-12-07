@@ -1,0 +1,91 @@
+[project]
+name = "transly-engine"
+version = "0.1.0"
+description = "Transly Python engine: protocol loop, pipeline dispatch and capability packages"
+requires-python = ">=3.12"
+dependencies = [
+    "jsonschema==4.25.1",
+    # Locked yt-dlp for the video link pipeline (docs/design/18-video-link.md
+    # §发布与更新). The cookie adapters reuse its bundled AES and CookieJar;
+    # the version must never be bumped without re-running the cookie audit.
+    "yt-dlp==2026.3.17",
+    # The web link pipeline's real extractor and SPA renderer. Trafilatura
+    # >= 1.8 is Apache-2.0 (earlier releases are GPLv3+); Playwright drives a
+    # system Chrome/Edge over CDP and never bundles a browser itself. Both are
+    # imported lazily so a stripped engine still classifies a missing runtime.
+    "trafilatura>=1.8,<3",
+    # Trafilatura returns its body as an lxml element; the extractor serializes
+    # it directly, so lxml is declared rather than left as a transitive dep.
+    "lxml>=5,<7",
+    "playwright>=1.40,<2",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest==8.3.4",
+    # The detector postprocess is defined over numpy masks, and the
+    # scale-invariance test builds a real page through the PIL-backed
+    # preprocess, so the suite runs the same array code as inference.
+    "numpy>=1.26,<3",
+    "pillow>=10,<12",
+    # PDF fixture generation and the real PDF capability. pdfplumber extracts
+    # the text layer, pypdfium2 renders pages, pypdf assembles the translated
+    # output; reportlab only builds the deterministic test fixtures.
+    "reportlab>=4,<6",
+    "pdfplumber>=0.11,<0.12",
+    "pypdfium2>=5,<6",
+    "pypdf>=7,<8",
+    # `packaging/tests` imports the PyPI `packaging` package for Requirement and
+    # Version. Declare it here so `scripts/gate.py` and CI run the packaging gate
+    # without a hand-installed dependency.
+    "packaging>=24,<26",
+]
+# The real PDF capability. Optional so the PDF adapters can import lazily and
+# raise a classified DependencyError when the extra is not installed; the four
+# libraries replace PyMuPDF: pdfplumber extracts the text layer, pypdfium2
+# renders pages, pypdf assembles the translated output, and reportlab draws the
+# translated glyph layer pypdf merges in.
+pdf = [
+    "pdfplumber>=0.11,<0.12",
+    "pypdfium2>=5,<6",
+    "pypdf>=7,<8",
+    "reportlab>=4,<6",
+]
+# The real OCR inference runtimes. Optional because the heavy runtimes (torch,
+# onnxruntime) are only needed for real inference; the adapters import these
+# lazily and raise a classified DependencyError when the extra is not
+# installed. Weights are never downloaded: the runtime grants the verified
+# assets, and a missing weight is a classified pause, not an import.
+ocr = [
+    "numpy>=1.26,<3",
+    "onnxruntime>=1.19,<2",
+    "pillow>=10,<12",
+    "torch>=2.3,<3",
+    "transformers>=4.44,<5",
+    # manga-ocr tokenizer runtime: a missing fugashi/unidic-lite makes the
+    # tokenizer import fail, which the adapter classifies as a DependencyError.
+    "fugashi>=1.2.2",
+    "unidic-lite>=1.0.8",
+]
+# The real ASR inference runtimes. Optional because the heavy runtimes
+# (onnxruntime, sherpa-onnx, faster-whisper) are only needed for real inference;
+# the adapters import these lazily and raise a classified DependencyError when
+# the extra is not installed. Weights are never downloaded: the runtime grants
+# the verified assets, and a missing weight is a classified pause, not an import.
+asr = [
+    "numpy>=1.26,<3",
+    "onnxruntime>=1.19,<2",
+    "sherpa-onnx>=1.10",
+    "faster-whisper>=1.0,<2",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["transly_engine"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

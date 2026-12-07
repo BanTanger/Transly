@@ -1,0 +1,220 @@
+{
+  "segments": [
+    {
+      "segment_id": "pdf-03-s01",
+      "source_text": "サトウは、港の倉庫の鍵を管理している。",
+      "translations": [
+        "佐藤管理着港口仓库的钥匙。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-03-b01",
+          "reading_order": 0,
+          "source_text": "サトウは、港の倉庫の鍵を管理している。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-03-s02",
+      "source_text": "タナカは、倉庫の修繕の見積もりを作成した。",
+      "translations": [
+        "田仲制作了仓库修缮的估价单。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-03-b02",
+          "reading_order": 1,
+          "source_text": "タナカは、倉庫の修繕の見積もりを作成した。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-03-s03",
+      "source_text": "サトウとタナカは、修繕の順番について話し合った。",
+      "translations": [
+        "佐藤和田仲就修缮顺序进行了讨论。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-03-b03",
+          "reading_order": 2,
+          "source_text": "サトウとタナカは、修繕の順番について話し合った。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-03-s04",
+      "source_text": "タナカは、屋根を先に直すべきだと主張した。",
+      "translations": [
+        "田仲主张应该先修屋顶。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-03-b04",
+          "reading_order": 3,
+          "source_text": "タナカは、屋根を先に直すべきだと主張した。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-03-s05",
+      "source_text": "サトウは、ヤマダの意見を聞いて床の傷みを優先すべきだと答えた。",
+      "translations": [
+        "佐藤听取山田的意见，回答说应优先处理地板损坏。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-03-b05",
+          "reading_order": 4,
+          "source_text": "サトウは、ヤマダの意見を聞いて床の傷みを優先すべきだと答えた。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-03-s06",
+      "source_text": "二人は、まず床を調べることで一致した。",
+      "translations": [
+        "两人一致同意先调查地板。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-03-b06",
+          "reading_order": 5,
+          "source_text": "二人は、まず床を調べることで一致した。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-03-s07",
+      "source_text": "サトウは、調査の日程を手帳に書き込んだ。",
+      "translations": [
+        "佐藤把调查日程写进了记事本。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-03-b07",
+          "reading_order": 6,
+          "source_text": "サトウは、調査の日程を手帳に書き込んだ。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-03-s08",
+      "source_text": "タナカは、必要な材料の数を数えた。",
+      "translations": [
+        "田仲清点了所需材料的数量。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-03-b08",
+          "reading_order": 7,
+          "source_text": "タナカは、必要な材料の数を数えた。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-03-s09",
+      "source_text": "ヤマダは、作業中の安全を確認するよう求めた。",
+      "translations": [
+        "山田要求确认作业中的安全。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-03-b09",
+          "reading_order": 8,
+          "source_text": "ヤマダは、作業中の安全を確認するよう求めた。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-03-s10",
+      "source_text": "タナカは、翌週に下見を行うと答えた。",
+      "translations": [
+        "田仲回答说下周进行实地查看。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-03-b10",
+          "reading_order": 9,
+          "source_text": "タナカは、翌週に下見を行うと答えた。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-03-s11",
+      "source_text": "メモはサトウが保管し、タナカに写しを渡した。",
+      "translations": [
+        "笔记由佐藤保管，并给了田仲一份副本。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-03-b11",
+          "reading_order": 10,
+          "source_text": "メモはサトウが保管し、タナカに写しを渡した。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.サトウ",
+      "source": "サトウ",
+      "preferred_target": "佐藤",
+      "allowed_targets": [
+        "佐藤"
+      ],
+      "notes": "担当者名，统一译作佐藤"
+    },
+    {
+      "term_id": "pn.タナカ",
+      "source": "タナカ",
+      "preferred_target": "田仲",
+      "allowed_targets": [
+        "田仲"
+      ],
+      "notes": "担当者名，统一译作田仲"
+    },
+    {
+      "term_id": "pn.ヤマダ",
+      "source": "ヤマダ",
+      "preferred_target": "山田",
+      "allowed_targets": [
+        "山田"
+      ],
+      "notes": "担当者名，统一译作山田"
+    }
+  ]
+}

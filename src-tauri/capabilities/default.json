@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Launcher window only. The default core set plus the native window drag used by the three-finger drag on any non-interactive surface and the focus a native drop takes so the window repaints. No shell spawn, filesystem traversal, HTTP client or updater.",
+  "windows": ["launcher"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-focus"
+  ]
+}

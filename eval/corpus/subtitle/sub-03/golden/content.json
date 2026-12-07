@@ -1,0 +1,78 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-03-s01",
+      "source_text": "昨日の発表、どうだった。",
+      "translations": [
+        "昨天的发表怎么样？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-03-s02",
+      "source_text": "うん、思ったより落ち着いて話せたよ。",
+      "translations": [
+        "嗯，比想象中镇定地讲完了。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-03-s03",
+      "source_text": "質問は多かった。",
+      "translations": [
+        "提问很多。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-03-s04",
+      "source_text": "三つくらいかな。答えられなかったのは一つだけ。",
+      "translations": [
+        "大概三个吧。只有一个没答上来。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-03-s05",
+      "source_text": "それなら上出来だよ。",
+      "translations": [
+        "那已经做得很好了。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-03-s06",
+      "source_text": "次は資料をもっと絞ろうと思ってる。",
+      "translations": [
+        "下次想把资料再精简一些。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-03-s07",
+      "source_text": "賛成。図が多すぎたかもしれない。",
+      "translations": [
+        "赞成。图可能太多了。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-03-s08",
+      "source_text": "うん、次は図を半分にする。",
+      "translations": [
+        "嗯，下次把图减半。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "asr": null
+}

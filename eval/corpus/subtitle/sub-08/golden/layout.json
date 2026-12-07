@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-08-c01",
+      "segment_id": "sub-08-s01",
+      "start_ms": 900,
+      "end_ms": 4500,
+      "source_text": "カイ、聞こえる？外がざわざわしてる。",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        4200,
+        4800
+      ]
+    },
+    {
+      "cue_id": "sub-08-c02",
+      "segment_id": "sub-08-s02",
+      "start_ms": 5300,
+      "end_ms": 8900,
+      "source_text": "うん、リナ。雨が屋根を叩いてる音だ。",
+      "allowed_start_ms": [
+        5000,
+        5600
+      ],
+      "allowed_end_ms": [
+        8600,
+        9200
+      ]
+    },
+    {
+      "cue_id": "sub-08-c03",
+      "segment_id": "sub-08-s03",
+      "start_ms": 9700,
+      "end_ms": 12850,
+      "source_text": "カイ、窓を閉めたほうがいいよ。",
+      "allowed_start_ms": [
+        9400,
+        10000
+      ],
+      "allowed_end_ms": [
+        12550,
+        13150
+      ]
+    },
+    {
+      "cue_id": "sub-08-c04",
+      "segment_id": "sub-08-s04",
+      "start_ms": 13650,
+      "end_ms": 16950,
+      "source_text": "そうだね。リナ、手伝ってくれる？",
+      "allowed_start_ms": [
+        13350,
+        13950
+      ],
+      "allowed_end_ms": [
+        16650,
+        17250
+      ]
+    },
+    {
+      "cue_id": "sub-08-c05",
+      "segment_id": "sub-08-s05",
+      "start_ms": 17750,
+      "end_ms": 20750,
+      "source_text": "いいよ。トウマも呼ぼうか。",
+      "allowed_start_ms": [
+        17450,
+        18050
+      ],
+      "allowed_end_ms": [
+        20450,
+        21050
+      ]
+    },
+    {
+      "cue_id": "sub-08-c06",
+      "segment_id": "sub-08-s06",
+      "start_ms": 21550,
+      "end_ms": 24550,
+      "source_text": "トウマはまだ帰ってないよ。",
+      "allowed_start_ms": [
+        21250,
+        21850
+      ],
+      "allowed_end_ms": [
+        24250,
+        24850
+      ]
+    },
+    {
+      "cue_id": "sub-08-c07",
+      "segment_id": "sub-08-s07",
+      "start_ms": 25350,
+      "end_ms": 28350,
+      "source_text": "カイ、静かに。何か聞こえた。",
+      "allowed_start_ms": [
+        25050,
+        25650
+      ],
+      "allowed_end_ms": [
+        28050,
+        28650
+      ]
+    },
+    {
+      "cue_id": "sub-08-c08",
+      "segment_id": "sub-08-s08",
+      "start_ms": 29150,
+      "end_ms": 32450,
+      "source_text": "リナ、トウマの声だ。玄関にいる。",
+      "allowed_start_ms": [
+        28850,
+        29450
+      ],
+      "allowed_end_ms": [
+        32150,
+        32750
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-08-c01",
+        "start_ms": 900,
+        "end_ms": 4500,
+        "lines": [
+          "カイ、聞こえる？外がざわざわしてる。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-08-c02",
+        "start_ms": 5300,
+        "end_ms": 8900,
+        "lines": [
+          "うん、リナ。雨が屋根を叩いてる音だ。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-08-c03",
+        "start_ms": 9700,
+        "end_ms": 12850,
+        "lines": [
+          "カイ、窓を閉めたほうがいいよ。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-08-c04",
+        "start_ms": 13650,
+        "end_ms": 16950,
+        "lines": [
+          "そうだね。リナ、手伝ってくれる？"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-08-c05",
+        "start_ms": 17750,
+        "end_ms": 20750,
+        "lines": [
+          "いいよ。トウマも呼ぼうか。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-08-c06",
+        "start_ms": 21550,
+        "end_ms": 24550,
+        "lines": [
+          "トウマはまだ帰ってないよ。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-08-c07",
+        "start_ms": 25350,
+        "end_ms": 28350,
+        "lines": [
+          "カイ、静かに。何か聞こえた。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-08-c08",
+        "start_ms": 29150,
+        "end_ms": 32450,
+        "lines": [
+          "リナ、トウマの声だ。玄関にいる。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-08-c01",
+        "start_ms": 900,
+        "end_ms": 4500,
+        "lines": [
+          "カイ、聞こえる？外がざわざわしてる。",
+          "海，听见了吗？外面吵吵嚷嚷的。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-08-c02",
+        "start_ms": 5300,
+        "end_ms": 8900,
+        "lines": [
+          "うん、リナ。雨が屋根を叩いてる音だ。",
+          "嗯，莉娜。是雨点敲屋顶的声音。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-08-c03",
+        "start_ms": 9700,
+        "end_ms": 12850,
+        "lines": [
+          "カイ、窓を閉めたほうがいいよ。",
+          "海，最好把窗户关上。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-08-c04",
+        "start_ms": 13650,
+        "end_ms": 16950,
+        "lines": [
+          "そうだね。リナ、手伝ってくれる？",
+          "是啊。莉娜，能帮忙吗？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-08-c05",
+        "start_ms": 17750,
+        "end_ms": 20750,
+        "lines": [
+          "いいよ。トウマも呼ぼうか。",
+          "好啊。要不要也叫上冬马？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-08-c06",
+        "start_ms": 21550,
+        "end_ms": 24550,
+        "lines": [
+          "トウマはまだ帰ってないよ。",
+          "冬马还没回来。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-08-c07",
+        "start_ms": 25350,
+        "end_ms": 28350,
+        "lines": [
+          "カイ、静かに。何か聞こえた。",
+          "海，安静。我听到什么了。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-08-c08",
+        "start_ms": 29150,
+        "end_ms": 32450,
+        "lines": [
+          "リナ、トウマの声だ。玄関にいる。",
+          "莉娜，是冬马的声音。他在玄关。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

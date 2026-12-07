@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "kind": "document_export",
+  "document_id": "demo-sample-subtitle",
+  "source_lang": "en",
+  "target_lang": "zh-Hans",
+  "quality": "standard",
+  "title": "harbor-morning.srt",
+  "reading_direction": "ltr",
+  "items": [
+    {
+      "ordinal": 1,
+      "kind": "subtitle",
+      "source_text": "Welcome back to the harbor.",
+      "target_text": "欢迎回到港口。",
+      "start_ms": 1000,
+      "end_ms": 4200,
+      "keyword_blocked": false,
+      "stale": false,
+      "page": null,
+      "bbox": null
+    },
+    {
+      "ordinal": 2,
+      "kind": "subtitle",
+      "source_text": "The ferry leaves at dawn, so we should rest early.",
+      "target_text": "渡轮天亮出发，我们该早点休息。",
+      "start_ms": 4400,
+      "end_ms": 8900,
+      "keyword_blocked": false,
+      "stale": false,
+      "page": null,
+      "bbox": null
+    },
+    {
+      "ordinal": 3,
+      "kind": "subtitle",
+      "source_text": "Do you think the weather will hold?",
+      "target_text": "你觉得天气撑得住吗？",
+      "start_ms": 9100,
+      "end_ms": 12800,
+      "keyword_blocked": false,
+      "stale": false,
+      "page": null,
+      "bbox": null
+    }
+  ]
+}

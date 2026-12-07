@@ -1,0 +1,78 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-04-s01",
+      "source_text": "朝の商店街は、店先に並んだ野菜の匂いと、自転車のベルと、魚屋の威勢のいい声が混ざり合って、まるで町全体がひとつの台所みたいに賑やかだった。",
+      "translations": [
+        "清晨的商店街，店前蔬菜的气味、自行车的铃声和鱼店响亮的吆喝混在一起，整个小镇就像一个热闹的大厨房。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-04-s02",
+      "source_text": "本当にそうだね。",
+      "translations": [
+        "确实是这样。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-04-s03",
+      "source_text": "子供のころは毎朝ここを通った。",
+      "translations": [
+        "小时候每天早上都经过这里。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-04-s04",
+      "source_text": "今も変わらないね。",
+      "translations": [
+        "现在也没变。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-04-s05",
+      "source_text": "うん、看板の色だけ少し違う。",
+      "translations": [
+        "嗯，只有招牌的颜色有点不一样。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-04-s06",
+      "source_text": "あの青い店、前は赤だった。",
+      "translations": [
+        "那家蓝色的店，以前是红色的。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-04-s07",
+      "source_text": "覚えてるよ。",
+      "translations": [
+        "我记得。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-04-s08",
+      "source_text": "また来よう。",
+      "translations": [
+        "再来吧。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "asr": null
+}

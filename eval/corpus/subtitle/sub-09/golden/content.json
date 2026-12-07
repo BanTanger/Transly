@@ -1,0 +1,78 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-09-s01",
+      "source_text": "この町の人は、知らない相手にも気軽に道を教えてくれるし、店先で長話をしていても誰も急かさないし、夕方になると路地のあちこちから夕飯の匂いが流れてきて、よそから来た私は少しだけ恥ずかしくなるくらい親切にされた。",
+      "translations": [
+        "这个镇上的人，对陌生人也会爽快地指路，在店门口聊很久也没人催，傍晚巷子各处飘来晚饭的香味，让我这个外来者被热情到有点不好意思。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-09-s02",
+      "source_text": "それはよかったね。",
+      "translations": [
+        "那太好了。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-09-s03",
+      "source_text": "うん、でも少し戸惑った。",
+      "translations": [
+        "嗯，不过有点不知所措。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-09-s04",
+      "source_text": "どうして。",
+      "translations": [
+        "为什么？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-09-s05",
+      "source_text": "親切にされすぎると、お返しを考えてしまう。",
+      "translations": [
+        "被太热情对待，就会想着怎么回报。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-09-s06",
+      "source_text": "気にしなくていいと思うよ。",
+      "translations": [
+        "我觉得不用在意。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-09-s07",
+      "source_text": "そうかな。",
+      "translations": [
+        "是吗。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-09-s08",
+      "source_text": "うん、次に会ったら笑顔で返せばいい。",
+      "translations": [
+        "嗯，下次见面笑着回应就好。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "asr": null
+}

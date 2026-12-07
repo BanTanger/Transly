@@ -1,0 +1,175 @@
+{
+  "segments": [
+    {
+      "segment_id": "pdf-02-s01",
+      "source_text": "令和八年の利用者数は、前年より十二パーセント増加した。",
+      "translations": [
+        "令和八年的使用人数比前一年增加了百分之十二。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-02-b01",
+          "reading_order": 0,
+          "source_text": "令和八年の利用者数は、前年より十二パーセント増加した。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-02-s02",
+      "source_text": "一日平均の利用者は六百四十人で、週末は九百人を超える。",
+      "translations": [
+        "日均使用人数为六百四十人，周末超过九百人。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-02-b02",
+          "reading_order": 1,
+          "source_text": "一日平均の利用者は六百四十人で、週末は九百人を超える。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-02-s03",
+      "source_text": "貸出冊数は一か月あたり一万二千冊だった。",
+      "translations": [
+        "每月借出册数为一万二千册。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-02-b03",
+          "reading_order": 2,
+          "source_text": "貸出冊数は一か月あたり一万二千冊だった。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-02-s04",
+      "source_text": "返却の遅れは全体の三パーセント未満である。",
+      "translations": [
+        "逾期归还不到整体的百分之三。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-02-b04",
+          "reading_order": 3,
+          "source_text": "返却の遅れは全体の三パーセント未満である。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-02-s05",
+      "source_text": "蔵書数は八万冊で、そのうち二割が新刊である。",
+      "translations": [
+        "藏书八万册，其中两成是新书。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-02-b05",
+          "reading_order": 4,
+          "source_text": "蔵書数は八万冊で、そのうち二割が新刊である。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-02-s06",
+      "source_text": "閲覧席は八十席あり、午後は七割が埋まる。",
+      "translations": [
+        "阅览座位有八十个，下午七成坐满。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-02-b06",
+          "reading_order": 5,
+          "source_text": "閲覧席は八十席あり、午後は七割が埋まる。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-02-s07",
+      "source_text": "複写機は三台設置し、一台は故障中である。",
+      "translations": [
+        "设置了台复印机，其中一台故障中。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-02-b07",
+          "reading_order": 6,
+          "source_text": "複写機は三台設置し、一台は故障中である。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-02-s08",
+      "source_text": "職員は常勤が九人、非常勤が十四人である。",
+      "translations": [
+        "职员全职九人，兼职十四人。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-02-b08",
+          "reading_order": 7,
+          "source_text": "職員は常勤が九人、非常勤が十四人である。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-02-s09",
+      "source_text": "来年度は開館時間の延長を予定している。",
+      "translations": [
+        "下一年度计划延长开馆时间。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-02-b09",
+          "reading_order": 8,
+          "source_text": "来年度は開館時間の延長を予定している。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-02-s10",
+      "source_text": "詳細は三月の広報でお知らせする。",
+      "translations": [
+        "详情将在三月的公报中通知。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-02-b10",
+          "reading_order": 9,
+          "source_text": "詳細は三月の広報でお知らせする。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": []
+}

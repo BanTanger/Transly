@@ -1,0 +1,5 @@
+# 运行时证据（本地）；仅提交 README 与发布请求 fixture
+*
+!.gitignore
+!README.md
+!request-release-full.json

@@ -1,0 +1,96 @@
+/* BYOK provider sub-view (T24). Colours, spacing and radii come from tokens.css. */
+
+.providers {
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.providers-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-h2);
+  font-weight: 600;
+}
+
+.providers-hint {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-small);
+  color: var(--muted);
+}
+
+.providers-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.providers-label {
+  font-size: var(--text-body);
+  color: var(--ink-2);
+}
+
+.providers-control {
+  min-width: 260px;
+  font: inherit;
+  font-size: var(--text-body);
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  padding: var(--space-1) var(--space-2);
+}
+
+.providers-actions {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-3) 0 var(--space-2);
+}
+
+.providers-button {
+  appearance: none;
+  font: inherit;
+  font-size: var(--text-body);
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+}
+
+.providers-button:hover {
+  background: var(--chip);
+}
+
+.providers-button:focus-visible,
+.providers-control:focus-visible,
+.providers-switch:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.providers-status {
+  display: block;
+  min-height: 1.4em;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+.providers-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.providers-switch {
+  width: 32px;
+  height: 18px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}

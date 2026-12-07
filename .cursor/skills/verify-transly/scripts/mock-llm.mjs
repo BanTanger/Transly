@@ -1,0 +1,118 @@
+#!/usr/bin/env node
+/**
+ * Loopback stand-in for the cloud LLM boundary.
+ *
+ * Transly accepts an `http://127.0.0.1:<port>` base URL explicitly for a
+ * fault-injection listener (`crates/runtime/src/llm/cloud.rs`, `messages_url`),
+ * so this server is the sanctioned way to prove the translation pipeline
+ * without a real key or network. It speaks the `anthropic-messages` shape the
+ * app's adapter posts to and answers the strict `{"translations":[...]}` JSON
+ * the adapter validates: one entry per requested segment id, no extras.
+ *
+ *   node mock-llm.mjs --port 18471 --log <run>/mock-requests.jsonl
+ *
+ * GET /health answers `{"ok":true}`; every POST is appended to the log with its
+ * path, model and the segment ids it answered, so the evidence shows the app
+ * really reached this boundary.
+ */
+
+import { createServer } from "node:http";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+
+const args = { port: 18471, log: null };
+for (let index = 2; index < process.argv.length; index += 1) {
+  const next = () => process.argv[++index];
+  switch (process.argv[index]) {
+    case "--port": args.port = Number(next()); break;
+    case "--log": args.log = next(); break;
+    default: break;
+  }
+}
+
+const PREFIX = "【验证】";
+
+/** Pull the stable ids and their source text out of the rendered prompt. */
+function segmentsFrom(user) {
+  const found = [];
+  const pattern = /^=== (.+?) ===$/gm;
+  let match;
+  const marks = [];
+  while ((match = pattern.exec(user)) !== null) marks.push({ id: match[1], at: match.index, end: pattern.lastIndex });
+  for (let index = 0; index < marks.length; index += 1) {
+    const stop = index + 1 < marks.length ? marks[index + 1].at : user.length;
+    const block = user.slice(marks[index].end, stop);
+    const sourceAt = block.indexOf("source:\n");
+    const text = sourceAt >= 0
+      ? block.slice(sourceAt + "source:\n".length).trim()
+      : block.trim();
+    found.push({ id: marks[index].id, text });
+  }
+  return found;
+}
+
+function record(entry) {
+  if (args.log === null) return;
+  mkdirSync(dirname(resolve(args.log)), { recursive: true });
+  appendFileSync(args.log, `${JSON.stringify(entry)}\n`);
+}
+
+const server = createServer((request, response) => {
+  if (request.method === "GET" && request.url === "/health") {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ ok: true, pid: process.pid }));
+    return;
+  }
+  const chunks = [];
+  request.on("data", (chunk) => chunks.push(chunk));
+  request.on("end", () => {
+    let body = {};
+    try {
+      body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    } catch {
+      /* answered below as an empty batch */
+    }
+    const user = (body.messages ?? [])
+      .flatMap((message) => (Array.isArray(message.content) ? message.content : []))
+      .filter((block) => block?.type === "text")
+      .map((block) => block.text ?? "")
+      .join("\n");
+    const segments = segmentsFrom(user);
+    const translations = segments.map((segment) => ({
+      id: segment.id,
+      text: `${PREFIX}${segment.text}`,
+    }));
+    record({
+      at: new Date().toISOString(),
+      path: request.url,
+      model: body.model ?? null,
+      segments: segments.map((segment) => segment.id),
+      answered: translations.length,
+    });
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(
+      JSON.stringify({
+        id: "msg_verify_mock",
+        type: "message",
+        role: "assistant",
+        model: body.model ?? "verify-mock",
+        content: [{ type: "text", text: JSON.stringify({ translations }) }],
+        stop_reason: "end_turn",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+    );
+  });
+});
+
+server.listen(args.port, "127.0.0.1", () => {
+  record({ at: new Date().toISOString(), event: "listening", port: args.port, pid: process.pid });
+  console.log(`mock-llm listening on http://127.0.0.1:${args.port} pid=${process.pid}`);
+});
+
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.on(signal, () => {
+    record({ at: new Date().toISOString(), event: "stopping", signal, pid: process.pid });
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 1000).unref();
+  });
+}

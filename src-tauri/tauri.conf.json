@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Transly",
+  "version": "0.1.0",
+  "identifier": "com.transly.app",
+  "build": {
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../frontend/dist",
+    "beforeBuildCommand": "pnpm build"
+  },
+  "app": {
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' transly:; media-src 'self' transly:; connect-src 'self' transly:; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../build/desktop-resources/": ""
+    },
+    "createUpdaterArtifacts": false
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "segments": [
+    {
+      "segment_id": "com-14-s01",
+      "source_text": "空が白み始めるころ、港の倉庫の屋根だけが先に光を受けて、まだ眠っている町の上に浮かんでいるように見えたが、その光はしばらく消えなかった。",
+      "translations": [
+        "天空开始泛白的时候，港口仓库的屋顶先接住了光，看起来像浮在还在沉睡的小镇上方。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-14-b01",
+          "reading_order": 0,
+          "source_text": "空が白み始めるころ、港の倉庫の屋根だけが先に光を受けて、まだ眠っている町の上に浮かんでいるように見えたが、その光はしばらく消えなかった。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-14-s02",
+      "source_text": "ユキ、ハナも誘って六時に港へ行こう。",
+      "translations": [
+        "雪，也邀上花，六点去港口吧。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-14-b02",
+          "reading_order": 1,
+          "source_text": "ユキ、ハナも誘って六時に港へ行こう。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-14-s03",
+      "source_text": "タク、ハナに先に行ってもらって。",
+      "translations": [
+        "拓，让花先去吧。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-14-b03",
+          "reading_order": 2,
+          "source_text": "タク、ハナに先に行ってもらって。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-14-s04",
+      "source_text": "ユキ、タク、ハナ、待って。",
+      "translations": [
+        "雪、拓、花，等一下。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-14-b04",
+          "reading_order": 3,
+          "source_text": "ユキ、タク、ハナ、待って。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.ユキ",
+      "source": "ユキ",
+      "preferred_target": "雪",
+      "allowed_targets": [
+        "雪"
+      ],
+      "notes": "主角名字，统一译作雪"
+    },
+    {
+      "term_id": "pn.タク",
+      "source": "タク",
+      "preferred_target": "拓",
+      "allowed_targets": [
+        "拓"
+      ],
+      "notes": "配角名字，统一译作拓"
+    },
+    {
+      "term_id": "pn.ハナ",
+      "source": "ハナ",
+      "preferred_target": "花",
+      "allowed_targets": [
+        "花"
+      ],
+      "notes": "配角名字，统一译作花"
+    }
+  ]
+}

@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "surface": "preferences",
+  "commands": [
+    {
+      "name": "models_list",
+      "implementation": "transly_app::model_operations::invoke",
+      "data": "transly_app::model_operations::ModelListResult"
+    },
+    {
+      "name": "models_get_operation",
+      "implementation": "transly_app::model_operations::invoke",
+      "args": "transly_app::model_operations::OperationArgs",
+      "data": "transly_runtime::model_install::OperationSnapshot",
+      "event": "models://progress"
+    },
+    {
+      "name": "models_download",
+      "implementation": "transly_app::model_operations::models_download",
+      "args": "transly_app::model_operations::DownloadArgs",
+      "data": "transly_runtime::model_install::OperationSnapshot",
+      "event": "models://progress"
+    },
+    {
+      "name": "models_pause",
+      "implementation": "transly_app::model_operations::models_pause",
+      "args": "transly_app::model_operations::OperationArgs",
+      "data": "transly_runtime::model_install::OperationSnapshot",
+      "event": "models://progress"
+    },
+    {
+      "name": "models_resume",
+      "implementation": "transly_app::model_operations::models_resume",
+      "args": "transly_app::model_operations::ResumeArgs",
+      "data": "transly_runtime::model_install::OperationSnapshot",
+      "event": "models://progress"
+    },
+    {
+      "name": "models_cancel",
+      "implementation": "transly_app::model_operations::models_cancel",
+      "args": "transly_app::model_operations::OperationArgs",
+      "data": "transly_runtime::model_install::OperationSnapshot",
+      "event": "models://progress"
+    },
+    {
+      "name": "models_accept_license",
+      "implementation": "transly_app::model_operations::models_accept_license",
+      "args": "transly_app::model_operations::AcceptLicenseRequest",
+      "data": "transly_app::model_operations::LicenseAcceptanceReceipt",
+      "event": "models://progress"
+    },
+    {
+      "name": "models_remove_plan",
+      "implementation": "transly_app::model_operations::models_remove_plan",
+      "args": "transly_app::model_operations::AssetArgs",
+      "data": "transly_runtime::model_install::RemovalPlan",
+      "event": "models://progress"
+    },
+    {
+      "name": "models_remove",
+      "implementation": "transly_app::model_operations::models_remove",
+      "args": "transly_app::model_operations::TokenArgs",
+      "data": "transly_runtime::model_install::RemovalOutcome",
+      "event": "models://progress"
+    },
+    {
+      "name": "models_cleanup_plan",
+      "implementation": "transly_app::model_operations::models_cleanup_plan",
+      "args": "transly_app::model_operations::CleanupPlanArgs",
+      "data": "transly_runtime::model_install::CleanupPlan",
+      "event": "models://progress"
+    },
+    {
+      "name": "models_cleanup",
+      "implementation": "transly_app::model_operations::models_cleanup",
+      "args": "transly_app::model_operations::TokenArgs",
+      "data": "transly_runtime::model_install::CleanupOutcome",
+      "event": "models://progress"
+    },
+    {
+      "name": "models_migrate_root",
+      "implementation": "transly_app::model_operations::models_migrate_root",
+      "args": "transly_app::model_operations::MigrateRootArgs",
+      "data": "transly_runtime::model_install::RootMigration",
+      "event": "models://progress"
+    },
+    {
+      "name": "models_import_inspect",
+      "implementation": "transly_app::model_operations::models_import_inspect",
+      "args": "transly_app::model_operations::ImportInspectRequest",
+      "data": "transly_runtime::model_install::import::InspectionSummary",
+      "event": "models://progress"
+    },
+    {
+      "name": "models_import_commit",
+      "implementation": "transly_app::model_operations::models_import_commit",
+      "args": "transly_app::model_operations::ImportCommitRequest",
+      "data": "transly_app::model_operations::ImportCommitResult",
+      "event": "models://progress"
+    },
+    {
+      "name": "models_import_offline_inspect",
+      "implementation": "transly_app::model_operations::models_import_offline_inspect",
+      "args": "transly_app::model_operations::OfflineInspectRequest",
+      "data": "transly_runtime::model_install::import::InspectionSummary",
+      "event": "models://progress"
+    }
+  ]
+}

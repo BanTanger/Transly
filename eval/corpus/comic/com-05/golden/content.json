@@ -1,0 +1,73 @@
+{
+  "segments": [
+    {
+      "segment_id": "com-05-s01",
+      "source_text": "もう食べた？",
+      "translations": [
+        "已经吃了吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-05-b01",
+          "reading_order": 0,
+          "source_text": "もう食べた？",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-05-s02",
+      "source_text": "まだ。",
+      "translations": [
+        "还没。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-05-b02",
+          "reading_order": 1,
+          "source_text": "まだ。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-05-s03",
+      "source_text": "じゃあ、一緒に。",
+      "translations": [
+        "那一起吧。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-05-b03",
+          "reading_order": 2,
+          "source_text": "じゃあ、一緒に。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-05-s04",
+      "source_text": "うん、行こう。",
+      "translations": [
+        "嗯，走吧。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-05-b04",
+          "reading_order": 3,
+          "source_text": "うん、行こう。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": []
+}

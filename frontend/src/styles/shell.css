@@ -1,0 +1,77 @@
+/* Window shell only. Every colour, radius and duration comes from tokens.css. */
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border-radius: var(--radius-window);
+  overflow: hidden;
+}
+
+/* Real keycaps, matching the prototype's shortcut chips. */
+kbd {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+  padding: 1px 5px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--chip);
+  color: var(--ink-2);
+}
+
+/* The preferences window stacks the five-category surface and the backup view
+   vertically. The surface keeps its full 720x520 height (`.preferences` is
+   `flex: none`) and the backup view is reached by scrolling below it. */
+#app.preferences-window {
+  overflow-y: auto;
+}
+
+.window-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--window-bar-height, 38px);
+  padding-inline: 80px var(--space-4);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  font-weight: 600;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.window-content {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Catch-all for any transition that predates the token rule: a reduced-motion
+   user never gets a 200 ms fade or a looping animation. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}

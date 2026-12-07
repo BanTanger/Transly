@@ -1,0 +1,116 @@
+{
+  "segments": [
+    {
+      "segment_id": "sub-17-s01",
+      "source_text": "今日の作業は、まず箱を十個運んでください。",
+      "translations": [
+        "今天的工作，请先搬十个箱子。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-17-s02",
+      "source_text": "十個ですね。台車はどこにありますか。",
+      "translations": [
+        "十个是吧。推车在哪里？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-17-s03",
+      "source_text": "倉庫の右側に二台あります。",
+      "translations": [
+        "仓库右侧有两台。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-17-s04",
+      "source_text": "分かりました。何時までに終わらせますか。",
+      "translations": [
+        "明白了。要在几点前完成？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-17-s05",
+      "source_text": "十一時までにお願いします。",
+      "translations": [
+        "请在十一点前完成。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-17-s06",
+      "source_text": "昼休みは十二時からですか。",
+      "translations": [
+        "午休是从十二点开始吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-17-s07",
+      "source_text": "はい。十一時半に一度集まってください。",
+      "translations": [
+        "是的。十一点半集合一次。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    },
+    {
+      "segment_id": "sub-17-s08",
+      "source_text": "了解しました。すぐに始めます。",
+      "translations": [
+        "了解。我马上开始。"
+      ],
+      "acceptable_notes": [],
+      "facts": []
+    }
+  ],
+  "glossary_terms": [],
+  "asr": {
+    "transcript": "今日の作業は、まず箱を十個運んでください。 十個ですね。台車はどこにありますか。 倉庫の右側に二台あります。 分かりました。何時までに終わらせますか。 十一時までにお願いします。 昼休みは十二時からですか。 はい。十一時半に一度集まってください。 了解しました。すぐに始めます。",
+    "speech_intervals_ms": [
+      [
+        900,
+        4950
+      ],
+      [
+        5750,
+        9350
+      ],
+      [
+        10150,
+        13150
+      ],
+      [
+        13950,
+        17850
+      ],
+      [
+        21250,
+        24250
+      ],
+      [
+        25050,
+        28050
+      ],
+      [
+        28850,
+        32600
+      ],
+      [
+        33400,
+        36550
+      ]
+    ],
+    "language": "ja",
+    "status": "pending_recording"
+  }
+}

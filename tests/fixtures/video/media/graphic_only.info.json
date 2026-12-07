@@ -1,0 +1,8 @@
+{
+  "title": "Graphic subtitle only",
+  "duration_ms": 60000,
+  "language": "en",
+  "has_audio": true,
+  "text_tracks": [],
+  "bitmap_tracks": [3]
+}

@@ -1,0 +1,69 @@
+{
+  "entry": "manga-ocr-base",
+  "retrieved_at": "2026-12-04T16:35:57Z",
+  "tree_api": "https://huggingface.co/api/models/kha-white/manga-ocr-base/tree/aa6573bd10b0d446cbf622e29c3e084914df9741?recursive=true",
+  "commit": "aa6573bd10b0d446cbf622e29c3e084914df9741",
+  "members": {
+    "model.safetensors": {
+      "size_bytes": 444055680,
+      "sha256": "0258ed554abde341ef9568c05e6de145a2c3cb480170dee7b5fddc48aa3e2859",
+      "digest_source": "controlled_build",
+      "url": null,
+      "git_blob_sha1": null
+    },
+    "config.json": {
+      "size_bytes": 77546,
+      "sha256": "8c0e395de8fa699daaac21aee33a4ba9bd1309cfbff03147813d2a025f39f349",
+      "digest_source": "controlled_build",
+      "url": null,
+      "git_blob_sha1": null
+    },
+    "preprocessor_config.json": {
+      "size_bytes": 228,
+      "sha256": "af4eb4d79cf61b47010fc0bc9352ee967579c417423b4917188d809b7e048948",
+      "digest_source": "controlled_build",
+      "url": null,
+      "git_blob_sha1": null
+    },
+    "special_tokens_map.json": {
+      "size_bytes": 112,
+      "sha256": "303df45a03609e4ead04bc3dc1536d0ab19b5358db685b6f3da123d05ec200e3",
+      "digest_source": "controlled_build",
+      "url": null,
+      "git_blob_sha1": null
+    },
+    "tokenizer_config.json": {
+      "size_bytes": 486,
+      "sha256": "d775ad1deac162dc56b84e9b8638f95ed8a1f263d0f56f4f40834e26e205e266",
+      "digest_source": "controlled_build",
+      "url": null,
+      "git_blob_sha1": null
+    },
+    "vocab.txt": {
+      "size_bytes": 24072,
+      "sha256": "344fbb6b8bf18c57839e924e2c9365434697e0227fac00b88bb4899b78aa594d",
+      "digest_source": "controlled_build",
+      "url": null,
+      "git_blob_sha1": null
+    },
+    "LICENSE": {
+      "size_bytes": 11357,
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "digest_source": "controlled_build",
+      "url": null,
+      "git_blob_sha1": null
+    }
+  },
+  "origin": {
+    "repo": "kha-white/manga-ocr-base",
+    "revision": "aa6573bd10b0d446cbf622e29c3e084914df9741"
+  },
+  "build": {
+    "receipt": "catalog/conversions/manga-ocr/receipt.json",
+    "recipe": "catalog/conversions/manga-ocr/convert_manga_ocr.py",
+    "recipe_sha256": "3d272c149a6b3789f3aa7497dc751a0642b7280319ee8562ea580d60c3b63d6c",
+    "receipt_sha256": "32d58f63744c641a1a37ce1c12fe7314322a27bfe6c5b51c3e7baf18d3387dd0",
+    "fetch_script": "catalog/conversions/manga-ocr/fetch_sources.sh",
+    "fetch_script_sha256": "8e330e99b8c034b62d390086f0a6b7cb7ad1f3627716b5e1ab287ab6c1f5ee7c"
+  }
+}

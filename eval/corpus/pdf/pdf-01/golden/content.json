@@ -1,0 +1,175 @@
+{
+  "segments": [
+    {
+      "segment_id": "pdf-01-s01",
+      "source_text": "本調査では、港の北側に位置する旧倉庫群の構造と利用の変遷を記録し、保存の可否を判断するための基礎資料を作成することを目的としている。",
+      "translations": [
+        "本调查旨在记录位于港口北侧的旧仓库群的结构与使用变迁，并制作判断是否保存的基础资料。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-01-b01",
+          "reading_order": 0,
+          "source_text": "本調査では、港の北側に位置する旧倉庫群の構造と利用の変遷を記録し、保存の可否を判断するための基礎資料を作成することを目的としている。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-01-s02",
+      "source_text": "調査の対象は、石造りの倉庫三棟と、木造の事務所一棟である。",
+      "translations": [
+        "调查对象为三栋石造仓库和一栋木造事务所。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-01-b02",
+          "reading_order": 1,
+          "source_text": "調査の対象は、石造りの倉庫三棟と、木造の事務所一棟である。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-01-s03",
+      "source_text": "各建物について、外壁、屋根、開口部の状態を記録した。",
+      "translations": [
+        "对每栋建筑记录了外墙、屋顶和开口部的状态。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-01-b03",
+          "reading_order": 2,
+          "source_text": "各建物について、外壁、屋根、開口部の状態を記録した。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-01-s04",
+      "source_text": "石造倉庫のうち二棟は、現在も荷の保管に使われている。",
+      "translations": [
+        "两栋石造仓库目前仍用于存放货物。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-01-b04",
+          "reading_order": 3,
+          "source_text": "石造倉庫のうち二棟は、現在も荷の保管に使われている。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-01-s05",
+      "source_text": "木造事務所は使用されておらず、床の一部が傷んでいる。",
+      "translations": [
+        "木造事务所已不再使用，部分地板受损。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-01-b05",
+          "reading_order": 4,
+          "source_text": "木造事務所は使用されておらず、床の一部が傷んでいる。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-01-s06",
+      "source_text": "調査は平日の午前中に行い、作業中の倉庫には立ち入らなかった。",
+      "translations": [
+        "调查在工作日上午进行，未进入作业中的仓库。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-01-b06",
+          "reading_order": 5,
+          "source_text": "調査は平日の午前中に行い、作業中の倉庫には立ち入らなかった。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-01-s07",
+      "source_text": "写真は建物ごとに整理し、番号を付けて保存した。",
+      "translations": [
+        "照片按建筑整理，编号保存。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-01-b07",
+          "reading_order": 6,
+          "source_text": "写真は建物ごとに整理し、番号を付けて保存した。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-01-s08",
+      "source_text": "次回は冬の後に再調査を行い、傷みの進行を比較する。",
+      "translations": [
+        "下次将在冬季之后再次调查，比较损坏的进展。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-01-b08",
+          "reading_order": 7,
+          "source_text": "次回は冬の後に再調査を行い、傷みの進行を比較する。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-01-s09",
+      "source_text": "結果は報告書にまとめ、保存の判断材料とする。",
+      "translations": [
+        "结果将整理成报告书，作为保存判断的材料。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-01-b09",
+          "reading_order": 8,
+          "source_text": "結果は報告書にまとめ、保存の判断材料とする。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "pdf-01-s10",
+      "source_text": "報告書の公開は、所有者との協議の後に行う。",
+      "translations": [
+        "报告书的公开将在与所有者协商后进行。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "pdf-01-b10",
+          "reading_order": 9,
+          "source_text": "報告書の公開は、所有者との協議の後に行う。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": []
+}

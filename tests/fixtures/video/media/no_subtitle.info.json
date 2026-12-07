@@ -1,0 +1,15 @@
+{
+  "kind": "video",
+  "title": "No subtitle",
+  "duration_ms": 60000,
+  "language": "en",
+  "subtitles": [],
+  "automatic_captions": [],
+  "audio_formats": [
+    {
+      "url": "https://fixture.test/no_subtitle.wav",
+      "abr": 128,
+      "filesize": 96044
+    }
+  ]
+}

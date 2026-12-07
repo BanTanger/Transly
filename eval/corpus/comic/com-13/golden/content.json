@@ -1,0 +1,101 @@
+{
+  "segments": [
+    {
+      "segment_id": "com-13-s01",
+      "source_text": "この街の地下には、戦争の前に掘られた古い水路が今も残っていて、雨の日にはその水音が店の床の下を静かに流れていくのを、祖母は毎晩のように話してくれた。",
+      "translations": [
+        "这座城市的地下还残留着战争前挖的古老水渠，下雨天那水声会从店铺地板下静静流过，祖母几乎每晚都讲给我听。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-13-b01",
+          "reading_order": 0,
+          "source_text": "この街の地下には、戦争の前に掘られた古い水路が今も残っていて、雨の日にはその水音が店の床の下を静かに流れていくのを、祖母は毎晩のように話してくれた。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-13-s02",
+      "source_text": "リク、ソウタから聞いた話は本当？",
+      "translations": [
+        "陆，从苍太那里听来的故事是真的吗？"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-13-b02",
+          "reading_order": 1,
+          "source_text": "リク、ソウタから聞いた話は本当？",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-13-s03",
+      "source_text": "ミサキ、祖母は嘘をつかない。",
+      "translations": [
+        "美咲，祖母不会说谎。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-13-b03",
+          "reading_order": 2,
+          "source_text": "ミサキ、祖母は嘘をつかない。",
+          "glossary_occurrences": []
+        }
+      ]
+    },
+    {
+      "segment_id": "com-13-s04",
+      "source_text": "リク、ミサキ、ソウタ、雨が止んだよ。",
+      "translations": [
+        "陆、美咲、苍太，雨停了。"
+      ],
+      "acceptable_notes": [],
+      "facts": [],
+      "text_blocks": [
+        {
+          "block_id": "com-13-b04",
+          "reading_order": 3,
+          "source_text": "リク、ミサキ、ソウタ、雨が止んだよ。",
+          "glossary_occurrences": []
+        }
+      ]
+    }
+  ],
+  "glossary_terms": [
+    {
+      "term_id": "pn.リク",
+      "source": "リク",
+      "preferred_target": "陆",
+      "allowed_targets": [
+        "陆"
+      ],
+      "notes": "主角名字，统一译作陆"
+    },
+    {
+      "term_id": "pn.ミサキ",
+      "source": "ミサキ",
+      "preferred_target": "美咲",
+      "allowed_targets": [
+        "美咲"
+      ],
+      "notes": "配角名字，统一译作美咲"
+    },
+    {
+      "term_id": "pn.ソウタ",
+      "source": "ソウタ",
+      "preferred_target": "苍太",
+      "allowed_targets": [
+        "苍太"
+      ],
+      "notes": "配角名字，统一译作苍太"
+    }
+  ]
+}

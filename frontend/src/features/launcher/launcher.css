@@ -1,0 +1,1310 @@
+/* Launcher surface: a home view (hero, composer, six modes, the full task
+   list) and a per-mode workspace (left task rail, center content, right
+   language rail) plus the full-window result document.
+
+   Every colour, radius, spacing step and duration comes from tokens.css; this
+   file never hardcodes a hex, a radius or a duration. The composition mirrors
+   docs/ui/transly-demo: a transparent title bar over the theme backdrop, a
+   centered hero + 62px composer, and a row of six mode chips. */
+
+.launcher {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  /* The theme owns the backdrop layer; quiet is a soft accent glow, every
+     other theme falls back to a plain page colour. */
+  background-color: var(--bg);
+  background-image: var(--backdrop);
+  color: var(--ink);
+  overflow: hidden;
+}
+
+/* Feature views toggle `hidden`; a flex display would otherwise win. */
+.launcher [hidden] {
+  display: none !important;
+}
+
+/* Base control reset. Wrapped in :where() so it carries zero specificity and
+   the surface modifiers below (.launcher-ghost/.launcher-input-submit/
+   .launcher-mode) win at rest instead of losing to `.launcher button`. */
+:where(.launcher) :where(button, input, select, textarea) {
+  font: inherit;
+  color: inherit;
+}
+
+:where(.launcher) button {
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: none;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-small);
+  transition: transform var(--dur-press) var(--ease-out),
+    opacity var(--dur-press) var(--ease-out);
+}
+
+.launcher button:disabled {
+  cursor: default;
+}
+
+.launcher button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.launcher button:focus-visible,
+.launcher input:focus-visible,
+.launcher select:focus-visible,
+.launcher textarea:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ---- title bar: wordmark, then the global actions ---- */
+
+/* `titleBarStyle: overlay` means macOS traffic lights sit in the left 80px and
+   must never overlap the label or the actions. */
+.launcher-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--window-bar-height, 38px);
+  padding-inline: 80px var(--space-4);
+  background: transparent;
+}
+
+.launcher-titlebar-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  cursor: pointer;
+  border-radius: var(--radius-control);
+}
+
+.launcher-titlebar-label:hover .launcher-appname {
+  color: var(--accent);
+}
+
+.launcher-titlebar-label:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.launcher-appname {
+  color: var(--ink);
+  font-size: var(--text-small);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.launcher-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+/* Icon-only header actions: the clock (history) and the sliders (settings). */
+.launcher-icon-button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--ink-2);
+}
+
+.launcher-icon-button:hover:not(:disabled) {
+  background: var(--chip);
+  color: var(--ink);
+}
+
+.launcher-ghost {
+  border-color: var(--line-strong);
+  color: var(--ink-2);
+}
+
+.launcher-ghost:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.launcher-primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  padding: var(--space-1) var(--space-4);
+}
+
+.launcher-primary:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.launcher-primary:disabled {
+  background: var(--sunk);
+  border-color: var(--line);
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* ---- home: the 760px column, vertically centered ---- */
+
+.launcher-home {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.launcher-main-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  /* 24px edge padding around a 760px content column. */
+  max-width: calc(760px + var(--space-5) * 2);
+  margin: auto;
+  padding: var(--space-4) var(--space-5) var(--space-3);
+  box-sizing: border-box;
+  text-align: center;
+}
+
+/* ---- hero ---- */
+
+.launcher-hero {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.launcher-title {
+  margin: 0;
+  font-size: var(--text-display);
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-align: center;
+}
+
+.launcher-lede {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-body);
+  line-height: 1.6;
+  text-align: center;
+}
+
+/* ---- the 62px composer ---- */
+
+.launcher-input {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 62px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  background: var(--panel);
+  border: 0.5px solid var(--line-strong);
+  border-radius: 18px;
+  box-shadow: 0 24px 60px -34px rgba(10, 10, 20, 0.45);
+  text-align: left;
+  transition: border-color var(--dur-press) var(--ease-out),
+    box-shadow var(--dur-press) var(--ease-out);
+}
+
+.launcher-input:hover {
+  border-color: var(--accent);
+  box-shadow: 0 30px 70px -34px rgba(10, 10, 20, 0.55);
+}
+
+.launcher-input:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.launcher-input-plus {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--chip);
+  color: var(--ink-2);
+  font-size: 16px;
+  line-height: 1;
+  user-select: none;
+}
+
+.launcher-input-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 22px;
+  min-height: 22px;
+  max-height: 120px;
+  align-self: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-size: 15px;
+  line-height: 22px;
+  resize: none;
+  /* The text sits on the field's left edge, next to the plus. Centring inside
+     the textarea put it left of the composer's visual centre. */
+  text-align: left;
+}
+
+/* The ring belongs to the 62px composer, never to the inner field. A second
+   outline around the textarea is the double border this rule removes. The
+   selector outranks the surface-wide `textarea:focus-visible` rule. */
+.launcher textarea.launcher-input-field:focus,
+.launcher textarea.launcher-input-field:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.launcher-input-field::placeholder {
+  color: var(--muted);
+  line-height: 22px;
+}
+
+.launcher-input-submit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  padding: 6px 8px;
+  font-weight: 400;
+}
+
+.launcher-input-submit:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--chip);
+}
+
+.launcher-input-submit kbd {
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--chip);
+  color: var(--ink-2);
+}
+
+.launcher-error {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  background: var(--sunk);
+  font-size: var(--text-small);
+  font-weight: 600;
+  text-align: left;
+}
+
+/* ---- six modes, one centered row ---- */
+
+.launcher-modes {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+.launcher-mode {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 8px 12px;
+  border-width: 0.5px;
+  border-color: var(--line);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  transition: transform var(--dur-press) var(--ease-out),
+    border-color var(--dur-press) var(--ease-out),
+    color var(--dur-press) var(--ease-out);
+}
+
+/* The icon is a real element before the label, so the button's textContent
+   stays the plain label (the E2E contract asserts exactly "字幕"/"音频"/…). */
+.launcher-mode svg {
+  flex: none;
+  color: var(--ink-2);
+  transition: color var(--dur-press) var(--ease-out);
+}
+
+.launcher-mode:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.launcher-mode:hover:not(:disabled) svg {
+  color: var(--accent);
+}
+
+.launcher-mode[data-active="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.launcher-mode[data-active="true"] svg {
+  color: var(--accent);
+}
+
+/* A genuinely unavailable mode keeps its chip and label; only the action goes. */
+.launcher-mode:disabled {
+  opacity: 0.45;
+}
+
+/* ---- home task list: every known Job, newest first ---- */
+
+.launcher-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  text-align: left;
+}
+
+.launcher-tasks-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.launcher-tasks-title {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.launcher-tasks-count {
+  color: var(--muted);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.launcher-task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+/* A task row is its own swipe target: a two-finger swipe right slides it over
+   a delete affordance, and releasing past the threshold deletes it. */
+.launcher-task {
+  position: relative;
+  flex: 0 0 auto;
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+
+.launcher-task::before {
+  content: "删除";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding-inline: var(--space-3);
+  background: var(--danger);
+  color: var(--on-danger);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity var(--dur-press) var(--ease-out);
+}
+
+/* Armed means a release now deletes, so the strip says what will happen. */
+.launcher-task.is-armed::before {
+  content: "松手删除";
+}
+
+.launcher-task.is-swiping::before {
+  opacity: 1;
+  visibility: visible;
+}
+
+.launcher-task.is-deleting {
+  pointer-events: none;
+}
+
+.launcher-task-row {
+  position: relative;
+  z-index: 1;
+}
+
+.launcher-tasks-empty {
+  margin: 0;
+  padding: var(--space-2) 0;
+  color: var(--muted);
+  font-size: var(--text-micro);
+}
+
+.launcher-task-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border-radius: var(--radius-control);
+  /* Opaque: the row covers the delete strip so only the revealed left edge is
+     red. The hover and selected tints composite over it instead of replacing
+     it, or the translucent token would let the strip show through. */
+  background-color: var(--bg);
+  cursor: pointer;
+  text-align: left;
+}
+
+.launcher-task-row:hover {
+  background: linear-gradient(var(--chip), var(--chip)), var(--bg);
+}
+
+.launcher-task-row.is-selected {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.launcher-task-icon {
+  display: grid;
+  place-items: center;
+  color: var(--ink-2);
+  line-height: 1;
+}
+
+.launcher-task-row.is-selected .launcher-task-icon {
+  color: var(--accent);
+}
+
+.launcher-task-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.launcher-task-title {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-small);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.launcher-task-meta {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-micro);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.launcher-task-state {
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--chip);
+  color: var(--muted);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.launcher-task-state.is-running {
+  color: var(--accent);
+}
+
+.launcher-task-state.is-running::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.launcher-task-state.is-done {
+  color: var(--ink-2);
+}
+
+.launcher-task-state.is-error {
+  color: var(--ink-2);
+}
+
+/* ---- keyboard hints ---- */
+
+.launcher-hint {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-micro);
+}
+
+/* The prototype separates the four global hints with middle dots. */
+.launcher-hint > * + *::before {
+  content: "·";
+  margin-inline-end: var(--space-1);
+  color: var(--muted);
+}
+
+.launcher-hint-chip,
+.launcher-hint-plain {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.launcher-hint kbd {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+}
+
+
+/* ---- workspace: left rail, center, right rail ---- */
+
+.launcher-workspace {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  /* One width per rail, so collapsing either side is one attribute on the
+     workspace and the two states compose. */
+  --rail-left: 248px;
+  --rail-right: 232px;
+  grid-template-columns: var(--rail-left) minmax(0, 1fr) var(--rail-right);
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  overflow: hidden;
+}
+
+/* The visual-only copy of the workspace that slides out while home enters.
+   It must paint the same backdrop the shell does, or home shows through. */
+.launcher-exit-ghost {
+  position: absolute;
+  top: var(--window-bar-height, 38px);
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+  background-color: var(--bg);
+  background-image: var(--backdrop);
+}
+
+.launcher-rail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--sunk);
+  overflow: hidden;
+}
+
+.launcher-rail-left {
+  border-right: 1px solid var(--line);
+}
+
+.launcher-rail-right {
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-3);
+  border-left: 1px solid var(--line);
+  overflow-y: auto;
+}
+
+.launcher-rail-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+}
+
+.launcher-rail-head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* The rail head's collapse control is 22px tall so it sits inside the title row
+   instead of stretching it; the strip's expand control keeps the full 28px. */
+.launcher-rail-toggle {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--radius-control);
+  color: var(--muted);
+}
+
+.launcher-rail-toggle:hover,
+.launcher-rail-toggle:focus-visible {
+  color: var(--ink);
+  background: var(--panel);
+}
+
+.launcher-rail-expand {
+  flex: none;
+  margin: var(--space-3) auto 0;
+}
+
+.launcher-rail-expand[hidden] {
+  display: none;
+}
+
+.launcher-rail-title {
+  margin: 0;
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.launcher-rail-count {
+  color: var(--muted);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.launcher-rail-new {
+  flex: none;
+  margin: 0 var(--space-3) var(--space-2);
+}
+
+.launcher-rail-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 var(--space-2) var(--space-3);
+  overflow-y: auto;
+}
+
+.launcher-rail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.launcher-rail-group + .launcher-rail-group {
+  margin-top: var(--space-2);
+}
+
+.launcher-rail-group-title {
+  margin: var(--space-2) var(--space-2) var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-micro);
+  font-weight: 600;
+}
+
+.launcher-rail-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.launcher-rail-empty {
+  margin: 0;
+  padding: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-micro);
+}
+
+.launcher-center {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  box-sizing: border-box;
+  padding: var(--space-4);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+/* The result document owns its own topbar and inspector. */
+.launcher-center[data-center="document"] {
+  padding: 0;
+}
+
+.launcher-panel-host {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
+
+.launcher-create-bar {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--space-2);
+}
+
+.launcher-mode-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  max-width: 560px;
+  box-sizing: border-box;
+  padding: var(--space-4);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  text-align: left;
+  box-shadow: 0 1px 2px var(--line);
+}
+
+.launcher-section-title {
+  margin: 0;
+  font-size: var(--text-h2);
+  line-height: 1.5;
+  font-weight: 600;
+}
+
+.launcher-note {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  line-height: 1.6;
+}
+
+.launcher-status {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  line-height: 1.6;
+}
+
+.launcher-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.launcher-mode-panel .launcher-primary {
+  align-self: flex-start;
+}
+
+.launcher-source {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.launcher-dropzone {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 9px 13px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--sunk);
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  transition: border-color var(--dur-press) var(--ease-out),
+    color var(--dur-press) var(--ease-out);
+}
+
+.launcher-dropzone:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.launcher-dropzone-icon {
+  font-size: 15px;
+  line-height: 1;
+  color: var(--accent);
+}
+
+.launcher-source-name {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-micro);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.launcher-url {
+  align-self: stretch;
+  width: 100%;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--sunk);
+  line-height: 22px;
+  text-align: left;
+}
+
+.launcher-url:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.launcher-document {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- the Job card, in the workspace center ---- */
+
+.launcher-center .launcher-job {
+  width: 100%;
+  max-width: 460px;
+  margin-inline: auto;
+}
+
+.launcher-job {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  text-align: left;
+}
+
+.launcher-job-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.launcher-job-state {
+  font-weight: 600;
+}
+
+.launcher-job-stage,
+.launcher-job-count {
+  color: var(--ink-2);
+  font-size: var(--text-small);
+}
+
+.launcher-job [data-testid="job-progress"] {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.launcher-job[data-state="cancelled"] .launcher-job-state,
+.launcher-job[data-state="cancelling"] .launcher-job-state {
+  color: var(--muted);
+}
+
+.launcher-job-bar {
+  height: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--sunk);
+  overflow: hidden;
+}
+
+.launcher-job-bar > span {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform var(--dur-enter) var(--ease-out);
+}
+
+.launcher-job [data-testid="job-cancel"] {
+  align-self: flex-start;
+}
+
+/* ---- workspace empty state ---- */
+
+.launcher-workspace-empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  color: var(--muted);
+}
+
+.launcher-workspace-empty-text {
+  margin: 0;
+  font-size: var(--text-small);
+}
+
+/* ---- right rail: source/target language and task actions ---- */
+
+.launcher-lang-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.launcher-lang-group + .launcher-lang-group {
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.launcher-lang-select {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-small);
+}
+
+.launcher-lang-select:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.launcher-lang-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.launcher-lang-option {
+  padding: 6px 12px;
+  border-width: 0.5px;
+  border-color: var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  transition: border-color var(--dur-press) var(--ease-out),
+    color var(--dur-press) var(--ease-out);
+}
+
+.launcher-lang-option:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.launcher-lang-option[data-active="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.launcher-pair {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+}
+
+.launcher-job-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.launcher-action-row {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.launcher-action {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.launcher-action:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+
+/* ---- Cmd+P feature sheet ---- */
+
+.launcher-features {
+  width: min(720px, calc(100% - var(--space-6)));
+}
+
+.launcher-features-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.launcher-features-title {
+  margin: 0;
+  font-size: var(--text-h1);
+}
+
+.launcher-features-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-micro);
+}
+
+.launcher-feature-group {
+  margin-top: var(--space-4);
+}
+
+.launcher-feature-group-title {
+  margin: 0 0 var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.launcher-feature-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.launcher-feature-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.launcher-feature-label {
+  color: var(--ink);
+  font-size: var(--text-small);
+}
+
+.launcher-feature-detail {
+  color: var(--muted);
+  font-size: var(--text-micro);
+}
+
+.launcher-feature-badge {
+  flex: none;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--text-micro);
+}
+
+.launcher-feature-badge.is-gap {
+  background: var(--chip);
+  color: var(--muted);
+}
+
+/* ---- native file drop: one full-window target with a clear enter state ---- */
+
+.launcher-drop-hint {
+  position: absolute;
+  inset: 10px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  box-sizing: border-box;
+  border: 1.5px dashed var(--accent);
+  border-radius: var(--radius-window);
+  background: var(--bg);
+  color: var(--ink);
+  opacity: 0;
+  visibility: hidden;
+  transform: scale(0.985);
+  pointer-events: none;
+  transition: opacity var(--dur-press) var(--ease-out),
+    transform var(--dur-enter) var(--ease-out),
+    visibility 0s linear var(--dur-press);
+}
+
+.launcher.is-dragging .launcher-drop-hint {
+  opacity: 1;
+  visibility: visible;
+  transform: scale(1);
+  transition: opacity var(--dur-press) var(--ease-out),
+    transform var(--dur-enter) var(--ease-out),
+    visibility 0s;
+}
+
+.launcher-drop-hint-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.launcher-drop-hint-title {
+  font-size: var(--text-h2);
+  font-weight: 600;
+}
+
+.launcher-drop-hint-detail {
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+/* ---- floating overlays (glossary, searchable history) ---- */
+
+.launcher-overlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 3;
+  width: min(680px, calc(100% - var(--space-6)));
+  max-height: calc(100% - var(--space-6));
+  box-sizing: border-box;
+  padding: var(--space-4);
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-window);
+  transform: translate(-50%, -50%);
+}
+
+@media (max-width: 1000px) {
+  .launcher-workspace {
+    grid-template-columns: 210px minmax(0, 1fr) 200px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Durations already collapse through the tokens; the hover lift is pure
+     decoration, so drop it as well. */
+  .launcher-mode:hover:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* The right settings rail collapses from the header so a page image can use
+   the width; the document itself is already in the middle column. The left task
+   rail collapses from its own head and leaves a strip with the way back. */
+.launcher-workspace[data-rail="collapsed"] {
+  --rail-right: 0;
+}
+
+.launcher-workspace[data-rail-left="collapsed"] {
+  --rail-left: 44px;
+}
+
+.launcher-workspace[data-rail-left="collapsed"] .launcher-rail-left > :not(.launcher-rail-expand) {
+  display: none;
+}
+
+/* ---- failed Job: the error row opens the stage-level detail and resume ---- */
+
+.launcher-job-error {
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  cursor: pointer;
+}
+
+.launcher-job-error[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.launcher-job-error-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+}
+
+.launcher-job-error-meta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px var(--space-3);
+  margin: 0;
+  font-size: var(--text-small);
+}
+
+.launcher-job-error-meta dt {
+  color: var(--muted);
+}
+
+.launcher-job-error-meta dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.launcher-job-error-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-small);
+  line-height: 1.5;
+}
+
+.launcher-job-error-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.launcher-rail-collapse {
+  align-self: flex-end;
+  flex: none;
+  color: var(--muted);
+  font-size: var(--text-micro);
+}

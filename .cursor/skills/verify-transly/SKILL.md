@@ -1,0 +1,341 @@
+---
+name: verify-transly
+description: "Drive the Transly desktop launcher (Tauri dev build) as a user: home composer, six modes, task list, document view. Use when asked to prove or regression-check launcher behavior in the real window, not in unit tests."
+---
+
+# verify-transly
+
+The surface is the Transly desktop window built from this checkout: the home
+screen (`要翻什么？`, composer, six mode chips, task list) and the per-mode
+workspace. Unit tests in `frontend/tests/**/*.test.ts` cannot prove the WebView
+wiring, the IPC round trip, the Job host or what a person actually sees; this
+skill drives the real window through macOS accessibility and reads the result
+back from the screen and the SQLite database.
+
+Everything below runs from the repository root:
+
+```bash
+cd /private/tmp/transly-t21
+node .cursor/skills/verify-transly/scripts/verify.mjs <command>
+```
+
+The feature map lives in `features/` (index: `features/README.md`). Read it
+before deciding what to drive.
+
+## Launch
+
+```bash
+node .cursor/skills/verify-transly/scripts/verify.mjs launch --fresh
+```
+
+What that does, in order:
+
+1. Reuses the Vite dev server on `http://127.0.0.1:1420` **only when it serves
+   this checkout's `frontend/`** (it checks the listener's cwd); otherwise it
+   starts `node frontend/node_modules/vite/bin/vite.js --port 1420 --strictPort`
+   itself. A server from another checkout is a hard error — this skill never
+   stops a server it did not start.
+2. Starts `scripts/mock-llm.mjs` on a free loopback port. This is the external
+   model boundary, not the app: the app's `anthropic-messages` adapter accepts
+   `http://127.0.0.1:<port>` on purpose (`messages_url` in
+   `crates/runtime/src/llm/cloud.rs`), and the server answers the strict
+   `{"translations":[{"id","text"}]}` JSON the adapter validates.
+3. Writes `runs/<id>/provider.json` and starts `cargo tauri dev --no-watch` with:
+   - `HOME=/tmp/transly-verify-home` (override: `TRANSLY_VERIFY_HOME`), so the
+     app's data root is
+     `/tmp/transly-verify-home/Library/Application Support/com.transly.app/transly/`
+     and the user's own database is never opened;
+   - `RUSTUP_HOME` / `CARGO_HOME` taken from the real HOME (cargo cannot find a
+     toolchain under a replaced HOME);
+   - `TRANSLY_SMOKE_PROVIDER_PROFILE` / `TRANSLY_SMOKE_PROVIDER_TOKEN`
+     (`src-tauri/src/lib.rs`): the app's own fixture seam for a provider profile
+     and an in-memory credential, so the run needs no Keychain entry and no real
+     key. Without it a fresh database has no provider and every composer submit
+     fails with `error.provider_disabled` — that is the product's first-run
+     behavior, not a harness bug.
+
+Ready means both: the app log contains `job_host_ready` **and** the pid of
+`target/debug/transly-app` is found under the `cargo tauri dev` process. The
+command then prints the instance JSON (pid, group pid, data root, db path, mock
+port, Vite pid, git head) and writes it to `runs/<id>/instance.json`.
+
+`--fresh` wipes only
+`/tmp/transly-verify-home/Library/Application Support/com.transly.app` so the
+journey starts from an empty database. It never touches `$HOME`.
+
+Teardown is `verify.mjs stop` (see Cleanup). A short-lived session is fine: the
+app stays up between commands, so launch once and drive several journeys.
+
+## Doctor
+
+```bash
+node .cursor/skills/verify-transly/scripts/verify.mjs doctor
+```
+
+Read-only, and the first thing to run when anything looks wrong. It fails (exit
+1) on any of: app pid gone or running another executable; `job_host_ready` or
+`engine_ready` missing from the log; data root outside the isolated home; missing
+SQLite schema; no `settings` row; port 1420 not serving this checkout; the
+loopback LLM not answering `/health`; no Accessibility permission; another
+process owning the frontmost window; `target/debug/transly-app` older than the
+Rust sources (a stale binary would verify the wrong code). The result is also
+written to `runs/<id>/doctor.json`.
+
+## Drive
+
+The harness is `scripts/ax-driver.swift`, compiled once to
+`/tmp/transly-verify-ax-driver` (a stable path, so macOS keeps the Accessibility
+grant). It is a pid-targeted fork of
+`frontend/tests/e2e-runner/ui-driver.swift`: that driver resolves the app by
+bundle id, and a `cargo tauri dev` binary has no LaunchServices bundle record, so
+with the user's own Transly open it can resolve to the wrong window. This one
+takes the pid `launch` recorded and checks the executable path.
+
+Reads (`dump`, `texts`, `buttons`, `rect`, `window`, `value`) work whatever is in
+front. Actions (`click`, `clickat`, `type-into`, `focus`, `selectall`) raise that
+pid first and refuse with exit 4 unless its window is the frontmost layer-0
+window. Two processes can share one bundle id and macOS will not let the second
+one take the front: drive when no other Transly instance (and no system dialog
+such as SecurityAgent) holds the foreground, or the action is refused by design.
+
+Go through the wrapper; it supplies the pid and adds no state:
+
+```bash
+node .cursor/skills/verify-transly/scripts/verify.mjs ax dump        # role | title | description | placeholder | value
+node .cursor/skills/verify-transly/scripts/verify.mjs ax texts       # static text values
+node .cursor/skills/verify-transly/scripts/verify.mjs ax buttons     # buttons and links
+node .cursor/skills/verify-transly/scripts/verify.mjs ax rect 检查器  # geometry of every match
+node .cursor/skills/verify-transly/scripts/verify.mjs ax click 返回首页
+node .cursor/skills/verify-transly/scripts/verify.mjs ax type-into 要翻译的文本 "今日はいい天気ですね。"
+node .cursor/skills/verify-transly/scripts/verify.mjs ax clickat 640 420
+node .cursor/skills/verify-transly/scripts/verify.mjs ax window      # "<windowId> x y w h"
+node .cursor/skills/verify-transly/scripts/verify.mjs ax raise       # front the target and prove it
+node .cursor/skills/verify-transly/scripts/verify.mjs ax scroll 40 1 0    # began, fingers right
+node .cursor/skills/verify-transly/scripts/verify.mjs ax scroll 40 2 0    # changed (repeat for travel)
+node .cursor/skills/verify-transly/scripts/verify.mjs ax scroll 0 4 0     # ended = release
+node .cursor/skills/verify-transly/scripts/verify.mjs ax drag 300 300 900 400   # left-button drag
+node .cursor/skills/verify-transly/scripts/verify.mjs shot home      # window-only PNG
+node .cursor/skills/verify-transly/scripts/verify.mjs db "SELECT state FROM job;"
+```
+
+Rules that keep a run honest:
+
+- Address controls by their accessible name (an `aria-label` or the visible
+  text), never by coordinates unless `ax rect` just reported them.
+- One action, then the observable state: a click's exit code proves nothing.
+- Hidden workspace panels remain in the accessibility tree. Assert the state
+  that follows an action (`aria-pressed`, the form that appeared, the row that
+  gained a label), not a string that also exists while hidden.
+- Read side effects too: `db` (read-only) for jobs, documents, segments,
+  translations, settings; the mock log for outbound model calls.
+
+### Two-finger gestures
+
+`ax scroll <dx> <phase> <momentum>` posts one continuous trackpad scroll with
+AppKit's `CGScrollPhase` bits: `1` began, `2` changed, `4` ended, `8`
+cancelled, `0` none. The Rust bridge forwards those phases to the launcher, so
+the WebView sees a real release edge. `dx` is the CGEvent wheel sign: positive
+is fingers right (the WebView then sees `deltaX < 0`), the only committing
+direction.
+
+Row delete, the exact requirement "holding must not delete":
+
+1. `ax raise`, then `ax hover <x> <y>` over the row (`ax rect <title>` prints
+   its screen geometry; the pointer position decides the target).
+2. `ax scroll 40 1 0` then several `ax scroll 40 2 0` until the row is over the
+   red strip and shows `松手删除`.
+3. `shot` mid-gesture. The job list must still contain the row, `hidden_job`
+   must have no row for it, and the list count must be unchanged.
+4. `ax scroll 0 4 0` to release. The row slides out (300ms), the item collapses
+   (240ms), then `hidden_job` gains the job and the list count drops by one.
+5. `ax scroll 0 8 0` (cancelled) instead must spring the row back and leave
+   `hidden_job` unchanged.
+
+A hold is a began/changed stream with no terminal phase: nothing deletes until
+step 4 for up to 1.8s, then the watchdog springs it back. Delete is a soft
+delete; assert on the visible count and `hidden_job`, not `count(*) FROM job`.
+
+### Dropping a browser image, link or text
+
+A browser starts a drag with no file path. `transly://drop/stage` reads the
+live drag pasteboard and answers one of three: `path` for a promised image
+(staged as a temp PNG under the app cache), `url` for a dragged link, `text`
+for a dragged selection. The launcher then runs the same creator a picked
+file, a pasted link or a typed sentence would, and raises its own window so the
+inactive WebView repaints.
+
+Prove the image path with a real drag:
+
+1. Serve an image and open it in Safari:
+   `python3 -m http.server 8765 --directory /tmp` and
+   `open -a Safari http://127.0.0.1:8765/<image>.html`.
+2. Put Safari on the left and the app on the right; `ax rect <title>` and
+   `ax window` give the geometry. Activate Safari (`osascript -e 'tell
+   application "Safari" to activate'`); the source must be frontmost.
+3. `ax drag <image point> <app point>`.
+4. Assert a new `屏幕` task appears and `文件类型不支持` does not. The temp PNG
+   is under `<data root>/../Caches/com.transly.app/drops/` and disappears after
+   two minutes.
+5. A following `MODEL_UNAVAILABLE` error is the OCR model install gate, not a
+   drop rejection. Install a model or report the gate; do not count it as a
+   drop failure.
+
+A dragged link or text follows the same steps. Assert a `链接`/`视频` Job for a
+link and a `文本` Job for a dragged sentence, that the composer error row stays
+hidden, and that `osascript -e 'tell application "System Events" to get name of
+first process whose frontmost is true'` prints `transly-app` after the drop.
+
+`ax drag` is not ownership-guarded because the drag starts in another app.
+
+### Vision OCR validation
+
+The screen/image Job normally runs the local OCR adapter and pauses on missing
+weights. For a validation run without downloading them, launch the app binary
+with a cloud provider profile and:
+
+```bash
+TRANSLY_VISION_OCR=1 /Applications/Transly.app/Contents/MacOS/transly-app
+```
+
+The worker sends the page image to the profile's vision model (or its translate
+model when no vision model is set), writes the same `ocr-<job>.json`, and the
+real segmentation, translation and persistence follow. The translation stage
+budgets its reply from the batch size, so a page with two dozen blocks does not
+need a raised profile `max_tokens`. The local adapter stays the default; the env
+is the explicit operator test seam and sends the image to the configured
+provider. A request rejection, empty reply or provider without image input still
+fails the Job with a classified OCR error.
+
+### Provider key for validation runs
+
+A dev or smoke build is re-signed on every rebuild, which revokes the Keychain
+item's access, so retyping the BYOK key per run is the wrong workflow. The app
+loads an operator env file at startup and uses its key as the in-memory provider
+credential. Nothing is ever written back to the file, the database or the log.
+
+The app reads the first candidate that exists:
+
+1. the path in `TRANSLY_CONFIG`;
+2. `<cwd>/.env`;
+3. the nearest checkout `.env` above `<cwd>` (walks up to the directory holding
+   `.git`);
+4. `<data root>/config.env` and `<data root>/.env`
+   (`~/Library/Application Support/com.transly.app/transly/`) — the only form
+   that also works when the packaged app is opened from Finder.
+
+Only `TRANSLY_*` names are applied, and a value already in the process
+environment wins over the file. Put the key in the file and launch without
+exporting anything:
+
+```bash
+# /path/to/checkout/.env  (gitignored)
+TRANSLY_PROVIDER_API_KEY=sk-...
+TRANSLY_VISION_OCR=1        # optional: the same seam enables the vision run
+```
+
+```bash
+/Applications/Transly.app/Contents/MacOS/transly-app
+```
+
+The app logs `env_file loaded keys=N` on load (count only; the diagnostics contract forbids paths and values). The
+provider section's 测试连接 reports `has_secret: true` from this credential, so a
+validation run needs neither the Keychain nor retyping the key. The credential is
+global to the run: it is sent for whichever cloud profile the Job selects, so a
+file with one provider's key still points at that provider's profile. The
+explicit environment form still works and overrides the file:
+
+```bash
+TRANSLY_PROVIDER_API_KEY="$TOKENHUB_API_KEY" \
+  /Applications/Transly.app/Contents/MacOS/transly-app
+```
+
+One journey is scripted end to end:
+
+```bash
+node .cursor/skills/verify-transly/scripts/verify.mjs journey home-text-translation
+```
+
+It runs `doctor`, types `今日はいい天気ですね。明日は図書館へ行きます。` into the
+real composer, presses `开始翻译`, waits for the document view, checks the title,
+the `【验证】` translation, `检查器` and `已译 1/1`, returns home, checks the
+`已成功` row, then reads the `job`/`document`/`translation` rows and the mock log,
+and finally asserts the user's real database was not modified. Every step's
+PASS/FAIL, with evidence paths, lands in `runs/<id>/journey.json`; any failing
+step exits 1.
+
+## Evidence
+
+Evidence lives in `verification/verify-transly/runs/<id>/` (git-ignored; the
+directory's README explains the layout). A run leaves:
+
+- `instance.json`, `doctor.json`, `app.log`, `vite.log`, `provider.json`;
+- `01-home.ax.txt`, `01-home.png` — the surface the user lands on;
+- `02-composer.ax.txt` — the typed source in the composer;
+- `03-document.ax.txt`, `03-document.png` — the result view, with title,
+  translation, 检查器 and status;
+- `04-home-list.ax.txt`, `04-home-list.png` — the finished row after 返回首页;
+- `05-db.json` — the stored `job`, `document` and `translation` rows;
+- `06-mock-requests.jsonl` — the outbound model calls the app actually made;
+- `journey.json` — steps, verdicts, git head, sample text;
+- `stop.json` and `db/transly.sqlite3` — the teardown record and a DB snapshot.
+
+Proof standards: exercise the real user path (type into the window, press the
+control, read the rendered result); capture the action and the resulting state;
+confirm the stored value with a second, read-only view; only mock the external
+model boundary — never the app's own IPC, job host or store.
+
+## Cleanup
+
+```bash
+node .cursor/skills/verify-transly/scripts/verify.mjs stop            # keep the isolated data
+node .cursor/skills/verify-transly/scripts/verify.mjs stop --purge-data
+```
+
+`stop` kills exactly what the run recorded: the process group led by
+`cargo tauri dev` (which owns the app), the loopback LLM, and Vite only if this
+run started it. It never uses `pkill transly-app` or `quit app "Transly"` —
+the user's own instance and its jobs must survive. It then snapshots the
+isolated DB into the run directory; evidence is never deleted. `--purge-data`
+removes the isolated app-support directory, and only after checking it lives
+under `TRANSLY_VERIFY_HOME`.
+
+Run `stop` after every failed attempt as well, so a broken run does not strand a
+mock server, a Vite process or a half-built window.
+
+## Helpers
+
+| path | invocation | what it is |
+|---|---|---|
+| `scripts/verify.mjs` | `node .cursor/skills/verify-transly/scripts/verify.mjs <command>` | launch, doctor, journey, ax wrapper, `window <title>`, screenshot, db query, status, stop |
+| `scripts/ax-driver.swift` | compiled by `verify.mjs` to `/tmp/transly-verify-ax-driver` | pid-targeted accessibility driver (dump/click/type/window) |
+| `scripts/mock-llm.mjs` | `node scripts/mock-llm.mjs --port <p> --log <file>` | loopback `anthropic-messages` stand-in; answers `【验证】<source>` |
+
+## Refusals and limits
+
+- Two Transly processes can share the bundle id. If the user's instance is open,
+  every click and keystroke is ownership-checked; a foreign frontmost window is a
+  hard refusal, not a silent mis-drive.
+- If `cargo tauri dev` cannot compile the current working tree, the launch fails
+  with the compiler tail (the tree of this branch is sometimes mid-edit). That is
+  a finding, not a reason to drive the stale binary; rebuild until
+  `cargo build --bin transly-app` passes and rerun `launch --fresh`.
+- macOS Accessibility must be granted to the process that runs `verify.mjs`. The
+  driver reports `accessibility permission is not granted` (exit 3) instead of
+  pretending to click.
+- A system dialog (SecurityAgent, a permission prompt) is a layer-1000 window and
+  keeps every other app from taking the front; actions stay refused until it is
+  dismissed by a person.
+- The data root follows the checkout's `identifier`, read from
+  `src-tauri/tauri.conf.json`. A throwaway copy that changes the identifier for
+  activation isolation also moves the isolated database; `instance.json` records
+  both, and the real-root check always reads the product identifier
+  `com.transly.app`.
+- Not covered here: Windows, TCC-gated capture/OCR modes, real model weights,
+  network links, overlays and the floating ball. The `Preferences` window is a
+  second window of this pid and has its own skill
+  (`.omp/skills/verify-transly-settings/`); aim at it with
+  `verify.mjs window Preferences`. See `features/README.md` for the map and what
+  is still unmapped.
+- A `click` whose element sits outside the target window is refused (exit 5):
+  the point would land on whatever is behind the window. Scroll the control into
+  view, or record it as unreachable.

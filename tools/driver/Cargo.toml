@@ -1,0 +1,18 @@
+[package]
+name = "transly-driver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Developer-only scenario driver; never shipped inside the user package"
+
+[dependencies]
+transly-core = { path = "../../crates/core" }
+transly-capture = { path = "../../crates/capture", features = ["fixture"] }
+transly-runtime = { path = "../../crates/runtime" }
+transly-store = { path = "../../crates/store" }
+transly-app = { path = "../../src-tauri" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+uuid.workspace = true
+tempfile.workspace = true

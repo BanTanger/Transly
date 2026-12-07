@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "source_commit": "77424623e2e105553d08553a0ec9fb38da64cc3d",
+  "frozen_at": "2026-12-05T22:01:01.450198Z",
+  "packages": {
+    "darwin-aarch64": {
+      "status": "frozen",
+      "variants": {
+        "B": {
+          "variant": "B",
+          "platform": "darwin",
+          "arch": "aarch64",
+          "version": "0.1.0",
+          "build_id": "77424623e2e1-release-20261205T220003Z",
+          "profile": "release",
+          "source_commit": "77424623e2e105553d08553a0ec9fb38da64cc3d",
+          "install_path": "/Applications/Transly.app",
+          "data_root": "~/Library/Application Support/com.transly.app",
+          "manifest_digest": "sha256:980082b0d3c0084c129a3e8d8421dda10e1ed06b940b58120cf7b0c4284edcf2",
+          "artifact": "artifacts/Transly-B.zip",
+          "artifact_sha256": "28cbe01f3ae639bd57dd37e6b14ec1d5834b2900859796b577ee61a850591c97",
+          "signing": {
+            "ad_hoc": true,
+            "hardened_runtime": false,
+            "designated_requirement": "designated => identifier \"com.transly.app\"",
+            "engine_designated_requirement": "designated => identifier \"com.transly.app.engine\""
+          },
+          "evidence": ".audit/finalfreeze/aarch64-apple-darwin-B"
+        },
+        "A": {
+          "variant": "A",
+          "platform": "darwin",
+          "arch": "aarch64",
+          "version": "0.1.0",
+          "build_id": "77424623e2e1-release-20261205T215822Z",
+          "profile": "release",
+          "source_commit": "77424623e2e105553d08553a0ec9fb38da64cc3d",
+          "install_path": "/Applications/Transly.app",
+          "data_root": "~/Library/Application Support/com.transly.app",
+          "manifest_digest": "sha256:d1634f6d9ff9f86a6273969b69f6148255f4cedcfeb70d80baf0e4eac008671c",
+          "artifact": "artifacts/Transly-A.zip",
+          "artifact_sha256": "af0ad317bbeef841c9ca7d7878f79ff645f2c07ba26ac1310947765dfe88f438",
+          "signing": {
+            "ad_hoc": true,
+            "hardened_runtime": false,
+            "designated_requirement": "designated => identifier \"com.transly.app\"",
+            "engine_designated_requirement": "designated => identifier \"com.transly.app.engine\""
+          },
+          "evidence": ".audit/finalfreeze/aarch64-apple-darwin-A"
+        }
+      }
+    },
+    "windows-x86_64": {
+      "status": "not-verified",
+      "reasons": [
+        "no Windows host: the NSIS currentUser installer and the clean-user no-Python launch were not built or run",
+        "no Windows code signing (unsigned by design); SmartScreen/WebView2 bootstrapper behavior unverified"
+      ]
+    },
+    "darwin-x86_64": {
+      "status": "not-verified",
+      "reasons": [
+        "no Intel macOS host: the x86_64 .app and its llama runtime were not built or audited"
+      ]
+    }
+  }
+}

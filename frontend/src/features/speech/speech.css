@@ -1,0 +1,242 @@
+/* design-allow-hardcoded: fixed subtitle colour presets are explicit user choices. */
+/* Speech recording view and subtitle bar (T33). */
+
+.speech-recorder {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+}
+
+.speech-recorder-title {
+  margin: 0;
+  font-size: 16px;
+}
+
+.speech-recorder-sources {
+  display: flex;
+  gap: 8px;
+}
+
+.speech-recorder-error {
+  color: var(--ink);
+}
+
+.speech-recorder-indicator {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.speech-recorder-timer {
+  font-variant-numeric: tabular-nums;
+  font-size: 24px;
+  margin: 0;
+}
+
+.speech-recorder-task {
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.speech-recorder-status {
+  margin: 0;
+}
+
+.speech-recorder-saved {
+  color: var(--accent);
+}
+
+.speech-recorder button {
+  padding: 8px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+/* The subtitle bar: an always-on-top, transparent, non-focus-stealing window.
+ * Height is content-driven: the element lays out at its natural height within
+ * the §22 floor and ceiling, and the view mirrors that height onto the window.
+ */
+.speech-bar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  /* `#app` is a `display:flex; flex-direction:column; height:100%` shell, so
+   * the bar is its flex child. Without `flex:none` the shell stretches the bar
+   * to the window height, `offsetHeight` echoes the window instead of the
+   * content, and the cue is squeezed to 0 px. The bar lays out at its own
+   * content height (bounded by the §22 floor and ceiling) and the view mirrors
+   * that height onto the window. */
+  flex: none;
+  min-height: 96px;
+  max-height: 320px;
+  padding: 8px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: calc(17px * var(--speech-font-scale, 1));
+  user-select: none;
+}
+
+/* The drag handle: the undecorated bar's only way to move. Tauri treats the
+ * `data-tauri-drag-region` attribute as a native drag start. */
+.speech-bar-drag {
+  height: 14px;
+  min-height: 14px;
+  cursor: grab;
+  border-radius: 6px;
+}
+
+/* The cue and the play/nudge/calibrate controls set `display:flex`, which
+ * overrides the UA `[hidden] { display:none }` rule by author-origin
+ * precedence. Scope `[hidden]` back over the bar's flex surfaces so the idle
+ * controls really disappear and the cue really collapses before a session. */
+.speech-bar [hidden] {
+  display: none !important;
+}
+
+.speech-bar-cue {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.speech-bar-line {
+  font-size: calc(17px * var(--speech-font-scale, 1));
+  line-height: 1.25;
+}
+
+.speech-bar-status {
+  font-size: 12px;
+  color: #e8c15a;
+  min-height: 16px;
+}
+
+/* The four text presets. `follow_theme` draws its ink and panel from the live
+ * theme (the bar carries `data-theme`), so it is never the same rendering as
+ * the fixed `white` preset. */
+.speech-bar[data-text-color="follow_theme"] {
+  color: var(--ink, #f5f5f7);
+  background: var(--panel, rgba(18, 18, 18, 0.85));
+}
+
+.speech-bar[data-text-color="white"] {
+  color: #ffffff;
+  background: rgba(18, 18, 18, 0.85);
+}
+
+.speech-bar[data-text-color="black"] {
+  background: rgba(255, 255, 255, 0.9);
+  color: #1a1a1a;
+}
+
+.speech-bar[data-text-color="warm_yellow"] {
+  color: #f5d76e;
+}
+
+.speech-bar-controls {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.speech-bar-controls button {
+  padding: 4px 8px;
+  font-size: 12px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+/* The persistent exit handle: a click area no smaller than 28 px. */
+.speech-bar-exit {
+  min-width: 28px;
+  min-height: 28px;
+  border: none;
+  background: #b33030;
+  color: #fff;
+}
+
+.speech-bar-style {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* The style controls show only once a session is mounted; the import form
+ * (still inside `.speech-bar-style`) is the idle surface. */
+.speech-bar-style:not(.speech-bar-style--active) .speech-bar-color,
+.speech-bar-style:not(.speech-bar-style--active) .speech-bar-field {
+  display: none;
+}
+
+.speech-bar-field {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  font-size: 11px;
+}
+
+.speech-bar-field input {
+  width: 56px;
+  font-size: 11px;
+}
+
+.speech-bar-import-label {
+  font-size: 12px;
+}
+
+.speech-bar-import {
+  width: 100%;
+  resize: vertical;
+}
+
+.speech-bar-import-error {
+  color: #d64545;
+  font-size: 12px;
+  margin: 0;
+}
+
+/* The full-screen calibration region picker (its own transparent window). */
+.speech-region-picker {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.speech-region-hint {
+  margin: 0;
+  font-size: 14px;
+  color: #fff;
+}
+
+.speech-region-canvas {
+  position: relative;
+  flex: 1 1 auto;
+  border: 1px dashed rgba(255, 255, 255, 0.7);
+  cursor: crosshair;
+}
+
+.speech-region-box {
+  position: absolute;
+  border: 2px solid #2f6fed;
+  background: rgba(47, 111, 237, 0.2);
+  pointer-events: none;
+}
+
+.speech-region-confirm,
+.speech-region-cancel {
+  align-self: flex-start;
+  padding: 8px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+

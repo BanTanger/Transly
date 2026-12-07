@@ -1,0 +1,349 @@
+{
+  "pages": [],
+  "regions": [],
+  "subtitle_cues": [
+    {
+      "cue_id": "sub-05-c01",
+      "segment_id": "sub-05-s01",
+      "start_ms": 900,
+      "end_ms": 4800,
+      "source_text": "この件、上司に相談したほうがいいですか。",
+      "allowed_start_ms": [
+        600,
+        1200
+      ],
+      "allowed_end_ms": [
+        4500,
+        5100
+      ]
+    },
+    {
+      "cue_id": "sub-05-c02",
+      "segment_id": "sub-05-s02",
+      "start_ms": 5600,
+      "end_ms": 8900,
+      "source_text": "そうだね。一人で抱え込まないで。",
+      "allowed_start_ms": [
+        5300,
+        5900
+      ],
+      "allowed_end_ms": [
+        8600,
+        9200
+      ]
+    },
+    {
+      "cue_id": "sub-05-c03",
+      "segment_id": "sub-05-s03",
+      "start_ms": 9700,
+      "end_ms": 13150,
+      "source_text": "でも、忙しそうで声をかけにくくて。",
+      "allowed_start_ms": [
+        9400,
+        10000
+      ],
+      "allowed_end_ms": [
+        12850,
+        13450
+      ]
+    },
+    {
+      "cue_id": "sub-05-c04",
+      "segment_id": "sub-05-s04",
+      "start_ms": 13950,
+      "end_ms": 18150,
+      "source_text": "遠慮しないで。きちんと話せば分かってくれる。",
+      "allowed_start_ms": [
+        13650,
+        14250
+      ],
+      "allowed_end_ms": [
+        17850,
+        18450
+      ]
+    },
+    {
+      "cue_id": "sub-05-c05",
+      "segment_id": "sub-05-s05",
+      "start_ms": 18950,
+      "end_ms": 22850,
+      "source_text": "分かりました。今日の午後に話してみます。",
+      "allowed_start_ms": [
+        18650,
+        19250
+      ],
+      "allowed_end_ms": [
+        22550,
+        23150
+      ]
+    },
+    {
+      "cue_id": "sub-05-c06",
+      "segment_id": "sub-05-s06",
+      "start_ms": 23650,
+      "end_ms": 26650,
+      "source_text": "それでいいよ。",
+      "allowed_start_ms": [
+        23350,
+        23950
+      ],
+      "allowed_end_ms": [
+        26350,
+        26950
+      ]
+    },
+    {
+      "cue_id": "sub-05-c07",
+      "segment_id": "sub-05-s07",
+      "start_ms": 27450,
+      "end_ms": 31500,
+      "source_text": "ありがとうございます。少し楽になりました。",
+      "allowed_start_ms": [
+        27150,
+        27750
+      ],
+      "allowed_end_ms": [
+        31200,
+        31800
+      ]
+    },
+    {
+      "cue_id": "sub-05-c08",
+      "segment_id": "sub-05-s08",
+      "start_ms": 32300,
+      "end_ms": 35300,
+      "source_text": "いつでも相談してね。",
+      "allowed_start_ms": [
+        32000,
+        32600
+      ],
+      "allowed_end_ms": [
+        35000,
+        35600
+      ]
+    }
+  ],
+  "subtitle_layouts": {
+    "monolingual": [
+      {
+        "cue_id": "sub-05-c01",
+        "start_ms": 900,
+        "end_ms": 4800,
+        "lines": [
+          "この件、上司に相談したほうがいいですか。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-05-c02",
+        "start_ms": 5600,
+        "end_ms": 8900,
+        "lines": [
+          "そうだね。一人で抱え込まないで。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-05-c03",
+        "start_ms": 9700,
+        "end_ms": 13150,
+        "lines": [
+          "でも、忙しそうで声をかけにくくて。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-05-c04",
+        "start_ms": 13950,
+        "end_ms": 18150,
+        "lines": [
+          "遠慮しないで。きちんと話せば分かってくれる。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-05-c05",
+        "start_ms": 18950,
+        "end_ms": 22850,
+        "lines": [
+          "分かりました。今日の午後に話してみます。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-05-c06",
+        "start_ms": 23650,
+        "end_ms": 26650,
+        "lines": [
+          "それでいいよ。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-05-c07",
+        "start_ms": 27450,
+        "end_ms": 31500,
+        "lines": [
+          "ありがとうございます。少し楽になりました。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      },
+      {
+        "cue_id": "sub-05-c08",
+        "start_ms": 32300,
+        "end_ms": 35300,
+        "lines": [
+          "いつでも相談してね。"
+        ],
+        "cps_limit": 9,
+        "line_char_limit": 16
+      }
+    ],
+    "bilingual": [
+      {
+        "cue_id": "sub-05-c01",
+        "start_ms": 900,
+        "end_ms": 4800,
+        "lines": [
+          "この件、上司に相談したほうがいいですか。",
+          "这件事，是不是应该跟上司商量一下？"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-05-c02",
+        "start_ms": 5600,
+        "end_ms": 8900,
+        "lines": [
+          "そうだね。一人で抱え込まないで。",
+          "是啊。别一个人扛着。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-05-c03",
+        "start_ms": 9700,
+        "end_ms": 13150,
+        "lines": [
+          "でも、忙しそうで声をかけにくくて。",
+          "可是看他很忙，不太方便开口。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-05-c04",
+        "start_ms": 13950,
+        "end_ms": 18150,
+        "lines": [
+          "遠慮しないで。きちんと話せば分かってくれる。",
+          "别客气。好好说的话他会理解的。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-05-c05",
+        "start_ms": 18950,
+        "end_ms": 22850,
+        "lines": [
+          "分かりました。今日の午後に話してみます。",
+          "明白了。今天下午去谈谈。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-05-c06",
+        "start_ms": 23650,
+        "end_ms": 26650,
+        "lines": [
+          "それでいいよ。",
+          "这样就好。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-05-c07",
+        "start_ms": 27450,
+        "end_ms": 31500,
+        "lines": [
+          "ありがとうございます。少し楽になりました。",
+          "谢谢。我轻松了一点。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      },
+      {
+        "cue_id": "sub-05-c08",
+        "start_ms": 32300,
+        "end_ms": 35300,
+        "lines": [
+          "いつでも相談してね。",
+          "随时来商量。"
+        ],
+        "cps_limit": [
+          4.5,
+          10
+        ],
+        "line_char_limit": [
+          16,
+          42
+        ]
+      }
+    ]
+  },
+  "pdf": null
+}

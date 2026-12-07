@@ -1,0 +1,21 @@
+{
+  "kind": "video",
+  "title": "Single empty VTT",
+  "duration_ms": 60000,
+  "language": "en",
+  "subtitles": [
+    {
+      "language": "en",
+      "formats": ["vtt"],
+      "url": "https://fixture.test/empty_vtt.vtt"
+    }
+  ],
+  "automatic_captions": [],
+  "audio_formats": [
+    {
+      "url": "https://fixture.test/empty_vtt.m4a",
+      "abr": 128,
+      "filesize": 4096
+    }
+  ]
+}

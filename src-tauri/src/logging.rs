@@ -1,0 +1,587 @@
+//! §6 on-disk diagnostics: structured log rotation and stack-only crash
+//! retention (`docs/design/20-desktop-integration.md` §6).
+//!
+//! The packaged app writes whitelisted metadata to `<data_root>/logs/` and
+//! `<data_root>/crashes/`, rotating logs at 2 MiB with at most 5 files kept for
+//! 7 days, and retaining at most 10 stack-only crash records for 30 days. The
+//! allow-listed log fields are `timestamp, level, component, code, build_id,
+//! session_id, job_id, generation, duration_ms, byte_count, exit_code`; no
+//! title, body, selection, OCR/ASR intermediate text, prompt, cookie,
+//! Authorization, URL, path or raw third-party exception text is ever written.
+//!
+//! stderr (`eprintln!`) stays the developer/`tauri dev` surface. The file sink
+//! is additive: it never duplicates raw stderr text, and it is inert when the
+//! app data root is unavailable (the global sink simply stays unset).
+//!
+//! All limits are injectable so tests exercise rotation and retention with small
+//! synthetic bounds without writing 2 MiB of data.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// §6 rotation/retention bounds. Production uses [`LogLimits::default`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogLimits {
+    /// Per-file cap for the rolling log (2 MiB).
+    pub max_file_bytes: u64,
+    /// Maximum log files kept before the oldest is deleted (5).
+    pub max_files: usize,
+    /// Log age after which a file is deleted (7 days).
+    pub retention_days: u64,
+    /// Maximum crash records kept before the oldest is deleted (10).
+    pub crash_max_files: usize,
+    /// Crash-record age after which a file is deleted (30 days).
+    pub crash_retention_days: u64,
+}
+
+impl Default for LogLimits {
+    fn default() -> Self {
+        Self {
+            max_file_bytes: 2 * 1024 * 1024,
+            max_files: 5,
+            retention_days: 7,
+            crash_max_files: 10,
+            crash_retention_days: 30,
+        }
+    }
+}
+
+/// One structured diagnostic entry. Only the §6 allow-listed fields exist here,
+/// so nothing sensitive can reach the log by construction.
+#[derive(Clone, Debug, Default)]
+pub struct LogEvent {
+    pub level: &'static str,
+    pub component: &'static str,
+    pub code: &'static str,
+    pub job_id: Option<String>,
+    pub generation: Option<u32>,
+    pub duration_ms: Option<u64>,
+    pub byte_count: Option<u64>,
+    pub exit_code: Option<i32>,
+}
+
+impl LogEvent {
+    pub fn new(level: &'static str, component: &'static str, code: &'static str) -> Self {
+        Self {
+            level,
+            component,
+            code,
+            ..Self::default()
+        }
+    }
+}
+
+/// The process-wide sink. Set once at startup by [`install`]; `log_event` and
+/// [`record_crash`] are no-ops before install or when the data root is absent.
+static DIAGNOSTICS: OnceLock<Mutex<Diagnostics>> = OnceLock::new();
+
+/// Initialize on-disk logging and crash retention under `data_root`, then
+/// install a panic hook that writes a stack-only crash record. Called once, at
+/// the top of the Tauri setup hook, before any other logging or bootstrap work.
+///
+/// A missing `data_root` (path-resolution failure) leaves the sink unset and
+/// the process keeps its stderr-only diagnostics. When the data root resolves,
+/// stderr (`eprintln!`) stays the developer surface and the file sink is
+/// additive, so packaged and dev runs both keep working the same way.
+pub fn install(data_root: Option<&Path>, build_id: &str) {
+    let Some(root) = data_root else { return };
+    match Diagnostics::open(root, build_id) {
+        Ok(diagnostics) => {
+            let _ = DIAGNOSTICS.set(Mutex::new(diagnostics));
+            install_panic_hook();
+            log_event(LogEvent::new("info", "bootstrap", "diagnostics_ready"));
+        }
+        Err(error) => eprintln!("transly-app warn diagnostics_init_failed {error}"),
+    }
+}
+
+/// Write one structured entry if the sink is installed. Never panics and never
+/// blocks on a poisoned/held lock beyond a short window; logging is best-effort.
+pub fn log_event(event: LogEvent) {
+    if let Some(sink) = DIAGNOSTICS.get() {
+        if let Ok(mut diagnostics) = sink.lock() {
+            let _ = diagnostics.log(event);
+        }
+    }
+}
+
+/// Record a stack-only crash entry if the sink is installed. Used by the panic
+/// hook and by explicit crash classification points.
+pub fn record_crash(component: &str, code: &str, addresses: &[usize]) {
+    if let Some(sink) = DIAGNOSTICS.get() {
+        if let Ok(mut diagnostics) = sink.lock() {
+            let _ = diagnostics.record_crash(component, code, addresses);
+        }
+    }
+}
+
+/// Owns the two §6 sinks and the identity fields every log line carries.
+pub struct Diagnostics {
+    logs: RollingLog,
+    crashes: CrashSink,
+    build_id: String,
+    session_id: String,
+}
+
+impl Diagnostics {
+    pub fn open(data_root: &Path, build_id: &str) -> io::Result<Self> {
+        Self::open_with_limits(data_root, build_id, LogLimits::default())
+    }
+
+    /// Open with injectable bounds (tests shrink them). Creates `logs/` and
+    /// `crashes/` under `data_root` and runs an initial age/count cleanup.
+    pub fn open_with_limits(
+        data_root: &Path,
+        build_id: &str,
+        limits: LogLimits,
+    ) -> io::Result<Self> {
+        let logs = RollingLog::open(data_root.join("logs"), limits.clone())?;
+        let crashes = CrashSink::open(data_root.join("crashes"), limits)?;
+        Ok(Self {
+            logs,
+            crashes,
+            build_id: build_id.to_owned(),
+            session_id: uuid::Uuid::now_v7().to_string(),
+        })
+    }
+
+    pub fn log(&mut self, event: LogEvent) -> io::Result<()> {
+        let mut entry = serde_json::Map::new();
+        entry.insert("timestamp".to_owned(), now_secs().into());
+        entry.insert("level".to_owned(), event.level.into());
+        entry.insert("component".to_owned(), event.component.into());
+        entry.insert("code".to_owned(), event.code.into());
+        entry.insert("build_id".to_owned(), self.build_id.clone().into());
+        entry.insert("session_id".to_owned(), self.session_id.clone().into());
+        if let Some(job_id) = event.job_id {
+            entry.insert("job_id".to_owned(), job_id.into());
+        }
+        if let Some(generation) = event.generation {
+            entry.insert("generation".to_owned(), generation.into());
+        }
+        if let Some(duration_ms) = event.duration_ms {
+            entry.insert("duration_ms".to_owned(), duration_ms.into());
+        }
+        if let Some(byte_count) = event.byte_count {
+            entry.insert("byte_count".to_owned(), byte_count.into());
+        }
+        if let Some(exit_code) = event.exit_code {
+            entry.insert("exit_code".to_owned(), exit_code.into());
+        }
+        let line = serde_json::Value::Object(entry).to_string();
+        self.logs.write_line(&line)
+    }
+
+    pub fn record_crash(&mut self, component: &str, code: &str, addresses: &[usize]) -> io::Result<()> {
+        self.crashes.record(component, code, addresses, &self.build_id)
+    }
+}
+
+struct ActiveFile {
+    file: File,
+    size: u64,
+}
+
+/// Rolling log writer. Files are named `app.<nanos>.<seq>.log`; the newest file
+/// is always the one being appended to, and old files are deleted by age then
+/// by oldest-first when the file count exceeds the cap.
+struct RollingLog {
+    dir: PathBuf,
+    limits: LogLimits,
+    active: Option<ActiveFile>,
+    seq: u64,
+}
+
+impl RollingLog {
+    fn open(dir: PathBuf, limits: LogLimits) -> io::Result<Self> {
+        fs::create_dir_all(&dir)?;
+        let mut this = Self {
+            dir,
+            limits,
+            active: None,
+            seq: 0,
+        };
+        this.prune()?;
+        Ok(this)
+    }
+
+    fn write_line(&mut self, line: &str) -> io::Result<()> {
+        let needed = line.len() as u64 + 1;
+        let must_rotate = self
+            .active
+            .as_ref()
+            .map_or(true, |active| active.size + needed > self.limits.max_file_bytes);
+        if must_rotate {
+            self.active = Some(self.new_file()?);
+            self.prune()?;
+        }
+        let active = self.active.as_mut().expect("active file was just opened");
+        active.file.write_all(line.as_bytes())?;
+        active.file.write_all(b"\n")?;
+        active.file.flush()?;
+        active.size += needed;
+        Ok(())
+    }
+
+    fn new_file(&mut self) -> io::Result<ActiveFile> {
+        let nanos = now_nanos();
+        let name = format!("app.{nanos}.{:06}.log", self.seq);
+        self.seq += 1;
+        let path = self.dir.join(name);
+        let file = OpenOptions::new().create(true).append(true).open(&path)?;
+        let size = file.metadata()?.len();
+        Ok(ActiveFile { file, size })
+    }
+
+    fn prune(&mut self) -> io::Result<()> {
+        let cutoff = SystemTime::now()
+            .checked_sub(Duration::from_secs(self.limits.retention_days * 86400))
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        let mut entries: Vec<(PathBuf, SystemTime)> = Vec::new();
+        for entry in fs::read_dir(&self.dir)? {
+            let Ok(entry) = entry else { continue };
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("log") {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata() else { continue };
+            if !metadata.is_file() {
+                continue;
+            }
+            let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            if modified < cutoff {
+                let _ = fs::remove_file(&path);
+                continue;
+            }
+            entries.push((path, modified));
+        }
+        // Oldest first: by age, then by name (nanosecond-prefixed names are
+        // chronologically ordered, so the active file always sorts last).
+        entries.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let excess = entries.len().saturating_sub(self.limits.max_files);
+        for (path, _) in entries.into_iter().take(excess) {
+            let _ = fs::remove_file(&path);
+        }
+        Ok(())
+    }
+}
+
+/// Stack-only crash retention. Each record is a JSON document holding the
+/// module build ID, thread ID, error classification and stack addresses — no
+/// heap, minidump, locals, traceback arguments or core.
+struct CrashSink {
+    dir: PathBuf,
+    limits: LogLimits,
+    seq: u64,
+}
+
+impl CrashSink {
+    fn open(dir: PathBuf, limits: LogLimits) -> io::Result<Self> {
+        fs::create_dir_all(&dir)?;
+        let mut this = Self {
+            dir,
+            limits,
+            seq: 0,
+        };
+        this.prune()?;
+        Ok(this)
+    }
+
+    fn record(
+        &mut self,
+        component: &str,
+        code: &str,
+        addresses: &[usize],
+        build_id: &str,
+    ) -> io::Result<()> {
+        let nanos = now_nanos();
+        let name = format!("crash.{nanos}.{:06}.json", self.seq);
+        self.seq += 1;
+        let path = self.dir.join(name);
+        let document = serde_json::json!({
+            "timestamp": nanos / 1_000_000,
+            "build_id": build_id,
+            "component": component,
+            "code": code,
+            "thread_id": format!("{:?}", std::thread::current().id()),
+            "stack": addresses,
+        });
+        fs::write(&path, serde_json::to_vec(&document)?)?;
+        self.prune()?;
+        Ok(())
+    }
+
+    fn prune(&mut self) -> io::Result<()> {
+        let cutoff = SystemTime::now()
+            .checked_sub(Duration::from_secs(self.limits.crash_retention_days * 86400))
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        let mut entries: Vec<(PathBuf, SystemTime)> = Vec::new();
+        for entry in fs::read_dir(&self.dir)? {
+            let Ok(entry) = entry else { continue };
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            let Ok(metadata) = entry.metadata() else { continue };
+            if !metadata.is_file() {
+                continue;
+            }
+            let modified = metadata.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+            if modified < cutoff {
+                let _ = fs::remove_file(&path);
+                continue;
+            }
+            entries.push((path, modified));
+        }
+        entries.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let excess = entries.len().saturating_sub(self.limits.crash_max_files);
+        for (path, _) in entries.into_iter().take(excess) {
+            let _ = fs::remove_file(&path);
+        }
+        Ok(())
+    }
+}
+
+fn install_panic_hook() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        // Preserve the default stderr message for developers.
+        previous(info);
+        let addresses: Vec<usize> = backtrace::Backtrace::new_unresolved()
+            .frames()
+            .iter()
+            .map(|frame| frame.ip() as usize)
+            .filter(|address| *address != 0)
+            .collect();
+        if let Some(sink) = DIAGNOSTICS.get() {
+            if let Ok(mut diagnostics) = sink.try_lock() {
+                let _ = diagnostics.record_crash("app", "panic", &addresses);
+            }
+        }
+    }));
+}
+
+fn now_nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0)
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn limits(
+        max_file_bytes: u64,
+        max_files: usize,
+        retention_days: u64,
+        crash_max_files: usize,
+        crash_retention_days: u64,
+    ) -> LogLimits {
+        LogLimits {
+            max_file_bytes,
+            max_files,
+            retention_days,
+            crash_max_files,
+            crash_retention_days,
+        }
+    }
+
+    fn open_diagnostics(root: &Path, limits: LogLimits) -> Diagnostics {
+        Diagnostics::open_with_limits(root, "test-build", limits).expect("open diagnostics")
+    }
+
+    fn log_files(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .expect("read logs dir")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".log"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn crash_files(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .expect("read crashes dir")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".json"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn default_limits_match_the_section_six_contract() {
+        let limits = LogLimits::default();
+        assert_eq!(limits.max_file_bytes, 2 * 1024 * 1024);
+        assert_eq!(limits.max_files, 5);
+        assert_eq!(limits.retention_days, 7);
+        assert_eq!(limits.crash_max_files, 10);
+        assert_eq!(limits.crash_retention_days, 30);
+    }
+
+    #[test]
+    fn rotates_when_a_line_would_exceed_the_size_cap() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut logs = RollingLog::open(root.path().join("logs"), limits(64, 5, 7, 10, 30))
+            .expect("open rolling log");
+        let line = "x".repeat(40); // 40 bytes + '\n' = 41; two lines exceed a 64-byte cap
+        for _ in 0..10 {
+            logs.write_line(&line).expect("write");
+            assert!(
+                logs.active.as_ref().map_or(0, |active| active.size) <= 64,
+                "active file exceeds the 64-byte cap"
+            );
+        }
+        let names = log_files(&root.path().join("logs"));
+        assert!(names.len() > 1, "expected rotation to produce multiple files, got {names:?}");
+        for name in &names {
+            let path = root.path().join("logs").join(name);
+            let size = fs::metadata(path).expect("metadata").len();
+            assert!(size <= 64, "{name} exceeds the 64-byte cap: {size}");
+        }
+    }
+
+    #[test]
+    fn caps_the_number_of_log_files_to_the_limit() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut diagnostics = open_diagnostics(root.path(), limits(16, 3, 7, 10, 30));
+        for _ in 0..20 {
+            diagnostics.log(LogEvent::new("info", "test", "cap")).expect("log");
+        }
+        let names = log_files(&root.path().join("logs"));
+        assert_eq!(names.len(), 3, "expected exactly 3 files, got {names:?}");
+    }
+
+    #[test]
+    fn deletes_logs_older_than_the_retention_window() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let logs = root.path().join("logs");
+        fs::create_dir_all(&logs).expect("create logs");
+        let stale = logs.join("app.1.000000.log");
+        fs::write(&stale, b"stale").expect("write stale");
+        let old = SystemTime::now() - Duration::from_secs(10 * 86400);
+        File::options()
+            .write(true)
+            .open(&stale)
+            .and_then(|file| file.set_modified(old))
+            .expect("set stale mtime");
+
+        let fresh = logs.join("app.9999999999999999999.000000.log");
+        fs::write(&fresh, b"fresh").expect("write fresh");
+
+        let _ = open_diagnostics(root.path(), limits(1024, 5, 7, 10, 30));
+        let names = log_files(&logs);
+        assert!(!names.contains(&"app.1.000000.log".to_owned()), "stale log not deleted: {names:?}");
+        assert!(names.contains(&"app.9999999999999999999.000000.log".to_owned()), "fresh log deleted");
+    }
+
+    #[test]
+    fn caps_and_ages_crash_records() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut diagnostics = open_diagnostics(root.path(), limits(1024, 5, 7, 3, 30));
+        for _ in 0..8 {
+            diagnostics.record_crash("test", "boom", &[0x1, 0x2, 0x3]).expect("record");
+        }
+        let names = crash_files(&root.path().join("crashes"));
+        assert_eq!(names.len(), 3, "expected crash cap of 3, got {names:?}");
+
+        // Age one retained record beyond the 30-day window and reopen.
+        let oldest = root.path().join("crashes").join(&names[0]);
+        let old = SystemTime::now() - Duration::from_secs(31 * 86400);
+        File::options()
+            .write(true)
+            .open(&oldest)
+            .and_then(|file| file.set_modified(old))
+            .expect("set stale crash mtime");
+        drop(diagnostics);
+        let _ = open_diagnostics(root.path(), limits(1024, 5, 7, 3, 30));
+        let remaining = crash_files(&root.path().join("crashes"));
+        assert_eq!(remaining.len(), 2, "aged crash record not removed: {remaining:?}");
+        assert!(!remaining.contains(&names[0]), "stale crash record survived cleanup");
+    }
+
+    #[test]
+    fn crash_record_is_stack_only_and_whitelisted() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut diagnostics = open_diagnostics(root.path(), LogLimits::default());
+        diagnostics.record_crash("jobs", "E_PANIC", &[0xdead, 0xbeef]).expect("record");
+        let names = crash_files(&root.path().join("crashes"));
+        assert_eq!(names.len(), 1);
+        let document: serde_json::Value = serde_json::from_slice(
+            &fs::read(root.path().join("crashes").join(&names[0])).expect("read crash"),
+        )
+        .expect("parse crash");
+        assert_eq!(document["build_id"], "test-build");
+        assert_eq!(document["component"], "jobs");
+        assert_eq!(document["code"], "E_PANIC");
+        assert_eq!(document["stack"], serde_json::json!([0xdead, 0xbeef]));
+        // No heap/minidump/locals/args fields beyond the §6 whitelist.
+        for key in document.as_object().expect("object").keys() {
+            assert!(
+                matches!(
+                    key.as_str(),
+                    "timestamp" | "build_id" | "component" | "code" | "thread_id" | "stack"
+                ),
+                "unexpected crash-record field: {key}"
+            );
+        }
+    }
+
+    #[test]
+    fn log_line_contains_only_whitelisted_fields() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut diagnostics = open_diagnostics(root.path(), LogLimits::default());
+        diagnostics
+            .log(LogEvent {
+                level: "warn",
+                component: "jobs",
+                code: "JOB_CANCELLED",
+                job_id: Some("job-1".to_owned()),
+                generation: Some(2),
+                duration_ms: Some(15),
+                byte_count: Some(8),
+                exit_code: Some(0),
+            })
+            .expect("log");
+        let names = log_files(&root.path().join("logs"));
+        let raw = fs::read_to_string(root.path().join("logs").join(&names[0])).expect("read log");
+        let line: serde_json::Value = serde_json::from_str(raw.trim()).expect("parse log line");
+        let keys: Vec<&str> = line.as_object().expect("object").keys().map(|k| k.as_str()).collect();
+        for key in keys {
+            assert!(
+                matches!(
+                    key,
+                    "timestamp"
+                        | "level"
+                        | "component"
+                        | "code"
+                        | "build_id"
+                        | "session_id"
+                        | "job_id"
+                        | "generation"
+                        | "duration_ms"
+                        | "byte_count"
+                        | "exit_code"
+                ),
+                "unexpected log field: {key}"
+            );
+        }
+        assert_eq!(line["code"], "JOB_CANCELLED");
+        assert_eq!(line["job_id"], "job-1");
+    }
+}

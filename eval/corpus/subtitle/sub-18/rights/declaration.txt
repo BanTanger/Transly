@@ -1,0 +1,6 @@
+Original work declaration
+sample: sub-18
+authoring: authored for the Transly evaluation corpus
+license: CC0-1.0
+dedication_status: pending_operator_signoff
+statement: this sample contains no third-party text, artwork, audio, font or page; it is produced by eval/tools/build-fixtures.py from authored source text.
