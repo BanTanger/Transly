@@ -4,14 +4,22 @@
 //! `VL_BUSY`), and a `VL_*` rejection on a video stage must reach
 //! `Job.error.domain_code`. The queue leg runs hermetically; the domain-code leg
 //! needs the real engine + fixture server and skips without `TRANSLY_TEST_PYTHON`.
+//!
+//! Every Job needs a selected provider before creation, so these tests run a
+//! real HTTP provider on loopback (`StubProvider`) instead of an operator
+//! secret: the cloud adapter, the prompt, the JSON contract and the stage commit
+//! are the production path. Only the model's answer text is a stand-in.
 
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 use transly_app::jobs::{JobHost, JobHostConfig};
+use transly_core::{ErrorCode, Id, ProviderProfile};
 use transly_runtime::engine::EngineLaunch;
-use transly_core::{ErrorCode, Id};
+use transly_runtime::llm::ProviderCredential;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -37,6 +45,134 @@ fn resolve_python() -> Option<String> {
         return Some(venv.display().to_string());
     }
     None
+}
+
+/// A real provider on loopback: it answers the Anthropic messages protocol with
+/// one translation per requested segment id.
+///
+/// The suite needs a selected provider before a Job can be created. A canned
+/// translation here is the model's *answer*, not a faked pipeline: the adapter
+/// really POSTs, the prompt is really rendered, and the stage really commits.
+struct StubProvider {
+    base_url: String,
+}
+
+impl StubProvider {
+    fn start() -> Self {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("stub provider port");
+        let address = listener.local_addr().expect("stub provider address");
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let _ = answer(&mut stream);
+            }
+        });
+        Self {
+            base_url: format!("http://{address}"),
+        }
+    }
+
+    fn profile(&self) -> ProviderProfile {
+        serde_json::from_value(json!({
+            "id": "019ba100-0000-7000-8000-0000000000aa",
+            "name": "loopback",
+            "kind": "cloud",
+            "revision": 1,
+            "enabled": true,
+            "protocol": "anthropic-messages",
+            "base_url": self.base_url,
+            "api_key_ref": "provider/loopback",
+            "auth_style": "bearer",
+            "model_ref": null,
+            "models": {"translate": "loopback", "structured": null, "fast": null, "vision": null},
+            "capabilities": {
+                "stream": false,
+                "json_object": true,
+                "json_schema": true,
+                "thinking_toggle": false,
+                "effort_levels": [],
+                "vision": false,
+                "max_context": null
+            },
+            "pricing": {"input": 0.0, "output": 0.0, "cache_read": null, "currency": "USD"},
+            "limits": {"rpm": null, "tpm": null, "concurrency": null, "rpd": null},
+            "defaults": {
+                "temperature": 0.2,
+                "max_tokens": 1024,
+                "thinking": false,
+                "effort": "none",
+                "response_format": "none"
+            },
+            "transport": {"timeout_ms": 60000, "max_retries": 0, "proxy_ref": null},
+            "headers": {"HTTP-Referer": null, "X-Title": null},
+            "runtime": null,
+            "created_at": "2026-12-05T00:00:00.000Z",
+            "updated_at": "2026-12-05T00:00:00.000Z"
+        }))
+        .expect("canonical loopback profile")
+    }
+
+    fn credential(&self) -> ProviderCredential {
+        ProviderCredential::new("loopback-key".to_owned())
+    }
+}
+
+fn answer(stream: &mut std::net::TcpStream) -> std::io::Result<()> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let (header_end, length) = loop {
+        let read = stream.read(&mut chunk)?;
+        if read == 0 {
+            return Ok(());
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            let headers = String::from_utf8_lossy(&buffer[..position]).to_ascii_lowercase();
+            let length = headers
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .and_then(|value| value.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            break (position + 4, length);
+        }
+    };
+    while buffer.len() < header_end + length {
+        let read = stream.read(&mut chunk)?;
+        if read == 0 {
+            break;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+    }
+    let body = String::from_utf8_lossy(&buffer[header_end..]);
+    let translations: Vec<serde_json::Value> = segment_ids(&body)
+        .into_iter()
+        .map(|id| json!({ "id": id, "text": format!("译文 {id}") }))
+        .collect();
+    let answer = json!({ "translations": translations }).to_string();
+    let payload = json!({
+        "content": [{ "type": "text", "text": answer }],
+        "usage": { "input_tokens": 1, "output_tokens": 1 }
+    })
+    .to_string();
+    let response = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+        payload.len(),
+        payload
+    );
+    stream.write_all(response.as_bytes())
+}
+
+/// The segment ids the prompt rendered as `=== <id> ===` blocks.
+fn segment_ids(body: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    let mut rest = body;
+    while let Some(start) = rest.find("=== ") {
+        rest = &rest[start + 4..];
+        let Some(end) = rest.find(" ===") else { break };
+        ids.push(rest[..end].to_owned());
+        rest = &rest[end + 4..];
+    }
+    ids
 }
 
 fn video_input(url: &str) -> serde_json::Value {
@@ -92,7 +228,10 @@ fn write_region_manifest(workspace: &std::path::Path, job_id: &str) {
 
 /// A host wired to the real engine + fixture server, or `None` without Python.
 /// The returned `TempDir` keeps the data root alive for the host's lifetime.
-fn open_fixture_host(workspace: &tempfile::TempDir) -> Option<(JobHost, tempfile::TempDir)> {
+fn open_fixture_host(
+    workspace: &tempfile::TempDir,
+    provider: &StubProvider,
+) -> Option<(JobHost, tempfile::TempDir)> {
     let python = resolve_python()?;
     let engine = repo_root().join("engine");
     let entry = engine.join("entry.py");
@@ -107,7 +246,10 @@ fn open_fixture_host(workspace: &tempfile::TempDir) -> Option<(JobHost, tempfile
         .arg(&fixtures)
         .resource(&fixtures);
     let root = tempfile::tempdir().expect("data root");
-    let config = JobHostConfig::new(root.path().to_path_buf(), launch);
+    let config = JobHostConfig::new(root.path().to_path_buf(), launch)
+        .with_provider_profile(provider.profile())
+        .with_provider_credential(provider.credential())
+        .with_cloud_enabled(true);
     let host = JobHost::open(config).expect("job host");
     Some((host, root))
 }
@@ -116,7 +258,10 @@ fn open_fixture_host(workspace: &tempfile::TempDir) -> Option<(JobHost, tempfile
 /// arms both the video probe and the hardsub frame seam, so the local
 /// `hardsub_local.mp4` container probes with no text/bitmap tracks and samples
 /// its frames from the fixture sidecar.
-fn open_hardsub_host(workspace: &tempfile::TempDir) -> Option<(JobHost, tempfile::TempDir)> {
+fn open_hardsub_host(
+    workspace: &tempfile::TempDir,
+    provider: &StubProvider,
+) -> Option<(JobHost, tempfile::TempDir)> {
     let python = resolve_python()?;
     let engine = repo_root().join("engine");
     let entry = engine.join("entry.py");
@@ -132,7 +277,10 @@ fn open_hardsub_host(workspace: &tempfile::TempDir) -> Option<(JobHost, tempfile
         .resource(&fixtures);
     let root = tempfile::tempdir().expect("data root");
     let config = JobHostConfig::new(root.path().to_path_buf(), launch)
-        .with_workspace(workspace.path());
+        .with_workspace(workspace.path())
+        .with_provider_profile(provider.profile())
+        .with_provider_credential(provider.credential())
+        .with_cloud_enabled(true);
     let host = JobHost::open(config).expect("job host");
     Some((host, root))
 }
@@ -197,8 +345,12 @@ fn video_link_declaration_exposes_the_fixed_declaration() {
 
 #[test]
 fn a_second_video_job_queues_without_busy() {
+    let stub = StubProvider::start();
     let root = tempfile::tempdir().expect("data root");
-    let config = JobHostConfig::new(root.path().to_path_buf(), EngineLaunch::new("python3"));
+    let config = JobHostConfig::new(root.path().to_path_buf(), EngineLaunch::new("python3"))
+        .with_provider_profile(stub.profile())
+        .with_provider_credential(stub.credential())
+        .with_cloud_enabled(true);
     let host = JobHost::open_hermetic(config).expect("hermetic host");
 
     let first = host
@@ -242,8 +394,12 @@ fn a_video_stage_failure_reaches_job_error_domain_code() {
         .arg(&fixtures)
         .resource(&fixtures);
 
+    let stub = StubProvider::start();
     let root = tempfile::tempdir().expect("data root");
-    let config = JobHostConfig::new(root.path().to_path_buf(), launch);
+    let config = JobHostConfig::new(root.path().to_path_buf(), launch)
+        .with_provider_profile(stub.profile())
+        .with_provider_credential(stub.credential())
+        .with_cloud_enabled(true);
     let host = JobHost::open(config).expect("job host");
 
     let created = host
@@ -285,7 +441,8 @@ fn no_subtitle_link_transcribes_cues_and_cleans_up() {
         return;
     };
     let workspace = tempfile::tempdir().expect("workspace");
-    let (host, _root) = open_fixture_host(&workspace).expect("fixture host");
+    let stub = StubProvider::start();
+    let (host, _root) = open_fixture_host(&workspace, &stub).expect("fixture host");
 
     let created = host
         .invoke("create_job", create_args("https://fixture.test/no_subtitle"))
@@ -322,7 +479,8 @@ fn a_failed_video_job_cleans_up() {
         return;
     };
     let workspace = tempfile::tempdir().expect("workspace");
-    let (host, _root) = open_fixture_host(&workspace).expect("fixture host");
+    let stub = StubProvider::start();
+    let (host, _root) = open_fixture_host(&workspace, &stub).expect("fixture host");
 
     let created = host
         .invoke("create_job", create_args("https://fixture.test/region_restricted"))
@@ -345,8 +503,16 @@ fn an_auto_multi_language_job_waits_then_cancels() {
         eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
         return;
     };
+    if std::env::var_os("TRANSLY_MODEL_ASSETS").is_none() {
+        // The VAD stage needs the Silero weights. Without them the engine
+        // classifies MODEL_UNAVAILABLE and the Job never reaches the language
+        // wait, so this behaviour is unverified rather than passed.
+        eprintln!("skip: no TRANSLY_MODEL_ASSETS (Silero VAD weights)");
+        return;
+    }
     let workspace = tempfile::tempdir().expect("workspace");
-    let (host, _root) = open_fixture_host(&workspace).expect("fixture host");
+    let stub = StubProvider::start();
+    let (host, _root) = open_fixture_host(&workspace, &stub).expect("fixture host");
 
     let created = host
         .invoke("create_job", create_args("https://fixture.test/multi_lang"))
@@ -389,7 +555,8 @@ fn a_local_video_with_a_confirmed_region_runs_the_hardsub_branch() {
         return;
     };
     let workspace = tempfile::tempdir().expect("workspace");
-    let (host, _root) = open_hardsub_host(&workspace).expect("hardsub host");
+    let stub = StubProvider::start();
+    let (host, _root) = open_hardsub_host(&workspace, &stub).expect("hardsub host");
 
     let created = host
         .invoke("create_job", local_create_args("hardsub_local.mp4"))
@@ -437,7 +604,8 @@ fn a_local_video_without_a_region_falls_through_to_audio() {
         return;
     };
     let workspace = tempfile::tempdir().expect("workspace");
-    let (host, _root) = open_hardsub_host(&workspace).expect("hardsub host");
+    let stub = StubProvider::start();
+    let (host, _root) = open_hardsub_host(&workspace, &stub).expect("hardsub host");
 
     let created = host
         .invoke("create_job", local_create_args("hardsub_local.mp4"))
@@ -458,12 +626,17 @@ fn a_local_video_without_a_region_falls_through_to_audio() {
 #[test]
 fn video_set_hardsub_region_writes_and_validates_the_manifest() {
     // A hermetic host (no engine, no worker) is enough: the command only reads
-    // the in-memory video ref and the granted workspace.
+    // the in-memory video ref and the granted workspace. Job creation still needs
+    // a selected provider, so the loopback stub is the profile.
+    let stub = StubProvider::start();
     let root = tempfile::tempdir().expect("data root");
     let workspace = tempfile::tempdir().expect("workspace");
     let config = JobHostConfig::new(root.path().to_path_buf(), EngineLaunch::new("python3"))
         .without_worker()
-        .with_workspace(workspace.path());
+        .with_workspace(workspace.path())
+        .with_provider_profile(stub.profile())
+        .with_provider_credential(stub.credential())
+        .with_cloud_enabled(true);
     let host = JobHost::open_hermetic(config).expect("hermetic host");
 
     let created = host
@@ -543,7 +716,8 @@ fn a_local_video_with_missing_ocr_weights_is_a_model_unavailable_pause() {
         return;
     };
     let workspace = tempfile::tempdir().expect("workspace");
-    let (host, _root) = open_hardsub_host(&workspace).expect("hardsub host");
+    let stub = StubProvider::start();
+    let (host, _root) = open_hardsub_host(&workspace, &stub).expect("hardsub host");
 
     let created = host
         .invoke("create_job", local_create_args("hardsub_unrecognized.mp4"))
