@@ -28,7 +28,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-WINDOWS_TARGET = "x86_64-pc-windows-msvc"
 
 
 @dataclass(frozen=True)
@@ -37,6 +36,9 @@ class Gate:
     proves: str
     argv: tuple[str, ...]
     needs: tuple[str, ...] = ()
+    # A gate that can only run on one OS (a native toolchain, not a
+    # cross-compile). `None` means every host.
+    host: str | None = None
 
 
 def _python(root: Path) -> str:
@@ -58,9 +60,6 @@ def _python(root: Path) -> str:
 def gates(root: Path) -> tuple[Gate, ...]:
     python = _python(root)
     pnpm = shutil.which("pnpm") or "pnpm"
-    # `cargo check --target` is how a non-Windows host proves the Windows-only
-    # code compiles. On a Windows host the same gate checks the native target.
-    windows_target = () if sys.platform == "win32" else ("--target", WINDOWS_TARGET)
     return (
         Gate(
             "deps",
@@ -130,8 +129,9 @@ def gates(root: Path) -> tuple[Gate, ...]:
         Gate(
             "windows-target",
             "every Rust target compiles for Windows",
-            ("cargo", "check", "--workspace", "--all-targets", *windows_target),
+            ("cargo", "check", "--workspace", "--all-targets"),
             ("cargo",),
+            host="win32",
         ),
     )
 
@@ -153,6 +153,11 @@ def select(all_gates: tuple[Gate, ...], only: list[str], skip: list[str]) -> lis
 
 
 def run_gate(gate: Gate, root: Path) -> tuple[str, float, int]:
+    if gate.host is not None and sys.platform != gate.host:
+        # A native target, not a cross-compile: crates with C sources (`ring`)
+        # need the platform's SDK headers, which another host does not have.
+        print(f"\n=== {gate.name} — SKIP: needs a {gate.host} host", flush=True)
+        return "skip", 0.0, 0
     missing = [tool for tool in gate.needs if shutil.which(tool) is None]
     if missing:
         print(f"\n=== {gate.name} — missing tool: {', '.join(missing)}", flush=True)
@@ -172,6 +177,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run every repository gate")
     parser.add_argument("--root", type=Path, default=REPO_ROOT)
     parser.add_argument("--list", action="store_true", help="print the gate table and exit")
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="run every gate (the default; explicit for CI logs)",
+    )
     parser.add_argument("--only", default="", help="comma-separated gate names to run")
     parser.add_argument("--skip", default="", help="comma-separated gate names to skip")
     arguments = parser.parse_args(argv)
@@ -197,12 +207,15 @@ def main(argv: list[str] | None = None) -> int:
 
     print("\n=== summary")
     width = max(len(gate.name) for gate, *_ in results)
-    failed = 0
+    failed = skipped = 0
     for gate, status, elapsed, code in results:
         print(f"{status.ljust(5)} {gate.name.ljust(width)} {elapsed:7.1f}s  exit {code}")
-        if status != "pass":
+        if status == "skip":
+            skipped += 1
+        elif status != "pass":
             failed += 1
-    print(f"\n{len(results) - failed}/{len(results)} gates passed")
+    ran = len(results) - skipped
+    print(f"\n{ran - failed}/{ran} gates passed, {skipped} skipped")
     return 1 if failed else 0
 
 
