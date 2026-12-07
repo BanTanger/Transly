@@ -358,9 +358,31 @@ export function mountModelsSection(
     }
     if (state.entries.length === 0) {
       if (state.errorCode === null) body.append(remedyBlock(EMPTY_LIST, ""));
+      syncPolling();
       return;
     }
     for (const entry of state.entries) body.append(row(entry));
+    syncPolling();
+  }
+
+  // The install progress lives on the backend operation; the list snapshot
+  // taken when the download starts never changes on its own (the design's
+  // `models://progress` stream has no producer). Re-read the list while an
+  // install is active so the percentage, phase and failure text move without
+  // reopening the window.
+  let poll: ReturnType<typeof setInterval> | null = null;
+  function syncPolling(): void {
+    if (disposed) return;
+    const active = state.entries.some((entry) => {
+      const phase = entry.install?.phase;
+      return phase === "queued" || phase === "downloading" || phase === "verifying";
+    });
+    if (active && poll === null) {
+      poll = setInterval(() => void reload(), 1000);
+    } else if (!active && poll !== null) {
+      clearInterval(poll);
+      poll = null;
+    }
   }
 
   render();
@@ -368,6 +390,8 @@ export function mountModelsSection(
 
   return () => {
     disposed = true;
+    if (poll !== null) clearInterval(poll);
+    poll = null;
     container.textContent = "";
   };
 }

@@ -338,7 +338,10 @@ impl DesktopRuntime {
             }
         };
         let local_data = app.path().app_local_data_dir().ok();
-        let model_root = local_data.clone().map(|root| root.join("models"));
+        // The installed-model root must be the one `JobHost` installs into
+        // (`<data root>/models`); a separate `appLocalDataDir/models` would
+        // install nothing the engine can see.
+        let model_root = crate::data_root(app).ok().map(|root| root.join("models"));
         Self::bootstrap_with_paths(
             resources.as_path(),
             model_root.as_deref(),
@@ -441,7 +444,17 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) {
     match runtime.status() {
         BootstrapStatus::Ready { generation, .. } => eprintln!("transly-app info engine_ready generation={generation}"),
         BootstrapStatus::Development => eprintln!("transly-app info unpackaged"),
-        BootstrapStatus::Failed(detail) => eprintln!("transly-app error engine_bootstrap_failed {detail}"),
+        BootstrapStatus::Failed(detail) => {
+            eprintln!("transly-app error engine_bootstrap_failed {detail}");
+            // stderr is invisible in a packaged GUI process, and a failed
+            // engine start leaves the whole host unavailable (`UiHost(None)`).
+            // Record only the classified code: `detail` may carry a path.
+            crate::logging::log_event(crate::logging::LogEvent::new(
+                "error",
+                "bootstrap",
+                "engine_failed",
+            ));
+        }
         BootstrapStatus::Stopped => {}
     }
     app.manage(runtime);

@@ -61,6 +61,9 @@ use transly_runtime::model_install::{
     LicenseAcceptanceRecord, ManagerConfig, NetworkConfig, NoStructureCheck, OperationSnapshot,
     ReferenceProbe, RemovalOutcome, RemovalPlan, RootMigration,
 };
+use transly_runtime::hardware::{
+    BackendKind, HardwareSnapshot as ProbeSnapshot, LlamaBinary, ProbeResult, SystemProcessRunner,
+};
 use transly_store::assets::{AuthorizedFile, FileGrants, GrantError, GrantId};
 
 use crate::jobs::error::api_error;
@@ -149,12 +152,17 @@ pub struct LicenseAcceptanceReceipt {
 
 /// `models_download`. The optional license pair is required only for a gated
 /// entry; it is verified, persisted and then carried into the install receipt.
+///
+/// `hardware` is measured by the app when the WebView omits it: the design's
+/// command signature is `(catalog_id, source_id, intent_key)`, and a WebView
+/// cannot supply trustworthy device budgets anyway.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct DownloadArgs {
     pub catalog_id: String,
     pub source_id: Option<String>,
     pub intent_key: String,
-    pub hardware: HardwareRequest,
+    #[serde(default)]
+    pub hardware: Option<HardwareRequest>,
     pub license_text_sha256: Option<String>,
     pub declaration: Option<LicenseDeclaration>,
 }
@@ -213,6 +221,13 @@ pub struct ModelOperations {
     sessions: Mutex<ImportSessions>,
     inspections: Mutex<BTreeMap<String, InspectionGrants>>,
     migrations: Mutex<BTreeMap<String, RootMigration>>,
+    /// Packaged resource directory: where the staged `llama-server` lives for
+    /// the hardware probe. `None` keeps host facts only.
+    resources: Option<PathBuf>,
+    /// Measured hardware for the catalog admission gate, probed once. Shared
+    /// with the warm-up thread `build` starts so the first download click does
+    /// not pay for the probe on the command thread.
+    hardware: Arc<Mutex<Option<HardwareRequest>>>,
 }
 
 impl ModelOperations {
@@ -223,11 +238,141 @@ impl ModelOperations {
             sessions: Mutex::new(ImportSessions::new()),
             inspections: Mutex::new(BTreeMap::new()),
             migrations: Mutex::new(BTreeMap::new()),
+            resources: None,
+            hardware: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Attach the packaged resource directory so the admission probe can list
+    /// devices through the staged `llama-server`.
+    pub fn with_resources(mut self, resources: impl Into<PathBuf>) -> Self {
+        self.resources = Some(resources.into());
+        self
     }
 
     pub fn manager(&self) -> &ModelManager {
         &self.manager
+    }
+
+    /// The measured hardware facts `models_download` hands to the catalog
+    /// admission gate. The probe runs the staged `llama-server --list-devices`
+    /// under its own deadline, so it runs once: `build` warms it on a worker
+    /// thread and this method reuses the result.
+    fn hardware(&self) -> HardwareRequest {
+        if let Some(hardware) = self
+            .hardware
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .as_ref()
+        {
+            return hardware.clone();
+        }
+        let measured = probe_hardware(self.resources.as_deref());
+        let mut cached = self
+            .hardware
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        cached.get_or_insert_with(|| measured.clone());
+        cached.clone().unwrap_or(measured)
+    }
+}
+
+/// The staged `llama-server` under `runtime/llama/<backend>/`, if this package
+/// ships one. The shipped macOS and Windows packages each carry exactly one
+/// backend; a development tree may carry none.
+fn staged_llama_server(resources: &Path) -> Option<LlamaBinary> {
+    let root = resources.join("runtime").join("llama");
+    let executable = if cfg!(windows) {
+        "llama-server.exe"
+    } else {
+        "llama-server"
+    };
+    let mut backends: Vec<PathBuf> = std::fs::read_dir(&root)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    backends.sort();
+    backends
+        .into_iter()
+        .map(|directory| directory.join(executable))
+        .find(|candidate| candidate.is_file())
+        .map(LlamaBinary::new)
+}
+
+/// Probe this host once for the admission gate. A package without a staged
+/// runtime still reports the measured host memory; the device rows then match
+/// nothing, which is the honest answer rather than an invented budget.
+fn probe_hardware(resources: Option<&Path>) -> HardwareRequest {
+    let binary = resources
+        .and_then(staged_llama_server)
+        .unwrap_or_else(|| {
+            LlamaBinary::new(if cfg!(windows) {
+                "llama-server-absent.exe"
+            } else {
+                "llama-server-absent"
+            })
+        });
+    hardware_request(&transly_runtime::hardware::probe_system(
+        &binary,
+        &SystemProcessRunner,
+        env!("CARGO_PKG_VERSION"),
+    ))
+}
+
+/// Project the measured snapshot onto the catalog's admission shape. An
+/// unmeasured value stays `0`, so it matches no `minimum_hardware` row.
+fn hardware_request(snapshot: &ProbeSnapshot) -> HardwareRequest {
+    let mut device_budget_bytes: BTreeMap<Backend, u64> = BTreeMap::new();
+    for device in &snapshot.devices {
+        if device.probe_result != ProbeResult::Available {
+            continue;
+        }
+        let Some(backend) = admission_backend(device.backend) else {
+            continue;
+        };
+        let budget = device_budget_bytes.entry(backend).or_insert(0);
+        *budget = (*budget).max(device.effective_budget_bytes);
+    }
+    let mut cpu_features: Vec<CpuFeature> = Vec::new();
+    for feature in &snapshot.cpu_features {
+        let parsed = match feature.to_ascii_uppercase().as_str() {
+            "AVX2" => Some(CpuFeature::Avx2),
+            "NEON" => Some(CpuFeature::Neon),
+            _ => None,
+        };
+        if let Some(parsed) = parsed {
+            if !cpu_features.contains(&parsed) {
+                cpu_features.push(parsed);
+            }
+        }
+    }
+    HardwareRequest {
+        os: if cfg!(target_os = "macos") {
+            Os::Macos
+        } else {
+            Os::Windows
+        },
+        arch: if cfg!(target_arch = "aarch64") {
+            Arch::Aarch64
+        } else {
+            Arch::X86_64
+        },
+        physical_ram_bytes: snapshot.physical_ram_bytes.unwrap_or(0),
+        available_ram_bytes: snapshot.available_ram_bytes.unwrap_or(0),
+        cpu_features,
+        device_budget_bytes,
+    }
+}
+
+fn admission_backend(backend: BackendKind) -> Option<Backend> {
+    match backend {
+        BackendKind::Metal => Some(Backend::Metal),
+        BackendKind::Vulkan => Some(Backend::Vulkan),
+        BackendKind::Cuda => Some(Backend::Cuda),
+        BackendKind::Rocm => Some(Backend::Rocm),
+        BackendKind::Cpu => Some(Backend::Cpu),
+        BackendKind::Unknown => None,
     }
 }
 
@@ -235,7 +380,7 @@ impl ModelOperations {
 /// service is not connected this session (no catalog, no HTTP client, or an
 /// unwritable root); the command surface reports that honestly instead of
 /// fabricating a ready model list.
-pub fn build(models_root: &Path) -> Option<ModelOperations> {
+pub fn build(models_root: &Path, resources: Option<&Path>) -> Option<ModelOperations> {
     let catalog = match Catalog::embedded() {
         Ok(catalog) => Arc::new(catalog.clone()),
         Err(error) => {
@@ -258,7 +403,25 @@ pub fn build(models_root: &Path) -> Option<ModelOperations> {
             return None;
         }
     };
-    Some(ModelOperations::new(manager, Arc::new(FileGrants::new())))
+    let operations = ModelOperations::new(manager, Arc::new(FileGrants::new()));
+    let Some(resources) = resources else {
+        return Some(operations);
+    };
+    let operations = operations.with_resources(resources);
+    // Warm the admission probe off the command thread: the first download
+    // click must not block on `llama-server --list-devices`.
+    let cache = Arc::clone(&operations.hardware);
+    let resource_dir = resources.to_path_buf();
+    let _ = std::thread::Builder::new()
+        .name("transly-hardware-probe".to_owned())
+        .spawn(move || {
+            let measured = probe_hardware(Some(&resource_dir));
+            let mut cached = cache.lock().unwrap_or_else(|poison| poison.into_inner());
+            if cached.is_none() {
+                *cached = Some(measured);
+            }
+        });
+    Some(operations)
 }
 
 /// Serialize a command result into the §2.9 envelope payload.
@@ -874,7 +1037,10 @@ pub fn models_download(
         catalog_id: request.catalog_id,
         source_id: request.source_id,
         intent_key: request.intent_key,
-        hardware: request.hardware.into(),
+        hardware: request
+            .hardware
+            .map(HardwareSnapshot::from)
+            .unwrap_or_else(|| operations.hardware().into()),
         acceptance,
     })
 }

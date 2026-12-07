@@ -692,8 +692,11 @@ pub fn close<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
 }
 
 /// Tauri command: create or focus the subtitle-bar window.
+///
+/// `async` because it builds a window: a window built on the event-loop thread
+/// deadlocks WebView2 on Windows (`WebviewWindowBuilder::new` docs, wry#583).
 #[tauri::command]
-pub fn speech_bar_open(app: AppHandle) -> Value {
+pub async fn speech_bar_open(app: AppHandle) -> Value {
     match open(&app) {
         Ok(()) => json!({ "schema_version": 1, "ok": true, "data": null }),
         Err(error) => json!({
@@ -765,8 +768,11 @@ fn open_region_picker<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
 }
 
 /// Tauri command: create or focus the full-screen region picker.
+///
+/// `async` because it builds a window: a window built on the event-loop thread
+/// deadlocks WebView2 on Windows (`WebviewWindowBuilder::new` docs, wry#583).
 #[tauri::command]
-pub fn speech_bar_open_region(app: AppHandle) -> Value {
+pub async fn speech_bar_open_region(app: AppHandle) -> Value {
     match open_region_picker(&app) {
         Ok(()) => json!({ "schema_version": 1, "ok": true, "data": null }),
         Err(error) => json!({

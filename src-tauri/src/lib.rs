@@ -50,6 +50,19 @@ use tauri::TitleBarStyle;
 
 use crate::ui_dispatch::UiHost;
 
+/// The one data root the design fixes (`20-desktop-integration.md` §6):
+/// `appLocalDataDir(com.transly.app)/transly`. Never `app_data_dir()`: on
+/// Windows that is `%APPDATA%` (Roaming), which would put the database, assets
+/// and installed models on a synced profile while the engine's granted model
+/// root and the logs stay under `%LOCALAPPDATA%`, so a downloaded model would
+/// never be visible to the engine.
+pub(crate) fn data_root<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<std::path::PathBuf, String> {
+    app.path()
+        .app_local_data_dir()
+        .map(|root| root.join("transly"))
+        .map_err(|error| error.to_string())
+}
+
 /// Run the desktop shell. The setup hook installs the packaged engine owner;
 /// both exit hooks stop it with a bounded deadline.
 pub fn run() {
@@ -105,11 +118,7 @@ pub fn run() {
             // run, so a re-signed build never needs the key retyped. The
             // process environment still wins over the file.
             let env_cwd = std::env::current_dir().ok();
-            let env_data_root = app
-                .path()
-                .app_data_dir()
-                .ok()
-                .map(|path| path.join("transly"));
+            let env_data_root = crate::data_root(&app.handle()).ok();
             let env_key = config_env::install(&config_env::candidates(
                 env_data_root.as_deref(),
                 env_cwd.as_deref(),
@@ -229,11 +238,18 @@ fn install_resident_entry<R: Runtime>(app: &tauri::AppHandle<R>) {
 /// file may supply `TRANSLY_PROVIDER_API_KEY` instead; that key becomes the
 /// in-memory credential for this run and is superseded by the smoke token.
 fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>, env_key: Option<String>) {
+    // stderr is invisible in a packaged GUI process. Every early return below
+    // leaves `UiHost(None)` (settings and models report unavailable), so record
+    // the classified reason in the structured log a user can send back.
+    fn skipped(reason: &'static str) {
+        crate::logging::log_event(crate::logging::LogEvent::new("warn", "job_host", reason));
+    }
     let Some(supervisor) = app
         .try_state::<DesktopRuntime>()
         .and_then(|runtime| runtime.take_supervisor())
     else {
         eprintln!("transly-app info job_host_skip no_engine");
+        skipped("skipped_no_engine");
         app.manage(UiHost::new(None));
         return;
     };
@@ -241,6 +257,7 @@ fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>, env_key: Option<Strin
         Ok(path) => path,
         Err(error) => {
             eprintln!("transly-app error job_host resource_dir={error}");
+            skipped("skipped_resources");
             let _ = supervisor.shutdown(std::time::Duration::from_secs(3));
             app.manage(UiHost::new(None));
             return;
@@ -250,15 +267,17 @@ fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>, env_key: Option<Strin
         Ok(layout) => layout,
         Err(error) => {
             eprintln!("transly-app error job_host layout={error}");
+            skipped("skipped_layout");
             let _ = supervisor.shutdown(std::time::Duration::from_secs(3));
             app.manage(UiHost::new(None));
             return;
         }
     };
-    let data_root = match app.path().app_data_dir() {
-        Ok(path) => path.join("transly"),
+    let data_root = match crate::data_root(app) {
+        Ok(path) => path,
         Err(error) => {
             eprintln!("transly-app error job_host data_root={error}");
+            skipped("skipped_data_root");
             let _ = supervisor.shutdown(std::time::Duration::from_secs(3));
             app.manage(UiHost::new(None));
             return;
@@ -266,6 +285,9 @@ fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>, env_key: Option<Strin
     };
     let mut config = crate::jobs::JobHostConfig::new(data_root, layout.engine_launch())
         .with_supervisor(std::sync::Arc::new(supervisor))
+        // The packaged resources hold the staged `llama-server` the model
+        // download's hardware probe measures devices with.
+        .with_resources(resources.clone())
         // The real host-OS capture platform (macOS CoreGraphics/AX/NSPasteboard/
         // Carbon). On an OS without one it is the Unsupported platform, which
         // classifies every capability instead of fabricating a frame.

@@ -174,7 +174,7 @@ fn glyph() -> tauri::image::Image<'static> {
     tauri::image::Image::new_owned(rgba, SIZE, SIZE)
 }
 
-/// Run one menu action. Each branch is a resident operation; none starts or
+/// Run a menu action. Each branch is a resident operation; none starts or
 /// cancels a Job.
 fn handle<R: Runtime>(app: &AppHandle<R>, action: TrayAction) {
     match action {
@@ -184,15 +184,32 @@ fn handle<R: Runtime>(app: &AppHandle<R>, action: TrayAction) {
         TrayAction::TranslateClipboard => {
             // The clipboard read needs the user's consent, so the tray only
             // opens the overlay; the overlay owns the consent decision.
-            let _ = quick_result::open(app);
+            on_worker(app, |app| {
+                let _ = quick_result::open(app);
+            });
         }
         TrayAction::Preferences => {
-            let _ = desktop_windows::open(app);
+            on_worker(app, |app| {
+                let _ = desktop_windows::open(app);
+            });
         }
-        TrayAction::ToggleFloatingBall => toggle_floating_ball(app),
+        TrayAction::ToggleFloatingBall => on_worker(app, toggle_floating_ball),
         TrayAction::About => emit_to_launcher(app, "about"),
         TrayAction::Quit => app.exit(0),
     }
+}
+
+/// Menu events arrive on the event-loop thread, and building a WebView2 window
+/// there deadlocks (`WebviewWindowBuilder::new` docs, wry#583): the tray's
+/// Preferences and Translate entries would hang the whole app on Windows. Run
+/// every action that may create a window on a worker thread instead, where wry
+/// marshals the creation back to the event loop.
+fn on_worker<R: Runtime>(
+    app: &AppHandle<R>,
+    action: impl FnOnce(&AppHandle<R>) + Send + 'static,
+) {
+    let app = app.clone();
+    std::thread::spawn(move || action(&app));
 }
 
 fn toggle_floating_ball<R: Runtime>(app: &AppHandle<R>) {

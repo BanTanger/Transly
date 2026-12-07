@@ -240,8 +240,13 @@ pub fn normalize_ball_position(
 /// Re-read the canonical Settings and apply the desktop windows. The
 /// preferences surface calls this after an instant-settings write; the app
 /// calls it once at startup, so a saved ball reappears without a toggle.
+///
+/// `async` for the reason [`open_preferences`] gives: this command may build
+/// the floating-ball window, and a window built on the event-loop thread
+/// deadlocks WebView2 on Windows.
 #[tauri::command]
-pub fn desktop_sync(app: AppHandle, state: State<'_, UiHost>) -> Value {
+pub async fn desktop_sync(app: AppHandle) -> Value {
+    let state = app.state::<UiHost>();
     let Some(settings) = state.settings_snapshot() else {
         return json!({
             "schema_version": 1,
@@ -417,8 +422,15 @@ pub fn desktop_save_ball_position(app: AppHandle, state: State<'_, UiHost>) -> V
 
 /// Transport entry. Every reply is the §2.9 envelope so the WebView adapter
 /// keeps one code path.
+///
+/// `async` is load-bearing: Tauri runs an async command on its own runtime
+/// thread, while a synchronous command runs on the event-loop thread. wry's
+/// WebView2 creation deadlocks when a window is built on the event-loop thread
+/// from inside a command (see the `WebviewWindowBuilder::new` docs and
+/// wry#583), and the wedged thread then never answers any further IPC either,
+/// so on Windows the Preferences window stuck on its loading state.
 #[tauri::command]
-pub fn open_preferences(app: AppHandle) -> Value {
+pub async fn open_preferences(app: AppHandle) -> Value {
     match open(&app) {
         Ok(()) => json!({ "schema_version": 1, "ok": true, "data": null }),
         Err(_) => json!({

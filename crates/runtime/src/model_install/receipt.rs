@@ -734,7 +734,15 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ModelError> {
 
 pub fn sync_file(path: impl AsRef<Path>) -> Result<(), ModelError> {
     let path = path.as_ref();
-    let file = File::open(path).map_err(|source| ModelError::io(path, source))?;
+    // `File::open` asks for read access only, and Windows `FlushFileBuffers`
+    // requires `GENERIC_WRITE` on the handle, so `sync_all` on a read-only
+    // handle fails with access denied there. The caller owns every file this
+    // flushes, so request the write access as well.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|source| ModelError::io(path, source))?;
     file.sync_all().map_err(|source| ModelError::io(path, source))
 }
 

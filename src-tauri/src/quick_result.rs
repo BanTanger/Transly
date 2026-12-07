@@ -827,8 +827,12 @@ pub fn trigger<R: Runtime>(app: &AppHandle<R>, kind: &str, options: Option<Value
 /// Tauri command: trigger a quick result. `kind` is
 /// `selection | clipboard | screenshot | text`; `options` carries the explicit
 /// consent, region, literal text or option overrides.
+///
+/// `async` because it opens the overlay window: a window built on the
+/// event-loop thread deadlocks WebView2 on Windows (`WebviewWindowBuilder::new`
+/// docs, wry#583). Tauri runs an async command on its own runtime thread.
 #[tauri::command]
-pub fn quick_result_trigger(app: AppHandle, kind: String, options: Option<Value>) -> Value {
+pub async fn quick_result_trigger(app: AppHandle, kind: String, options: Option<Value>) -> Value {
     trigger(&app, &kind, options)
 }
 

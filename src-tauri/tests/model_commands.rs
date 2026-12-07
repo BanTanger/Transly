@@ -333,7 +333,7 @@ fn download_args(manifest: &Manifest, intent: &str) -> DownloadArgs {
         catalog_id: manifest.id.clone(),
         source_id: None,
         intent_key: intent.to_owned(),
-        hardware: hardware(),
+        hardware: Some(hardware()),
         license_text_sha256: None,
         declaration: None,
     }
@@ -805,4 +805,57 @@ fn migrate_root_command_moves_installs_and_is_idempotent_per_intent() {
     let again = models_migrate_root(&operations, args)
         .expect("repeat intent returns the stored outcome");
     assert_eq!(again.operation_id, first.operation_id);
+}
+
+/// The WebView's download call carries no hardware argument (design §9:
+/// `models_download(catalog_id, source_id, intent_key)`), and the client sends
+/// `hardware: null`. Before this test existed the Rust struct required a
+/// `HardwareRequest`, so serde rejected every click with `INVALID_ARGUMENT`
+/// before an operation was created. The app now measures the host itself.
+#[test]
+fn a_download_without_hardware_probes_the_host_instead_of_failing_to_decode() {
+    let weights = body_of(64 * 1024, 21);
+    let license = b"Apache License 2.0".to_vec();
+    let mut manifest = download_manifest(&weights, &license, false);
+    // One row every test host satisfies: the probe measures RAM but lists no
+    // devices without a staged runtime, so only a CPU row can match.
+    manifest.minimum_hardware = vec![HardwareRequirement {
+        os: if cfg!(target_os = "macos") { Os::Macos } else { Os::Windows },
+        arch: if cfg!(target_arch = "aarch64") { Arch::Aarch64 } else { Arch::X86_64 },
+        backend: Backend::Cpu,
+        ram_bytes: 1,
+        available_ram_bytes: 1,
+        device_budget_bytes: 0,
+        ctx_limit: 0,
+        cpu_features: Vec::new(),
+    }];
+    manifest.validate().expect("synthetic manifest validates");
+
+    let server = Server::start();
+    server.route("/fixture/model/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/model.gguf", weights.clone(), Duration::ZERO);
+    server.route("/fixture/model/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/LICENSE", license.clone(), Duration::ZERO);
+    let root = TempDir::new().expect("root");
+    let data = TempDir::new().expect("data");
+    let operations = ModelOperations::new(
+        manager(root.path(), catalog_for(&manifest), server.client()),
+        Arc::new(FileGrants::new()),
+    );
+
+    let args: DownloadArgs = serde_json::from_value(serde_json::json!({
+        "catalog_id": manifest.id,
+        "source_id": null,
+        "intent_key": "webview-download",
+        "hardware": null,
+        "license_text_sha256": null,
+        "declaration": null
+    }))
+    .expect("hardware is optional on the command boundary");
+
+    let started = models_download(
+        &operations,
+        &Database::open(data.path()).expect("db"),
+        args,
+    )
+    .expect("the measured host satisfies the catalog row");
+    assert!(!started.operation_id.is_nil());
 }

@@ -69,6 +69,10 @@ pub struct JobHostConfig {
     /// test that never wants the worker to consume a queued Job sets this
     /// `false` through [`Self::without_worker`].
     pub worker: bool,
+    /// Packaged resource directory, so the model service can find the staged
+    /// `llama-server` for its hardware probe. `None` in tests keeps the probe
+    /// on host facts only.
+    pub resources: Option<PathBuf>,
 }
 
 impl JobHostConfig {
@@ -86,7 +90,13 @@ impl JobHostConfig {
             capture: transly_capture::product_platform(),
             workspace: None,
             worker: true,
+            resources: None,
         }
+    }
+
+    pub fn with_resources(mut self, resources: impl Into<PathBuf>) -> Self {
+        self.resources = Some(resources.into());
+        self
     }
 
     pub fn without_worker(mut self) -> Self {
@@ -444,7 +454,10 @@ impl JobHost {
         // The model service is best-effort: a missing catalog or an unwritable
         // models root leaves `models` `None` and the `models_*` commands report
         // a classified unavailable instead of blocking the Job host.
-        let models = crate::model_operations::build(&config.data_root.join("models"));
+        let models = crate::model_operations::build(
+            &config.data_root.join("models"),
+            config.resources.as_deref(),
+        );
 
         let host = Arc::new(Host {
             data_root: config.data_root,

@@ -277,8 +277,11 @@ fn copy_and_hash(source: &Path, destination: &Path) -> Result<(Digest, u64), Sto
 /// final name is durable: each file's bytes are already synced, and the
 /// directory entries themselves must be too.
 fn sync_tree(root: &Path) -> Result<(), StoreError> {
-    let file = File::open(root)?;
-    file.sync_all()?;
+    // Windows cannot open a directory as a `File` (`CreateFileW` needs
+    // `FILE_FLAG_BACKUP_SEMANTICS`), so the directory fsync is Unix-only; the
+    // file bytes were flushed by the caller.
+    #[cfg(unix)]
+    File::open(root)?.sync_all()?;
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         if entry.file_type()?.is_dir() {
@@ -291,16 +294,26 @@ fn sync_tree(root: &Path) -> Result<(), StoreError> {
 /// fsync every directory from `path`'s parent up to `root`, so a renamed single
 /// file (the restored database) is durable.
 fn sync_parent_chain(path: &Path, root: &Path) -> Result<(), StoreError> {
-    let mut directory = path.parent().map(Path::to_path_buf);
-    while let Some(dir) = directory {
-        match File::open(&dir) {
-            Ok(file) => file.sync_all()?,
-            Err(_) => break,
+    #[cfg(not(unix))]
+    {
+        // Directory handles are not openable on Windows; the file itself was
+        // flushed before the rename.
+        let _ = (path, root);
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        let mut directory = path.parent().map(Path::to_path_buf);
+        while let Some(dir) = directory {
+            match File::open(&dir) {
+                Ok(file) => file.sync_all()?,
+                Err(_) => break,
+            }
+            if dir == root {
+                break;
+            }
+            directory = dir.parent().map(Path::to_path_buf);
         }
-        if dir == root {
-            break;
-        }
-        directory = dir.parent().map(Path::to_path_buf);
     }
     Ok(())
 }

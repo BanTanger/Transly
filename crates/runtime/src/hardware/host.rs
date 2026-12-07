@@ -113,7 +113,28 @@ fn platform_facts(runner: &dyn ProcessRunner, deadline: Duration, facts: &mut Ho
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn platform_facts(_runner: &dyn ProcessRunner, _deadline: Duration, facts: &mut HostFacts) {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+
+    // SAFETY: `MEMORYSTATUSEX` is a plain C struct filled by the API, and the
+    // length field is its own size.
+    let mut status: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    status.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: the pointer is valid for writes of `dwLength` bytes.
+    let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
+    if ok == 0 {
+        facts
+            .diagnostics
+            .push("GlobalMemoryStatusEx unavailable".to_owned());
+        return;
+    }
+    facts.physical_ram_bytes = Some(status.ullTotalPhys);
+    facts.available_ram_bytes = Some(status.ullAvailPhys);
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn platform_facts(_runner: &dyn ProcessRunner, _deadline: Duration, facts: &mut HostFacts) {
     facts.diagnostics.push(
         "host memory probe is not implemented for this platform in this build; values stay unset"
