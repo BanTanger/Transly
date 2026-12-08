@@ -199,18 +199,26 @@ def protocol_version(root: Path) -> int:
 def data_schema_version(root: Path) -> int:
     """The persistence schema this build reads and writes.
 
-    T05 owns the SQLite migrations. Before they exist the only frozen schema is
-    the contract schema in this checkout, which is version 1. When a store
-    schema constant appears, prefer it so the manifest cannot drift.
+    Once ``crates/store/src`` exists its schema constant is the only source of
+    truth: every published manifest must name the version the store migrations
+    write into ``PRAGMA user_version``, not the contract schema identity. A
+    store that declares no such constant is a build error rather than a silent
+    fallback to version 1, which the updater would reject as too old. Only a
+    checkout without the store crate falls back to ``contracts/schema.json``.
     """
     store = root / "crates" / "store" / "src"
-    for path in sorted(store.rglob("*.rs")) if store.is_dir() else []:
-        match = re.search(
-            r"(?:pub\s+)?const\s+(?:DATA_|CURRENT_)?SCHEMA_VERSION\s*:\s*u32\s*=\s*(\d+)",
-            _read_text(path),
+    if store.is_dir():
+        for path in sorted(store.rglob("*.rs")):
+            match = re.search(
+                r"const\s+(?:DATA_|CURRENT_)?SCHEMA_VERSION\s*:\s*\w+\s*=\s*(\d+)",
+                _read_text(path),
+            )
+            if match:
+                return int(match.group(1))
+        raise BuildError(
+            "crates/store/src declares no CURRENT_SCHEMA_VERSION; the manifest "
+            "schema cannot be derived from the store migrations"
         )
-        if match:
-            return int(match.group(1))
     contract = root / "contracts" / "schema.json"
     if contract.is_file():
         identifier = json.loads(_read_text(contract)).get("$id", "")
