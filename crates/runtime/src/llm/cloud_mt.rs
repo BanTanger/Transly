@@ -205,10 +205,12 @@ pub(crate) fn translate(
             timeout,
             cancel,
         )?;
-        // 401 is a bad or missing key. Both services also answer 403 for an
-        // exhausted quota or a disabled API, so that stays a request failure
-        // instead of blaming the credential.
-        if reply.status == 401 {
+        // 401 is a bad or missing key — but only where a key exists. The
+        // keyless endpoints answer 401 when they block a client, so blaming a
+        // credential nobody sent would send the user to the wrong setting.
+        // Both services also answer 403 for an exhausted quota or a disabled
+        // API, so that stays a request failure either way.
+        if reply.status == 401 && protocol.requires_credential() {
             return Err(LlmError::CredentialRejected);
         }
         if !(200..300).contains(&reply.status) {
@@ -938,6 +940,18 @@ mod tests {
             assert_eq!(segment.segment_id, request.segments[index].segment_id);
             assert_eq!(segment.text, format!("t{index}"));
         }
+    }
+
+    #[test]
+    fn a_keyless_route_does_not_blame_a_credential_for_401() {
+        let fixture = Fixture::start(vec![(401, String::new())]);
+        let profile = provider_profile(Protocol::MicrosoftEdge, &fixture.base(), None);
+        let request = translation_request("ja", "zh-Hans", &["a"]);
+
+        let error = translate(&profile, None, &request, &CancelToken::new())
+            .expect_err("a keyless endpoint answers 401 when it blocks a client");
+        assert!(matches!(error, LlmError::CloudStatus(401)), "{error:?}");
+        fixture.join();
     }
 
     #[test]
