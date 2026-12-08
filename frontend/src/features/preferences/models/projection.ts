@@ -68,6 +68,9 @@ function stateActions(state: UiState, entry: ModelEntry): ModelAction[] {
   const partial = entry.install?.partial_retained === true;
   switch (state) {
     case "not_downloaded": {
+      // A manifest with no remote source cannot be fetched; download and
+      // resume would fail with SOURCE_NOT_FOUND every time.
+      if (!entry.downloadable) return [];
       const actions: ModelAction[] = [];
       if (entry.license?.requires_acceptance === true && entry.license.accepted === false) {
         actions.push("accept_license");
@@ -85,7 +88,7 @@ function stateActions(state: UiState, entry: ModelEntry): ModelAction[] {
     case "running":
       return [];
     case "failed":
-      return ["retry", "open_system_settings", "refresh"];
+      return entry.downloadable ? ["retry", "open_system_settings", "refresh"] : [];
   }
 }
 

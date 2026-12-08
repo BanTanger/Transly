@@ -533,6 +533,7 @@ pub fn models_list(
             name: manifest.family.clone(),
             size_bytes: manifest.size_bytes,
             installed_bytes,
+            downloadable: is_downloadable(manifest),
             license: project_license(manifest, database),
             install,
             runtime: None,
@@ -577,6 +578,19 @@ pub struct ModelCapabilities {
     pub import: bool,
 }
 
+/// Whether `models_download` can fetch this entry at all.
+///
+/// A `local` origin manifest names no member source by design (§3: controlled
+/// builds and offline packages), so a download click could only ever end in
+/// `SOURCE_NOT_FOUND`. The row must not offer that action at all.
+fn is_downloadable(manifest: &Manifest) -> bool {
+    !manifest.files.is_empty()
+        && manifest
+            .files
+            .iter()
+            .all(|file| !file.sources.is_empty())
+}
+
 #[derive(Serialize)]
 pub struct ModelEntryProjection {
     pub catalog_id: String,
@@ -584,6 +598,7 @@ pub struct ModelEntryProjection {
     pub name: String,
     pub size_bytes: u64,
     pub installed_bytes: u64,
+    pub downloadable: bool,
     pub license: Option<LicenseProjection>,
     pub install: Option<InstallProjection>,
     pub runtime: Option<RuntimeProjection>,

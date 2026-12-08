@@ -52,11 +52,12 @@ const DECLARATIONS: readonly { value: LicenseDeclaration; label: string }[] = [
 ];
 
 /** A failure is inline state; it is never thrown to the console as the only
- * record of what happened. */
+ * record of what happened. `catalogId` names the row the action belonged to;
+ * `null` means the whole list could not be read. */
 interface SectionState {
   entries: readonly ModelEntry[];
   capabilities: ModelCapabilities;
-  errorCode: string | null;
+  failure: { readonly code: string; readonly catalogId: string | null } | null;
   licenseFor: string | null;
   /** The row whose pinned URL could not be handed to the browser. */
   openFailureFor: string | null;
@@ -79,7 +80,7 @@ export function mountModelsSection(
   let state: SectionState = {
     entries: [],
     capabilities: { runtime: false, import: false },
-    errorCode: null,
+    failure: null,
     licenseFor: null,
     openFailureFor: null,
     busy: null,
@@ -96,9 +97,19 @@ export function mountModelsSection(
 
   function failureCode(error: unknown): string {
     if (error instanceof IpcCallError) {
-      if (error.messageKey === "command.unknown" || error.messageKey === "error.host_unavailable") {
+      // The command boundary carries the service gate in the message key; the
+      // code alone would claim that no model is installed when this build has
+      // no model backend at all.
+      if (
+        error.messageKey === "command.unknown" ||
+        error.messageKey === "error.host_unavailable" ||
+        error.messageKey === "error.model_service_unavailable"
+      ) {
         return "MODEL_SERVICE_UNAVAILABLE";
       }
+      // A refused model operation is not "no local model installed"; the row
+      // that failed keeps the actionable remedy.
+      if (error.messageKey === "error.model_operation") return "MODEL_OPERATION_FAILED";
       // The code selects the product copy; the raw code itself is never shown.
       return String(error.code);
     }
@@ -114,13 +125,13 @@ export function mountModelsSection(
         ...state,
         entries: list.items,
         capabilities: list.capabilities,
-        errorCode: null,
+        failure: null,
         busy: null,
       };
       render();
     } catch (error) {
       if (disposed) return;
-      state = { ...state, entries: [], errorCode: failureCode(error) };
+      state = { ...state, entries: [], failure: { code: failureCode(error), catalogId: null } };
       render();
     }
   }
@@ -137,6 +148,18 @@ export function mountModelsSection(
     const entry = entryFor(catalogId);
     if (entry === null) return;
     const operationId = entry.install?.operation_id ?? null;
+    // Never send a download the backend must refuse. An unaccepted license is
+    // the row's own next step (§11 `LICENSE_REQUIRED`), so the license block
+    // opens in place instead of a failure surfacing above the whole list.
+    if (
+      (action === "download" || action === "retry") &&
+      entry.license?.requires_acceptance === true &&
+      entry.license.accepted === false
+    ) {
+      state = { ...state, licenseFor: catalogId, busy: null, failure: null };
+      render();
+      return;
+    }
     state = { ...state, busy: `${catalogId}:${action}` };
     render();
     try {
@@ -172,11 +195,13 @@ export function mountModelsSection(
         case "refresh":
           break;
       }
-      state = { ...state, errorCode: null };
+      state = { ...state, failure: null };
       await reload();
     } catch (error) {
       if (disposed) return;
-      state = { ...state, busy: null, errorCode: failureCode(error) };
+      // One row's action failed; the rest of the list is unaffected, so the
+      // remedy belongs on that row.
+      state = { ...state, busy: null, failure: { code: failureCode(error), catalogId } };
       render();
     }
   }
@@ -270,11 +295,15 @@ export function mountModelsSection(
             intent_key: intentKey(entry.catalog_id),
             license: { text_sha256: sha, declaration },
           });
-          state = { ...state, licenseFor: null, errorCode: null };
+          state = { ...state, licenseFor: null, failure: null };
           await reload();
         } catch (error) {
           if (disposed) return;
-          state = { ...state, licenseFor: null, errorCode: failureCode(error) };
+          state = {
+            ...state,
+            licenseFor: null,
+            failure: { code: failureCode(error), catalogId: entry.catalog_id },
+          };
           render();
         }
       })();
@@ -358,10 +387,19 @@ export function mountModelsSection(
       );
     }
 
-    if (uiState === "failed") {
+    if (uiState === "not_downloaded" && !entry.downloadable) {
+      // No remote source exists for this entry, so there is no download to
+      // offer. Say where the bytes come from instead of a button that fails.
+      line.append(element("p", "models-size", "随应用离线包分发，本版本没有下载来源。"));
+    }
+
+    // One remedy per row: the failure of the click that just happened wins over
+    // the operation snapshot, which still describes the previous attempt.
+    const rowFailure = state.failure?.catalogId === entry.catalog_id ? state.failure.code : null;
+    if (uiState === "failed" || rowFailure !== null) {
       line.append(
         remedyBlock(
-          entry.install?.error_code ?? entry.runtime?.error_code ?? "UNKNOWN",
+          rowFailure ?? entry.install?.error_code ?? entry.runtime?.error_code ?? "UNKNOWN",
           entry.catalog_id,
         ),
       );
@@ -398,15 +436,17 @@ export function mountModelsSection(
 
   function render(): void {
     body.textContent = "";
-    if (state.errorCode !== null) {
-      const block = remedyBlock(state.errorCode, "");
+    // Only a list failure is section-wide; a row action's failure renders on
+    // that row, so the header never claims the whole install surface is down.
+    const failure = state.failure;
+    const sectionFailure = failure !== null && failure.catalogId === null ? failure : null;
+    if (sectionFailure !== null) {
+      const block = remedyBlock(sectionFailure.code, "");
       block.dataset["scope"] = "section";
-      // A failed write cannot be attributed to one row; keep the rows visible
-      // below it so the install state before the attempt stays readable.
       body.append(block);
     }
     if (state.entries.length === 0) {
-      if (state.errorCode === null) body.append(remedyBlock(EMPTY_LIST, ""));
+      if (sectionFailure === null) body.append(remedyBlock(EMPTY_LIST, ""));
       syncPolling();
       return;
     }
