@@ -692,6 +692,21 @@ fn translate_template_digest_must_match_the_reviewed_bytes() {
 }
 
 #[test]
+fn embedded_templates_are_canonical_lf() {
+    use transly_runtime::catalog::templates;
+
+    // The manifest digest is taken over the LF form, so a checkout that carries
+    // CRLF must not reach the hash or the engine (release 0.1.8 on Windows).
+    for id in templates::ids() {
+        let bytes = templates::bytes(id).expect("registered template");
+        assert!(
+            !bytes.contains(&b'\r'),
+            "{id} carries a carriage return; the reviewed form is LF"
+        );
+    }
+}
+
+#[test]
 fn the_embedded_template_registry_matches_the_checked_in_files() {
     use std::collections::BTreeMap;
     use transly_runtime::catalog::templates;
@@ -709,7 +724,13 @@ fn the_embedded_template_registry_matches_the_checked_in_files() {
             .and_then(|stem| stem.to_str())
             .expect("utf-8 stem")
             .to_string();
-        files.insert(id, std::fs::read(&path).expect("template bytes"));
+        // The runtime canonicalizes CRLF so a Windows checkout cannot change
+        // the digest the catalog pins; compare against the same form.
+        let raw = std::fs::read(&path).expect("template bytes");
+        files.insert(
+            id,
+            String::from_utf8_lossy(&raw).replace("\r\n", "\n").into_bytes(),
+        );
     }
     assert!(!files.is_empty());
 

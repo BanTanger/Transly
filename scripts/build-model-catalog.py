@@ -149,6 +149,21 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def sha256_reviewed_template(path: Path) -> str:
+    """Digest of a reviewed template, refusing a CRLF working tree.
+
+    `include_bytes!` embeds whatever the checkout holds, while the catalog pins
+    the LF digest. A Windows checkout with `core.autocrlf` therefore ships CRLF
+    bytes whose digest never matches, and the whole embedded catalog fails to
+    load at startup (release 0.1.8). `.gitattributes` pins LF; refuse here too
+    rather than emit a binary that cannot start its model service.
+    """
+    raw = path.read_bytes()
+    if b"\r" in raw:
+        raise Invalid(f"{path.name} uses CRLF; commit LF only (.gitattributes pins eol=lf)")
+    return hashlib.sha256(raw).hexdigest()
+
+
 def load_json(path: Path):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -547,7 +562,7 @@ def validate_manifest(manifest: dict, evidence: dict, catalog_root: Path) -> Non
         reviewed = catalog_root / "templates" / f"{template['template_id']}.jinja"
         require(reviewed.is_file(), f"template {template['template_id']!r} has no reviewed bundle")
         require(
-            template["sha256"] == sha256_file(reviewed),
+            template["sha256"] == sha256_reviewed_template(reviewed),
             "template digest does not match the reviewed snippet in catalog/templates",
         )
         require(template["thinking"] == "off", "translate thinking must be off")
@@ -757,7 +772,7 @@ def build_models(sources: dict, catalog_root: Path) -> tuple[list[dict], list[di
             reviewed = catalog_root / "templates" / f"{template_id}.jinja"
             if not reviewed.is_file() or reviewed.stat().st_size == 0:
                 raise Invalid(f"{entry_id}: template {template_id!r} has no reviewed bundle")
-            reviewed_sha = sha256_file(reviewed)
+            reviewed_sha = sha256_reviewed_template(reviewed)
             declared = template_source.get("sha256")
             if template_source["mode"] == "bundled":
                 # The bundled bytes are the artifact; the authored digest must

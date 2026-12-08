@@ -1,0 +1,32 @@
+# Normalize every text file to LF in the working tree. Bytes of the reviewed
+# catalog templates are hashed at compile time (`catalog/models.json` pins their
+# sha256) and compared at startup, so a CRLF checkout makes the embedded catalog
+# unloadable. Release 0.1.8 shipped exactly that on Windows.
+* text=auto eol=lf
+
+catalog/templates/*.jinja text eol=lf
+
+# These bytes are hashed and matched at runtime too: the bundled license text
+# must equal the license member inside the published model archive, which is
+# CRLF. Converting them would invalidate `catalog/models.json` and
+# `bundled_license`. The subtitle fixture is deliberately not UTF-8.
+catalog/licenses/*.txt -text -eol
+tests/fixtures/subtitle/non-utf8.srt -text -eol
+
+# Never let git touch bytes that are not text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.gguf binary
+*.onnx binary
+*.wav binary
+*.m4a binary
+*.mp3 binary
+*.zip binary
+*.exe binary
+*.dll binary
+*.dylib binary
+*.so binary

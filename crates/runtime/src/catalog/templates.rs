@@ -10,6 +10,9 @@
 //! Adding a template is a code change on purpose: these bytes are the prompt
 //! contract, and `catalog/templates/<template_id>.jinja` is the reviewed source.
 
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
 use sha2::{Digest as _, Sha256};
 
 use super::model::Digest;
@@ -31,12 +34,37 @@ const BUNDLED: &[(&str, &[u8])] = &[
     ),
 ];
 
-/// The reviewed template bytes for `id`, `None` when the id is unknown.
+/// The reviewed template bytes for `id` with canonical LF line endings, `None`
+/// when the id is unknown.
+///
+/// `catalog/models.json` pins the digest of the reviewed LF bytes, so a Windows
+/// working tree checked out with `core.autocrlf` must not change what is hashed
+/// or shipped (release 0.1.8 embedded CRLF bytes, failed its own template
+/// digest check on Windows only, and left the whole catalog unloadable).
 pub fn bytes(id: &str) -> Option<&'static [u8]> {
-    BUNDLED
-        .iter()
-        .find(|(known, _)| *known == id)
-        .map(|(_, bytes)| *bytes)
+    static CANONICAL: OnceLock<BTreeMap<&'static str, Vec<u8>>> = OnceLock::new();
+    let table = CANONICAL.get_or_init(|| {
+        BUNDLED
+            .iter()
+            .map(|(id, raw)| (*id, canonical(raw)))
+            .collect()
+    });
+    table.get(id).map(|bytes| bytes.as_slice())
+}
+
+/// Replace every `\r\n` with `\n`. The reviewed source is LF; the review
+/// digest is taken over that form on every platform.
+fn canonical(raw: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut previous = 0u8;
+    for &byte in raw {
+        if byte == b'\n' && previous == b'\r' {
+            bytes.pop();
+        }
+        bytes.push(byte);
+        previous = byte;
+    }
+    bytes
 }
 
 /// `sha256:<hex>` of the reviewed bytes for `id`.

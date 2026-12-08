@@ -917,20 +917,24 @@ pub fn bundled_templates() -> &'static [BundledTemplate] {
     static TEMPLATES: OnceLock<Vec<BundledTemplate>> = OnceLock::new();
     TEMPLATES
         .get_or_init(|| {
+            // Same canonical LF bytes the catalog pins (`chat_template.sha256`)
+            // and validates at startup: a CRLF checkout must not ship prompt
+            // bytes the declared digest does not cover, or an import would be
+            // refused as `TemplateUnsupported`.
+            let audited = |id: &str| {
+                std::str::from_utf8(
+                    crate::catalog::templates::bytes(id).expect("registered bundled template"),
+                )
+                .expect("bundled templates are UTF-8")
+            };
             vec![
                 BundledTemplate {
                     id: "qwen3-chatml",
-                    text: include_str!(concat!(
-                        env!("CARGO_MANIFEST_DIR"),
-                        "/../../catalog/templates/qwen3-chatml.jinja"
-                    )),
+                    text: audited("qwen3-chatml"),
                 },
                 BundledTemplate {
                     id: "hunyuan-mt-chatml",
-                    text: include_str!(concat!(
-                        env!("CARGO_MANIFEST_DIR"),
-                        "/../../catalog/templates/hunyuan-mt-chatml.jinja"
-                    )),
+                    text: audited("hunyuan-mt-chatml"),
                 },
             ]
         })

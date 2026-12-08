@@ -178,6 +178,12 @@ jobs:
             throw "llama-server.exe was not staged"
           }
 
+      - name: Verify the embedded catalog on this checkout
+        # The catalog templates are hashed at compile time. A Windows checkout
+        # with core.autocrlf once embedded CRLF bytes and shipped a binary whose
+        # model service could not start (0.1.8); fail before packaging instead.
+        run: python scripts/build-model-catalog.py --verify --offline
+
       - name: Build the NSIS installer
         shell: pwsh
         run: |
