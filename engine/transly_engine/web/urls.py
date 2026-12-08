@@ -31,7 +31,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Iterable
 
-from .errors import PrivateTargetError, UrlValidationError
+from .errors import PrivateTargetError, UrlValidationError, WebLinkError
 
 __all__ = [
     "CanonicalUrl",
@@ -153,9 +153,15 @@ def _parse_public(
     if parts.username or parts.password:
         raise UrlValidationError("credentials in the URL are not accepted")
     if parts.fragment:
-        raise UrlValidationError("a fragment is not a durable link")
+        raise UrlValidationError(
+            "a fragment is not a durable link",
+            WebLinkError.FRAGMENT_NOT_DURABLE,
+        )
     if parts.query:
-        raise UrlValidationError("a query is not a durable link")
+        raise UrlValidationError(
+            "a query is not a durable link",
+            WebLinkError.QUERY_NOT_DURABLE,
+        )
     host = parts.hostname
     if host.endswith("."):
         host = host[:-1]
@@ -164,7 +170,10 @@ def _parse_public(
         (resolver if resolver is not None else resolve_host)(host, port or 443)
     )
     if not resolved:
-        raise UrlValidationError(f"host {host!r} does not resolve")
+        raise UrlValidationError(
+            f"host {host!r} does not resolve",
+            WebLinkError.HOST_UNRESOLVED,
+        )
     for address in resolved:
         if not is_public_ip(address):
             raise PrivateTargetError(f"host {host!r} resolves to a non-public address")

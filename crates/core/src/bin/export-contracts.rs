@@ -471,6 +471,7 @@ fn build_fixtures() -> Result<Value, String> {
         ("ErrorCode", "INVALID_ARGUMENT"),
         ("WarningCode", "KEYWORD_BLOCKED"),
         ("VideoLinkError", "VL_LOGIN_REQUIRED"),
+        ("WebLinkError", "WEB_QUERY_NOT_DURABLE"),
         ("TransportCode", "ENGINE_NOT_READY"),
         ("JobState", "queued"),
         ("Stage", "translate"),
@@ -496,6 +497,11 @@ fn build_fixtures() -> Result<Value, String> {
         "invalid.video_link_error.error_code",
         "VideoLinkError",
         json!("INVALID_ARGUMENT"),
+    )?;
+    fixtures.invalid(
+        "invalid.web_link_error.video_link_code",
+        "WebLinkError",
+        json!("VL_TIMEOUT"),
     )?;
     fixtures.invalid(
         "invalid.transport_code.error_code",
@@ -714,6 +720,32 @@ fn build_fixtures() -> Result<Value, String> {
     let mut video_error = value_of(&graph.job_error())?;
     video_error["code"] = json!("ENGINE_CRASHED");
     fixtures.invalid("invalid.job_error.transport_code", "JobError", video_error)?;
+
+    // A web-link rejection carries its own closed WEB_* family; the domain and
+    // the code must agree, exactly like the video-link pair above.
+    let mut web_error = value_of(&graph.job_error())?;
+    web_error["domain"] = json!("web_link");
+    web_error["domain_code"] = json!("WEB_QUERY_NOT_DURABLE");
+    web_error["code"] = json!("INVALID_ARGUMENT");
+    web_error["retryable"] = json!(false);
+    web_error["message_key"] = json!("stage.web_query_not_durable");
+    fixtures.valid("job_error.web_link", "JobError", web_error)?;
+    let mut web_error = value_of(&graph.job_error())?;
+    web_error["domain"] = json!("web_link");
+    web_error["domain_code"] = json!(null);
+    fixtures.invalid(
+        "invalid.job_error.web_link_without_code",
+        "JobError",
+        web_error,
+    )?;
+    let mut web_error = value_of(&graph.job_error())?;
+    web_error["domain"] = json!("video_link");
+    web_error["domain_code"] = json!("WEB_QUERY_NOT_DURABLE");
+    fixtures.invalid(
+        "invalid.job_error.domain_code_mismatch",
+        "JobError",
+        web_error,
+    )?;
 
     let mut invalid_event = value_of(&graph.job_event())?;
     invalid_event["event"] = json!("job.done");

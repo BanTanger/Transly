@@ -14,8 +14,8 @@
 use std::sync::Mutex;
 
 use transly_core::{
-    transport_job_error, AsrOutput, EmptyPayload, ErrorCode, Id, OcrOutput, Stage, TranslateOutput,
-    UnitOutput, UnitPayload, VideoLinkError,
+    transport_job_error, AsrOutput, DomainCode, EmptyPayload, ErrorCode, Id, OcrOutput, Stage,
+    TranslateOutput, UnitOutput, UnitPayload, VideoLinkError, WebLinkError,
 };
 use transly_runtime::engine::EngineError;
 use transly_runtime::llm::{Backend, FailureClass, LlmError};
@@ -556,10 +556,26 @@ fn failure(error: PipelineDispatchError) -> StageFailure {
     }
 }
 
-/// The coarse `ErrorCode` a closed `VL_*` rejection maps to. `domain_code`
-/// already names the precise reason; this only stops every video failure from
+/// The coarse `ErrorCode` a closed domain rejection maps to. `domain_code`
+/// already names the precise reason; this only stops every domain failure from
 /// collapsing into `MODEL_UNAVAILABLE`. Genuine model absence stays the
 /// `EngineNotReady` transport case (no domain code).
+fn domain_error_code(code: DomainCode) -> ErrorCode {
+    match code {
+        DomainCode::VideoLink(code) => video_link_error_code(code),
+        DomainCode::WebLink(code) => web_link_error_code(code),
+    }
+}
+
+/// The user-facing reason for a domain rejection. A transport fault still falls
+/// back to the generic copy; every classified code names the exact rule.
+fn domain_message_key(code: DomainCode) -> &'static str {
+    match code {
+        DomainCode::VideoLink(_) => "stage.engine_transport",
+        DomainCode::WebLink(code) => web_link_message_key(code),
+    }
+}
+
 fn video_link_error_code(code: VideoLinkError) -> ErrorCode {
     use VideoLinkError::*;
     match code {
@@ -577,6 +593,28 @@ fn video_link_error_code(code: VideoLinkError) -> ErrorCode {
     }
 }
 
+/// A refused web link is an input error: the user must paste a different URL.
+/// The specific rule lives in `domain_code` and its message key.
+fn web_link_error_code(code: WebLinkError) -> ErrorCode {
+    match code {
+        WebLinkError::UrlInvalid
+        | WebLinkError::QueryNotDurable
+        | WebLinkError::FragmentNotDurable
+        | WebLinkError::HostUnresolved
+        | WebLinkError::PrivateTarget => ErrorCode::InvalidArgument,
+    }
+}
+
+fn web_link_message_key(code: WebLinkError) -> &'static str {
+    match code {
+        WebLinkError::UrlInvalid => "stage.web_url_invalid",
+        WebLinkError::QueryNotDurable => "stage.web_query_not_durable",
+        WebLinkError::FragmentNotDurable => "stage.web_fragment_not_durable",
+        WebLinkError::HostUnresolved => "stage.web_host_unresolved",
+        WebLinkError::PrivateTarget => "stage.web_private_target",
+    }
+}
+
 fn engine_failure(error: EngineError) -> StageFailure {
     match error {
         EngineError::Cancelled => cancelled(),
@@ -589,24 +627,24 @@ fn engine_failure(error: EngineError) -> StageFailure {
         EngineError::InvalidRequest(_) | EngineError::InvalidFrame(_) => {
             invalid_argument("stage.invalid_request")
         }
-        EngineError::Transport { code, retryable, domain_code } => {
-            let failure = StageFailure {
-                code: match domain_code {
-                    // A classified VL_* rejection carries its own coarse bucket
-                    // so `Job.error.code` is not MODEL_UNAVAILABLE for every
-                    // video-link failure; `domain_code` keeps the precise reason.
-                    Some(domain) => video_link_error_code(domain),
-                    None => transport_job_error(code).unwrap_or(ErrorCode::InternalError),
-                },
+        EngineError::Transport { code, retryable, domain_code } => match domain_code {
+            // A classified domain rejection carries its own coarse bucket and
+            // user-facing reason, so `Job.error` never reads as MODEL_UNAVAILABLE
+            // for an input the engine already refused. `domain_code` keeps the
+            // precise rule for the UI.
+            Some(domain) => StageFailure {
+                code: domain_error_code(domain),
+                message_key: domain_message_key(domain),
+                retryable,
+                domain_code: Some(domain),
+            },
+            None => StageFailure {
+                code: transport_job_error(code).unwrap_or(ErrorCode::InternalError),
                 message_key: "stage.engine_transport",
                 retryable,
                 domain_code: None,
-            };
-            match domain_code {
-                Some(code) => failure.domain_code(code),
-                None => failure,
-            }
-        }
+            },
+        },
         EngineError::StaleGeneration => cancelled(),
         EngineError::Timeout | EngineError::HandshakeTimeout => StageFailure {
             code: ErrorCode::InternalError,
@@ -674,5 +712,47 @@ mod tests {
         for code in [LoginRequired, RegionRestricted, DiskFull, AsrFailed, Timeout] {
             assert_ne!(video_link_error_code(code), ErrorCode::ModelUnavailable);
         }
+    }
+}
+
+#[cfg(test)]
+mod web_domain_tests {
+    use super::*;
+
+    #[test]
+    fn web_link_rejections_keep_their_reason_and_never_retry() {
+        use WebLinkError::*;
+        for (code, key) in [
+            (UrlInvalid, "stage.web_url_invalid"),
+            (QueryNotDurable, "stage.web_query_not_durable"),
+            (FragmentNotDurable, "stage.web_fragment_not_durable"),
+            (HostUnresolved, "stage.web_host_unresolved"),
+            (PrivateTarget, "stage.web_private_target"),
+        ] {
+            // A refused URL is an input error, never MODEL_UNAVAILABLE.
+            assert_eq!(web_link_error_code(code), ErrorCode::InvalidArgument);
+            assert_eq!(web_link_message_key(code), key);
+
+            let failure = engine_failure(EngineError::Transport {
+                code: transly_core::TransportCode::EngineNotReady,
+                retryable: false,
+                domain_code: Some(DomainCode::WebLink(code)),
+            });
+            assert_eq!(failure.code, ErrorCode::InvalidArgument);
+            assert_eq!(failure.message_key, key);
+            assert!(!failure.retryable);
+            assert_eq!(failure.domain_code, Some(DomainCode::WebLink(code)));
+        }
+    }
+
+    #[test]
+    fn a_bare_engine_not_ready_still_reads_as_model_unavailable() {
+        // The protocol layer collapses a domain-less ENGINE_NOT_READY to this
+        // variant; only a classified code takes the transport branch.
+        let failure = engine_failure(EngineError::NotReady);
+        assert_eq!(failure.code, ErrorCode::ModelUnavailable);
+        assert_eq!(failure.message_key, "stage.engine_not_ready");
+        assert!(failure.retryable);
+        assert_eq!(failure.domain_code, None);
     }
 }

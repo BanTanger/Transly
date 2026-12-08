@@ -526,12 +526,15 @@ fn default_settings_match_the_canonical_defaults() {
 fn error_codes_are_separated_from_transport_and_video_link_codes() {
     assert!(serde_json::from_value::<ErrorCode>(json!("ENGINE_CRASHED")).is_err());
     assert!(serde_json::from_value::<ErrorCode>(json!("VL_TIMEOUT")).is_err());
+    assert!(serde_json::from_value::<ErrorCode>(json!("WEB_QUERY_NOT_DURABLE")).is_err());
     assert!(serde_json::from_value::<VideoLinkError>(json!("INVALID_ARGUMENT")).is_err());
+    assert!(serde_json::from_value::<VideoLinkError>(json!("WEB_QUERY_NOT_DURABLE")).is_err());
+    assert!(serde_json::from_value::<WebLinkError>(json!("VL_TIMEOUT")).is_err());
 
     let error = JobError {
         code: ErrorCode::LocalInferenceFailed,
         domain: Some(ErrorDomain::VideoLink),
-        domain_code: Some(VideoLinkError::Timeout),
+        domain_code: Some(DomainCode::VideoLink(VideoLinkError::Timeout)),
         stage: Stage::ResolveLink,
         retryable: true,
         message_key: Label::try_from("error.vl_timeout").expect("label"),
@@ -542,12 +545,25 @@ fn error_codes_are_separated_from_transport_and_video_link_codes() {
     };
     error.validate().expect("video link domain pair");
 
+    let mut web_error = error.clone();
+    web_error.code = ErrorCode::InvalidArgument;
+    web_error.domain = Some(ErrorDomain::WebLink);
+    web_error.domain_code = Some(DomainCode::WebLink(WebLinkError::QueryNotDurable));
+    web_error.retryable = false;
+    web_error.message_key = Label::try_from("stage.web_query_not_durable").expect("label");
+    web_error.validate().expect("web link domain pair");
+
     let mut broken = error.clone();
     broken.domain_code = None;
     assert_eq!(broken.validate(), Err("INVALID_ARGUMENT"));
 
     let mut broken = error.clone();
     broken.domain = None;
+    assert_eq!(broken.validate(), Err("INVALID_ARGUMENT"));
+
+    // A code from one family cannot be reported under the other domain.
+    let mut broken = web_error.clone();
+    broken.domain = Some(ErrorDomain::VideoLink);
     assert_eq!(broken.validate(), Err("INVALID_ARGUMENT"));
 
     assert_eq!(

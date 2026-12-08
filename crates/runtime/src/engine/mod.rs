@@ -17,7 +17,7 @@ pub use supervisor::{
 };
 pub use transport::Diagnostics;
 
-use transly_core::{TransportCode, VideoLinkError};
+use transly_core::{DomainCode, TransportCode};
 
 /// The only protocol version this build speaks.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -80,9 +80,9 @@ pub enum EngineError {
     Transport {
         code: TransportCode,
         retryable: bool,
-        /// An additive closed domain code (``VL_*``) a classified capability
-        /// failure carried across the engine boundary.
-        domain_code: Option<VideoLinkError>,
+        /// An additive closed domain code (``VL_*`` or ``WEB_*``) a classified
+        /// capability failure carried across the engine boundary.
+        domain_code: Option<DomainCode>,
     },
 }
 

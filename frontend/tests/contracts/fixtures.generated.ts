@@ -464,6 +464,12 @@ export const fixtures: readonly ContractFixture[] = [
     value:       "KEYWORD_BLOCKED",
   },
   {
+    name: "enum.WebLinkError",
+    type: "WebLinkError",
+    valid: true,
+    value:       "WEB_QUERY_NOT_DURABLE",
+  },
+  {
     name: "glossary_term",
     type: "GlossaryTerm",
     valid: true,
@@ -1492,6 +1498,23 @@ export const fixtures: readonly ContractFixture[] = [
       },
   },
   {
+    name: "invalid.job_error.domain_code_mismatch",
+    type: "JobError",
+    valid: false,
+    value:       {
+        "code": "LOCAL_INFERENCE_FAILED",
+        "details": {
+          "asset_id": null,
+          "segment_id": "019ba100-0000-7000-8000-000000000002"
+        },
+        "domain": "video_link",
+        "domain_code": "WEB_QUERY_NOT_DURABLE",
+        "message_key": "error.local_inference_failed",
+        "retryable": true,
+        "stage": "translate"
+      },
+  },
+  {
     name: "invalid.job_error.transport_code",
     type: "JobError",
     valid: false,
@@ -1553,6 +1576,23 @@ export const fixtures: readonly ContractFixture[] = [
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "video_link",
+        "domain_code": null,
+        "message_key": "error.local_inference_failed",
+        "retryable": true,
+        "stage": "translate"
+      },
+  },
+  {
+    name: "invalid.job_error.web_link_without_code",
+    type: "JobError",
+    valid: false,
+    value:       {
+        "code": "LOCAL_INFERENCE_FAILED",
+        "details": {
+          "asset_id": null,
+          "segment_id": "019ba100-0000-7000-8000-000000000002"
+        },
+        "domain": "web_link",
         "domain_code": null,
         "message_key": "error.local_inference_failed",
         "retryable": true,
@@ -3427,6 +3467,12 @@ export const fixtures: readonly ContractFixture[] = [
       },
   },
   {
+    name: "invalid.web_link_error.video_link_code",
+    type: "WebLinkError",
+    valid: false,
+    value:       "VL_TIMEOUT",
+  },
+  {
     name: "job",
     type: "Job",
     valid: true,
@@ -3524,6 +3570,23 @@ export const fixtures: readonly ContractFixture[] = [
         "domain_code": null,
         "message_key": "error.local_inference_failed",
         "retryable": true,
+        "stage": "translate"
+      },
+  },
+  {
+    name: "job_error.web_link",
+    type: "JobError",
+    valid: true,
+    value:       {
+        "code": "INVALID_ARGUMENT",
+        "details": {
+          "asset_id": null,
+          "segment_id": "019ba100-0000-7000-8000-000000000002"
+        },
+        "domain": "web_link",
+        "domain_code": "WEB_QUERY_NOT_DURABLE",
+        "message_key": "stage.web_query_not_durable",
+        "retryable": false,
         "stage": "translate"
       },
   },

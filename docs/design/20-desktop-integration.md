@@ -99,7 +99,7 @@ JSONL response：
 	 "result":{"state":"ready"}}
 JSONL error：
 	{"v":1,"kind":"error","request_id":"uuid","engine_generation":3,
-	 "error":{"code":"ENGINE_NOT_READY","retryable":true}}
+	 "error":{"code":"ENGINE_NOT_READY","retryable":true,"domain_code":null}}
 JSONL event：
 	{"v":1,"kind":"event","engine_generation":3,"job_id":"uuid","generation":2,
 	 "source_seq":42,"type":"job.progress",
@@ -108,6 +108,9 @@ JSONL event：
 stdio：UTF-8，每帧一个JSON对象+LF，单帧最大1MiB，无ANSI/原始日志
 stdout：仅协议；第三方库原始stdout禁止写进该流
 stderr：仅可分类诊断输入，Rust不直接落盘原文
+domain_code是`TransportError`上的可选封闭域码：`video_link` 用 `VL_*`，`web_link` 用 `WEB_*`（链接校验拒绝）。
+带域码的 `ENGINE_NOT_READY` 不是模型缺失；Rust 按域码映射 `Job.error.code` 与 `message_key`，并保持 `retryable=false`
+（用户修改输入后手动重试），只有无域码的 `ENGINE_NOT_READY` 才映射为 `MODEL_UNAVAILABLE`。
 engine_generation是进程代次，generation是canonical Job代次，二者独立
 engine.source_seq仅为该进程代次的消息序号；Rust在状态提交事务内分配canonical Job.event_seq，不能直接相信engine提供的持久事件序号
 协议不兼容：PROTOCOL_MISMATCH，禁自动重启
@@ -228,7 +231,7 @@ DATABASE_TOO_NEW             拒绝写库，提示恢复配套备份
 | CAPTURE_CANCELLED、AUDIO_OVERRUN | CANCELLED |
 | SELECTION_UNAVAILABLE、CLIPBOARD_CHANGED | INPUT_REQUIRED |
 | PROTECTED_CONTENT、AUDIO_DEVICE_LOST | SOURCE_UNAVAILABLE |
-| ENGINE_NOT_READY | MODEL_UNAVAILABLE |
+| ENGINE_NOT_READY | MODEL_UNAVAILABLE（仅当 `domain_code=null`；带域码时按域码映射） |
 | ENGINE_CRASHED、IPC_EOF、PROTOCOL_MISMATCH | INTERNAL_ERROR |
 | PACKAGE_INCOMPATIBLE | CHECKPOINT_INCOMPATIBLE |
 | DATABASE_TOO_NEW | STORAGE_ERROR |

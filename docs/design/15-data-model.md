@@ -515,13 +515,15 @@ Job.checkpoint = {
 	volatile_input_required:bool
 }
 Job.error = null|{
-	code:ErrorCode,domain:null|"video_link",domain_code:string|null,
+	code:ErrorCode,domain:null|"video_link"|"web_link",domain_code:string|null,
 	stage:Stage,retryable:bool,message_key:string,
 	details:{segment_id:Id|null,asset_id:Id|null}
 }
 # domain=null 时 domain_code 必须为 null。domain="video_link" 时 domain_code 取 #18 的封闭枚举
-# VideoLinkError（VL_*），由 core 生成同一份 Rust/Python/前端校验；未知组合拒绝，不落自由文本。
-# 用户可见文案由 domain_code 映射，code 仍表达通用类别，二者都要保留。
+# VideoLinkError（VL_*）；domain="web_link" 时取 WebLinkError（WEB_*，网页链接校验拒绝）。
+# 由 core 生成同一份 Rust/Python/前端校验；未知组合拒绝，不落自由文本。
+# 用户可见文案由 domain_code 映射，code 仍表达通用类别，二者都要保留。带域码的失败不自动重试；
+# 用户修改输入（换链接、补登录）后手动重试，不做无限重试。
 # 传输与桌面码（20-desktop-integration.md §2 的表）只在 IPC 与用户动作选择时出现，不写入 Job.error。
 # 需要结束 Job 时按该节映射表转成 ErrorCode；Warning.code 与 ErrorCode 是两套封闭枚举，不能互相顶替。
 ErrorCode = INVALID_ARGUMENT | INVALID_GEOMETRY | NOT_FOUND | CURSOR_STALE |

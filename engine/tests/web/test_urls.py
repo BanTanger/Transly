@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from transly_engine.web.errors import PrivateTargetError, UrlValidationError
+from transly_engine.web.errors import PrivateTargetError, UrlValidationError, WebLinkError
 from transly_engine.web.urls import (
     _urllib_fetch,
     check_redirects,
@@ -44,16 +44,19 @@ def test_clean_url_is_canonicalized():
 def test_query_and_fragment_are_refused():
     # A query and fragment make the link non-durable and must be refused, not
     # silently dropped, so the caller re-pastes a clean URL.
-    with pytest.raises(UrlValidationError):
+    with pytest.raises(UrlValidationError) as query:
         validate_public_url("https://public.test/article?utm=1", resolver=resolver)
-    with pytest.raises(UrlValidationError):
+    assert query.value.code is WebLinkError.QUERY_NOT_DURABLE
+    with pytest.raises(UrlValidationError) as fragment:
         validate_public_url("https://public.test/article#sec", resolver=resolver)
+    assert fragment.value.code is WebLinkError.FRAGMENT_NOT_DURABLE
 
 
 def test_scheme_is_restricted():
     for url in ("ftp://public.test/a", "file:///etc/passwd", "javascript:alert(1)"):
-        with pytest.raises(UrlValidationError):
+        with pytest.raises(UrlValidationError) as error:
             validate_public_url(url, resolver=resolver)
+        assert error.value.code is WebLinkError.URL_INVALID
 
 
 def test_credentials_are_refused():
@@ -62,13 +65,15 @@ def test_credentials_are_refused():
 
 
 def test_private_target_is_refused():
-    with pytest.raises(PrivateTargetError):
+    with pytest.raises(PrivateTargetError) as error:
         validate_public_url("http://private.test/a", resolver=resolver)
+    assert error.value.code is WebLinkError.PRIVATE_TARGET
 
 
 def test_unresolvable_host_is_refused():
-    with pytest.raises(UrlValidationError):
+    with pytest.raises(UrlValidationError) as error:
         validate_public_url("https://nope.test/a", resolver=resolver)
+    assert error.value.code is WebLinkError.HOST_UNRESOLVED
 
 
 def test_redirect_chain_to_private_is_refused():

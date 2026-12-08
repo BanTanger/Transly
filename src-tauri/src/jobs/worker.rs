@@ -3152,7 +3152,7 @@ fn job_failure_from_stage(failure: crate::jobs::dispatch::StageFailure) -> JobFa
 
 fn job_error(failure: &JobFailure) -> JobError {
     let (domain, domain_code) = match failure.domain_code {
-        Some(code) => (Some(ErrorDomain::VideoLink), Some(code)),
+        Some(code) => (Some(code.domain()), Some(code)),
         None => (None, None),
     };
     JobError {
@@ -3441,9 +3441,30 @@ mod tests {
         let job = job_failure_from_stage(failure).at_stage(Stage::ProbeMedia);
         let error = job_error(&job);
         assert_eq!(error.domain, Some(ErrorDomain::VideoLink));
-        assert_eq!(error.domain_code, Some(VideoLinkError::RegionRestricted));
+        assert_eq!(
+            error.domain_code,
+            Some(transly_core::DomainCode::VideoLink(
+                VideoLinkError::RegionRestricted
+            ))
+        );
         assert_eq!(error.stage, Stage::ProbeMedia);
         assert_eq!(error.code, ErrorCode::LocalInferenceFailed);
+    }
+
+    #[test]
+    fn a_web_url_rejection_keeps_its_web_domain_code_in_job_error() {
+        let failure = StageFailure::new(ErrorCode::InvalidArgument, "stage.web_query_not_durable")
+            .domain_code(transly_core::WebLinkError::QueryNotDurable);
+        let job = job_failure_from_stage(failure).at_stage(Stage::ResolveLink);
+        let error = job_error(&job);
+        assert_eq!(error.domain, Some(ErrorDomain::WebLink));
+        assert_eq!(
+            error.domain_code,
+            Some(transly_core::DomainCode::WebLink(
+                transly_core::WebLinkError::QueryNotDurable
+            ))
+        );
+        assert!(!error.retryable);
     }
 
     #[test]

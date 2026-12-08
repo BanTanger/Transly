@@ -34,6 +34,7 @@ export type DocumentFlags = { blocked_count: number; keyword_blocked: boolean; k
 export type DocumentKind = "subtitle" | "audio" | "web" | "speech" | "text" | "image" | "comic" | "pdf" | "video";
 export type DocumentMetadata = { author: string | null; description: string | null; extractor_version: Label; page_count: number | null; pipeline_schema_version: number; published_at: Time | null; reading_direction: ReadingDirection; site_name: Label | null };
 export type DocumentSummary = { flags: DocumentFlags; id: Id; kind: DocumentKind; revision: number; segment_count: number; source_lang: Lang; stale_count: number; target_lang: Lang; title: Label; translated_count: number; updated_at: Time };
+export type DomainCode = VideoLinkError | WebLinkError;
 export type EffortLevel = "none" | "low" | "medium" | "high" | "max" | "xhigh";
 export type EmptyPayload = Record<string, never>;
 export type EngineCancelParams = { generation: number; job_id: Id };
@@ -58,7 +59,7 @@ export type EngineShutdownRequest = { engine_generation: number; kind: FrameRequ
 export type EngineState = "ready" | "busy" | "stopping";
 export type EngineStateResult = { state: EngineState };
 export type ErrorCode = "INVALID_ARGUMENT" | "INVALID_GEOMETRY" | "NOT_FOUND" | "CURSOR_STALE" | "INPUT_REQUIRED" | "PERMISSION_DENIED" | "SOURCE_UNAVAILABLE" | "MODEL_UNAVAILABLE" | "MODEL_IN_USE" | "QUEUE_FULL" | "PROVIDER_DISABLED" | "LOCAL_INFERENCE_FAILED" | "CLOUD_REQUEST_FAILED" | "CHECKPOINT_INCOMPATIBLE" | "STORAGE_FULL" | "STORAGE_ERROR" | "REVISION_CONFLICT" | "SUBTITLE_QA_FAILED" | "CANCELLED" | "INTERNAL_ERROR";
-export type ErrorDomain = "video_link";
+export type ErrorDomain = "video_link" | "web_link";
 export type ExportKindDocument = "document_export";
 export type ExportKindGlossary = "glossary";
 export type ExportKindHistory = "history";
@@ -92,7 +93,7 @@ export type Job = { attempt: number; cancel_requested: boolean; checkpoint: JobC
 export type JobAttempt = { attempt: number; committed_any: boolean; effective_fingerprint: Digest; generation: number; model_asset_id: Id | null; model_file_hashes: Digest[]; model_manifest_hash: Digest | null; parameters: JobAttemptParameters; reason: AttemptReason };
 export type JobAttemptParameters = { defaults: ProviderDefaults; quality: Quality; runtime: ProviderRuntime | null };
 export type JobCheckpoint = { asr: AsrCheckpoint | null; committed_units: CommittedUnit[]; document_revision: number | null; input_fingerprint: Digest; options_fingerprint: Digest; stage: Stage; version: number; volatile_input_required: boolean };
-export type JobError = { code: ErrorCode; details: JobErrorDetails; domain: ErrorDomain | null; domain_code: VideoLinkError | null; message_key: Label; retryable: boolean; stage: Stage };
+export type JobError = { code: ErrorCode; details: JobErrorDetails; domain: ErrorDomain | null; domain_code: DomainCode | null; message_key: Label; retryable: boolean; stage: Stage };
 export type JobErrorDetails = { asset_id: Id | null; segment_id: Id | null };
 export type JobEvent = { document_id: Id | null; error: JobError | null; event: JobEventKind; event_seq: number; generation: number; job_id: Id; progress: Progress; schema_version: number; stage: Stage; state: JobState; updated_at: Time; warnings: Warning[]; warnings_count: number };
 export type JobEventKind = "job.progress" | "job.state";
@@ -201,7 +202,7 @@ export type TranslationProvenance = { model_files: ModelProvenanceFile[]; model_
 export type TranslationQa = { back_translation: string | null; flags: Label[]; reviewed: boolean };
 export type TranslationUsage = { input_tokens: number | null; output_tokens: number | null };
 export type TransportCode = "PERMISSION_DENIED" | "PERMISSION_RESTART_REQUIRED" | "HOTKEY_CONFLICT" | "CAPTURE_CANCELLED" | "SELECTION_UNAVAILABLE" | "CLIPBOARD_CHANGED" | "PROTECTED_CONTENT" | "AUDIO_DEVICE_LOST" | "AUDIO_OVERRUN" | "ENGINE_NOT_READY" | "ENGINE_CRASHED" | "IPC_EOF" | "PROTOCOL_MISMATCH" | "IPC_FRAME_TOO_LARGE" | "EVENT_GAP" | "CURSOR_STALE" | "PACKAGE_INCOMPATIBLE" | "DATABASE_TOO_NEW";
-export type TransportError = { code: TransportCode; domain_code: VideoLinkError | null; retryable: boolean };
+export type TransportError = { code: TransportCode; domain_code: DomainCode | null; retryable: boolean };
 export type UnitExchange = { request: UnitRequest; result: UnitResult };
 export type UnitOutput = TranslateOutput | SegmentOutput | EmptyPayload | OcrOutput | AsrOutput;
 export type UnitPayload = TranslateUnit | SegmentUnit | OcrUnit | AsrUnit | EmptyPayload;
@@ -216,6 +217,7 @@ export type VideoSourceRef = { extractor: string; media_id: string; origin: stri
 export type Warning = { asset_ids: Id[]; code: WarningCode; message_key: Label; segment_ids: Id[]; stage: Stage };
 export type WarningCode = "KEYWORD_BLOCKED" | "SOURCE_FALLBACK" | "OCR_LOW_CONFIDENCE" | "ASSET_MISSING" | "ALIGNMENT_FALLBACK" | "SUBTITLE_QA_FAILED" | "CLEANUP_FAILED";
 export type WarningPage = { event_seq: number; items: Warning[]; job_id: Id; next_cursor: string | null };
+export type WebLinkError = "WEB_URL_INVALID" | "WEB_QUERY_NOT_DURABLE" | "WEB_FRAGMENT_NOT_DURABLE" | "WEB_HOST_UNRESOLVED" | "WEB_PRIVATE_TARGET";
 export type WebSourceRef = { canonical_url: string; type: SourceWebTag };
 export type WritingMode = "horizontal_ltr" | "horizontal_rtl" | "vertical_rl" | "vertical_lr";
 
@@ -288,4 +290,5 @@ export interface ContractValues {
   VideoLinkError: VideoLinkError;
   Warning: Warning;
   WarningCode: WarningCode;
+  WebLinkError: WebLinkError;
 }
