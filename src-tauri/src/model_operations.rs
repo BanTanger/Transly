@@ -546,6 +546,8 @@ pub fn models_list(
             catalog_id: manifest.id.clone(),
             asset_id: None,
             name: manifest.family.clone(),
+            role: manifest.role.as_str(),
+            dependencies: manifest.dependencies.clone(),
             size_bytes: manifest.size_bytes,
             installed_bytes,
             downloadable: is_downloadable(manifest),
@@ -611,6 +613,10 @@ pub struct ModelEntryProjection {
     pub catalog_id: String,
     pub asset_id: Option<String>,
     pub name: String,
+    /// Catalog role (`translate` / `asr` / `ocr` / `detect` / `inpaint`).
+    pub role: &'static str,
+    /// Other catalog ids this entry needs; empty when standalone.
+    pub dependencies: Vec<String>,
     pub size_bytes: u64,
     pub installed_bytes: u64,
     pub downloadable: bool,

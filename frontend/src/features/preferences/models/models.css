@@ -180,3 +180,111 @@
     transition: none;
   }
 }
+
+.models-capabilities {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--panel);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.models-capabilities-intro {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+.models-capabilities-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.models-capability {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--sunk);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.models-capability-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.models-capability-title {
+  flex: 1;
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.models-capability-status {
+  font-size: var(--text-micro);
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: var(--radius-pill);
+  padding: 2px 8px;
+}
+
+.models-capability[data-status="missing"] .models-capability-status {
+  color: var(--ink-2);
+  background: var(--chip);
+}
+
+.models-capability[data-status="ready"] .models-capability-status {
+  color: var(--accent);
+}
+
+.models-capability-detail {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--muted);
+}
+
+.models-capability-reqs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.models-capability-req {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-small);
+  color: var(--ink-2);
+}
+
+.models-capability-req[data-status="ready"] {
+  color: var(--ink);
+}
+
+.models-capability-req[data-status="missing"] {
+  color: var(--ink);
+}
+
+.models-capability-req-label {
+  flex: 1;
+}
+
+.models-capability-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.models-row.is-focused {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}

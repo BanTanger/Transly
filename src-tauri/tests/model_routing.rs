@@ -27,6 +27,12 @@ fn models_list_reaches_the_operations_and_is_registered() {
     let capabilities = &result["capabilities"];
     assert_eq!(capabilities["runtime"], false, "runtime commands are not delivered");
     assert_eq!(capabilities["import"], true, "the GGUF import surface is delivered");
+    let sensevoice = items
+        .iter()
+        .find(|item| item["catalog_id"] == "sensevoice-small-int8")
+        .expect("sensevoice is published");
+    assert_eq!(sensevoice["role"], "asr");
+    assert_eq!(sensevoice["dependencies"], json!(["silero-vad-onnx"]));
     ui.shutdown();
 }
 
