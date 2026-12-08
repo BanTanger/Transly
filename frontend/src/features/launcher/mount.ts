@@ -430,7 +430,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const homeView = element("div", "launcher-home");
   const hero = element("div", "launcher-hero");
   const heading = element("h1", "launcher-title", "要翻什么？");
-  const lede = element("p", "launcher-lede", "粘贴链接、拖入文件，或直接说一句话。");
+  const lede = element("p", "launcher-lede", "粘贴链接、拖入文件或图片，或直接说一句话。");
   hero.append(heading, lede);
 
   // Composer: one 62px line — a decorative "+", the input, and the ⌘↵ submit.
@@ -497,7 +497,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   tasksHead.append(element("h2", "launcher-tasks-title", "翻译任务"), tasksCount);
   const homeList = element("ul", "launcher-task-list");
   homeList.setAttribute("data-testid", "home-task-list");
-  const homeEmpty = element("p", "launcher-tasks-empty", "还没有翻译任务。");
+  const homeEmpty = element(
+    "p",
+    "launcher-tasks-empty",
+    "还没有翻译任务。粘贴链接、拖入文件，或点「图片」做 OCR。",
+  );
   homeTasks.append(tasksHead, homeList, homeEmpty);
 
   /** One optional file source: picking a path never starts a Job by itself. */
@@ -655,8 +659,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const imagePdfPick = element("button", "launcher-ghost", "选择 PDF");
   imagePdfPick.type = "button";
   imagePdfPick.setAttribute("data-testid", "image-pdf-pick");
-  const imageSource = element("span", "launcher-note");
+  const imageSourceEmpty = "尚未选择本地文件（也可只粘贴图片链接）";
+  const imageSource = element("span", "launcher-image-source", imageSourceEmpty);
   imageSource.setAttribute("data-testid", "image-source");
+  imageSource.dataset["filled"] = "false";
   const imagePickRow = element("div", "launcher-row");
   imagePickRow.append(imagePick, imagePdfPick, imageSource);
   const imageError = element("p", "launcher-error");
@@ -672,7 +678,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     element(
       "p",
       "launcher-note",
-      "本地图片、图片链接或 PDF：先 OCR 再翻译。需要检测/OCR 模型，可在设置里安装。",
+      "本地图片、图片链接或 PDF：先 OCR 再翻译。缺模型时打开设置 → 模型与运行，按「图片 / 漫画 OCR」清单安装。",
     ),
     imageUrl,
     imagePickRow,
@@ -2136,6 +2142,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       pendingImage = { kind, path };
       imageUrl.value = "";
       imageSource.textContent = `已选择：${fileName(path)}`;
+      imageSource.dataset["filled"] = "true";
       imageError.hidden = true;
     } catch (error) {
       showImageError(`未能打开文件选择：${errorText(error)}`);
@@ -2146,7 +2153,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   function onImageUrlInput(): void {
     pendingImage = null;
-    imageSource.textContent = "";
+    imageSource.textContent = imageSourceEmpty;
+    imageSource.dataset["filled"] = "false";
     imageError.hidden = true;
   }
 
@@ -2184,7 +2192,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       await startJob(summary);
       imageUrl.value = "";
       pendingImage = null;
-      imageSource.textContent = "";
+      imageSource.textContent = imageSourceEmpty;
+      imageSource.dataset["filled"] = "false";
       imageError.hidden = true;
     } catch (error) {
       showImageError(`未能创建图片任务：${errorText(error)}`);

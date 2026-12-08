@@ -313,4 +313,4 @@ export const REQUIREMENT_STATUS_LABEL: Readonly<Record<RequirementStatus, string
 };
 
 export const CAPABILITY_INTRO =
-  "功能要靠对应模型才能跑。先看清单缺什么，再点「安装所需」或到下方列表下载。";
+  "功能要靠对应模型才能跑。上面按翻译 / 语音 / OCR 列了缺什么；点「安装所需模型」或到下方列表下载。";
