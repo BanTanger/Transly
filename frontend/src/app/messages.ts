@@ -116,7 +116,12 @@ export function messageText(messageKey: string, code: string): string {
 /** Display copy for a rejected IPC call, with a view-owned fallback. */
 export function errorText(reason: unknown, fallback: string): string {
   if (reason instanceof IpcCallError) {
-    return messageText(reason.messageKey, String(reason.code));
+    const text = messageText(reason.messageKey, String(reason.code));
+    // Rust names the failed checks in `detail`; without it the user and the
+    // bug report only ever see the same generic sentence.
+    return reason.detail === undefined || reason.detail === ""
+      ? text
+      : `${text}（${reason.detail}）`;
   }
   return fallback;
 }

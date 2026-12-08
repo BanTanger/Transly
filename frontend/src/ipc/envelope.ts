@@ -24,6 +24,8 @@ export interface IpcError {
   readonly code: IpcErrorCode;
   readonly message_key: Label;
   readonly retryable: boolean;
+  /** Failed-check detail from Rust, when the command reports one. */
+  readonly detail?: string;
 }
 
 export type Result<T> =
@@ -43,6 +45,7 @@ export class IpcCallError extends Error {
   readonly code: IpcErrorCode;
   readonly messageKey: Label;
   readonly retryable: boolean;
+  readonly detail: string | undefined;
 
   constructor(error: IpcError) {
     super(`${error.code}: ${error.message_key}`);
@@ -50,6 +53,7 @@ export class IpcCallError extends Error {
     this.code = error.code;
     this.messageKey = error.message_key;
     this.retryable = error.retryable;
+    this.detail = error.detail;
   }
 }
 
@@ -93,7 +97,15 @@ function parseError(raw: unknown): IpcError {
   if (typeof retryable !== "boolean") {
     throw new EnvelopeError("error.retryable must be a boolean");
   }
-  return { code: code as IpcErrorCode, message_key: messageKey, retryable };
+  // `detail` is optional on the wire. A newer Rust build may add it, and an
+  // older one omits it, so an unexpected shape must not fail the envelope.
+  const detail = raw["detail"];
+  const error: IpcError = {
+    code: code as IpcErrorCode,
+    message_key: messageKey,
+    retryable,
+  };
+  return typeof detail === "string" ? { ...error, detail } : error;
 }
 
 /**

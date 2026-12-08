@@ -616,7 +616,7 @@ select_translation(segment_id:Id,translation_id:Id,expected_source_revision:int)
 retain_recording(asset_id:Id) -> Result<AssetSummary>
 
 Result<T> = {schema_version:1,ok:true,data:T}
-          | {schema_version:1,ok:false,error:{code:ErrorCode,message_key:string,retryable:bool}}
+          | {schema_version:1,ok:false,error:{code:ErrorCode,message_key:string,retryable:bool,detail:string?}}
 ```
 
 create_job 的 input_ref 使用带 type 的联合。持久输入为 `{type:"asset",asset_id}` 或 `{type:"document",document_id}`；临时输入为 `{type:"web",url}`、`{type:"video",url,browser,profile_ref}`、`{type:"capture",capture_token}`、`{type:"speech",capture_token}`。后四类只在 Rust/Python 内存存活，browser 为白名单，profile_ref 是 Rust 已授权的选择句柄，不是任意路径。响应及事件从不回显 url、profile_ref 或 capture_token。
