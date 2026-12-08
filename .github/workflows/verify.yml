@@ -1,0 +1,76 @@
+name: verify
+
+# Every gate runs from `scripts/gate.py`, never from a hand-written step list:
+# the command a developer runs locally is byte-for-byte the command CI runs, so
+# a green local run cannot disagree with the pull request.
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: gate (macOS)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Engine test environment
+        run: |
+          python -m venv engine/.venv
+          engine/.venv/bin/python -m pip install --upgrade pip
+          engine/.venv/bin/python -m pip install -e 'engine[test]'
+
+      - name: Front-end dependencies
+        run: pnpm --dir frontend install --frozen-lockfile
+
+      - name: Tauri build resources
+        # `src-tauri/build.rs` resolves `../build/desktop-resources`; the
+        # directory is gitignored and created by the packager.
+        run: mkdir -p build/desktop-resources
+
+      - name: Gates
+        run: python3 scripts/gate.py --all
+
+  windows:
+    name: gate (Windows target)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Tauri build resources
+        run: mkdir build/desktop-resources
+
+      - name: Gates (Windows target)
+        # The same gate that skips on macOS: crates with C sources (`ring`) need
+        # the Windows SDK headers, so the Windows-only code is compiled here
+        # instead of first failing in a shipped installer.
+        run: python scripts/gate.py --only windows-target
