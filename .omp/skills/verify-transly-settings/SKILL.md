@@ -30,10 +30,15 @@ The settings feature map lives in `features/` (index: `features/README.md`).
 
 ## Launch
 
+The Preferences surface is a real window, so this skill is opt-in: set
+`TRANSLY_VERIFY_GUI=1` only after the operator agreed in this conversation to
+give up the foreground. Behavior that is not about the window belongs in the
+headless CLI (`node .cursor/skills/verify-transly/scripts/cli.mjs`).
+
 The app must already be up. Launch it through the launcher skill once:
 
 ```bash
-node .cursor/skills/verify-transly/scripts/verify.mjs launch --fresh
+TRANSLY_VERIFY_GUI=1 node .cursor/skills/verify-transly/scripts/verify.mjs launch --fresh
 ```
 
 That starts Vite on 1420, the loopback LLM stand-in, `cargo tauri dev` under the

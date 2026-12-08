@@ -5,6 +5,23 @@ the Transly desktop launcher (T21): the home task list and the per-mode
 workspace. Read the index before driving the app, then use the matching feature
 file as the recipe.
 
+## CLI first
+
+Behavior (does the command work, does the Job reach `succeeded`, is the row
+stored, did the pipeline reach the engine) is proven headlessly, with no window
+and no focus change:
+
+```bash
+node .cursor/skills/verify-transly/scripts/cli.mjs text-roundtrip
+cargo run -p transly-driver -- list
+```
+
+Each feature file's recipe describes the window path, because layout and
+accessibility are what the window is for. Use it only when the question is the
+picture itself, and only after the operator agreed to give up the foreground
+(`TRANSLY_VERIFY_GUI=1`). "The CLI cannot see the DOM" is a reason to say what
+the CLI proved and what is left unproven, not a reason to open a window.
+
 ## Baseline preconditions
 
 - The checkout is `/private/tmp/transly-t21` on `feat/t21-product`, built by

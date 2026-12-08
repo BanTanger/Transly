@@ -439,7 +439,31 @@ function snapshotRealDataRoot() {
 // ---------------------------------------------------------------------------
 // launch
 
+/**
+ * Opening the real window takes the operator's focus, so it is opt-in.
+ *
+ * The CLI answers behavior questions (Job, pipeline, store, engine) without a
+ * window: `node .cursor/skills/verify-transly/scripts/cli.mjs <scenario>`.
+ * Reach for the window only when the question is pixels, layout or
+ * accessibility, and only after the operator agreed in this conversation;
+ * then set `TRANSLY_VERIFY_GUI=1`.
+ */
+function requireGuiConsent() {
+  if (process.env.TRANSLY_VERIFY_GUI === "1") return;
+  console.error(
+    [
+      "verify-transly: `launch` opens a real window and takes the operator's focus.",
+      "  Behavior (Job, pipeline, store, engine) — use the headless CLI:",
+      "    node .cursor/skills/verify-transly/scripts/cli.mjs text-roundtrip",
+      "    cargo run -p transly-driver -- list",
+      "  Pixels, layout or accessibility — ask the operator, then set TRANSLY_VERIFY_GUI=1.",
+    ].join("\n"),
+  );
+  process.exit(64);
+}
+
 async function cmdLaunch(options) {
+  requireGuiConsent();
   if (existsSync(APP_BIN) === false) {
     throw new Error(`${APP_BIN} is missing; build it with \`cargo build --bin transly-app\``);
   }
@@ -655,6 +679,7 @@ function cmdDoctor(options) {
 // one journey
 
 async function cmdJourney(options) {
+  requireGuiConsent();
   const runId = options.run ?? currentRunId();
   if (runId === null) throw new Error("no run yet; run launch first");
   const instance = loadInstance(runId);
