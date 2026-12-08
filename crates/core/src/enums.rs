@@ -309,7 +309,21 @@ string_enum!(Protocol {
     GeminiNative => "gemini-native",
     GoogleTranslate => "google-translate",
     AzureTranslator => "azure-translator",
+    GoogleWeb => "google-web",
+    MicrosoftEdge => "microsoft-edge",
 });
+
+impl Protocol {
+    /// Whether a profile of this protocol needs a secret before it can run.
+    /// The two free machine-translation endpoints take no key at all; a local
+    /// runtime needs a model, not a credential.
+    pub fn requires_credential(self) -> bool {
+        !matches!(
+            self,
+            Self::LlamaServer | Self::GoogleWeb | Self::MicrosoftEdge
+        )
+    }
+}
 
 string_enum!(AuthStyle {
     None => "none",

@@ -1,6 +1,6 @@
 //! Provider protocol mapping (T24).
 //!
-//! `docs/design/15-data-model.md` §2.3 freezes seven `Protocol` values and four
+//! `docs/design/15-data-model.md` §2.3 freezes nine `Protocol` values and four
 //! `AuthStyle` values. This module maps a profile to the wire plan it implies
 //! and rejects a capability the protocol cannot express, so a profile that asks
 //! for `json_schema` on `llama-server` fails before any socket is opened.
@@ -88,6 +88,25 @@ impl ProtocolPlan {
                 protocol,
                 auth_style: AuthStyle::XApiKey,
                 chat_path: "/translate",
+                thinking: false,
+                streaming: false,
+                structured_output: StructuredOutput::None,
+            },
+            // The free endpoints take a keyless GET/POST of their own shape. The
+            // profile's `base_url` already names the endpoint, so no path is
+            // appended and no credential is sent.
+            Protocol::GoogleWeb => Self {
+                protocol,
+                auth_style: AuthStyle::None,
+                chat_path: "",
+                thinking: false,
+                streaming: false,
+                structured_output: StructuredOutput::None,
+            },
+            Protocol::MicrosoftEdge => Self {
+                protocol,
+                auth_style: AuthStyle::None,
+                chat_path: "",
                 thinking: false,
                 streaming: false,
                 structured_output: StructuredOutput::None,
@@ -181,11 +200,34 @@ mod tests {
                 AuthStyle::XApiKey,
                 "/translate",
             ),
+            (Protocol::GoogleWeb, AuthStyle::None, ""),
+            (Protocol::MicrosoftEdge, AuthStyle::None, ""),
         ];
         for (protocol, auth, path) in cases {
             let plan = ProtocolPlan::for_protocol(protocol);
             assert_eq!(plan.auth_style, auth, "{protocol:?}");
             assert_eq!(plan.chat_path, path, "{protocol:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_keyless_protocols_skip_a_credential() {
+        for protocol in [
+            Protocol::GoogleWeb,
+            Protocol::MicrosoftEdge,
+            Protocol::LlamaServer,
+        ] {
+            assert!(!protocol.requires_credential(), "{protocol:?}");
+        }
+        for protocol in [
+            Protocol::OpenaiChat,
+            Protocol::OpenaiResponses,
+            Protocol::AnthropicMessages,
+            Protocol::GeminiNative,
+            Protocol::GoogleTranslate,
+            Protocol::AzureTranslator,
+        ] {
+            assert!(protocol.requires_credential(), "{protocol:?}");
         }
     }
 

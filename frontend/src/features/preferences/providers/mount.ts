@@ -5,7 +5,16 @@ import type { AuthStyle, ProviderProfile, Protocol, Settings } from "../../../ge
 
 import "./providers.css";
 
-type PresetId = "deepseek" | "openai" | "anthropic" | "gemini" | "google" | "microsoft" | "custom";
+type PresetId =
+  | "google-free"
+  | "microsoft-free"
+  | "deepseek"
+  | "openai"
+  | "anthropic"
+  | "gemini"
+  | "google"
+  | "microsoft"
+  | "custom";
 
 interface Preset {
   readonly id: PresetId;
@@ -16,6 +25,20 @@ interface Preset {
 }
 
 const PRESETS: readonly Preset[] = [
+  {
+    id: "google-free",
+    name: "Google 翻译（免费）",
+    protocol: "google-web",
+    baseUrl: "https://clients5.google.com/translate_a/t",
+    model: "nmt",
+  },
+  {
+    id: "microsoft-free",
+    name: "Microsoft 翻译（免费）",
+    protocol: "microsoft-edge",
+    baseUrl: "https://edge.microsoft.com/translate/translatetext",
+    model: "nmt",
+  },
   {
     id: "deepseek",
     name: "DeepSeek",
@@ -89,14 +112,27 @@ function defaultAuthStyle(protocol: Protocol): AuthStyle {
   if (protocol === "gemini-native") return "query-key";
   if (protocol === "google-translate") return "query-key";
   if (protocol === "azure-translator") return "x-api-key";
+  if (isKeylessProtocol(protocol)) return "none";
   if (protocol === "llama-server") return "none";
   return "bearer";
 }
 
-/** Both machine-translation protocols take an API key only, no model turn. */
-function isMachineTranslation(protocol: Protocol): boolean {
-  return protocol === "google-translate" || protocol === "azure-translator";
+/** The two free endpoints accept no key, so the form never asks for one. */
+function isKeylessProtocol(protocol: Protocol): boolean {
+  return protocol === "google-web" || protocol === "microsoft-edge";
 }
+
+/** All four machine-translation protocols take text only, no model turn. */
+function isMachineTranslation(protocol: Protocol): boolean {
+  return (
+    protocol === "google-translate" ||
+    protocol === "azure-translator" ||
+    isKeylessProtocol(protocol)
+  );
+}
+
+const MT_NOTE = "机器翻译不支持术语表与质量档位。";
+const KEYLESS_MT_NOTE = "机器翻译不支持术语表与质量档位。该免费端点未公开，随时可能失效。";
 
 /** The Chinese outcome for a typed IPC failure; never the raw code. */
 function failureText(error: unknown): string {
@@ -221,7 +257,8 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
   const modelRow = row("模型", modelInput);
   const authRow = row("认证方式", authSelect);
   const regionRow = row("区域", regionInput);
-  const mtNote = element("p", "providers-hint", "机器翻译不支持术语表与质量档位。");
+  const keyRow = row("API Key", keyInput);
+  const mtNote = element("p", "providers-hint", MT_NOTE);
   mtNote.dataset["testid"] = "provider-mt-note";
 
   section.append(
@@ -233,20 +270,25 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
     authRow,
     regionRow,
     mtNote,
-    row("API Key", keyInput),
+    keyRow,
     actions,
     status,
     cloudLabel,
   );
 
   /** Machine translation hides the model and auth widgets; only Azure wants a
-   * region, and only machine translation shows the glossary note. */
+   * region, and only machine translation shows the glossary note. The keyless
+   * endpoints also hide the key widgets, since they take no secret. */
   function applyProtocolUi(): void {
     const mt = isMachineTranslation(protocol);
+    const keyless = isKeylessProtocol(protocol);
     modelRow.style.display = mt ? "none" : "";
     authRow.style.display = mt ? "none" : "";
     regionRow.style.display = protocol === "azure-translator" ? "" : "none";
+    keyRow.style.display = keyless ? "none" : "";
+    clearButton.style.display = keyless ? "none" : "";
     mtNote.style.display = mt ? "" : "none";
+    mtNote.textContent = keyless ? KEYLESS_MT_NOTE : MT_NOTE;
   }
 
   function setStatus(text: string): void {
@@ -281,6 +323,7 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
 
   async function save(): Promise<void> {
     const mt = isMachineTranslation(protocol);
+    const keyless = isKeylessProtocol(protocol);
     const baseUrl = baseUrlInput.value.trim();
     const model = modelInput.value.trim();
     const key = keyInput.value;
@@ -292,7 +335,7 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
       setStatus("请先填写模型");
       return;
     }
-    if (key === "") {
+    if (!keyless && key === "") {
       setStatus("请先填写 API Key");
       return;
     }
@@ -312,6 +355,11 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
       if (disposed) return;
       profile = saved;
       protocol = saved.protocol;
+      if (keyless) {
+        keyInput.value = "";
+        setStatus("已保存，无需密钥");
+        return;
+      }
       await context.providers.setSecret(saved.id, key);
       if (disposed) return;
       keyInput.value = "";

@@ -736,11 +736,9 @@ fn migrating_to_v4_keeps_provider_profiles_and_their_references() {
         profile_id
     };
 
-    let database = Database::open_file(&path).expect("migrated database");
-    assert_eq!(
-        database.schema_version().expect("version"),
-        transly_store::CURRENT_SCHEMA_VERSION
-    );
+    let database =
+        Database::open_with_migrations(&path, &builtin[..4]).expect("migrated database");
+    assert_eq!(database.schema_version().expect("version"), 4);
 
     // The rebuilt table keeps the row and the Settings reference to it.
     let profile = database
@@ -782,6 +780,113 @@ fn migrating_to_v4_keeps_provider_profiles_and_their_references() {
         refused.is_err(),
         "foreign keys stay enforced after the table rebuild"
     );
+}
+
+#[test]
+fn migrating_to_v5_seeds_the_keyless_machine_translation_profiles() {
+    let builtin = builtin_migrations();
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("transly.sqlite3");
+    let profile_id = {
+        let database = Database::open_with_migrations(&path, &builtin[..4]).expect("open v4");
+        let mut profile = cloud_profile("legacy-anthropic", true);
+        profile.protocol = Protocol::AnthropicMessages;
+        profile.auth_style = AuthStyle::XApiKey;
+        let profile_id = profile.id.clone();
+        database.insert_provider_profile(profile).expect("profile");
+        let mut settings = Settings::default();
+        settings.cloud_enabled = true;
+        database
+            .write_settings(1, Some(profile_id.clone()), settings, time())
+            .expect("settings point at the profile");
+        assert_eq!(database.schema_version().expect("version"), 4);
+        profile_id
+    };
+
+    let database = Database::open_file(&path).expect("migrated database");
+    assert_eq!(
+        database.schema_version().expect("version"),
+        transly_store::CURRENT_SCHEMA_VERSION
+    );
+
+    // The table rebuild keeps the row that was already there.
+    let existing = database
+        .get_provider_profile(&profile_id)
+        .expect("existing profile survives");
+    assert_eq!(existing.protocol, Protocol::AnthropicMessages);
+    assert_eq!(existing.auth_style, AuthStyle::XApiKey);
+
+    // Both free presets arrive keyless and read back as canonical profiles.
+    let google_id = Id::try_from("019ba100-0000-7000-8000-00000000b001".to_owned())
+        .expect("seed id");
+    let google = database
+        .get_provider_profile(&google_id)
+        .expect("google-web seed");
+    assert_eq!(google.name.as_str(), "Google 翻译（免费）");
+    assert_eq!(google.protocol, Protocol::GoogleWeb);
+    assert_eq!(google.auth_style, AuthStyle::None);
+    assert_eq!(google.api_key_ref, None);
+    assert_eq!(
+        google.base_url.as_deref(),
+        Some("https://clients5.google.com/translate_a/t")
+    );
+    assert!(google.enabled);
+    assert_eq!(
+        google.models.translate.as_ref().map(Label::as_str),
+        Some("nmt")
+    );
+
+    let edge_id = Id::try_from("019ba100-0000-7000-8000-00000000b002".to_owned())
+        .expect("seed id");
+    let edge = database
+        .get_provider_profile(&edge_id)
+        .expect("microsoft-edge seed");
+    assert_eq!(edge.name.as_str(), "Microsoft 翻译（免费）");
+    assert_eq!(edge.protocol, Protocol::MicrosoftEdge);
+    assert_eq!(edge.auth_style, AuthStyle::None);
+    assert_eq!(edge.api_key_ref, None);
+    assert_eq!(
+        edge.base_url.as_deref(),
+        Some("https://edge.microsoft.com/translate/translatetext")
+    );
+
+    // An operator who already selected a provider keeps it; the seeded engine
+    // only fills an empty selection.
+    let settings = database.get_settings().expect("settings").expect("row");
+    assert_eq!(
+        settings.default_provider_profile_id.as_ref(),
+        Some(&profile_id)
+    );
+    assert_eq!(settings.revision, 1);
+    assert!(settings.value.cloud_enabled);
+}
+
+#[test]
+fn migrating_to_v5_fills_only_an_empty_provider_selection() {
+    let builtin = builtin_migrations();
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("transly.sqlite3");
+    {
+        let database = Database::open_with_migrations(&path, &builtin[..4]).expect("open v4");
+        database
+            .write_settings(1, None, Settings::default(), time())
+            .expect("settings without a selection");
+        assert_eq!(database.schema_version().expect("version"), 4);
+    }
+
+    let database = Database::open_file(&path).expect("migrated database");
+    let settings = database.get_settings().expect("settings").expect("row");
+    assert_eq!(
+        settings
+            .default_provider_profile_id
+            .as_ref()
+            .map(Id::as_str),
+        Some("019ba100-0000-7000-8000-00000000b001")
+    );
+    // Seeding the selection is the only settings write; the cloud switch is
+    // still the operator's call.
+    assert_eq!(settings.revision, 2);
+    assert!(!settings.value.cloud_enabled);
 }
 
 #[test]

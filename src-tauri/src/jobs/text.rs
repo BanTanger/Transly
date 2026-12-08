@@ -153,7 +153,10 @@ pub(crate) fn resolve_options(
         selected_profile_id: profile.id.clone(),
     };
     ensure_route(&profile, &gate).map_err(JobFailure::from)?;
-    if profile.kind == ProviderKind::Cloud && host.resolve_credential(&profile).is_none() {
+    if profile.kind == ProviderKind::Cloud
+        && profile.protocol.requires_credential()
+        && host.resolve_credential(&profile).is_none()
+    {
         return Err(JobFailure::new(
             ErrorCode::ProviderDisabled,
             "error.provider_disabled",

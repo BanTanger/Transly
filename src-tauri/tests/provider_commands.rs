@@ -105,8 +105,18 @@ fn upsert_then_list_reports_the_selected_default() {
 
     let listing = invoke_checked(&host, "provider_list", Some(json!({}))).expect("provider_list");
     let items = listing["items"].as_array().expect("items");
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["id"], profile["id"]);
+    // The v5 migration seeds the two keyless presets next to the upserted one.
+    assert_eq!(items.len(), 3);
+    assert!(
+        items.iter().any(|item| item["id"] == profile["id"]),
+        "the upserted profile is listed"
+    );
+    let protocols: Vec<&str> = items
+        .iter()
+        .filter_map(|item| item["protocol"].as_str())
+        .collect();
+    assert!(protocols.contains(&"google-web"));
+    assert!(protocols.contains(&"microsoft-edge"));
     assert_eq!(
         listing["default_profile_id"].as_str().expect("default id"),
         profile_id
@@ -125,7 +135,11 @@ fn upsert_with_the_same_id_bumps_the_revision() {
     assert_eq!(second["id"], first["id"]);
 
     let listing = invoke_checked(&host, "provider_list", Some(json!({}))).expect("provider_list");
-    assert_eq!(listing["items"].as_array().expect("items").len(), 1);
+    assert_eq!(
+        listing["items"].as_array().expect("items").len(),
+        3,
+        "the two keyless seeds plus the upserted profile"
+    );
 
     host.shutdown();
 }
@@ -147,6 +161,29 @@ fn cloud_disabled_refuses_provider_test_and_create_text_job_before_any_socket() 
 
     let job_error = create_text_job(&host).expect_err("create_text_job must refuse while cloud is disabled");
     assert_eq!(job_error.code, ErrorCode::ProviderDisabled);
+
+    host.shutdown();
+}
+
+#[test]
+fn a_keyless_protocol_stores_no_key_reference_and_routes_without_a_secret() {
+    let (_root, host) = host();
+    let profile = upsert(&host, "google-web");
+    assert_eq!(profile["protocol"], "google-web");
+    assert_eq!(profile["auth_style"], "none");
+    assert_eq!(profile["api_key_ref"], Value::Null);
+    set_cloud_enabled(&host, true);
+
+    let profile_id = profile["id"].as_str().expect("profile id");
+    let route = invoke_checked(
+        &host,
+        "provider_test",
+        Some(json!({ "profile_id": profile_id })),
+    )
+    .expect("a keyless route needs no secret");
+    assert_eq!(route["protocol"], "google-web");
+    assert_eq!(route["auth_style"], "none");
+    assert_eq!(route["has_secret"], false);
 
     host.shutdown();
 }

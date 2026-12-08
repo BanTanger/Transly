@@ -3382,7 +3382,9 @@ export const contractsSchema: AnySchemaObject =   {
           "anthropic-messages",
           "gemini-native",
           "google-translate",
-          "azure-translator"
+          "azure-translator",
+          "google-web",
+          "microsoft-edge"
         ],
         "type": "string"
       },
