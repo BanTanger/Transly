@@ -64,6 +64,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "models_import_offline_inspect", surface: "preferences" },
     CommandSpec { name: "models_list", surface: "preferences" },
     CommandSpec { name: "models_migrate_root", surface: "preferences" },
+    CommandSpec { name: "models_open_download", surface: "preferences" },
     CommandSpec { name: "models_pause", surface: "preferences" },
     CommandSpec { name: "models_remove", surface: "preferences" },
     CommandSpec { name: "models_remove_plan", surface: "preferences" },

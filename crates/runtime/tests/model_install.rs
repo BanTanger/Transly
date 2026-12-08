@@ -1460,7 +1460,11 @@ fn license_gates_block_before_any_request() {
         .expect_err("changed license text invalidates the acceptance");
     assert_eq!(error.code(), "LICENSE_REQUIRED");
 
-    let hunyuan = manifest_for(&weights, &license, false, "Tencent-Hunyuan-Community-License");
+    assert_eq!(server.request_count(), 0, "no gated request left the manager");
+
+    // Hunyuan's territory-restricted license opens once the user declares the
+    // territory applies; a restricted declaration stays refused.
+    let hunyuan = manifest_for(&weights, &license, true, "Tencent-Hunyuan-Community-License");
     let hunyuan_catalog = catalog_for(&hunyuan);
     let config = ManagerConfig::new(client(&server), Arc::new(NoStructureCheck))
         .with_space(Arc::new(FixedSpace(u64::MAX / 2)));
@@ -1471,13 +1475,35 @@ fn license_gates_block_before_any_request() {
         .start_download(DownloadRequest {
             catalog_id: hunyuan.id.clone(),
             source_id: None,
+            intent_key: "hunyuan-restricted".to_string(),
+            hardware: hardware(),
+            acceptance: Some(acceptance(&hunyuan, LicenseDeclaration::RegionRestricted)),
+        })
+        .expect_err("a restricted declaration keeps the entry closed");
+    assert_eq!(error.code(), "LICENSE_RESTRICTED");
+
+    let error = hunyuan_manager
+        .start_download(DownloadRequest {
+            catalog_id: hunyuan.id.clone(),
+            source_id: None,
+            intent_key: "hunyuan-private".to_string(),
+            hardware: hardware(),
+            acceptance: Some(acceptance(&hunyuan, LicenseDeclaration::PrivateUse)),
+        })
+        .expect_err("private use does not waive the territory clause");
+    assert_eq!(error.code(), "LICENSE_RESTRICTED");
+
+    let started = hunyuan_manager
+        .start_download(DownloadRequest {
+            catalog_id: hunyuan.id.clone(),
+            source_id: None,
             intent_key: "hunyuan".to_string(),
             hardware: hardware(),
             acceptance: Some(acceptance(&hunyuan, LicenseDeclaration::RegionApplicable)),
         })
-        .expect_err("Hunyuan is always blocked");
-    assert_eq!(error.code(), "LICENSE_RESTRICTED");
-    assert_eq!(server.request_count(), 0);
+        .expect("an applicable-region acceptance opens the entry");
+    assert_eq!(started.phase, OperationPhase::Downloading);
+    let _ = hunyuan_manager.cancel(started.operation_id);
 }
 
 #[test]

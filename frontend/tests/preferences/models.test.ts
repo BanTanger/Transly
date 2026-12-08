@@ -32,6 +32,9 @@ function entry(overrides: Partial<ModelEntry> = {}): ModelEntry {
     license: null,
     install: null,
     runtime: null,
+    download_url:
+      "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf",
+    download_blocked: null,
     ...overrides,
   };
 }
@@ -91,6 +94,7 @@ function fakeClient(overrides: Partial<ModelsClient> = {}): ModelsClient {
       retryable: true,
     })),
     acceptLicense: vi.fn(async () => {}),
+    openDownload: vi.fn(async () => {}),
     remove: vi.fn(async () => {}),
     ...overrides,
   };
@@ -170,6 +174,22 @@ describe("six-state projection", () => {
       "accept_license",
       "download",
     ]);
+  });
+
+  it("withholds every fetching action from a row this build cannot download", () => {
+    const offline = entry({ download_blocked: "offline_package", download_url: null });
+    expect(actionsFor("not_downloaded", offline)).toEqual([]);
+    // A failure after an earlier install keeps its diagnostic actions but never
+    // regains a retry the build cannot run.
+    expect(
+      actionsFor(
+        "failed",
+        entry({
+          download_blocked: "offline_package",
+          install: { phase: "failed", operation_id: "op", bytes_done: 1, bytes_total: 2, file_index: null, file_count: null, partial_retained: true, queue_position: null, error_code: "CHECKSUM_MISMATCH", retryable: false, seq: 4 },
+        }),
+      ),
+    ).toEqual(["open_system_settings", "refresh"]);
   });
 
   it("never invents progress when the total is unknown", () => {
@@ -341,6 +361,66 @@ describe("model section", () => {
     for (const row of [missing, corrupt]) {
       expect(row.textContent).not.toMatch(/MODEL_MISSING|MODEL_CORRUPT|\/Users\/|sk-/);
     }
+    unmount();
+  });
+
+  it("shows the pinned download URL and hands it to the browser through the command", async () => {
+    const url =
+      "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf";
+    const client = fakeClient({
+      list: vi.fn(async () => list([entry({ download_url: url })])),
+    });
+    const { container, unmount } = mount(client);
+    await settled(container);
+
+    const row = container.querySelector<HTMLElement>('[data-testid="model-row"]')!;
+    expect(row.textContent).toContain(url);
+    row.querySelector<HTMLButtonElement>('[data-action="open_download"]')!.click();
+    await vi.waitFor(() => expect(client.openDownload).toHaveBeenCalledWith("qwen3-8b-q4_k_m"));
+    unmount();
+  });
+
+  it("states why an offline-only model cannot be downloaded and offers no download", async () => {
+    const client = fakeClient({
+      list: vi.fn(async () =>
+        list([
+          entry({
+            catalog_id: "lama-onnx",
+            name: "LaMa",
+            download_url: null,
+            download_blocked: "offline_package",
+          }),
+        ]),
+      ),
+    });
+    const { container, unmount } = mount(client);
+    await settled(container);
+
+    const row = container.querySelector<HTMLElement>('[data-testid="model-row"]')!;
+    expect(row.textContent).toContain("该模型只随离线包发布，本版本不能直接下载");
+    expect(row.querySelector('[data-action="download"]')).toBeNull();
+    unmount();
+  });
+
+  it("offers accept-and-download for a restricted license the user has not accepted", async () => {
+    const client = fakeClient({
+      list: vi.fn(async () =>
+        list([
+          entry({
+            catalog_id: "hunyuan-mt-7b-q4_k_m",
+            name: "Hunyuan-MT-7B Q4_K_M",
+            license: { ...LICENSE },
+          }),
+        ]),
+      ),
+    });
+    const { container, unmount } = mount(client);
+    await settled(container);
+
+    const row = container.querySelector<HTMLElement>('[data-testid="model-row"]')!;
+    expect(row.querySelector('[data-action="accept_license"]')).not.toBeNull();
+    expect(row.querySelector('[data-action="download"]')).not.toBeNull();
+    expect(row.textContent).not.toContain("许可限制，本版本不可启用");
     unmount();
   });
 

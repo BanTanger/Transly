@@ -517,7 +517,7 @@
           "cpu_features": []
         }
       ],
-      "note": "No official Tencent GGUF exists; weights are the mradermacher community Q4_K_M quant of tencent/Hunyuan-MT-7B at the pinned upstream revision. License text and chat template come from that upstream revision. Always disabled for activation; admission returns DisabledByDefault in T07.",
+      "note": "No official Tencent GGUF exists; weights are the mradermacher community Q4_K_M quant of tencent/Hunyuan-MT-7B at the pinned upstream revision. License text and chat template come from that upstream revision. Activation requires accepting this license with an applicable-territory declaration; a restricted-region or private-use declaration does not open it.",
       "chat_template": {
         "mode": "bundled",
         "template_id": "hunyuan-mt-chatml",

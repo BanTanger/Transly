@@ -63,6 +63,7 @@ export const REGISTERED_COMMANDS = [
   "models_import_offline_inspect",
   "models_list",
   "models_migrate_root",
+  "models_open_download",
   "models_pause",
   "models_remove",
   "models_remove_plan",

@@ -59,7 +59,7 @@ NOT VERIFIED 项均为环境阻止观测（无 OCR 模型/校准屏幕区域/真
 | sensevoice-small-int8 | FunASR Model License 1.1（代码 MIT） | 保留模型名与署名 |
 | silero-vad-\* / whisper-turbo-\* | MIT | 无 |
 | comic-text-detector-onnx | LicenseRef-CTD-PrivateUse | 作者 README 授权私用；接受声明后才可启用 |
-| hunyuan-mt-7b-q4_k_m | Tencent-Hunyuan-Community-License | 地域（EU/UK/KR）排除、100M MAU 需单独许可；**始终禁用** |
+| hunyuan-mt-7b-q4_k_m | Tencent-Hunyuan-Community-License | 地域（EU/UK/KR）排除、100M MAU 需单独许可；接受许可并声明适用地域后可下载与启用 |
 
 许可文本与哈希见 `catalog/` 与 `catalog/conversions/*/evidence/`。
 

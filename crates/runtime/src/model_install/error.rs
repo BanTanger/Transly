@@ -150,7 +150,6 @@ impl ModelError {
                 | AdmissionError::LicenseAcceptanceMismatch { .. }
                 | AdmissionError::LicenseTextChanged { .. } => LICENSE_REQUIRED,
                 AdmissionError::RegionRestricted
-                | AdmissionError::DisabledByDefault { .. }
                 | AdmissionError::PrivateUseDeclarationRequired => LICENSE_RESTRICTED,
                 _ => MANIFEST_INVALID,
             },

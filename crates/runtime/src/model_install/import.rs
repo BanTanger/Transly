@@ -35,11 +35,11 @@ use uuid::Uuid;
 
 use transly_core::{validate_relative_path, Digest, Time};
 
-use crate::catalog::admission::HUNYUAN_COMMUNITY_LICENSE;
 use crate::catalog::{
-    aggregate_hex, Arch, Backend, Catalog, ChatTemplate, CpuFeature, FileKind, FileMember, Format,
-    HardwareRequirement, License, LicenseDeclaration, Manifest, ManifestError, Origin, OriginKind,
-    Os, Provenance, Quant, Role, RuntimeKind, TemplateMode, Thinking,
+    admission::requires_applicable_territory, aggregate_hex, Arch, Backend, Catalog, ChatTemplate,
+    CpuFeature, FileKind, FileMember, Format, HardwareRequirement, License, LicenseDeclaration,
+    Manifest, ManifestError, Origin, OriginKind, Os, Provenance, Quant, Role, RuntimeKind,
+    TemplateMode, Thinking,
 };
 
 use super::gguf::{self, GgufError, GgufInfo, SplitPlacement};
@@ -120,8 +120,6 @@ pub enum ImportError {
     LicenseRestricted,
     #[error("this private-use license requires the private-use declaration")]
     PrivateUseDeclarationRequired,
-    #[error("{family} is disabled in this build")]
-    DisabledByDefault { family: String },
     #[error("aggregate_sha256 {confirmed:?} does not match the inspected {expected}")]
     AggregateMismatch { confirmed: String, expected: String },
     #[error("inspection {0:?} does not exist or was already consumed")]
@@ -180,9 +178,7 @@ impl ImportError {
             ImportError::LicenseRequired
             | ImportError::PrivateUseDeclarationRequired
             | ImportError::LicenseTextChanged => "LICENSE_REQUIRED",
-            ImportError::LicenseRestricted | ImportError::DisabledByDefault { .. } => {
-                "LICENSE_RESTRICTED"
-            }
+            ImportError::LicenseRestricted => "LICENSE_RESTRICTED",
             ImportError::SourceChanged { .. } => "SOURCE_CHANGED",
             ImportError::ChecksumMismatch { .. }
             | ImportError::OfflineMemberMismatch(_)
@@ -951,18 +947,14 @@ pub fn template_digest(template: &BundledTemplate) -> Digest {
 
 /// The license gate shared by import, offline packages and download.
 ///
-/// Hunyuan is always refused: acceptance and a territory declaration are
-/// necessary but no enable path exists in this build.
+/// A restricted license opens only through its acceptance: exact text digest,
+/// an applicable-territory declaration and, for private-use grants, the
+/// private-use declaration.
 pub fn gate_license(
     license: &License,
     confirmation: Option<&LicenseConfirmation>,
     now: &Time,
 ) -> Result<Option<AcceptedLicense>, ImportError> {
-    if license.weights_id == HUNYUAN_COMMUNITY_LICENSE {
-        return Err(ImportError::DisabledByDefault {
-            family: license.weights_id.clone(),
-        });
-    }
     if !license.requires_acceptance {
         return Ok(None);
     }
@@ -971,6 +963,11 @@ pub fn gate_license(
         return Err(ImportError::LicenseTextChanged);
     }
     if confirmation.declaration == LicenseDeclaration::RegionRestricted {
+        return Err(ImportError::LicenseRestricted);
+    }
+    if requires_applicable_territory(license)
+        && confirmation.declaration != LicenseDeclaration::RegionApplicable
+    {
         return Err(ImportError::LicenseRestricted);
     }
     if is_private_use(&license.weights_id)

@@ -22,6 +22,11 @@
       "event": "models://progress"
     },
     {
+      "name": "models_open_download",
+      "implementation": "transly_app::model_operations::models_open_download",
+      "args": "transly_app::model_operations::CatalogArgs"
+    },
+    {
       "name": "models_pause",
       "implementation": "transly_app::model_operations::models_pause",
       "args": "transly_app::model_operations::OperationArgs",

@@ -58,8 +58,17 @@ interface SectionState {
   capabilities: ModelCapabilities;
   errorCode: string | null;
   licenseFor: string | null;
+  /** The row whose pinned URL could not be handed to the browser. */
+  openFailureFor: string | null;
   busy: string | null;
 }
+
+/** Why this build cannot fetch an entry. Fixed copy, never a raw code. */
+const DOWNLOAD_BLOCKED_NOTE: Readonly<
+  Record<NonNullable<ModelEntry["download_blocked"]>, string>
+> = {
+  offline_package: "该模型只随离线包发布，本版本不能直接下载",
+};
 
 export function mountModelsSection(
   container: HTMLElement,
@@ -72,6 +81,7 @@ export function mountModelsSection(
     capabilities: { runtime: false, import: false },
     errorCode: null,
     licenseFor: null,
+    openFailureFor: null,
     busy: null,
   };
 
@@ -180,6 +190,24 @@ export function mountModelsSection(
     return { text_sha256: entry.license.text_sha256, declaration: entry.license.declaration };
   }
 
+  /** The URL is in the DOM as text, so a browser that never opened still
+   * leaves the user a way forward. */
+  function openDownload(entry: ModelEntry): void {
+    void (async () => {
+      try {
+        await client.openDownload(entry.catalog_id);
+        if (state.openFailureFor !== null) {
+          state = { ...state, openFailureFor: null };
+          render();
+        }
+      } catch {
+        if (disposed) return;
+        state = { ...state, openFailureFor: entry.catalog_id };
+        render();
+      }
+    })();
+  }
+
   function remedyBlock(code: string, catalogId: string): HTMLElement {
     const remedy = remedyFor(code);
     const block = element("div", "models-remedy");
@@ -282,6 +310,27 @@ export function mountModelsSection(
 
     const size = entry.installed_bytes > 0 ? entry.installed_bytes : entry.size_bytes;
     line.append(element("p", "models-size", formatBytes(size)));
+
+    if (entry.download_url !== null) {
+      const download = element("div", "models-download");
+      download.dataset["testid"] = "model-download-url";
+      const url = element("code", "models-download-url", entry.download_url);
+      const button = element("button", "models-action is-quiet", "打开下载地址");
+      button.type = "button";
+      button.dataset["action"] = "open_download";
+      button.dataset["catalogId"] = entry.catalog_id;
+      button.addEventListener("click", () => openDownload(entry));
+      download.append(url, button);
+      line.append(download);
+    }
+    if (state.openFailureFor === entry.catalog_id) {
+      line.append(
+        element("p", "models-blocked", "无法自动打开浏览器，请手动复制上面的地址。"),
+      );
+    }
+    if (entry.download_blocked !== null) {
+      line.append(element("p", "models-blocked", DOWNLOAD_BLOCKED_NOTE[entry.download_blocked]));
+    }
 
     const progress = progressText(entry.install);
     const percent = progressPercent(entry.install);

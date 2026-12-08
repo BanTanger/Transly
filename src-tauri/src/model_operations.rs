@@ -45,7 +45,8 @@ use transly_core::{
     ModelMetadata, ModelRole, Retention, Time,
 };
 use transly_runtime::catalog::{
-    Arch, Backend, Catalog, CpuFeature, HardwareSnapshot, LicenseDeclaration, Manifest, Os,
+    Arch, Backend, Catalog, CpuFeature, FileKind, HardwareSnapshot, LicenseDeclaration, Manifest,
+    ManifestError, OriginKind, Os,
 };
 use transly_runtime::model_install::check_license;
 use transly_runtime::model_install::error::ModelError;
@@ -170,6 +171,13 @@ pub struct DownloadArgs {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct OperationArgs {
     pub operation_id: String,
+}
+
+/// `models_open_download`. The catalog key selects the pinned URL inside the
+/// embedded catalog; the WebView never supplies a URL to open.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct CatalogArgs {
+    pub catalog_id: String,
 }
 
 /// `models_resume`. Without a fresh acceptance pair the persisted one for the
@@ -461,6 +469,7 @@ pub fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, Api
             to_json(models_get_operation(operations, args).map_err(model_error_to_api)?)
         }
         "models_download" => call_db!(DownloadArgs, models_download),
+        "models_open_download" => call!(CatalogArgs, models_open_download),
         "models_pause" => call!(OperationArgs, models_pause),
         "models_resume" => call_db!(ResumeArgs, models_resume),
         "models_cancel" => call!(OperationArgs, models_cancel),
@@ -527,6 +536,12 @@ pub fn models_list(
             license: project_license(manifest, database),
             install,
             runtime: None,
+            download_url: if manifest.origin.kind == OriginKind::Local {
+                None
+            } else {
+                first_weights_source(manifest).ok().map(str::to_owned)
+            },
+            download_blocked: download_blocked(manifest),
         });
     }
     Ok(ModelListResult {
@@ -572,6 +587,32 @@ pub struct ModelEntryProjection {
     pub license: Option<LicenseProjection>,
     pub install: Option<InstallProjection>,
     pub runtime: Option<RuntimeProjection>,
+    /// The first pinned weights URL; `null` when this build pins no source.
+    pub download_url: Option<String>,
+    /// `offline_package`; `null` when a download can run.
+    pub download_blocked: Option<&'static str>,
+}
+
+/// Why this build cannot fetch an entry, or `None` when a download can run.
+/// Only a local built-in package has no remote source; a restricted license
+/// still downloads after its own acceptance gate.
+fn download_blocked(manifest: &Manifest) -> Option<&'static str> {
+    (manifest.origin.kind == OriginKind::Local).then_some("offline_package")
+}
+
+/// The URL the row shows and `models_open_download` opens: the first source of
+/// the first weights member. Both callers must agree, so the lookup lives here.
+fn first_weights_source(manifest: &Manifest) -> Result<&str, ManifestError> {
+    let member = manifest
+        .files
+        .iter()
+        .find(|member| member.kind == FileKind::Weights)
+        .ok_or_else(|| ManifestError::MissingSource(manifest.id.clone()))?;
+    member
+        .sources
+        .first()
+        .map(String::as_str)
+        .ok_or_else(|| ManifestError::MissingSource(member.path.clone()))
 }
 
 #[derive(Serialize)]
@@ -1042,6 +1083,24 @@ pub fn models_download(
             .map(HardwareSnapshot::from)
             .unwrap_or_else(|| operations.hardware().into()),
         acceptance,
+    })
+}
+
+/// `models_open_download`. Opens the entry's pinned weights URL in the user's
+/// browser. The URL is resolved from the embedded catalog by `catalog_id`, so
+/// this can never become an opener for a URL the WebView chooses.
+pub fn models_open_download(
+    operations: &ModelOperations,
+    request: CatalogArgs,
+) -> Result<(), ModelError> {
+    let manifest = operations
+        .manager()
+        .catalog()
+        .require(&request.catalog_id)?;
+    let url = first_weights_source(manifest)?;
+    crate::update::open_external(url).map_err(|source| ModelError::Io {
+        path: "open download page".to_owned(),
+        source,
     })
 }
 

@@ -2,8 +2,9 @@
 //! for this entry, and which minimum-hardware row matched.
 //!
 //! T08 uses this to refuse a download/import before touching the disk; T09 uses
-//! it to pick a profile. Neither may bypass it, and no path here enables an
-//! entry the catalog marks as always-disabled.
+//! it to pick a profile. Neither may bypass it. A restricted license opens only
+//! through its own acceptance: the declared territory, the exact license text
+//! and the purpose declaration are all checked here.
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -11,13 +12,23 @@ use thiserror::Error;
 use transly_core::values::Time;
 
 use super::model::{
-    Arch, Backend, CpuFeature, DeviceBudgets, Digest, HardwareRequirement, Manifest, Os,
+    Arch, Backend, CpuFeature, DeviceBudgets, Digest, HardwareRequirement, License, Manifest, Os,
 };
 use super::{Catalog, ManifestError};
 
-/// The license Tencent ships for Hunyuan-MT. T07 keeps every such entry
-/// disabled for activation; a later ticket may add an audited enable path.
-pub const HUNYUAN_COMMUNITY_LICENSE: &str = "Tencent-Hunyuan-Community-License";
+
+/// Licenses whose territory clause is part of the grant itself. Only an
+/// applicable-territory declaration opens one: a private-use declaration does
+/// not waive a territory exclusion, and neither does declaring a restricted
+/// region.
+const TERRITORY_RESTRICTED_LICENSES: &[&str] = &["Tencent-Hunyuan-Community-License"];
+
+/// Whether this license needs the applicable-territory declaration. The list is
+/// identity-keyed because the restriction lives in the license text; the
+/// manifest carries no machine-readable territory field to read instead.
+pub fn requires_applicable_territory(license: &License) -> bool {
+    TERRITORY_RESTRICTED_LICENSES.contains(&license.weights_id.as_str())
+}
 
 /// Device facts gathered by the hardware probe, normalised for admission.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,8 +137,6 @@ pub enum AdmissionError {
     RegionRestricted,
     #[error("this private-use license requires the private-use declaration")]
     PrivateUseDeclarationRequired,
-    #[error("{family} is disabled by default; this catalog version has no enable path")]
-    DisabledByDefault { family: String },
 }
 
 /// Gate an entry for this device and this license acceptance.
@@ -238,31 +247,16 @@ fn gate_license(
         if acceptance.declaration == LicenseDeclaration::RegionRestricted {
             return Err(AdmissionError::RegionRestricted);
         }
+        if requires_applicable_territory(license)
+            && acceptance.declaration != LicenseDeclaration::RegionApplicable
+        {
+            return Err(AdmissionError::RegionRestricted);
+        }
         if private_use && acceptance.declaration != LicenseDeclaration::PrivateUse {
             return Err(AdmissionError::PrivateUseDeclarationRequired);
         }
     }
-    // Disablement follows the entry's identity, not a license field the same
-    // manifest can rewrite: T07 has no enable path for Hunyuan at all, so an
-    // edited `weights_id` must not turn it on, and a Hunyuan license on some
-    // other entry must not either.
-    if is_always_disabled(manifest) {
-        return Err(AdmissionError::DisabledByDefault {
-            family: manifest.family.clone(),
-        });
-    }
     Ok(())
-}
-
-/// Hunyuan-MT is published but never activatable in this catalog version.
-fn is_always_disabled(manifest: &Manifest) -> bool {
-    manifest.license.weights_id == HUNYUAN_COMMUNITY_LICENSE
-        || manifest.family.to_ascii_lowercase().contains("hunyuan")
-        || manifest
-            .id
-            .split('-')
-            .next()
-            .is_some_and(|first| first.eq_ignore_ascii_case("hunyuan"))
 }
 
 /// Resolves a dependency set ahead of download so T08 can reject a manifest
