@@ -3,9 +3,10 @@
  *
  * The home composer accepts text, a web page link and a video link. A Job
  * fixes its pipeline at creation, so the composer must classify before it
- * calls a creator: a plain word stays text, a video-site link opens the
- * `video_link` pipeline (download/probe/subtitles/ASR), and every other
- * http(s) URL is a web page for `web_link`.
+ * calls a creator: a plain word stays text, a video-site link or a URL that
+ * names one media file opens the `video_link` pipeline
+ * (download/probe/subtitles/ASR), and every other http(s) URL is a web page
+ * for `web_link`.
  *
  * The host list is deliberately short: only sites whose canonical URL is a
  * single video. A news site, a tweet or a forum post may embed a video, but
@@ -56,7 +57,59 @@ export function linkTargetOf(input: string): LinkTarget {
     return "text";
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return "text";
-  return isVideoHost(url.hostname.toLowerCase()) ? "video" : "web";
+  if (isVideoHost(url.hostname.toLowerCase()) || isMediaUrl(url)) return "video";
+  return "web";
+}
+
+/** Media containers a direct link can serve; a page never ends with one. */
+const MEDIA_EXTENSIONS: readonly string[] = [
+  "mp4",
+  "m4v",
+  "mov",
+  "webm",
+  "mkv",
+  "avi",
+  "flv",
+  "wmv",
+  "mpg",
+  "mpeg",
+  "3gp",
+  "m3u8",
+  "mpd",
+  "mp3",
+  "m4a",
+  "m4b",
+  "aac",
+  "flac",
+  "wav",
+  "ogg",
+  "opus",
+  "wma",
+  "aiff",
+  "aif",
+];
+
+function hasMediaExtension(value: string): boolean {
+  const lower = value.toLowerCase();
+  return MEDIA_EXTENSIONS.some((extension) => lower.endsWith(`.${extension}`));
+}
+
+/**
+ * `true` when the URL names one media file rather than a page.
+ *
+ * Direct links come in two shapes. The file is usually the path
+ * (`/clips/a.mp4`), but a CDN can front it with a script and put the name in a
+ * parameter (`/remote_control.php?file=a.mp4&acctoken=…`). The extension must
+ * be the last suffix, so `a.mp4.html` stays a page. Only the URL is read: no
+ * request is sent, and the query is never dropped, because an access token
+ * lives there.
+ */
+function isMediaUrl(url: URL): boolean {
+  if (hasMediaExtension(url.pathname)) return true;
+  for (const value of url.searchParams.values()) {
+    if (hasMediaExtension(value)) return true;
+  }
+  return false;
 }
 
 /** `true` for one of the video sites, including any subdomain of it. */
