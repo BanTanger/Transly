@@ -6,6 +6,7 @@
     {"name": "glossary_upsert", "implementation": "transly_app::commands::portable::invoke"},
     {"name": "glossary_delete", "implementation": "transly_app::commands::portable::invoke"},
     {"name": "history_list", "implementation": "transly_app::commands::portable::invoke"},
+    {"name": "list_history_items", "implementation": "transly_app::commands::portable::invoke"},
     {"name": "portable_export", "implementation": "transly_app::commands::portable::invoke"},
     {"name": "portable_import", "implementation": "transly_app::commands::portable::invoke"}
   ]

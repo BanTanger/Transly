@@ -8,6 +8,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { createIpc } from "../ipc/adapter";
+import { DIRECT_COMMANDS } from "../ipc/command-routes.generated";
 import { createDesktopClient } from "../ipc/desktop-client";
 import { createBackupClient } from "../ipc/backup-client";
 import { createGlossaryClient } from "../ipc/glossary-client";
@@ -47,39 +48,12 @@ export const SPEECH_BAR_LABEL = "speech-bar";
 /** Label of the full-screen calibration region picker (T33). */
 export const SPEECH_REGION_LABEL = "speech-bar-region";
 
-/** Transport primitives that are their own Tauri commands. */
-const DIRECT_COMMANDS: ReadonlySet<string> = new Set([
-  "desktop_subscribe",
-  "desktop_ack",
-  "open_preferences",
-  "desktop_sync",
-  "desktop_show_launcher",
-  "desktop_open_privacy",
-  "desktop_show_ball_menu",
-  "desktop_save_ball_position",
-  "tray_status",
-  "quick_result_trigger",
-  "quick_result_close_window",
-  "update_token_status",
-  "update_set_token",
-  "update_clear_token",
-  "update_check",
-  "update_open_release",
-  "speech_bar_open",
-  "speech_bar_close",
-  "speech_bar_open_region",
-  "speech_bar_close_region",
-  "speech_bar_resize",
-  "speech_bar_save_position",
-  "speech_bar_pick_srt",
-  "ui_status",
-  "ui_commands",
-]);
-
 export function tauriTransport(): IpcTransport {
   return {
     // Business commands (including `settings_*`) go through the checked
     // `ui_invoke` entry; transport primitives keep their own command.
+    // `DIRECT_COMMANDS` is generated from `generate_handler!`, so a command that
+    // is registered in Rust is routed directly without a second edit here.
     invoke: (command, args) =>
       DIRECT_COMMANDS.has(command) ? invoke(command, args) : invoke("ui_invoke", { command, args }),
     channel(): IpcChannel {

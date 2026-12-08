@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "surface": "host",
+  "commands": [
+    {"name": "desktop_pick_source", "implementation": "transly_app::dialogs::desktop_pick_source"},
+    {"name": "desktop_save_export", "implementation": "transly_app::dialogs::desktop_save_export"}
+  ]
+}

@@ -9,6 +9,7 @@
 
 import type { IpcTransport } from "./subscription";
 import { parseResult, unwrap } from "./envelope";
+import type { RegisteredCommand } from "./command-routes.generated";
 import type { ModelCapabilities, ModelEntry } from "../features/preferences/models/types";
 
 export interface ModelListResult {
@@ -54,7 +55,7 @@ export interface ModelsClient {
 
 async function read<T>(
   transport: IpcTransport,
-  command: string,
+  command: RegisteredCommand,
   args: Record<string, unknown>,
 ): Promise<T> {
   return unwrap(parseResult<T>(await transport.invoke(command, args)));

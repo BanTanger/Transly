@@ -20,6 +20,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { EnvelopeError, parseResult, unwrap } from "./envelope";
 import type { IpcTransport } from "./subscription";
+import type { RegisteredCommand } from "./command-routes.generated";
 import type { InputVideoRef, JobSummary, Lang } from "../generated/types";
 
 /** File kinds the native picker knows about (`src-tauri/src/dialogs.rs`). */
@@ -119,7 +120,7 @@ function isSourceSnapshot(value: unknown): value is SourceSnapshot {
 
 async function readJob(
   transport: IpcTransport,
-  command: string,
+  command: RegisteredCommand,
   args: Readonly<Record<string, unknown>>,
 ): Promise<JobSummary> {
   return unwrap(parseResult<JobSummary>(await transport.invoke(command, args)));

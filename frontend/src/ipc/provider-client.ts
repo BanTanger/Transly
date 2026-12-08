@@ -1,6 +1,7 @@
 import type { AuthStyle, Id, Protocol, ProviderProfile } from "../generated/types";
 import type { IpcTransport } from "./subscription";
 import { parseResult, unwrap } from "./envelope";
+import type { RegisteredCommand } from "./command-routes.generated";
 
 /**
  * Typed BYOK provider client (T24).
@@ -59,10 +60,10 @@ export function createProviderClient(transport: IpcTransport): ProviderClient {
   };
 }
 
-async function read<T>(transport: IpcTransport, command: string, args: Record<string, unknown>): Promise<T> {
+async function read<T>(transport: IpcTransport, command: RegisteredCommand, args: Record<string, unknown>): Promise<T> {
   return unwrap(parseResult<T>(await transport.invoke(command, args)));
 }
 
-async function write(transport: IpcTransport, command: string, args: Record<string, unknown>): Promise<void> {
+async function write(transport: IpcTransport, command: RegisteredCommand, args: Record<string, unknown>): Promise<void> {
   unwrap(parseResult<null>(await transport.invoke(command, args)));
 }

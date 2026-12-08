@@ -8,6 +8,7 @@
 
 import { parseResult, unwrap } from "./envelope";
 import type { IpcTransport } from "./subscription";
+import type { RegisteredCommand } from "./command-routes.generated";
 
 export interface BackupSummary {
   readonly name: string;
@@ -51,7 +52,7 @@ export interface BackupClient {
 
 async function call<T>(
   transport: IpcTransport,
-  command: string,
+  command: RegisteredCommand,
   args: Readonly<Record<string, unknown>>,
 ): Promise<T> {
   return unwrap(parseResult<T>(await transport.invoke(command, args)));

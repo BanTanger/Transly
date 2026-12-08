@@ -75,6 +75,22 @@ struct HistoryListArgs {
     query: Option<String>,
 }
 
+/// One page of a History document's rows (`list_history_items`). The §2.9
+/// signature makes `cursor` and `limit` optional; the store clamps the page.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryItemsArgs {
+    history_id: Id,
+    #[serde(default)]
+    cursor: Option<String>,
+    #[serde(default = "default_history_page_limit")]
+    limit: u32,
+}
+
+fn default_history_page_limit() -> u32 {
+    20
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PortableExportArgs {
@@ -128,6 +144,14 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
             let items = list_history(host.db.as_ref(), args.query.as_deref(), HISTORY_FIRST_SCREEN)
                 .map_err(store_error)?;
             to_value(json!({ "items": items }))
+        }
+        "list_history_items" => {
+            let args: HistoryItemsArgs = parse(arguments)?;
+            let page = host
+                .db
+                .list_history_items(&args.history_id, args.cursor, args.limit.clamp(1, 100))
+                .map_err(store_error)?;
+            to_value(page)
         }
         "portable_export" => {
             let args: PortableExportArgs = parse(arguments)?;

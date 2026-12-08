@@ -1,6 +1,7 @@
 import type { Settings } from "../generated/types";
 import type { IpcTransport } from "./subscription";
 import { parseResult, unwrap } from "./envelope";
+import type { RegisteredCommand } from "./command-routes.generated";
 
 /**
  * Typed settings client (T22).
@@ -17,7 +18,7 @@ export interface SettingsClient {
 
 async function read(
   transport: IpcTransport,
-  command: string,
+  command: RegisteredCommand,
   args: Record<string, unknown>,
 ): Promise<Settings> {
   return unwrap(parseResult<Settings>(await transport.invoke(command, args)));
