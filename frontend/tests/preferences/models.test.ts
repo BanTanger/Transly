@@ -29,6 +29,7 @@ function entry(overrides: Partial<ModelEntry> = {}): ModelEntry {
     name: "Qwen3 8B",
     size_bytes: 4_900_000_000,
     installed_bytes: 0,
+    downloadable: true,
     license: null,
     install: null,
     runtime: null,
@@ -380,6 +381,92 @@ describe("model section", () => {
     await settled(container);
     container.querySelector<HTMLButtonElement>('[data-action="remove"]')!.click();
     await vi.waitFor(() => expect(client.remove).toHaveBeenCalledWith("asset-1"));
+    unmount();
+  });
+
+  it("opens the license step instead of sending a download the backend must refuse", async () => {
+    const client = fakeClient({
+      list: vi.fn(async () => list([entry({ license: { ...LICENSE } })])),
+    });
+    const { container, unmount } = mount(client);
+    await settled(container);
+
+    container.querySelector<HTMLButtonElement>('[data-action="download"]')!.click();
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-testid="model-license"]')).not.toBeNull(),
+    );
+    expect(client.download).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain("本地模型不可用");
+    unmount();
+  });
+
+  it("never offers a download for an entry with no remote source", async () => {
+    const client = fakeClient({
+      list: vi.fn(async () =>
+        list([entry({ catalog_id: "lama-onnx", name: "LaMa", size_bytes: 205_687_765, downloadable: false })]),
+      ),
+    });
+    const { container, unmount } = mount(client);
+    await settled(container);
+
+    const row = container.querySelector<HTMLElement>('[data-testid="model-row"]')!;
+    expect(row.dataset["state"]).toBe("not_downloaded");
+    expect(row.querySelector('[data-action="download"]')).toBeNull();
+    expect(row.querySelector('[data-action="retry"]')).toBeNull();
+    expect(row.textContent).toContain("没有下载来源");
+    unmount();
+  });
+
+  it("keeps a row failure on its row instead of blaming the whole list", async () => {
+    const paused = {
+      phase: "paused" as const,
+      operation_id: "op-1",
+      bytes_done: 0,
+      bytes_total: 100,
+      file_index: null,
+      file_count: null,
+      partial_retained: true,
+      queue_position: null,
+      error_code: null,
+      retryable: true,
+      seq: 1,
+    };
+    const client = fakeClient({
+      list: vi.fn(async () =>
+        list([entry({ catalog_id: "broken", install: paused }), entry({ catalog_id: "fine" })]),
+      ),
+      resume: vi.fn(async () => {
+        throw failure("MODEL_UNAVAILABLE", "error.model_operation");
+      }),
+    });
+    const { container, unmount } = mount(client);
+    await settled(container);
+
+    container.querySelector<HTMLButtonElement>('[data-catalog-id="broken"] [data-action="resume"]')!.click();
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-catalog-id="broken"] [data-testid="model-remedy"]')).not.toBeNull(),
+    );
+    const row = container.querySelector<HTMLElement>('[data-catalog-id="broken"]')!;
+    expect(row.querySelector('[data-testid="model-remedy"]')!.textContent).toContain("操作未完成");
+    expect(container.querySelector('[data-testid="models-section"]')!.textContent).not.toContain(
+      "本地模型不可用",
+    );
+    unmount();
+  });
+
+  it("names a missing model backend instead of claiming no model is installed", async () => {
+    const client = fakeClient({
+      list: vi.fn(async () => {
+        throw failure("MODEL_UNAVAILABLE", "error.model_service_unavailable");
+      }),
+    });
+    const { container, unmount } = mount(client);
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-testid="model-remedy"]')).not.toBeNull(),
+    );
+    const text = container.querySelector('[data-testid="model-remedy"]')!.textContent ?? "";
+    expect(text).toContain("模型服务未连接");
+    expect(text).not.toContain("本地模型不可用");
     unmount();
   });
 });

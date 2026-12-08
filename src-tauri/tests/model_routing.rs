@@ -31,6 +31,27 @@ fn models_list_reaches_the_operations_and_is_registered() {
 }
 
 #[test]
+fn entries_without_a_member_source_are_not_downloadable() {
+    let (_root, ui) = host();
+    let result = invoke_checked(&ui, "models_list", Some(json!({}))).expect("models_list");
+    let items = result["items"].as_array().expect("projected items").clone();
+    let row = |id: &str| {
+        items
+            .iter()
+            .find(|item| item["catalog_id"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("{id} is in the bundled catalog"))
+    };
+    // A `local` origin manifest is a controlled build distributed as an offline
+    // package; it names no member source, so a download could only 404.
+    for id in ["lama-onnx", "manga-ocr-base"] {
+        assert_eq!(row(id)["downloadable"], false, "{id} has no member source");
+    }
+    assert_eq!(row("qwen3-8b-q4_k_m")["downloadable"], true);
+    ui.shutdown();
+}
+
+#[test]
 fn an_unknown_operation_is_a_classified_model_error_not_command_unknown() {
     let (_root, ui) = host();
     let error = invoke_checked(
