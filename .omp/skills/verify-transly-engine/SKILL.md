@@ -125,3 +125,15 @@ probe hangs, the child is killed by the probe's timeout; delete nothing under
 - `src-tauri/src/pipeline_dispatch.rs`, `src-tauri/src/jobs/worker.rs`
   (transport error mapping to `Job.error`)
 - `engine/requirements-build.lock`, `scripts/package-desktop.py` (sidecar input)
+
+## Publish evidence to GitHub
+
+When this skill's proof is for a PR or issue, publish the evidence directory with
+the canonical helper before claiming verified:
+
+```bash
+node .cursor/skills/verify-transly/scripts/post-evidence.mjs --run <evidence-dir> --pr <n>
+```
+
+Local Desktop/engine folders alone are not review proof for other agents.
+

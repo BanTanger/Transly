@@ -24,10 +24,12 @@ foreground.
 in this conversation to give up the foreground. "I need evidence" is not
 agreement; the CLI is the evidence for everything except the picture itself.
 
-Everything below runs from the repository root:
+Everything below runs from the **repository root** of this checkout (wherever
+it is cloned). Do not hard-code a machine-local path such as
+`/private/tmp/transly-t21`.
 
 ```bash
-cd /private/tmp/transly-t21
+cd "$(git rev-parse --show-toplevel)"
 ```
 
 The feature map lives in `features/` (index: `features/README.md`). Its
@@ -341,10 +343,38 @@ directory's README explains the layout). A run leaves:
 - `journey.json` — steps, verdicts, git head, sample text;
 - `stop.json` and `db/transly.sqlite3` — the teardown record and a DB snapshot.
 
+### Publish to GitHub (mandatory for PR/issue proof)
+
+Local run directories are git-ignored. **They are not reviewable proof.** When
+this agent is verifying work for a pull request or an issue, posting the run
+with `scripts/post-evidence.mjs` is **mandatory** before claiming verified —
+on PASS and on FAIL. Other models must be able to open the screenshots (and
+video when captured) from the GitHub comment without access to this machine.
+
+```bash
+# After a window journey (or any run directory):
+node .cursor/skills/verify-transly/scripts/post-evidence.mjs --run <id|path> --pr <n>
+node .cursor/skills/verify-transly/scripts/post-evidence.mjs --run <id|path> --issue <n>
+
+# Wired into the harness (posts after the run, success or failure):
+node .cursor/skills/verify-transly/scripts/cli.mjs text-roundtrip --pr <n>
+TRANSLY_VERIFY_GUI=1 node .cursor/skills/verify-transly/scripts/verify.mjs journey home-text-translation --pr <n>
+node .cursor/skills/verify-transly/scripts/verify.mjs publish --run <id> --pr <n>
+
+# Preview the comment without posting:
+node .cursor/skills/verify-transly/scripts/post-evidence.mjs --run <id|path> --pr <n> --dry-run
+```
+
+`post-evidence.mjs` pushes a short-lived evidence-only branch `evidence/<run-id>`
+(raw.githubusercontent.com links for PNG/video) and posts **one** structured
+comment headed `## verify-transly evidence` via `gh pr comment` / `gh issue
+comment`. A publish failure exits non-zero — never skip it silently.
+
 Proof standards: exercise the real user path (type into the window, press the
 control, read the rendered result); capture the action and the resulting state;
 confirm the stored value with a second, read-only view; only mock the external
-model boundary — never the app's own IPC, job host or store.
+model boundary — never the app's own IPC, job host or store; when a PR/issue
+is in scope, the GitHub comment is part of the proof, not an optional extra.
 
 ## Cleanup
 
@@ -368,8 +398,9 @@ mock server, a Vite process or a half-built window.
 
 | path | invocation | what it is |
 |---|---|---|
-| `scripts/cli.mjs` | `node .cursor/skills/verify-transly/scripts/cli.mjs <scenario>` | headless driver run: mock + profile + `transly-driver`, no window, no focus |
-| `scripts/verify.mjs` | `node .cursor/skills/verify-transly/scripts/verify.mjs <command>` | launch, doctor, journey, ax wrapper, `window <title>`, screenshot, db query, status, stop |
+| `scripts/cli.mjs` | `node .cursor/skills/verify-transly/scripts/cli.mjs <scenario> [--pr\|--issue <n>]` | headless driver run: mock + profile + `transly-driver`, no window, no focus; optional GitHub publish |
+| `scripts/verify.mjs` | `node .cursor/skills/verify-transly/scripts/verify.mjs <command>` | launch, doctor, journey, ax wrapper, `window <title>`, screenshot, db query, status, stop, `publish` |
+| `scripts/post-evidence.mjs` | `node .cursor/skills/verify-transly/scripts/post-evidence.mjs --run <id\|path> --pr\|--issue <n>` | upload run media to `evidence/<run-id>` and post the review comment; exits non-zero on publish failure |
 | `scripts/ax-driver.swift` | compiled by `verify.mjs` to `/tmp/transly-verify-ax-driver` | pid-targeted accessibility driver (dump/click/type/window) |
 | `scripts/mock-llm.mjs` | `node scripts/mock-llm.mjs --port <p> --log <file> [--translate '<template>']` | loopback `anthropic-messages` stand-in; answers `【验证】<source>`, or the template with `{n}` |
 
@@ -393,12 +424,19 @@ mock server, a Vite process or a half-built window.
   activation isolation also moves the isolated database; `instance.json` records
   both, and the real-root check always reads the product identifier
   `com.transly.app`.
-- Not covered here: Windows, TCC-gated capture/OCR modes, real model weights,
-  network links, overlays and the floating ball. The `Preferences` window is a
-  second window of this pid and has its own skill
-  (`.omp/skills/verify-transly-settings/`); aim at it with
-  `verify.mjs window Preferences`. See `features/README.md` for the map and what
-  is still unmapped.
 - A `click` whose element sits outside the target window is refused (exit 5):
   the point would land on whatever is behind the window. Scroll the control into
   view, or record it as unreachable.
+- **Do not claim verified for a PR or issue from a local-only run.** If
+  `post-evidence.mjs` was not run (or `--pr`/`--issue` was omitted), the work is
+  unverified for review even when `journey.json` says PASS. Publish failures are
+  hard failures.
+- **Do not pretend the headless CLI covers pixel or Windows overlay bugs.** CLI
+  scenarios prove Job/store/engine behaviour only. See
+  `features/README.md` → *verified-unreachable* for what still cannot be proven
+  today and the concrete recipe that would prove each item when the
+  prerequisite exists.
+- The `Preferences` window is a second window of this pid and has its own skill
+  (`.omp/skills/verify-transly-settings/`); aim at it with
+  `verify.mjs window Preferences`. That skill must also publish with
+  `post-evidence.mjs` when the settings work is for a PR/issue.

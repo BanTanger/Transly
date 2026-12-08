@@ -23,9 +23,13 @@
  *   stop [--purge-data]             terminate only what this run started, keep
  *                                   the evidence, snapshot the DB. Never kills
  *                                   another Transly instance.
+ *   publish --run <id> --pr|--issue Post the run's evidence to GitHub (mandatory
+ *                                   before claiming verified for a PR/issue).
  *
  * Options common to launch/journey accept `--run <id>`; the run id defaults to
  * the latest run of this checkout (`runs/current`).
+ * `--pr <n>` / `--issue <n>` on journey (and `publish`) call post-evidence.mjs
+ * after the run — on PASS and FAIL alike. Local runs alone are not review proof.
  *
  * Facts this script relies on (verified on this branch):
  *   - the dev binary is `target/debug/transly-app` and has no LaunchServices
@@ -811,7 +815,15 @@ async function cmdJourney(options) {
   };
   writeFileSync(join(runDir(runId), "journey.json"), `${JSON.stringify(report, null, 2)}\n`);
   console.log(`\n${steps.length - failed.length}/${steps.length} steps passed; evidence in ${runDir(runId)}`);
-  if (failed.length > 0) process.exit(1);
+  const exitCode = failed.length > 0 ? 1 : 0;
+  // Failures need evidence too: post before exiting when a PR/issue target is set.
+  try {
+    publishEvidence(runId, options);
+  } catch (error) {
+    console.error(error.message ?? error);
+    process.exit(1);
+  }
+  if (exitCode !== 0) process.exit(exitCode);
 }
 
 // ---------------------------------------------------------------------------
@@ -868,7 +880,18 @@ async function cmdStop(options) {
 // entry
 
 function parseOptions(argv) {
-  const options = { run: null, fresh: false, purgeData: false, timeout: 420000, port: null, positional: [] };
+  const options = {
+    run: null,
+    fresh: false,
+    purgeData: false,
+    timeout: 420000,
+    port: null,
+    pr: null,
+    issue: null,
+    repo: null,
+    dryRun: false,
+    positional: [],
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--run") options.run = argv[++index];
@@ -876,9 +899,39 @@ function parseOptions(argv) {
     else if (arg === "--purge-data") options.purgeData = true;
     else if (arg === "--timeout") options.timeout = Number(argv[++index]) * 1000;
     else if (arg === "--port") options.port = Number(argv[++index]);
+    else if (arg === "--pr") options.pr = argv[++index];
+    else if (arg === "--issue") options.issue = argv[++index];
+    else if (arg === "--repo") options.repo = argv[++index];
+    else if (arg === "--dry-run") options.dryRun = true;
     else options.positional.push(arg);
   }
   return options;
+}
+
+function postEvidenceArgs(runId, options) {
+  const args = [join(SKILL_DIR, "scripts", "post-evidence.mjs"), "--run", runId];
+  if (options.pr != null) args.push("--pr", String(options.pr));
+  else if (options.issue != null) args.push("--issue", String(options.issue));
+  else throw new Error("publish requires exactly one of --pr <n> or --issue <n>");
+  if (options.repo) args.push("--repo", options.repo);
+  if (options.dryRun) args.push("--dry-run");
+  return args;
+}
+
+function publishEvidence(runId, options) {
+  if (options.pr == null && options.issue == null) return;
+  const args = postEvidenceArgs(runId, options);
+  console.log(`+ node ${args.join(" ")}`);
+  const result = spawnSync(process.execPath, args, { cwd: REPO_ROOT, stdio: "inherit", env: process.env });
+  if (result.status !== 0) {
+    throw new Error(`post-evidence.mjs exited ${result.status ?? 1}; cannot claim verified without the GitHub comment`);
+  }
+}
+
+function cmdPublish(options) {
+  const runId = options.run ?? currentRunId();
+  if (runId === null) throw new Error("publish needs --run <id> (or a current run)");
+  publishEvidence(runId, options);
 }
 
 async function main() {
@@ -949,6 +1002,9 @@ async function main() {
     }
     case "stop":
       await cmdStop(options);
+      break;
+    case "publish":
+      cmdPublish(options);
       break;
     case "-h":
     case "--help":
