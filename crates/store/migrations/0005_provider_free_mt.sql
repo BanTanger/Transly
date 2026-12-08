@@ -103,7 +103,11 @@ INSERT INTO provider_profile (
 	'2026-12-08T00:00:00.000Z'
 );
 
+-- Only a database that has not selected a provider adopts the seeded engine;
+-- an operator who already picked one keeps it. A fresh install starts with a
+-- NULL selection, so it lands on a working engine with no setup.
 UPDATE settings
 SET default_provider_profile_id = '019ba100-0000-7000-8000-00000000b001',
     revision = revision + 1
-WHERE id = 1;
+WHERE id = 1
+  AND default_provider_profile_id IS NULL;
