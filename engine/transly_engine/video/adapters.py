@@ -7,9 +7,9 @@ adapter is lazy: ``yt_dlp`` is imported only inside the extractor call and
 probes a link never imports the downloader. A missing binary or dependency is a
 :class:`DependencyError` (a classified pause), never a fabricated success.
 
-Real sites, the yt-dlp network path and the real download loop are
-``NOT VERIFIED`` here; the unit tests exercise the missing-tool classification
-and the public-network gate, not a live fetch.
+Real sites are ``NOT VERIFIED`` here. The tests exercise the missing-tool
+classification, the public-network gate, and the generic extractor against a
+loopback server that serves one media file; no live site is fetched.
 """
 
 from __future__ import annotations
@@ -327,6 +327,12 @@ def _classify_ytdlp(error: BaseException) -> MediaError:
         # A known-unavailable video is a deterministic extraction outcome, not
         # a network failure and not a login wall.
         return MediaError(VideoLinkError.EXTRACTION_FAILED, detail="video unavailable")
+    if "unsupported url" in text:
+        # The request succeeded and the response held nothing playable (a page
+        # instead of a media file). Checked before the network markers because
+        # yt-dlp reports it as a ``DownloadError`` and quotes the URL, whose
+        # own text must never decide the code.
+        return MediaError(VideoLinkError.EXTRACTION_FAILED, detail="unsupported url")
     if any(marker in text for marker in _LOGIN_MARKERS):
         return MediaError(VideoLinkError.LOGIN_REQUIRED, detail="login required")
     if "429" in text or "rate limited" in text or "rate-limited" in text or "too many requests" in text:

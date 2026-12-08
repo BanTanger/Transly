@@ -27,6 +27,29 @@ describe("composer link classification", () => {
     expect(linkTargetOf("https://m.youtube.com/watch?v=dQw4w9WgXcQ")).toBe("video");
   });
 
+  it("routes a direct media file to the video pipeline", () => {
+    expect(linkTargetOf("https://cdn.example.com/clips/movie.mp4")).toBe("video");
+    expect(linkTargetOf("https://cdn.example.com/hls/index.M3U8?token=abc")).toBe("video");
+    expect(linkTargetOf("https://cdn.example.com/audio/interview.mp3")).toBe("video");
+  });
+
+  it("routes a media file named by a query parameter to the video pipeline", () => {
+    // A CDN script path: the extension lives in `file`, and `acctoken` is the
+    // only thing that makes the link resolve, so the query must survive.
+    expect(
+      linkTargetOf(
+        "https://us-cdn05-prem.boomio-cdn.com/remote_control.php?file=movie.mp4&acctoken=secret",
+      ),
+    ).toBe("video");
+  });
+
+  it("keeps a page link with query parameters on the page pipeline", () => {
+    expect(linkTargetOf("https://example.com/post?utm_source=feed&utm_medium=rss")).toBe("web");
+    expect(linkTargetOf("https://example.com/download?file=notes.pdf")).toBe("web");
+    // The extension must be the last suffix: a page about the file is a page.
+    expect(linkTargetOf("https://example.com/page.mp4.html")).toBe("web");
+  });
+
   it("routes every other http(s) URL to the page pipeline", () => {
     expect(linkTargetOf("https://example.com/slow-mornings")).toBe("web");
     expect(linkTargetOf("http://127.0.0.1:8080/a")).toBe("web");
