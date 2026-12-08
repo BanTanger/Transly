@@ -191,7 +191,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item $installer.FullName (Join-Path "dist" $installer.Name)
           Copy-Item "artifacts/package-manifest-A.json" (Join-Path "dist" "Transly_$($env:VERSION)_x64.manifest.json")
-          Get-ChildItem dist -File | ForEach-Object {
+          $assets = Get-ChildItem dist -File | Where-Object { $_.Name -ne "SHA256SUMS-windows.txt" }
+          $assets | ForEach-Object {
             $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
             "$hash  $($_.Name)"
           } | Out-File -Encoding ascii dist\SHA256SUMS-windows.txt
@@ -295,7 +296,8 @@ jobs:
           # the release actually carries; the digest is unchanged.
           jq --arg name "Transly_${VERSION}_aarch64.app.zip" '.artifact_name = $name' \
             artifacts/package-manifest-A.json > "dist/Transly_${VERSION}_aarch64.manifest.json"
-          (cd dist && shasum -a 256 * > SHA256SUMS-macos.txt)
+          # Hash only the assets, never the checksum file itself.
+          (cd dist && ls -1 | grep -v '^SHA256SUMS-macos.txt$' | while read -r asset; do shasum -a 256 "$asset"; done > SHA256SUMS-macos.txt)
           cat dist/SHA256SUMS-macos.txt
 
       - name: Keep the app archive artifact
