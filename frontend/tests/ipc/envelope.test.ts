@@ -73,6 +73,37 @@ describe("Result envelope", () => {
     });
     expect(() => unwrap(future)).toThrow(IpcCallError);
     expect((future as { error: { code: string } }).error.code).toBe("FUTURE_CODE");
+
+    // Rust names the failed package checks in `detail`; it must reach the caller.
+    const detailed = parseResult<never>({
+      schema_version: 1,
+      ok: false,
+      error: {
+        code: "INVALID_ARGUMENT",
+        message_key: "update.incompatible_package",
+        retryable: false,
+        detail: "schema: readable 1-1 does not cover the current database 5",
+      },
+    });
+    let refusal: unknown;
+    try {
+      unwrap(detailed);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toBeInstanceOf(IpcCallError);
+    expect((refusal as IpcCallError).detail).toBe(
+      "schema: readable 1-1 does not cover the current database 5",
+    );
+
+    // An unknown detail shape must not invalidate an otherwise usable failure.
+    const oddDetail = parseResult<never>({
+      schema_version: 1,
+      ok: false,
+      error: { code: "INTERNAL_ERROR", message_key: "error.internal", retryable: false, detail: 7 },
+    });
+    expect(oddDetail.ok).toBe(false);
+    expect((oddDetail as { error: { detail?: unknown } }).error.detail).toBeUndefined();
   });
 
   it("rejects data that fails its contract guard", () => {

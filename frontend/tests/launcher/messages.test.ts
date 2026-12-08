@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { messageText } from "../../src/app/messages";
+import { errorText, messageText } from "../../src/app/messages";
+import { IpcCallError } from "../../src/ipc/envelope";
 
 describe("messageText", () => {
   it("renders the frozen stage key that a failed Job stores", () => {
@@ -34,5 +35,32 @@ describe("messageText", () => {
     expect(messageText("error.srt_file_unreadable", "SOURCE_UNAVAILABLE")).toBe(
       "无法读取这个 SRT 文件",
     );
+  });
+});
+
+describe("errorText", () => {
+  it("appends the failed-check detail Rust reports", () => {
+    const reason = new IpcCallError({
+      code: "INVALID_ARGUMENT",
+      message_key: "update.incompatible_package",
+      retryable: false,
+      detail: "schema: readable 1-1 does not cover the current database 5",
+    });
+
+    expect(errorText(reason, "更新失败")).toBe(
+      "新版本与当前数据不兼容，已停止更新。"
+        + "（schema: readable 1-1 does not cover the current database 5）",
+    );
+  });
+
+  it("keeps the plain copy when the failure has no detail", () => {
+    const reason = new IpcCallError({
+      code: "SOURCE_UNAVAILABLE",
+      message_key: "update.network",
+      retryable: true,
+    });
+
+    expect(errorText(reason, "更新失败")).toBe("网络不可用，稍后重试。");
+    expect(errorText(new Error("not an IPC failure"), "更新失败")).toBe("更新失败");
   });
 });

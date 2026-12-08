@@ -302,7 +302,11 @@ def check_forbidden(bundle_root: Path, resources: Path, report: Report) -> None:
 
 
 def check_manifest(
-    resources: Path, report: Report, *, expected_commit: str | None = None
+    resources: Path,
+    repo_root: Path,
+    report: Report,
+    *,
+    expected_commit: str | None = None,
 ) -> dict | None:
     try:
         document = read_manifest(resources)
@@ -395,6 +399,16 @@ def check_manifest(
         and low <= schema <= high,
         "build-manifest schema versions are inconsistent",
     )
+    try:
+        store_schema = build.data_schema_version(repo_root)
+    except build.BuildError as error:
+        report.fail(f"cannot derive the store schema this package updates: {error}")
+    else:
+        report.require(
+            schema == store_schema,
+            f"build-manifest data_schema_version {schema!r} != store schema "
+            f"{store_schema} for this checkout; an updater would refuse it",
+        )
     if re.search(r'"(?:/[A-Za-z]|[A-Za-z]:\\\\)', json.dumps(document, ensure_ascii=False)):
         report.fail("build-manifest contains a local absolute path")
     floor = MINIMUM_OS_SCHEMA[platform_name]
@@ -555,7 +569,7 @@ def check_resources(
                 any(internal.iterdir()),
                 "engine _internal is empty",
             )
-    document = check_manifest(resources, report, expected_commit=expected_commit)
+    document = check_manifest(resources, repo_root, report, expected_commit=expected_commit)
     if document is not None:
         check_runtime(resources, document, report)
         measured = document.get("minimum_os_measured")
