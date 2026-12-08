@@ -367,12 +367,12 @@ async function main() {
     const startLuma = windowLuma(startShot);
     record("L4 painted", startLuma !== null && startLuma > 5, `luma=${startLuma}`);
     const startDump = dumpAx("launcher-start");
-    const modes = ["字幕", "音频", "链接", "语音", "屏幕", "视频"];
+    const modes = ["字幕", "音频", "链接", "图片", "语音", "屏幕", "视频"];
     const missingModes = modes.filter((mode) => !startDump.includes(mode));
     record(
-      "L4a six modes",
+      "L4a seven modes",
       startDump.includes("要翻什么") && missingModes.length === 0,
-      missingModes.length === 0 ? "six mode chips visible" : `missing ${missingModes.join(",")}`,
+      missingModes.length === 0 ? "seven mode chips visible" : `missing ${missingModes.join(",")}`,
     );
 
     // Recording starts after the app is up: an avfoundation capture taken first

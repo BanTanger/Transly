@@ -27,6 +27,18 @@ describe("composer link classification", () => {
     expect(linkTargetOf("https://m.youtube.com/watch?v=dQw4w9WgXcQ")).toBe("video");
   });
 
+
+  it("routes a direct image file to the image pipeline", () => {
+    expect(linkTargetOf("https://cdn.example.com/shots/page.png")).toBe("image");
+    expect(linkTargetOf("https://cdn.example.com/art/cover.JPEG?token=1")).toBe("image");
+    expect(linkTargetOf("https://cdn.example.com/x.webp")).toBe("image");
+    expect(linkTargetOf("https://cdn.example.com/remote.php?file=scan.gif&sig=ab")).toBe("image");
+  });
+
+  it("keeps a page about an image file on the page pipeline", () => {
+    expect(linkTargetOf("https://example.com/page.png.html")).toBe("web");
+  });
+
   it("routes a direct media file to the video pipeline", () => {
     expect(linkTargetOf("https://cdn.example.com/clips/movie.mp4")).toBe("video");
     expect(linkTargetOf("https://cdn.example.com/hls/index.M3U8?token=abc")).toBe("video");

@@ -519,6 +519,35 @@ describe("launcher surface", () => {
     unmount();
   });
 
+  it("sends a pasted image link to create_image_job instead of the page pipeline", async () => {
+    const url = "https://cdn.example.com/shots/page.png";
+    const { transport, root, unmount } = mount(
+      (t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+        t.on("create_image_job", () =>
+          ok(makeJobSummary({ id: JOB_ID, pipeline: "capture", stage: "detect_text" })),
+        );
+        scriptReadHandlers(t);
+      },
+      { sources: true },
+    );
+
+    const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
+    textarea.value = url;
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+
+    await expect
+      .poll(() => transport.calls.some((call) => call.command === "create_image_job"))
+      .toBe(true);
+    const call = transport.calls.find((entry) => entry.command === "create_image_job");
+    if (call === undefined) throw new Error("create_image_job was not called");
+    expect(call.args["image_path"]).toBe(url);
+    expect(transport.calls.some((entry) => entry.command === "create_web_job")).toBe(false);
+    expect(transport.calls.some((entry) => entry.command === "create_text_job")).toBe(false);
+    expect(textarea.value).toBe("");
+    unmount();
+  });
+
   it("sends every other pasted link to the page pipeline", async () => {
     const { transport, root, unmount } = mount(
       (t) => {

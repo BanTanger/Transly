@@ -64,7 +64,7 @@ export interface LauncherMountContext extends MountContext {
   readonly overlays?: readonly OverlaySpec[];
 }
 
-type ModeId = "subtitle" | "audio" | "link" | "speech" | "screen" | "video";
+type ModeId = "subtitle" | "audio" | "link" | "image" | "speech" | "screen" | "video";
 
 /** `view` decides home vs workspace; only one is ever visible. */
 type View = "home" | "workspace";
@@ -81,6 +81,7 @@ const MODES: readonly ModeSpec[] = [
   { id: "subtitle", label: "字幕" },
   { id: "audio", label: "音频" },
   { id: "link", label: "链接" },
+  { id: "image", label: "图片" },
   { id: "speech", label: "语音" },
   { id: "screen", label: "屏幕" },
   { id: "video", label: "视频" },
@@ -95,6 +96,7 @@ const MODE_PIPELINE: Record<ModeId, Pipeline> = {
   subtitle: "subtitle",
   audio: "audio",
   link: "web_link",
+  image: "capture",
   speech: "speech",
   screen: "capture",
   video: "video_link",
@@ -137,9 +139,9 @@ const KIND_MODE: Partial<Record<DocumentKind, ModeId>> = {
   web: "link",
   speech: "speech",
   video: "video",
-  image: "screen",
-  comic: "screen",
-  pdf: "screen",
+  image: "image",
+  comic: "image",
+  pdf: "image",
   text: "link",
 };
 
@@ -156,6 +158,8 @@ const ICON_PATHS = {
     '<rect x="6" y="2.4" width="4" height="7" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 008.4 0M8 12v1.8"/>',
   screen:
     '<rect x="1.8" y="2.8" width="12.4" height="9" rx="1.6"/><path d="M5.6 14h4.8M8 11.8V14"/>',
+  image:
+    '<rect x="1.8" y="3" width="12.4" height="10" rx="1.6"/><circle cx="5.6" cy="6.4" r="1.2"/><path d="M2.4 12.2l3.4-3.4 2.2 2.2 2.8-3.6 2.8 4.8"/>',
   video: '<rect x="1.8" y="3.4" width="9.2" height="9.2" rx="2"/><path d="M11 7l3.2-1.8v5.6L11 9z"/>',
   pause: '<path d="M6 3.5v9M10 3.5v9"/>',
   play: '<path d="M5.5 3.2l7.2 4.8-7.2 4.8z"/>',
@@ -179,6 +183,7 @@ const MODE_ICON_NAME: Record<ModeId, IconName> = {
   subtitle: "captions",
   audio: "audio",
   link: "link",
+  image: "image",
   speech: "speech",
   screen: "screen",
   video: "video",
@@ -194,6 +199,7 @@ const BACKED_BY_SOURCES: ReadonlySet<ModeId> = new Set<ModeId>([
   "subtitle",
   "audio",
   "link",
+  "image",
   "screen",
   "video",
 ]);
@@ -222,7 +228,7 @@ const FEATURE_GROUPS: readonly { readonly title: string; readonly items: readonl
       { label: "网页链接", detail: "抓取正文并翻译。", status: "ready" },
       { label: "语音", detail: "系统声音或麦克风转写。", status: "ready" },
       { label: "截图 OCR", detail: "框选屏幕区域，识别文字后翻译。", status: "ready" },
-      { label: "图片 / 漫画 OCR", detail: "本地图片或漫画页面，识别后翻译。", status: "ready" },
+      { label: "图片 / 漫画 OCR", detail: "本地图片、图片链接或漫画页面，识别后翻译。", status: "ready" },
       { label: "PDF", detail: "页面渲染、OCR，再翻译。", status: "ready" },
     ],
   },
@@ -420,7 +426,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   headerActions.append(barButton, historyButton, railToggle, settingsButton);
   header.append(titlebarLabel, headerActions);
 
-  // --- home surface: centered hero + composer, six modes, task list, hints ---
+  // --- home surface: centered hero + composer, seven modes, task list, hints ---
   const homeView = element("div", "launcher-home");
   const hero = element("div", "launcher-hero");
   const heading = element("h1", "launcher-title", "要翻什么？");
@@ -457,7 +463,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     element("span", "launcher-drop-hint-detail", "SRT · 音频 · 视频 · 图片 · PDF · 链接 · 文本"),
   );
 
-  // --- six mode chips, one row ---
+  // --- seven mode chips, one row ---
   const modes = element("div", "launcher-modes");
   modes.setAttribute("role", "group");
   modes.setAttribute("aria-label", "输入来源");
@@ -513,7 +519,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
 
   const pendingPath: Partial<Record<ModeId, string>> = {};
-  let pendingScreen: { kind: "image" | "pdf"; path: string } | null = null;
+  /** Local image or PDF chosen in 图片 mode; URL field clears this. */
+  let pendingImage: { kind: "image" | "pdf"; path: string } | null = null;
 
   // --- mode panels (one open at a time in the workspace center) ---
   const subtitlePanel = element("section", "launcher-mode-panel");
@@ -633,6 +640,46 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     );
   }
 
+  const imagePanel = element("section", "launcher-mode-panel");
+  imagePanel.dataset["mode"] = "image";
+  imagePanel.setAttribute("data-testid", "mode-panel-image");
+  imagePanel.hidden = true;
+  const imageUrl = element("input", "launcher-input-field launcher-url");
+  imageUrl.type = "url";
+  imageUrl.placeholder = "粘贴图片链接（.png / .jpg / .webp …）";
+  imageUrl.setAttribute("data-testid", "image-url");
+  imageUrl.setAttribute("aria-label", "图片链接");
+  const imagePick = element("button", "launcher-ghost", "选择本地图片");
+  imagePick.type = "button";
+  imagePick.setAttribute("data-testid", "image-pick");
+  const imagePdfPick = element("button", "launcher-ghost", "选择 PDF");
+  imagePdfPick.type = "button";
+  imagePdfPick.setAttribute("data-testid", "image-pdf-pick");
+  const imageSource = element("span", "launcher-note");
+  imageSource.setAttribute("data-testid", "image-source");
+  const imagePickRow = element("div", "launcher-row");
+  imagePickRow.append(imagePick, imagePdfPick, imageSource);
+  const imageError = element("p", "launcher-error");
+  imageError.hidden = true;
+  imageError.setAttribute("data-testid", "image-error");
+  const imageRun = element("button", "launcher-primary", "开始识别");
+  imageRun.type = "button";
+  imageRun.setAttribute("data-testid", "image-run");
+  const imageActions = element("div", "launcher-row");
+  imageActions.append(imageRun);
+  imagePanel.append(
+    element("h2", "launcher-section-title", "图片 / 漫画"),
+    element(
+      "p",
+      "launcher-note",
+      "本地图片、图片链接或 PDF：先 OCR 再翻译。需要检测/OCR 模型，可在设置里安装。",
+    ),
+    imageUrl,
+    imagePickRow,
+    imageError,
+    imageActions,
+  );
+
   const screenPanel = element("section", "launcher-mode-panel");
   screenPanel.dataset["mode"] = "screen";
   screenPanel.setAttribute("data-testid", "mode-panel-screen");
@@ -643,30 +690,19 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const screenSelection = element("button", "launcher-ghost", "划词翻译");
   screenSelection.type = "button";
   screenSelection.setAttribute("data-testid", "screen-selection");
-  const screenImage = element("button", "launcher-ghost", "图片/漫画");
-  screenImage.type = "button";
-  screenImage.setAttribute("data-testid", "screen-image");
-  const screenPdf = element("button", "launcher-ghost", "PDF");
-  screenPdf.type = "button";
-  screenPdf.setAttribute("data-testid", "screen-pdf");
   const screenActions = element("div", "launcher-row");
-  screenActions.append(screenShot, screenSelection, screenImage, screenPdf);
+  screenActions.append(screenShot, screenSelection);
   const screenStatus = element("p", "launcher-status");
   screenStatus.setAttribute("data-testid", "screen-status");
   screenStatus.setAttribute("role", "status");
-  const screenRun = element("button", "launcher-primary", "开始翻译");
-  screenRun.type = "button";
-  screenRun.setAttribute("data-testid", "screen-run");
-  screenRun.disabled = true;
   screenPanel.append(
-    element("h2", "launcher-section-title", "屏幕 / 截图 OCR"),
+    element("h2", "launcher-section-title", "屏幕"),
     element(
       "p",
       "launcher-note",
-      "截图翻译读取框选区域并做 OCR；图片/漫画同样先识别文字；PDF 走页面渲染。",
+      "截图翻译读取框选区域并做 OCR；划词翻译读取选中文字。图片与 PDF 请用「图片」模式。",
     ),
     screenActions,
-    screenRun,
     screenStatus,
   );
 
@@ -674,6 +710,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     subtitlePanel,
     audioPanel,
     linkPanel,
+    imagePanel,
     videoPanel,
     speechPanel,
     screenPanel,
@@ -729,6 +766,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     subtitlePanel,
     audioPanel,
     linkPanel,
+    imagePanel,
     videoPanel,
     speechPanel,
     screenPanel,
@@ -933,7 +971,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
   overlaySections.forEach((section) => shell.append(section));
 
-  // A local feature sheet: the six modes are visible on the home surface, but
+  // A local feature sheet: the seven modes are visible on the home surface, but
   // implemented backend capabilities without an entry point need one honest
   // place. Cmd+P opens it; it never pretends a gap is wired.
   const featuresSection = element("section", "launcher-overlay launcher-features");
@@ -1868,9 +1906,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       const target = linkTargetOf(text);
       if (target !== "text" && sources !== undefined) {
         // A Job fixes its pipeline at creation, so a pasted link is routed
-        // here: a video site opens the video pipeline, every other http(s)
-        // URL the page pipeline. The old composer sent both to text and the
-        // "translation" came back as the link itself.
+        // here: image URLs open OCR, video sites open the video pipeline, and
+        // every other http(s) URL the page pipeline.
         const url = text.trim();
         const request = {
           client_request_id: newId(),
@@ -1878,9 +1915,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
           options: { target_lang: activeTargetLang() },
         };
         const summary =
-          target === "video"
-            ? await sources.createVideoJob({ ...request, url, media_path: null })
-            : await sources.createWebJob({ ...request, url });
+          target === "image"
+            ? await sources.createImageJob({ ...request, image_path: url })
+            : target === "video"
+              ? await sources.createVideoJob({ ...request, url, media_path: null })
+              : await sources.createWebJob({ ...request, url });
         textarea.value = "";
         await startJob(summary);
       } else {
@@ -2082,30 +2121,54 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     }
   }
 
-  async function onScreenFile(kind: "image" | "pdf"): Promise<void> {
+  function showImageError(message: string): void {
+    imageError.hidden = false;
+    imageError.textContent = message;
+  }
+
+  async function onImagePick(kind: "image" | "pdf"): Promise<void> {
     if (sources === undefined) return;
-    const label = kind === "image" ? "图片/漫画文件" : "PDF 文件";
-    screenStatus.textContent = `正在选择${label}…`;
+    const button = kind === "image" ? imagePick : imagePdfPick;
+    button.disabled = true;
     try {
       const path = await sources.pick(kind);
-      if (path === null) {
-        screenStatus.textContent = `还没有选择${label}。`;
-        return;
-      }
-      pendingScreen = { kind, path };
-      screenRun.disabled = false;
-      screenStatus.textContent = `已选择 ${fileName(path)}，确认后开始识别与翻译。`;
+      if (path === null) return;
+      pendingImage = { kind, path };
+      imageUrl.value = "";
+      imageSource.textContent = `已选择：${fileName(path)}`;
+      imageError.hidden = true;
     } catch (error) {
-      screenStatus.textContent = `未能打开文件选择：${errorText(error)}`;
+      showImageError(`未能打开文件选择：${errorText(error)}`);
+    } finally {
+      button.disabled = false;
     }
   }
 
-  async function onScreenSubmit(): Promise<void> {
-    if (sources === undefined || pendingScreen === null) return;
-    const { kind, path } = pendingScreen;
-    const label = kind === "image" ? "图片/漫画" : "PDF";
-    screenRun.disabled = true;
-    screenStatus.textContent = `正在创建${label}任务…`;
+  function onImageUrlInput(): void {
+    pendingImage = null;
+    imageSource.textContent = "";
+    imageError.hidden = true;
+  }
+
+  async function onImageRun(): Promise<void> {
+    if (sources === undefined) return;
+    const url = imageUrl.value.trim();
+    if (pendingImage === null && url === "") {
+      showImageError("粘贴图片链接，或选择本地图片 / PDF。");
+      return;
+    }
+    if (pendingImage === null) {
+      const lower = url.toLowerCase();
+      if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+        showImageError("图片链接需要以 http:// 或 https:// 开头。");
+        return;
+      }
+      if (linkTargetOf(url) !== "image") {
+        showImageError("请粘贴直接图片链接（如 .png / .jpg / .webp），网页请用「链接」模式。");
+        return;
+      }
+    }
+    imageRun.disabled = true;
     try {
       const request = {
         client_request_id: newId(),
@@ -2113,15 +2176,20 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         options: { target_lang: activeTargetLang() },
       };
       const summary =
-        kind === "image"
-          ? await sources.createImageJob({ ...request, image_path: path })
-          : await sources.createPdfJob({ ...request, pdf_path: path });
+        pendingImage === null
+          ? await sources.createImageJob({ ...request, image_path: url })
+          : pendingImage.kind === "image"
+            ? await sources.createImageJob({ ...request, image_path: pendingImage.path })
+            : await sources.createPdfJob({ ...request, pdf_path: pendingImage.path });
       await startJob(summary);
-      pendingScreen = null;
-      screenStatus.textContent = "";
+      imageUrl.value = "";
+      pendingImage = null;
+      imageSource.textContent = "";
+      imageError.hidden = true;
     } catch (error) {
-      screenStatus.textContent = `未能创建${label}任务：${errorText(error)}`;
-      screenRun.disabled = false;
+      showImageError(`未能创建图片任务：${errorText(error)}`);
+    } finally {
+      imageRun.disabled = false;
     }
   }
 
@@ -2578,9 +2646,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   };
   const screenShotListener = () => void onScreen("screenshot", "截图翻译");
   const screenSelectionListener = () => void onScreen("selection", "划词翻译");
-  const screenImageListener = () => void onScreenFile("image");
-  const screenPdfListener = () => void onScreenFile("pdf");
-  const screenRunListener = () => void onScreenSubmit();
+  const imagePickListener = () => void onImagePick("image");
+  const imagePdfPickListener = () => void onImagePick("pdf");
+  const imageRunListener = () => void onImageRun();
+  const imageUrlListener = () => onImageUrlInput();
   const subtitlePickListener = () => void onPickFile("subtitle");
   const subtitleRunListener = () => void onSubmitFileJob("subtitle");
   const audioPickListener = () => void onPickFile("audio");
@@ -2628,9 +2697,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   linkUrl.addEventListener("input", linkUrlListener);
   screenShot.addEventListener("click", screenShotListener);
   screenSelection.addEventListener("click", screenSelectionListener);
-  screenImage.addEventListener("click", screenImageListener);
-  screenPdf.addEventListener("click", screenPdfListener);
-  screenRun.addEventListener("click", screenRunListener);
+  imagePick.addEventListener("click", imagePickListener);
+  imagePdfPick.addEventListener("click", imagePdfPickListener);
+  imageRun.addEventListener("click", imageRunListener);
+  imageUrl.addEventListener("input", imageUrlListener);
   subtitleFile.pick.addEventListener("click", subtitlePickListener);
   subtitleRun.addEventListener("click", subtitleRunListener);
   audioFile.pick.addEventListener("click", audioPickListener);
@@ -2680,9 +2750,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => linkUrl.removeEventListener("input", linkUrlListener),
     () => screenShot.removeEventListener("click", screenShotListener),
     () => screenSelection.removeEventListener("click", screenSelectionListener),
-    () => screenImage.removeEventListener("click", screenImageListener),
-    () => screenPdf.removeEventListener("click", screenPdfListener),
-    () => screenRun.removeEventListener("click", screenRunListener),
+    () => imagePick.removeEventListener("click", imagePickListener),
+    () => imagePdfPick.removeEventListener("click", imagePdfPickListener),
+    () => imageRun.removeEventListener("click", imageRunListener),
+    () => imageUrl.removeEventListener("input", imageUrlListener),
     () => subtitleFile.pick.removeEventListener("click", subtitlePickListener),
     () => subtitleRun.removeEventListener("click", subtitleRunListener),
     () => audioFile.pick.removeEventListener("click", audioPickListener),

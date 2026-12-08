@@ -412,7 +412,7 @@
   text-align: left;
 }
 
-/* ---- six modes, one centered row ---- */
+/* ---- seven modes, one centered wrapping row ---- */
 
 .launcher-modes {
   display: flex;
