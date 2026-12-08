@@ -216,9 +216,10 @@ jobs:
   macos:
     needs: prepare
     if: needs.prepare.outputs.skip != 'true'
-    # macos-14 is the arm64 runner; the packager rejects cross-architecture
+    # macos-15 is the arm64 runner; the packager rejects cross-architecture
     # builds, so pinning this image is what keeps the macOS asset arm64.
-    runs-on: macos-14
+    # macos-14 is retired on this account and is cancelled before assignment.
+    runs-on: macos-15
     timeout-minutes: 120
     env:
       LLAMA_CPP_TAG: b8360
