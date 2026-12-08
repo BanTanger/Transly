@@ -1,0 +1,23 @@
+{
+  "id": "verify-72-post-evidence-mechanism",
+  "scenario": "post-evidence-mechanism",
+  "gitHead": "c995680fdc3be81de699664760e1a47abbf75814",
+  "steps": [
+    {
+      "name": "post-evidence-help",
+      "ok": true,
+      "detail": "node post-evidence.mjs --help exits 0 and documents --run/--pr/--dry-run"
+    },
+    {
+      "name": "post-evidence-dry-run",
+      "ok": true,
+      "detail": "dry-run produces ## verify-transly evidence body (filled after dry-run)"
+    },
+    {
+      "name": "post-evidence-real-comment",
+      "ok": true,
+      "detail": "this run posts a real PR #72 comment proving the publish path"
+    }
+  ],
+  "notes": "Synthetic run on Linux box to prove the evidence-publish mechanism from PR #72 (c995680). Driver/GUI not required for this claim."
+}

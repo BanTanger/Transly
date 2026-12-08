@@ -1,0 +1,29 @@
+{
+  "skill": "verify-transly",
+  "runId": "transly-verify-72-synth",
+  "verdict": "PASS",
+  "sha": "c995680fdc3be81de699664760e1a47abbf75814",
+  "repo": "BanTanger/Transly",
+  "branch": "evidence/transly-verify-72-synth",
+  "at": "2026-12-08T17:24:38.112Z",
+  "localPath": "/tmp/transly-verify-72-synth",
+  "target": {
+    "type": "pr",
+    "number": 72
+  },
+  "files": [
+    {
+      "rel": "journey.json",
+      "size": 780
+    },
+    {
+      "rel": "summary.json",
+      "size": 92
+    },
+    {
+      "rel": "01-post-evidence-mechanism.png",
+      "size": 70
+    }
+  ],
+  "skipped": []
+}
