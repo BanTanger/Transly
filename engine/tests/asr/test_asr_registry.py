@@ -186,5 +186,8 @@ def test_fixture_env_var_alone_does_not_enable_the_seam(monkeypatch, tmp_path):
     monkeypatch.setenv("TRANSLY_MODEL_ASSETS", "/nonexistent-models")
     configure_test_fixtures(None)
     dispatcher = build_dispatcher()
-    with pytest.raises(CapabilityUnavailable):
+    # Missing weights are now a classified CapabilityFailure (RT_*), not a bare
+    # CapabilityUnavailable — still never a fabricated success.
+    with pytest.raises(CapabilityFailure) as raised:
         dispatcher.dispatch(asr_context("transcribe", media_path=ZH, source_lang="zh"))
+    assert raised.value.domain_code.startswith("RT_MISSING_")
