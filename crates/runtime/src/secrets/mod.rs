@@ -57,6 +57,13 @@ impl SecretRef {
         Self::provider(profile_id)
     }
 
+    /// The update-check credential: a read-only GitHub token for the release
+    /// feed. It never names a provider and never reaches a model call, so it
+    /// keeps its own account name in the same OS store.
+    pub fn update_token() -> Self {
+        Self("update/github".to_owned())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

@@ -25,6 +25,7 @@ pub mod tray;
 mod pasteboard;
 #[cfg(target_os = "macos")]
 mod trackpad;
+mod update;
 
 pub use bootstrap::{
     BootstrapError, BootstrapStatus, BuildManifest, DesktopRuntime, PackageLayout,
@@ -95,7 +96,12 @@ pub fn run() {
             speech_window::speech_bar_save_position,
             speech_window::speech_bar_pick_srt,
             dialogs::desktop_pick_source,
-            dialogs::desktop_save_export
+            dialogs::desktop_save_export,
+            update::update_token_status,
+            update::update_set_token,
+            update::update_clear_token,
+            update::update_check,
+            update::update_open_release
         ])
         .setup(|app| {
             // §6 diagnostics must be live before bootstrap and any other

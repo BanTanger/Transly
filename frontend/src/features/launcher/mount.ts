@@ -388,6 +388,14 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   titlebarLabel.title = "返回首页";
   titlebarLabel.append(element("span", "launcher-appname", "Transly 译界"));
   const headerActions = element("div", "launcher-actions");
+  // The update notice lives beside the header actions and appears only after a
+  // check found a newer release. It is a notice, not an installer: the click
+  // opens the Releases page and the user replaces the one installed app.
+  const updateNotice = element("button", "launcher-update");
+  updateNotice.type = "button";
+  updateNotice.hidden = true;
+  updateNotice.setAttribute("data-testid", "launcher-update");
+  updateNotice.title = "打开 Releases 页面下载新版本，覆盖当前 Transly，不要保留旧版本";
   const barButton = element("button", "launcher-icon-button");
   barButton.type = "button";
   barButton.setAttribute("data-testid", "launcher-subtitle-bar");
@@ -416,7 +424,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   settingsButton.setAttribute("aria-label", "设置");
   settingsButton.title = "设置（⌘,）";
   settingsButton.append(icon("sliders"));
-  headerActions.append(barButton, historyButton, railToggle, settingsButton);
+  headerActions.append(updateNotice, barButton, historyButton, railToggle, settingsButton);
   header.append(titlebarLabel, headerActions);
 
   // --- home surface: centered hero + composer, six modes, task list, hints ---
@@ -2429,6 +2437,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       /* a failed open leaves the launcher view as it was */
     });
   };
+  const updateListener = () => {
+    void context.update?.openRelease().catch(() => {
+      /* no browser, or the fixed URL could not be opened */
+    });
+  };
   const historyListener = () => toggleOverlay("history");
   const jobErrorListener = () => {
     if (jobProjection === null) return;
@@ -2502,6 +2515,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   titlebarLabel.addEventListener("click", titleListener);
   titlebarLabel.addEventListener("keydown", titleKeyListener);
   barButton.addEventListener("click", barListener);
+  updateNotice.addEventListener("click", updateListener);
   historyButton.addEventListener("click", historyListener);
   jobError.addEventListener("click", jobErrorListener);
   jobErrorDetail.addEventListener("click", jobErrorDetailListener);
@@ -2550,6 +2564,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => titlebarLabel.removeEventListener("click", titleListener),
     () => titlebarLabel.removeEventListener("keydown", titleKeyListener),
     () => barButton.removeEventListener("click", barListener),
+    () => updateNotice.removeEventListener("click", updateListener),
     () => historyButton.removeEventListener("click", historyListener),
     () => jobError.removeEventListener("click", jobErrorListener),
     () => jobErrorDetail.removeEventListener("click", jobErrorDetailListener),
@@ -3018,6 +3033,28 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (!disposed) void refreshJobs();
   }, 1500);
   disposers.push(() => window.clearInterval(jobsTimer));
+
+  // One check per launch, and only once a token exists: without it the feed
+  // answers 404 for the private repository, so the notice simply stays absent.
+  void (async () => {
+    const update = context.update;
+    if (update === undefined) return;
+    try {
+      const status = await update.status();
+      if (disposed || !status.has_token) return;
+      const report = await update.check();
+      if (disposed || !report.update_available) return;
+      updateNotice.textContent = `新版本 ${report.latest_version}`;
+      updateNotice.setAttribute(
+        "aria-label",
+        `新版本 ${report.latest_version}，打开 Releases 页面下载`,
+      );
+      updateNotice.hidden = false;
+    } catch {
+      // Offline, an invalid token or no published release: no notice, no error
+      // banner. The preferences surface owns the actionable message.
+    }
+  })();
 
   render();
   growInput();

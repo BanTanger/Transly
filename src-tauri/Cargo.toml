@@ -21,6 +21,7 @@ transly-runtime = { path = "../crates/runtime" }
 transly-store = { path = "../crates/store" }
 serde.workspace = true
 serde_json.workspace = true
+reqwest.workspace = true
 uuid.workspace = true
 sha2.workspace = true
 chrono.workspace = true

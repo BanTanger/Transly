@@ -20,6 +20,7 @@ import { createSettingsClient } from "../ipc/settings-client";
 import { createSourceClient } from "../ipc/source-client";
 import { createDocumentEditClient } from "../ipc/document-edit-client";
 import { createSpeechClient } from "../ipc/speech-client";
+import { createUpdateClient } from "../ipc/update-client";
 import type { IpcChannel, IpcTransport } from "../ipc/subscription";
 import backup from "../features/backup/mount";
 import { createModelsClient } from "../ipc/models-client";
@@ -59,6 +60,11 @@ const DIRECT_COMMANDS: ReadonlySet<string> = new Set([
   "tray_status",
   "quick_result_trigger",
   "quick_result_close_window",
+  "update_token_status",
+  "update_set_token",
+  "update_clear_token",
+  "update_check",
+  "update_open_release",
   "speech_bar_open",
   "speech_bar_close",
   "speech_bar_open_region",
@@ -114,6 +120,7 @@ export async function startHost(
   const portable = createPortableClient(transport);
   const backupClient = createBackupClient(transport);
   const speechClient = createSpeechClient(transport);
+  const updateClient = createUpdateClient(transport);
   const sources = createSourceClient(transport);
   const edits = createDocumentEditClient(transport);
   const saveExport = createExportSaveClient();
@@ -210,6 +217,7 @@ export async function startHost(
     saveExport,
     speechRoot: speechSlot ?? undefined,
     edits,
+    update: updateClient,
   };
   registry.mountAll(context);
   return {

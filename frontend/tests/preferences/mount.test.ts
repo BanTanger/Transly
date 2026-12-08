@@ -5,10 +5,12 @@ import type { MountContext } from "../../src/app/mount-contract";
 import type { Settings } from "../../src/generated/types";
 import type { SettingsClient } from "../../src/ipc/settings-client";
 import { defaultSettings } from "../contracts/default-settings.generated";
+import type { UpdateClient } from "../../src/ipc/update-client";
 
 function context(
   get: SettingsClient["get"],
   set: SettingsClient["set"],
+  update?: UpdateClient,
 ): MountContext {
   const ipc = {
     call: async () => {
@@ -38,6 +40,7 @@ function context(
     openPreferences: async () => {},
     windowLabel: "preferences",
     title: "Transly",
+    ...(update === undefined ? {} : { update }),
   };
 }
 
@@ -75,6 +78,32 @@ describe("preferences surface", () => {
     expect(set).toHaveBeenCalledTimes(1);
     expect(set.mock.calls[0]![0]!.theme).toBe("liquid");
 
+    unmount();
+  });
+
+  it("shows the version block in 通用 when the update client is wired", async () => {
+    const update: UpdateClient = {
+      status: async () => ({ current_version: "0.1.2", has_token: false }),
+      setToken: async () => ({ has_token: true }),
+      clearToken: async () => ({ has_token: false }),
+      check: async () => {
+        throw new Error("no token, no check");
+      },
+      openRelease: async () => {},
+    };
+    const ctx = context(
+      async () => defaultSettings,
+      async (value) => value,
+      update,
+    );
+    const unmount = mountPreferences(ctx);
+
+    await vi.waitFor(() =>
+      expect(ctx.root.querySelector('[data-testid="update-current"]')?.textContent).toBe("0.1.2"),
+    );
+    expect(ctx.root.querySelector(".prefs-update .prefs-section-title")?.textContent).toBe(
+      "版本更新",
+    );
     unmount();
   });
 

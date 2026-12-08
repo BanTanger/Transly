@@ -10,6 +10,7 @@ import { createGlossaryClient } from "../../src/ipc/glossary-client";
 import { createHistoryClient } from "../../src/ipc/history-client";
 import { createIpc } from "../../src/ipc/adapter";
 import { createSourceClient } from "../../src/ipc/source-client";
+import type { UpdateClient } from "../../src/ipc/update-client";
 import { ok } from "../../src/ipc/envelope";
 import { FakeTransport } from "../ipc/fake-transport";
 import {
@@ -28,6 +29,7 @@ function context(
   settings: SettingsClient,
   overlays?: readonly OverlaySpec[],
   sources?: MountContext["sources"],
+  update?: UpdateClient,
 ): LauncherMountContext {
   const unused = async (): Promise<never> => {
     throw new Error("unused");
@@ -50,6 +52,7 @@ function context(
     title: "Transly",
     ...(overlays === undefined ? {} : { overlays }),
     ...(sources === undefined ? {} : { sources }),
+    ...(update === undefined ? {} : { update }),
   };
 }
 
@@ -62,7 +65,7 @@ interface Harness {
 /** `setup` registers command handlers before the feature mounts and fetches the job list. */
 function mount(
   setup: (transport: FakeTransport) => void,
-  options: { readonly sources?: boolean } = {},
+  options: { readonly sources?: boolean; readonly update?: UpdateClient } = {},
 ): Harness {
   const transport = new FakeTransport();
   setup(transport);
@@ -74,7 +77,9 @@ function mount(
     reset: async () => defaultSettings as Settings,
   };
   const sources = options.sources === true ? createSourceClient(transport) : undefined;
-  const unmount = mountLauncher(context(root, ipc, settings, undefined, sources));
+  const unmount = mountLauncher(
+    context(root, ipc, settings, undefined, sources, options.update),
+  );
   return { transport, root, unmount };
 }
 
@@ -211,6 +216,62 @@ describe("launcher surface", () => {
     query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
     await expect.poll(() => shell.dataset["view"]).toBe("workspace");
     expect(bar.hidden).toBe(true);
+  });
+
+  it("shows the new-version notice only after a token-backed check and opens the release page", async () => {
+    const openRelease = vi.fn(async () => {});
+    const check = vi.fn(async () => ({
+      current_version: "0.1.2",
+      latest_version: "0.1.3",
+      update_available: true,
+      release_url: "https://github.com/BanTanger/Transly/releases/tag/v0.1.3",
+      published_at: null,
+      notes: null,
+    }));
+    const update: UpdateClient = {
+      status: async () => ({ current_version: "0.1.2", has_token: true }),
+      check,
+      setToken: async () => ({ has_token: true }),
+      clearToken: async () => ({ has_token: false }),
+      openRelease,
+    };
+    const { root } = mount(
+      (t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      },
+      { update },
+    );
+
+    const notice = query<HTMLButtonElement>(root, '[data-testid="launcher-update"]');
+    await expect.poll(() => notice.hidden).toBe(false);
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(notice.textContent).toBe("新版本 0.1.3");
+
+    notice.click();
+    expect(openRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays quiet while no read-only feed token is stored", async () => {
+    const check = vi.fn(async () => {
+      throw new Error("a token-less launch must not check");
+    });
+    const update: UpdateClient = {
+      status: async () => ({ current_version: "0.1.2", has_token: false }),
+      check,
+      setToken: async () => ({ has_token: true }),
+      clearToken: async () => ({ has_token: false }),
+      openRelease: async () => {},
+    };
+    const { root } = mount(
+      (t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      },
+      { update },
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(check).not.toHaveBeenCalled();
+    expect(query<HTMLButtonElement>(root, '[data-testid="launcher-update"]').hidden).toBe(true);
   });
 
   it("creates a text job with the exact argument shape and opens the document in the workspace", async () => {

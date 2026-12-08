@@ -13,7 +13,7 @@ Transly 由 Rust 统一管理原生捕获、Python engine 与独立 llama-server
 | 划词 | 默认仅热键触发。可选“选中后显示”默认关闭，仅该模式安装鼠标事件 tap。链路 AX / UIA → 经同意的剪贴板 → 显式区域 OCR | 不为普通热键索要全局输入监听权限。不自动复制密码框，不后台轮询剪贴板 | `research/07-desktop-shell.md` §4–§6、§8；事件 tap 的细节是 [推断] |
 | 打包 | Python 使用 PyInstaller onedir，完整目录进入 `bundle.resources`，不用 `externalBin`。llama-server 与相邻动态库也按完整资源目录打包 | `externalBin` 只复制单文件，会遗失 `_internal`。直接 spawn 后自行管理进程组 | `research/14-packaging.md` §0.2、§2.1–§2.6，优先于 `07` §2.1 的旧建议 |
 | 签名 | macOS ad-hoc，关闭 Hardened Runtime，外层 App 与 engine 加稳定 DR；Windows NSIS per-user，不签名 | 个人自用不引入 Developer ID、公证或 Windows 证书。标识符稳定不等于真机 TCC 持久性已验证 | `research/14-packaging.md` §0.1、§3.2–§3.4 |
-| 更新 | v1 不装 updater 插件，不设后台检查任务，不产出 updater artifacts。版本检查只读取用户选择的新包清单，替换由用户完成 | 不依赖私有仓库认证、更新服务器或自动安装器。程序目录与数据目录分离 | `research/14-packaging.md` §5.3、§6.2 |
+| 更新 | 启动后一次只读检查：Rust 用用户配置的只读 GitHub 令牌查询 Releases latest，仅在头部提示“新版本 x.y.z”并打开发布页；不下载、不安装、不注册 updater 插件、不产出 updater artifacts。替换仍由用户覆盖同一个安装路径完成 | 私有仓库必须带凭据，令牌只存系统钥匙串，不进 WebView、不进日志、不随包分发。不引入更新服务器或自动安装器；程序目录与数据目录分离 | `research/14-packaging.md` §5.3、§6.2 |
 | 数据与诊断 | `appLocalDataDir(com.transly.app)` 为唯一数据根；SQLite 和 Asset 归 `15-data-model.md`；日志仅白名单元数据，无正文与 cookie | Windows 不使用 Roaming 放模型。诊断不保留可恢复正文的内存转储 | `research/14-packaging.md` §6.2；`research/10-browser-cookies.md` §5 |
 
 ## 契约
@@ -526,7 +526,9 @@ Windows cache只删除cache/，不对appCacheDir()根递归清空
 
 ### 手动检查版本与替换程序
 
-1. 在“关于”显示当前版本、build、架构、engine版本与数据schema。用户选择新包旁的 `package-manifest.json` 进行检查，不发送网络请求，不读私有GitHub token。
+应用内另有一条通知通道：设置页“通用 → 版本更新”填入只读令牌后，启动时与手动点“检查更新”都会读取 GitHub Releases 的 `latest`。发现更高版本时只在启动器头部显示“新版本 x.y.z”，点击打开固定发布页；检查失败静默，绝不下载、解压或替换，也不在后台轮询。私有仓库未配置令牌时该通道不运行，下面的手动流程仍然完整可用。
+
+1. 设置页“版本更新”显示当前版本（build、架构、engine版本与数据schema仍在备份与包检查里）。用户选择新包旁的 `package-manifest.json` 进行检查，该本地检查不发送网络请求、不读令牌。
 2. Rust比较SemVer、目标OS / 架构、协议、数据schema可读范围与包SHA-256。相同版本不同build也标为“本地重建”，不能只看SemVer忽略DR问题。哈希仅检测传输完整性，不证明未签名发行者身份。
 3. 用户从自己可信的构建输出取得完整包。版本检查只显示结论与手动步骤，不自动下载、解压或启动安装器。
 4. 更新前导出本地完整备份，确认无运行Job，选择“退出Transly”。保留数据根，不点卸载中的数据清除选项。
@@ -559,7 +561,7 @@ Windows cache只删除cache/，不对appCacheDir()根递归清空
 | D15 | 签名后zip往返、重建App后替换；Windows同目录NSIS覆盖 | macOS固定DR且无runtime标记，所有资源Mach-O验证通过；Windows无证书要求。覆盖后数据根、Settings / GlossaryTerm / HistoryEntry / Asset与已有模型不丢失 |
 | D16 | 故障输入含选区正文、cookie、含token URL、文件路径与异常参数，导出诊断 | 日志与诊断包没有上述值、正文片段或原始stderr；没有heap/core/minidump。只出现白名单字段与stack地址 |
 | D17 | 数据库写入中做备份；备份未完成时中断；跨schema回滚 | 完成备份可恢复，partial不可选为恢复源；旧程序拒绝未来schema。备份恢复保留引用Asset，不把凭据 / cookie打包 |
-| D18 | 观察启动与空闲网络；检查新版本入口与打包配置 | 无自动检查更新或安装请求，无updater注册，`createUpdaterArtifacts=false`。检查只读取用户所选本地清单，不能后台替换程序 |
+| D18 | 观察启动与空闲网络；检查新版本入口与打包配置 | 唯一外呼是配置令牌后的 Releases latest 只读请求，失败静默；无 updater 注册，`createUpdaterArtifacts=false`，不下载、不安装、不能替换程序 |
 
 ### ad-hoc 重建与 TCC 持久性验证 [待测]
 

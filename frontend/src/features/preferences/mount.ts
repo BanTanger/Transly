@@ -3,6 +3,7 @@ import type { Settings, Theme } from "../../generated/types";
 import { IpcCallError } from "../../ipc/envelope";
 import { mountModelsSection } from "./models/section";
 import { mountProviderSection } from "./providers/mount";
+import { mountUpdateSection } from "./update/section";
 import { applyMotionPreference } from "./desktop/motion";
 import { remedyFor } from "./desktop/remedies";
 import {
@@ -98,6 +99,11 @@ export function mountPreferences(context: MountContext): Unmount {
   // an in-progress provider edit or a download row is not rebuilt on a click.
   const providerSlot = element("div", "prefs-provider");
   disposers.push(mountProviderSection(providerSlot, context));
+
+  const updateSlot = element("div", "prefs-update-block");
+  if (context.update !== undefined) {
+    disposers.push(mountUpdateSection(updateSlot, context.update));
+  }
 
   const modelsSlot = element("div", "prefs-models");
   if (models !== undefined) {
@@ -290,6 +296,7 @@ export function mountPreferences(context: MountContext): Unmount {
       ),
     ];
     if (models !== undefined) nodes.push(modelsSlot);
+    if (context.update !== undefined) nodes.push(updateSlot);
     return nodes;
   }
 

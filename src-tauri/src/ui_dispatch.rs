@@ -149,6 +149,14 @@ impl UiHost {
         ))
     }
 
+    /// The OS secret store that holds the BYOK keys and the update token.
+    /// `None` when no host is mounted, which the update commands report as
+    /// `error.host_unavailable` instead of pretending there is no token.
+    pub(crate) fn secret_store(&self) -> Option<std::sync::Arc<dyn transly_runtime::secrets::SecretStore>> {
+        let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+        guard.as_ref().map(|host| host.host().secrets.clone())
+    }
+
     /// The canonical Settings row, or `None` when no host is mounted.
     pub fn settings_snapshot(&self) -> Option<transly_core::Settings> {
         let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());

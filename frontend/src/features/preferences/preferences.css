@@ -374,3 +374,72 @@
     transition: none;
   }
 }
+
+/* ---- 版本更新: one block, mounted once, never rebuilt by a theme switch ---- */
+
+.prefs-value {
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.prefs-update-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.prefs-update-token {
+  width: 220px;
+  min-width: 0;
+}
+
+.prefs-update-button {
+  appearance: none;
+  font: inherit;
+  font-size: var(--text-small);
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+}
+
+.prefs-update-button:hover:not(:disabled) {
+  background: var(--chip);
+}
+
+.prefs-update-button:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+
+.prefs-update-button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.prefs-update-status {
+  margin: var(--space-2) 0 0;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+}
+
+.prefs-update-status[data-state="error"] {
+  color: var(--danger);
+}
+
+.prefs-update-status[data-state="done"] {
+  color: var(--ink);
+}
+
+.prefs-update-notes {
+  max-height: 96px;
+  margin: var(--space-2) 0 0;
+  overflow-y: auto;
+  color: var(--muted);
+  font-size: var(--text-small);
+  white-space: pre-wrap;
+}

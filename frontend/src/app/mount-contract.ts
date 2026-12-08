@@ -20,6 +20,7 @@ import type { SpeechClient } from "../ipc/speech-client";
 import type { DocumentEditClient } from "../ipc/document-edit-client";
 import type { SourceClient } from "../ipc/source-client";
 import type { SaveExport } from "../ipc/export-client";
+import type { UpdateClient } from "../ipc/update-client";
 
 export interface MountContext {
   readonly root: HTMLElement;
@@ -51,6 +52,9 @@ export interface MountContext {
   readonly sources?: SourceClient;
   /** T21 result export: opens the native save dialog for a produced artifact. */
   readonly saveExport?: SaveExport;
+  /** Read-only release check. The launcher shows the notice; preferences
+   *  stores the feed token. Never downloads or installs. */
+  readonly update?: UpdateClient;
   /** T21: the element the speech feature mounts into. The launcher re-homes the
    *  slot inside its 语音 section; the host mounts the feature into it once the
    *  launcher has placed it. */

@@ -112,6 +112,30 @@
   margin-left: auto;
 }
 
+/* The update notice: a quiet chip next to the header actions. It appears only
+   after a check found a newer release, and it never opens a modal. */
+.launcher-update {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-pill);
+  color: var(--accent);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.launcher-update:hover {
+  background: var(--accent-soft);
+}
+
+.launcher-update:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
 /* Icon-only header actions: the clock (history) and the sliders (settings). */
 .launcher-icon-button {
   display: grid;
