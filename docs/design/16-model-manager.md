@@ -166,7 +166,7 @@ Schema 之外的安装入口必须执行以下交叉校验，失败为 `MANIFEST
 
 Whisper 的 CT2 与 ggml 文件不互转、不共用摘要。选定平台只下载该平台要用的 variant。中文、粤语优先 SenseVoice CPU，其余语种优先 turbo；字幕存在则不获取 ASR 租约。manga-ocr、comic-text-detector 是漫画流水线必需模型，缺任一即暂停，不用 VLM 假装具备定位能力。LaMa 只在取色不满足条件时申请。常规图片、PDF 的 RapidOCR 同样通过此 schema 登记，不能在 Python 包里首次推理时自动联网取权重。
 
-Hunyuan-MT 始终禁用：禁用判定基于 manifest 身份（id/family），改写 `license` 字段不能解除。Hunyuan 下载和离线导入都先展示完整许可、地域和用途限制。用户声明适用地域且同意后存 `{license_text_sha256, accepted_at, declaration}`，不采集地理位置。声明在受限地域则拒绝启用并推荐 Qwen3。许可文本变化使接受记录失效。手动导入不绕过此门禁；未知许可只可作为 `LicenseRef-UserProvided` 记录，由用户提供文本并声明有权自用，不冒充许可证审核结论。
+Hunyuan-MT 需要显式接受许可才能下载、导入和启用：门禁判定基于许可文本摘要与用户声明，改写 manifest 的 `license` 字段不能绕过许可文本校验。Hunyuan 下载和离线导入都先展示完整许可、地域和用途限制。用户声明适用地域且同意后存 `{license_text_sha256, accepted_at, declaration}`，不采集地理位置。声明在受限地域则拒绝启用并推荐 Qwen3。许可文本变化使接受记录失效。手动导入不绕过此门禁；未知许可只可作为 `LicenseRef-UserProvided` 记录，由用户提供文本并声明有权自用，不冒充许可证审核结论。
 
 ### 4. 下载、续传与磁盘
 

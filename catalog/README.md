@@ -48,7 +48,7 @@ let admission = transly_runtime::catalog::admit(
 )?;
 ```
 
-`get(id) == None` means the id is not published; callers must report it, never synthesize an entry. `admit` validates the manifest, requires exact license-text acceptance and hardware/dependency admission. Hunyuan remains disabled even after a valid applicable-region acceptance; absent, stale or restricted declarations fail at their own license gate first.
+`get(id) == None` means the id is not published; callers must report it, never synthesize an entry. `admit` validates the manifest, requires exact license-text acceptance and hardware/dependency admission. Hunyuan opens only through an applicable-region acceptance; absent, stale or restricted declarations fail at their own license gate first.
 
 Rules the runtime re-checks, so a hand-written or user-imported manifest cannot slip past the builder:
 
@@ -56,12 +56,12 @@ Rules the runtime re-checks, so a hand-written or user-imported manifest cannot 
 * A translate template's digest must equal the reviewed bytes in `catalog/templates/<template_id>.jinja`, compiled into the binary. `embedded_verified` requires the model to carry exactly that template; a hash that is merely present is not verification.
 * `LicenseAcceptance` is `{catalog_id, license_text_sha256, accepted_at, declaration}`; `accepted_at` is an RFC3339 UTC timestamp.
 * A `LicenseRef-...PrivateUse` grant requires the `PrivateUse` declaration whether or not `requires_acceptance` is set.
-* Disablement follows the manifest identity (`id`/`family`), so rewriting a license field cannot enable Hunyuan.
+* A restricted license opens only through its acceptance: rewriting the license text changes the digest, so a stale acceptance cannot open it.
 
 ## Published license corrections
 
 * SenseVoice weights are `FunASR-Model-License-1.1`, not MIT; the design table's "MIT" applies to FunASR code only.
 * `comic-text-detector-onnx` is an explicit private-use entry. The weights have no redistribution grant: `weights_id` is `LicenseRef-CTD-PrivateUse`, the license member is the author README at a pinned commit, and the conditional Apache grant plus restrictions are quoted in the manifest. It is not Apache-2.0 or GPL-3.0 weight licensed and must not be bundled or released. Activation requires `LicenseDeclaration::PrivateUse`.
-* Hunyuan is published for completeness but is always disabled in this catalog version.
+* Hunyuan is published with its territory-restricted license; download and activation require accepting that text and declaring the territory applies.
 * Whisper CT2 `quant` is `fp16`, the on-disk format; `int8_float16` is a runtime compute type.
 * Silero VAD ships one variant per manifest; alternate quant files are not shards.

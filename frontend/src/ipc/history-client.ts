@@ -1,6 +1,7 @@
 import type { DocumentKind, Id, Label } from "../generated/types";
 import { parseResult, unwrap } from "./envelope";
 import type { IpcTransport } from "./subscription";
+import type { RegisteredCommand } from "./command-routes.generated";
 
 /**
  * Typed history client (T23). The searchable overlay reads at most the first
@@ -22,7 +23,7 @@ export interface HistoryClient {
 
 async function call<T>(
   transport: IpcTransport,
-  command: string,
+  command: RegisteredCommand,
   args: Readonly<Record<string, unknown>>,
 ): Promise<T> {
   return unwrap(parseResult<T>(await transport.invoke(command, args)));

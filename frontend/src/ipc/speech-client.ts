@@ -10,6 +10,7 @@
 
 import type { IpcTransport } from "./subscription";
 import { parseResult, unwrap } from "./envelope";
+import type { RegisteredCommand } from "./command-routes.generated";
 
 export type AudioSourceKind = "system_audio" | "microphone";
 
@@ -124,7 +125,7 @@ export interface SpeechClient {
 
 async function read<T>(
   transport: IpcTransport,
-  command: string,
+  command: RegisteredCommand,
   args: Record<string, unknown>,
 ): Promise<T> {
   return unwrap(parseResult<T>(await transport.invoke(command, args)));

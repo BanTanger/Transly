@@ -64,9 +64,8 @@ then exactly four H2 sections in this order: `Sub-features`,
 - [Output and history](./output-history.md) — translation quality and history
   retention.
 - [Shortcuts](./shortcuts.md) — the four global bindings and their status.
-- [Backup and version update](./backup-version.md) — the shared backup section and
-  the in-app update block. **Backup is currently unreachable in the window**;
-  read its Gotchas before claiming either.
+- [Version update](./version-update.md) — the in-app update block at the bottom
+  of 通用. Read its Gotchas before claiming an install.
 
 Not mapped yet: the 历史 (⌘J) and 词汇表 overlays, the tray menu, the floating
 ball window itself, and any model install flow that needs the network. Add a file

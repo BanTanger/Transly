@@ -5,6 +5,19 @@ description: "Drive the real Transly desktop window as a user (home composer, si
 
 # verify-transly (omp entry)
 
+**Default: headless CLI.** It proves the command surface, the Job host, the
+pipelines, the store and the engine without opening a window, so it never takes
+the operator's focus:
+
+```bash
+node .cursor/skills/verify-transly/scripts/cli.mjs text-roundtrip
+cargo run -p transly-driver -- list
+```
+
+Reach for the window only when the question is pixels, layout or
+accessibility, and only after the operator agreed in this conversation. The
+window path exits 64 unless `TRANSLY_VERIFY_GUI=1` is set.
+
 The canonical harness, feature map, selectors and evidence rules live in the
 Cursor skill of the same name:
 
@@ -19,7 +32,8 @@ truth; this file only makes the skill discoverable from omp, which scans
 Everything runs from the repository root:
 
 ```bash
-node .cursor/skills/verify-transly/scripts/verify.mjs launch --fresh
+node .cursor/skills/verify-transly/scripts/cli.mjs text-roundtrip        # headless, default
+TRANSLY_VERIFY_GUI=1 node .cursor/skills/verify-transly/scripts/verify.mjs launch --fresh
 node .cursor/skills/verify-transly/scripts/verify.mjs doctor
 node .cursor/skills/verify-transly/scripts/verify.mjs journey home-text-translation
 node .cursor/skills/verify-transly/scripts/verify.mjs stop

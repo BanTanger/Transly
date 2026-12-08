@@ -95,6 +95,7 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
     }
     if command.starts_with("glossary_")
         || command.starts_with("history_")
+        || command == "list_history_items"
         || command.starts_with("portable_")
     {
         return portable::invoke(host, command, arguments);

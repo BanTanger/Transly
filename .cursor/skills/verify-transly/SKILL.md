@@ -1,34 +1,90 @@
 ---
 name: verify-transly
-description: "Drive the Transly desktop launcher (Tauri dev build) as a user: home composer, six modes, task list, document view. Use when asked to prove or regression-check launcher behavior in the real window, not in unit tests."
+description: "Prove or regression-check Transly launcher behaviour. Default is the headless CLI (`transly-driver` scenarios: commands, Job host, pipelines, store, engine) — it opens no window and takes no focus. The real window is opt-in, for pixels, layout and accessibility only."
 ---
 
 # verify-transly
 
-The surface is the Transly desktop window built from this checkout: the home
-screen (`要翻什么？`, composer, six mode chips, task list) and the per-mode
-workspace. Unit tests in `frontend/tests/**/*.test.ts` cannot prove the WebView
-wiring, the IPC round trip, the Job host or what a person actually sees; this
-skill drives the real window through macOS accessibility and reads the result
-back from the screen and the SQLite database.
+Two paths. Pick the cheapest one that answers the question, and say which you
+used.
+
+| Question | Path |
+|---|---|
+| Does the command do the right thing? Does the Job reach `succeeded`? Is the row in SQLite? Did the pipeline call the engine? | **Headless CLI** — `scripts/cli.mjs <scenario>` |
+| What does the user see? Layout, spacing, focus order, a swipe animation, a screenshot | **Window** — `scripts/verify.mjs launch`, opt-in |
+
+The CLI drives the same `JobHost`, product commands, store and Python engine the
+window does, through `tools/driver`. It never starts Tauri, Vite or the
+accessibility driver, so it cannot steal the operator's focus. The window proves
+only what pixels can; it costs a real window, an Accessibility grant and the
+foreground.
+
+**The window is opt-in.** `verify.mjs launch` exits 64 unless
+`TRANSLY_VERIFY_GUI=1` is set, and you set that only after the operator agreed
+in this conversation to give up the foreground. "I need evidence" is not
+agreement; the CLI is the evidence for everything except the picture itself.
 
 Everything below runs from the repository root:
 
 ```bash
 cd /private/tmp/transly-t21
-node .cursor/skills/verify-transly/scripts/verify.mjs <command>
 ```
 
-The feature map lives in `features/` (index: `features/README.md`). Read it
-before deciding what to drive.
+The feature map lives in `features/` (index: `features/README.md`). Its
+"Driving it with verify.mjs" sections describe the window path; read the
+feature, then decide whether the CLI can answer it first.
 
-## Launch
+## Headless CLI (default)
 
 ```bash
-node .cursor/skills/verify-transly/scripts/verify.mjs launch --fresh
+node .cursor/skills/verify-transly/scripts/cli.mjs text-roundtrip
 ```
 
-What that does, in order:
+That one command:
+
+1. starts `scripts/mock-llm.mjs` on a free loopback port with
+   `--translate '【验证】第{n}句译文'`. It is the external model boundary, not
+   the app: the `anthropic-messages` adapter accepts a loopback `messages_url`
+   on purpose (`crates/runtime/src/llm/cloud.rs`), and the driver's assertions
+   need a real translation (no kana, has Han), so the template answers Chinese
+   instead of echoing the source;
+2. writes the canonical `ProviderProfile` it uses to
+   `verification/verify-transly/cli/<run>/provider-profile.json`;
+3. runs `cargo run -p transly-driver -- scenario text-roundtrip` against the
+   real app assembly, with `TRANSLY_SMOKE_PROVIDER_TOKEN` set to a throwaway
+   value (the credential never leaves the process);
+4. prints the driver's summary line and exits with its code. The mock's outbound
+   requests are in `verification/verify-transly/cli/<run>/mock-requests.jsonl`.
+
+Discover what else the CLI can prove:
+
+```bash
+cargo run -p transly-driver -- list
+node .cursor/skills/verify-transly/scripts/cli.mjs --no-provider video -- --fixture-url http://127.0.0.1:8765
+```
+
+`text-roundtrip` covers the launcher's text Job end to end: idempotent create,
+stable Segment ids, translation versions, restart, source edit, manual version,
+reorder, version selection, explicit retranslate, keyword screening and an
+in-flight cancel. Other scenarios take their own fixtures and are listed with
+`transly-driver list`; `--` forwards the rest of the line to the driver
+unchanged.
+
+## Window (opt-in)
+
+Only when the question is the picture or the accessibility tree, and the
+operator agreed:
+
+```bash
+TRANSLY_VERIFY_GUI=1 node .cursor/skills/verify-transly/scripts/verify.mjs launch --fresh
+```
+
+Read the rest of this file before driving. It is written for the window path.
+Read-only commands (`ax dump`, `texts`, `rect`, `shot`, `db`, `window`) never
+raise the window; only actions (`click`, `type-into`, `drag`, `scroll`) take the
+foreground, and only after the operator agreed.
+
+`launch --fresh` does this, in order:
 
 1. Reuses the Vite dev server on `http://127.0.0.1:1420` **only when it serves
    this checkout's `frontend/`** (it checks the listener's cwd); otherwise it
@@ -306,9 +362,10 @@ mock server, a Vite process or a half-built window.
 
 | path | invocation | what it is |
 |---|---|---|
+| `scripts/cli.mjs` | `node .cursor/skills/verify-transly/scripts/cli.mjs <scenario>` | headless driver run: mock + profile + `transly-driver`, no window, no focus |
 | `scripts/verify.mjs` | `node .cursor/skills/verify-transly/scripts/verify.mjs <command>` | launch, doctor, journey, ax wrapper, `window <title>`, screenshot, db query, status, stop |
 | `scripts/ax-driver.swift` | compiled by `verify.mjs` to `/tmp/transly-verify-ax-driver` | pid-targeted accessibility driver (dump/click/type/window) |
-| `scripts/mock-llm.mjs` | `node scripts/mock-llm.mjs --port <p> --log <file>` | loopback `anthropic-messages` stand-in; answers `【验证】<source>` |
+| `scripts/mock-llm.mjs` | `node scripts/mock-llm.mjs --port <p> --log <file> [--translate '<template>']` | loopback `anthropic-messages` stand-in; answers `【验证】<source>`, or the template with `{n}` |
 
 ## Refusals and limits
 

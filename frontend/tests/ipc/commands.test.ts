@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type { CommandArgs, CommandName } from "../../src/ipc/commands.generated";
 import { COMMAND_NAMES, commandSpecs, isCommandName } from "../../src/ipc/commands.generated";
+import { REGISTERED_COMMANDS } from "../../src/ipc/command-routes.generated";
 
 /** Vitest runs with `frontend/` as cwd; design documents live one level up. */
 const DESIGN_DIR = resolve(process.cwd(), "..", "docs", "design");
@@ -161,5 +162,16 @@ describe("generated command table", () => {
     expect(Object.values(argumentNamesMatch).every((value) => value === true)).toBe(true);
     expect(Object.keys(commandSpecs).sort()).toEqual([...COMMAND_NAMES].sort());
     expect(isCommandName("unknown_command")).toBe(false);
+  });
+
+  it("registers every business command in the Rust-generated surface", () => {
+    // `commands.generated.ts` is the frozen §2.9 table; `command-routes.generated.ts`
+    // is the complete `command_specs` surface. A §2.9 command missing from
+    // `command_specs` no longer reaches the dispatcher, so this fails instead of
+    // answering `command.unknown` at runtime.
+    const registered = new Set<string>(REGISTERED_COMMANDS);
+    for (const name of COMMAND_NAMES) {
+      expect(registered.has(name), `${name} is not in command_specs`).toBe(true);
+    }
   });
 });

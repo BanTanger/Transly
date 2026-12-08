@@ -46,6 +46,7 @@ const PORTABLE_COMMANDS: &[&str] = &[
     "glossary_upsert",
     "glossary_delete",
     "history_list",
+    "list_history_items",
     "portable_export",
     "portable_import",
 ];
@@ -129,6 +130,21 @@ fn portable_dispatch_round_trips_through_the_command_table() {
     let history = invoke_checked(&host, "history_list", Some(json!({})))
         .expect("history_list");
     assert_eq!(history["items"].as_array().expect("items").len(), 0);
+
+    // §2.9 lists `list_history_items` beside `history_list`; the page command
+    // must reach the store and classify a missing entry, never answer
+    // `command.unknown` (an arm that was never dispatched).
+    let missing = invoke_envelope(
+        &host,
+        "list_history_items",
+        Some(json!({ "history_id": "0193e0a0-0000-7000-8000-000000000000", "limit": 5 })),
+    );
+    assert_eq!(missing["ok"], false, "list_history_items");
+    assert_ne!(
+        missing["error"]["message_key"], "command.unknown",
+        "list_history_items is not dispatched"
+    );
+    assert_eq!(missing["error"]["code"], "NOT_FOUND");
 
     // A settings export never carries machine or credential state.
     let settings = invoke_checked(&host, "portable_export", Some(json!({ "kind": "settings" })))

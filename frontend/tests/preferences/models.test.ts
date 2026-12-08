@@ -33,6 +33,9 @@ function entry(overrides: Partial<ModelEntry> = {}): ModelEntry {
     license: null,
     install: null,
     runtime: null,
+    download_url:
+      "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf",
+    download_blocked: null,
     ...overrides,
   };
 }
@@ -92,6 +95,7 @@ function fakeClient(overrides: Partial<ModelsClient> = {}): ModelsClient {
       retryable: true,
     })),
     acceptLicense: vi.fn(async () => {}),
+    openDownload: vi.fn(async () => {}),
     remove: vi.fn(async () => {}),
     ...overrides,
   };
@@ -171,6 +175,22 @@ describe("six-state projection", () => {
       "accept_license",
       "download",
     ]);
+  });
+
+  it("withholds every fetching action from a row this build cannot download", () => {
+    const offline = entry({ download_blocked: "offline_package", download_url: null });
+    expect(actionsFor("not_downloaded", offline)).toEqual([]);
+    // A failure after an earlier install keeps its diagnostic actions but never
+    // regains a retry the build cannot run.
+    expect(
+      actionsFor(
+        "failed",
+        entry({
+          download_blocked: "offline_package",
+          install: { phase: "failed", operation_id: "op", bytes_done: 1, bytes_total: 2, file_index: null, file_count: null, partial_retained: true, queue_position: null, error_code: "CHECKSUM_MISMATCH", retryable: false, seq: 4 },
+        }),
+      ),
+    ).toEqual(["open_system_settings", "refresh"]);
   });
 
   it("never invents progress when the total is unknown", () => {
@@ -345,14 +365,76 @@ describe("model section", () => {
     unmount();
   });
 
-  it("explains an empty catalog with install, import and rescan actions", async () => {
+  it("shows the pinned download URL and hands it to the browser through the command", async () => {
+    const url =
+      "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf";
+    const client = fakeClient({
+      list: vi.fn(async () => list([entry({ download_url: url })])),
+    });
+    const { container, unmount } = mount(client);
+    await settled(container);
+
+    const row = container.querySelector<HTMLElement>('[data-testid="model-row"]')!;
+    expect(row.textContent).toContain(url);
+    row.querySelector<HTMLButtonElement>('[data-action="open_download"]')!.click();
+    await vi.waitFor(() => expect(client.openDownload).toHaveBeenCalledWith("qwen3-8b-q4_k_m"));
+    unmount();
+  });
+
+  it("states why an offline-only model cannot be downloaded and offers no download", async () => {
+    const client = fakeClient({
+      list: vi.fn(async () =>
+        list([
+          entry({
+            catalog_id: "lama-onnx",
+            name: "LaMa",
+            download_url: null,
+            download_blocked: "offline_package",
+          }),
+        ]),
+      ),
+    });
+    const { container, unmount } = mount(client);
+    await settled(container);
+
+    const row = container.querySelector<HTMLElement>('[data-testid="model-row"]')!;
+    expect(row.textContent).toContain("该模型只随离线包发布，本版本不能直接下载");
+    expect(row.querySelector('[data-action="download"]')).toBeNull();
+    unmount();
+  });
+
+  it("offers accept-and-download for a restricted license the user has not accepted", async () => {
+    const client = fakeClient({
+      list: vi.fn(async () =>
+        list([
+          entry({
+            catalog_id: "hunyuan-mt-7b-q4_k_m",
+            name: "Hunyuan-MT-7B Q4_K_M",
+            license: { ...LICENSE },
+          }),
+        ]),
+      ),
+    });
+    const { container, unmount } = mount(client);
+    await settled(container);
+
+    const row = container.querySelector<HTMLElement>('[data-testid="model-row"]')!;
+    expect(row.querySelector('[data-action="accept_license"]')).not.toBeNull();
+    expect(row.querySelector('[data-action="download"]')).not.toBeNull();
+    expect(row.textContent).not.toContain("许可限制，本版本不可启用");
+    unmount();
+  });
+
+  it("explains an empty catalog without offering an action that cannot run", async () => {
     const { container, unmount } = mount(fakeClient());
     await settled(container);
     const remedy = container.querySelector('[data-testid="model-remedy"]');
     expect(remedy?.textContent).toContain("还没有可用的模型");
     expect(remedy?.querySelector('[data-action="refresh"]')).not.toBeNull();
-    expect(remedy?.querySelector('[data-action="install"]')).not.toBeNull();
-    expect(remedy?.querySelector('[data-action="import"]')).not.toBeNull();
+    // A section-level remedy has no row to act on: an install or import click
+    // here would return before any command reaches the host.
+    expect(remedy?.querySelector('[data-action="install"]')).toBeNull();
+    expect(remedy?.querySelector('[data-action="import"]')).toBeNull();
     unmount();
   });
 
@@ -370,6 +452,39 @@ describe("model section", () => {
     expect(text).toContain("模型服务未连接");
     expect(text).toContain("重新检测");
     expect(text).not.toMatch(/command\.unknown|Error:/);
+    unmount();
+  });
+
+  it("shows a retry-only remedy when the model service is down, and the retry reaches a working list", async () => {
+    // The service start failed. The backend classifies it with its own key, so
+    // the section must offer the retry, not an install of a model this build
+    // cannot fetch.
+    let attempts = 0;
+    const client = fakeClient({
+      list: vi.fn(async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw failure("MODEL_UNAVAILABLE", "error.model_service_unavailable");
+        }
+        return list([entry()]);
+      }),
+    });
+    const { container, unmount } = mount(client);
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-testid="model-remedy"]')).not.toBeNull(),
+    );
+
+    const remedy = container.querySelector('[data-testid="model-remedy"]')!;
+    expect(remedy.textContent).toContain("模型服务未连接");
+    expect(remedy.textContent).toContain("重新检测");
+    expect(container.querySelector('[data-action="download"]')).toBeNull();
+    expect(remedy.textContent).not.toMatch(
+      /MODEL_UNAVAILABLE|MODEL_SERVICE_UNAVAILABLE|error\.model_service_unavailable|Error:/,
+    );
+
+    container.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click();
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="model-row"]')).not.toBeNull());
+    expect(container.querySelector('[data-testid="model-remedy"]')).toBeNull();
     unmount();
   });
 

@@ -59,6 +59,26 @@
   color: var(--muted);
 }
 
+.models-download {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.models-download-url {
+  flex: 1 1 100%;
+  font-size: var(--text-small);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+.models-blocked {
+  margin: 0;
+  font-size: var(--text-small);
+  color: var(--muted);
+}
+
 .models-progress {
   height: 4px;
   background: var(--chip);

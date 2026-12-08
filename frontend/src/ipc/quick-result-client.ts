@@ -10,6 +10,7 @@
 
 import { isFailure, parseResult, unwrap } from "./envelope";
 import type { IpcTransport } from "./subscription";
+import type { RegisteredCommand } from "./command-routes.generated";
 
 export type QuickTrigger = "selection" | "clipboard" | "screenshot" | "text";
 
@@ -82,7 +83,7 @@ function snapshotOf(raw: unknown): QuickResultSnapshot {
 
 async function call(
   transport: IpcTransport,
-  command: string,
+  command: RegisteredCommand,
   args: Readonly<Record<string, unknown>> = {},
 ): Promise<QuickResultSnapshot> {
   return snapshotOf(await transport.invoke(command, args));

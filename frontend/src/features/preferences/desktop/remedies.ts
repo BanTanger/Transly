@@ -40,7 +40,7 @@ const TABLE: Readonly<Record<string, Remedy>> = {
   },
   MODEL_SERVICE_UNAVAILABLE: {
     title: "模型服务未连接",
-    detail: "这个版本没有可用的模型后端。重新检测；若仍失败，请升级应用。",
+    detail: "本地模型服务没有启动。点「重新检测」重试；仍失败时重启 Transly 再试。",
     actions: [REFRESH],
   },
   MODEL_UNAVAILABLE: {

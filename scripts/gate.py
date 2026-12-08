@@ -89,6 +89,11 @@ def gates(root: Path) -> tuple[Gate, ...]:
             (python, "scripts/generate-ui-registry.py", "--check"),
         ),
         Gate(
+            "messages",
+            "every emitted message_key has display copy",
+            (python, "scripts/check-message-keys.py"),
+        ),
+        Gate(
             "pipeline-registry",
             "the Stage registry matches each capability's handlers",
             (python, "scripts/generate-pipeline-registry.py", "--check"),

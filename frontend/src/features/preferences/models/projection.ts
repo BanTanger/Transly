@@ -53,6 +53,18 @@ export function projectUiState(entry: ModelEntry): UiState {
  * a running model offers no action rather than a dead button.
  */
 export function actionsFor(state: UiState, entry: ModelEntry): ModelAction[] {
+  const actions = stateActions(state, entry);
+  if (entry.download_blocked === null) return actions;
+  // A model this build cannot fetch offers nothing that fetches it: no
+  // download, no retry and no license acceptance. A never-downloaded blocked
+  // row has no other truthful action either.
+  if (state === "not_downloaded") return [];
+  return actions.filter(
+    (action) => action !== "download" && action !== "retry" && action !== "accept_license",
+  );
+}
+
+function stateActions(state: UiState, entry: ModelEntry): ModelAction[] {
   const partial = entry.install?.partial_retained === true;
   switch (state) {
     case "not_downloaded": {

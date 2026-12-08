@@ -9,6 +9,7 @@
 
 import type { IpcTransport } from "./subscription";
 import { parseResult, unwrap } from "./envelope";
+import type { RegisteredCommand } from "./command-routes.generated";
 import type { ModelCapabilities, ModelEntry } from "../features/preferences/models/types";
 
 export interface ModelListResult {
@@ -41,6 +42,8 @@ export interface ModelsClient {
   /** Reopen the settings surface: read the snapshot before any subscription. */
   operation(operationId: string): Promise<OperationSnapshot>;
   download(request: DownloadRequest): Promise<OperationSnapshot>;
+  /** Open the entry's pinned weights URL in the user's browser. */
+  openDownload(catalogId: string): Promise<void>;
   pause(operationId: string): Promise<OperationSnapshot>;
   resume(operationId: string): Promise<OperationSnapshot>;
   cancel(operationId: string): Promise<OperationSnapshot>;
@@ -54,7 +57,7 @@ export interface ModelsClient {
 
 async function read<T>(
   transport: IpcTransport,
-  command: string,
+  command: RegisteredCommand,
   args: Record<string, unknown>,
 ): Promise<T> {
   return unwrap(parseResult<T>(await transport.invoke(command, args)));
@@ -86,6 +89,9 @@ export function createModelsClient(transport: IpcTransport): ModelsClient {
         license_text_sha256: request.license?.text_sha256 ?? null,
         declaration: request.license?.declaration ?? null,
       }),
+    openDownload: async (catalogId) => {
+      await read<unknown>(transport, "models_open_download", { catalog_id: catalogId });
+    },
     pause: (operationId) =>
       read<OperationSnapshot>(transport, "models_pause", { operation_id: operationId }),
     resume: (operationId) =>

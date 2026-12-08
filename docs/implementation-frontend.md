@@ -71,7 +71,7 @@ flowchart LR
 | F08 | T22 | F05 + T08/T12 | `frontend/src/features/preferences/`, `src/styles/themes.css`, `src-tauri/src/{tray,desktop_windows,settings_commands}.rs` | 是 |
 | F09 | T23 | F05 + T10 | `frontend/src/features/{history,glossary}/` | 否 |
 | F10 | T24 | F08 + T10 | `frontend/src/features/preferences/providers/` | 是 |
-| F11 | T25 | F09 | `frontend/src/features/backup/` | 否 |
+| F11 | T25 | F09 | 已移除（备份不再有视图；`backup_*` 命令仅由 Rust 侧使用） | 否 |
 | F12 | T21 | F06–F11 + T16/T17/T19 | `frontend/src/features/{launcher,document}/`, `app/product.ts` | 是 |
 | F13 | T21 | F12 | `tests/ui/launcher-document/`, 空态与错误态 | 是 |
 
@@ -207,12 +207,11 @@ flowchart LR
 - [ ] 实跑：保存后只显示状态；导入 Settings 不启云；key 撤销后新请求被拒。
 - [ ] 数字：保存往返 ≤ 300 ms；打开该子页 ≤ 1 帧额外渲染。
 
-## F11 备份与包兼容视图
+## F11 备份与包兼容视图（已移除）
 
-- [ ] 依赖：F09；T06/T08
-- [ ] 写入：`frontend/src/features/backup/`
-- [ ] 改动：备份/恢复进度、包兼容检查结果与手动替换提示；无网络与自动安装按钮。
-- [ ] 可见结果：不兼容包给出原因与原版本保留说明。
+备份视图已从设置窗口删除：设置窗口只保留五分类面板，不在其下方堆叠任何区块。
+备份作为数据操作仍由 Rust 侧（`crates/store/src/backup/`、`commands/backup.rs`）提供，
+`update_install` 在替换应用前自行做一次完整备份。包兼容检查随视图一并移除。
 
 验证
 

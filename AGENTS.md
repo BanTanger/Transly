@@ -39,7 +39,10 @@ Single-context: `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
 | 分层：`transly-core` 不依赖 Tauri/SQLite/同层 crate；frontend 的 feature 不互相 import；前端不引入 UI 框架 | `scripts/check-dependencies.py`（含 `--self-test` 的植入违规用例） |
 | 包审计只认“由被审提交、干净工作树构建”的产物 | `scripts/audit-package.py` 的 `--expect-commit`（默认 HEAD）与 `source_dirty` 检查 |
 |测试必须在干净 checkout 上可跑；需要外部密钥/权重时显式跳过并写明原因，不得假装通过|`scripts/gate.py` 跑全量测试；测试内的 `eprintln!` 跳过 + `TRANSLY_*` 前提|
-|产品版本只由 `scripts/set-version.py` 写入（Cargo.toml/Cargo.lock/tauri.conf.json/package.json/pyproject.toml 五处必须一致）|`scripts/gate.py` 的 `version` 门；合并 main 后由 `.github/workflows/release.yml` 自动升版并出双端包|
+| 产品版本只由 `scripts/set-version.py` 写入（Cargo.toml/Cargo.lock/tauri.conf.json/package.json/pyproject.toml 五处必须一致）|`scripts/gate.py` 的 `version` 门；合并 main 后由 `.github/workflows/release.yml` 自动升版并出双端包|
+| 验证默认走无窗口 CLI（`transly-driver` / `cli.mjs`）；只有像素、布局、可访问性需要真实窗口，且必须先得到操作者同意|`.cursor/skills/verify-transly/scripts/verify.mjs` 的 `launch`/`journey` 在 `TRANSLY_VERIFY_GUI=1` 之前 exit 64；`scripts/cli.mjs` 是一条命令的无窗口路径|
+|WebView 命令面只有一份来源：`command_specs/*.json`。`generate_handler!` 里的每个命令必须有 spec，每个 dispatch 命令必须被 `commands/mod.rs` 路由到 spec 声明的模块，前端只能调用 `RegisteredCommand` 里的名字|`scripts/generate-ui-registry.py --check`（`ui-registry` 门，同时产出 `ui_registry_generated.rs` 与 `command-routes.generated.ts`）+ 前端 `RegisteredCommand` 类型 + `frontend/tests/ipc/commands.test.ts`|
+|Rust 能返回的每个 `message_key` 必须在 `frontend/src/app/messages.ts` 有展示文案；feature 不得自建第二份目录|`scripts/check-message-keys.py`（`messages` 门）；例外写进脚本 `ALLOWED`，需原因、到期日、审批人|
 
 新增规则时，先找“让错误写法编译不过”或“让 CI 失败”的执行者；找不到才写成上表之外的文档说明。
 

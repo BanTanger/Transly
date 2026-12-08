@@ -73,6 +73,10 @@ export interface ModelEntry {
   /** `null` when no install operation or receipt exists. */
   readonly install: InstallSnapshot | null;
   readonly runtime: RuntimeSnapshot | null;
+  /** The first pinned weights URL; `null` when this build pins no source. */
+  readonly download_url: string | null;
+  /** Why this build cannot fetch the entry, or `null` when it can. */
+  readonly download_blocked: "offline_package" | null;
 }
 
 export interface ModelCapabilities {

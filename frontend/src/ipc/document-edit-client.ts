@@ -9,6 +9,7 @@
  */
 
 import { parseResult, unwrap } from "./envelope";
+import type { RegisteredCommand } from "./command-routes.generated";
 import type { IpcTransport } from "./subscription";
 import type {
   JobSummary,
@@ -71,7 +72,7 @@ export function createDocumentEditClient(transport: IpcTransport): DocumentEditC
 
 async function read<T>(
   transport: IpcTransport,
-  command: string,
+  command: RegisteredCommand,
   args: Readonly<Record<string, unknown>>,
 ): Promise<T> {
   return unwrap(parseResult<T>(await transport.invoke(command, args)));

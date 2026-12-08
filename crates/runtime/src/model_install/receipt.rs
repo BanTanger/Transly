@@ -28,9 +28,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
-use crate::catalog::admission::HUNYUAN_COMMUNITY_LICENSE;
 use crate::catalog::{
-    aggregate_hex, Digest, FileKind, FileMember, LicenseDeclaration, Manifest, Provenance, Role,
+    admission::requires_applicable_territory, aggregate_hex, Digest, FileKind, FileMember,
+    LicenseDeclaration, Manifest, Provenance, Role,
 };
 
 use super::error::ModelError;
@@ -582,16 +582,13 @@ impl InstallWorkspace {
 }
 
 /// Re-checks the license and returns the receipt acceptance. A changed license
-/// text invalidates the stored acceptance; Hunyuan is always blocked because
-/// T07 ships no enable path.
+/// text invalidates the stored acceptance; a restricted-territory declaration
+/// keeps the entry closed.
 pub fn check_license(
     manifest: &Manifest,
     acceptance: Option<&LicenseAcceptanceRecord>,
 ) -> Result<Option<LicenseAcceptanceRecord>, ModelError> {
     let license = &manifest.license;
-    if license.weights_id == HUNYUAN_COMMUNITY_LICENSE {
-        return Err(ModelError::LicenseRestricted);
-    }
     if !license.requires_acceptance {
         return Ok(None);
     }
@@ -603,6 +600,11 @@ pub fn check_license(
         return Err(ModelError::LicenseTextChanged(manifest.id.clone()));
     }
     if acceptance.declaration == LicenseDeclaration::RegionRestricted {
+        return Err(ModelError::LicenseRestricted);
+    }
+    if requires_applicable_territory(license)
+        && acceptance.declaration != LicenseDeclaration::RegionApplicable
+    {
         return Err(ModelError::LicenseRestricted);
     }
     if license.weights_id.starts_with("LicenseRef-")

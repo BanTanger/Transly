@@ -59,8 +59,17 @@ interface SectionState {
   capabilities: ModelCapabilities;
   failure: { readonly code: string; readonly catalogId: string | null } | null;
   licenseFor: string | null;
+  /** The row whose pinned URL could not be handed to the browser. */
+  openFailureFor: string | null;
   busy: string | null;
 }
+
+/** Why this build cannot fetch an entry. Fixed copy, never a raw code. */
+const DOWNLOAD_BLOCKED_NOTE: Readonly<
+  Record<NonNullable<ModelEntry["download_blocked"]>, string>
+> = {
+  offline_package: "该模型只随离线包发布，本版本不能直接下载",
+};
 
 export function mountModelsSection(
   container: HTMLElement,
@@ -73,6 +82,7 @@ export function mountModelsSection(
     capabilities: { runtime: false, import: false },
     failure: null,
     licenseFor: null,
+    openFailureFor: null,
     busy: null,
   };
 
@@ -205,7 +215,29 @@ export function mountModelsSection(
     return { text_sha256: entry.license.text_sha256, declaration: entry.license.declaration };
   }
 
-  function remedyBlock(code: string, catalogId: string): HTMLElement {
+  /** The URL is in the DOM as text, so a browser that never opened still
+   * leaves the user a way forward. */
+  function openDownload(entry: ModelEntry): void {
+    void (async () => {
+      try {
+        await client.openDownload(entry.catalog_id);
+        if (state.openFailureFor !== null) {
+          state = { ...state, openFailureFor: null };
+          render();
+        }
+      } catch {
+        if (disposed) return;
+        state = { ...state, openFailureFor: entry.catalog_id };
+        render();
+      }
+    })();
+  }
+
+  /** `catalogId` is `null` for a failure that belongs to the section: there is
+   * no row to act on, so only an action that reaches the backend without an
+   * entry may render. Every other action would return before any command runs,
+   * which is a button that does nothing when clicked. */
+  function remedyBlock(code: string, catalogId: string | null): HTMLElement {
     const remedy = remedyFor(code);
     const block = element("div", "models-remedy");
     block.dataset["testid"] = "model-remedy";
@@ -216,16 +248,17 @@ export function mountModelsSection(
     );
     const actions = element("div", "models-remedy-actions");
     for (const remedyAction of remedy.actions) {
+      if (catalogId === null && remedyAction.kind !== "refresh") continue;
       const button = element("button", "models-action", remedyAction.label);
       button.type = "button";
       button.dataset["action"] = remedyAction.kind;
-      button.dataset["catalogId"] = catalogId;
+      button.dataset["catalogId"] = catalogId ?? "";
       button.addEventListener("click", () => {
         if (remedyAction.kind === "refresh" || remedyAction.kind === "import") void reload();
-        else if (remedyAction.kind === "install") void run(catalogId, "download");
+        else if (remedyAction.kind === "install") void run(catalogId ?? "", "download");
         else if (remedyAction.kind === "open_system_settings")
-          void run(catalogId, "open_system_settings", remedyAction.pane);
-        else void run(catalogId, remedyAction.kind as ModelAction);
+          void run(catalogId ?? "", "open_system_settings", remedyAction.pane);
+        else void run(catalogId ?? "", remedyAction.kind as ModelAction);
       });
       actions.append(button);
     }
@@ -312,6 +345,27 @@ export function mountModelsSection(
     const size = entry.installed_bytes > 0 ? entry.installed_bytes : entry.size_bytes;
     line.append(element("p", "models-size", formatBytes(size)));
 
+    if (entry.download_url !== null) {
+      const download = element("div", "models-download");
+      download.dataset["testid"] = "model-download-url";
+      const url = element("code", "models-download-url", entry.download_url);
+      const button = element("button", "models-action is-quiet", "打开下载地址");
+      button.type = "button";
+      button.dataset["action"] = "open_download";
+      button.dataset["catalogId"] = entry.catalog_id;
+      button.addEventListener("click", () => openDownload(entry));
+      download.append(url, button);
+      line.append(download);
+    }
+    if (state.openFailureFor === entry.catalog_id) {
+      line.append(
+        element("p", "models-blocked", "无法自动打开浏览器，请手动复制上面的地址。"),
+      );
+    }
+    if (entry.download_blocked !== null) {
+      line.append(element("p", "models-blocked", DOWNLOAD_BLOCKED_NOTE[entry.download_blocked]));
+    }
+
     const progress = progressText(entry.install);
     const percent = progressPercent(entry.install);
     if (progress !== null) {
@@ -392,12 +446,12 @@ export function mountModelsSection(
     const failure = state.failure;
     const sectionFailure = failure !== null && failure.catalogId === null ? failure : null;
     if (sectionFailure !== null) {
-      const block = remedyBlock(sectionFailure.code, "");
+      const block = remedyBlock(sectionFailure.code, null);
       block.dataset["scope"] = "section";
       body.append(block);
     }
     if (state.entries.length === 0) {
-      if (sectionFailure === null) body.append(remedyBlock(EMPTY_LIST, ""));
+      if (sectionFailure === null) body.append(remedyBlock(EMPTY_LIST, null));
       syncPolling();
       return;
     }

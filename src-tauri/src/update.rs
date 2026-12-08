@@ -358,7 +358,9 @@ pub fn update_open_release() -> Value {
     }
 }
 
-fn open_external(url: &str) -> io::Result<()> {
+/// Open a fixed URL in the user's browser. Shared with the model manager's
+/// "open download page" command, so both surfaces use one opener.
+pub(crate) fn open_external(url: &str) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     {
         std::process::Command::new("open").arg(url).spawn().map(|_| ())

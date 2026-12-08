@@ -120,6 +120,7 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
   let settings: Settings | null = null;
   let protocol: Protocol = "openai-chat";
   let authStyle: AuthStyle = "bearer";
+  let presetId: PresetId = "custom";
   const disposers: Unmount[] = [];
 
   container.textContent = "";
@@ -135,14 +136,21 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
     "API Key 只保存在系统凭据中，不写入数据库，也不回显。",
   );
 
-  const presetSelect = element("select", "providers-control");
-  presetSelect.dataset["testid"] = "provider-preset";
+  const presetGroup = element("div", "providers-presets");
+  presetGroup.dataset["testid"] = "provider-presets";
+  presetGroup.setAttribute("role", "group");
+  presetGroup.setAttribute("aria-label", "预设");
+
+  const presetChips: { readonly id: PresetId; readonly button: HTMLButtonElement }[] = [];
   for (const preset of PRESETS) {
-    const option = element("option", undefined, `预设: ${preset.name}`);
-    option.value = preset.id;
-    presetSelect.append(option);
+    const chip = element("button", "providers-preset", preset.name);
+    chip.type = "button";
+    chip.dataset["testid"] = `provider-preset-${preset.id}`;
+    chip.dataset["presetId"] = preset.id;
+    chip.setAttribute("aria-pressed", "false");
+    presetGroup.append(chip);
+    presetChips.push({ id: preset.id, button: chip });
   }
-  presetSelect.value = "custom";
 
   const baseUrlInput = element("input", "providers-control");
   baseUrlInput.type = "text";
@@ -219,7 +227,7 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
   section.append(
     title,
     hint,
-    row("预设", presetSelect),
+    presetGroup,
     row("Base URL", baseUrlInput),
     modelRow,
     authRow,
@@ -245,8 +253,20 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
     status.textContent = text;
   }
 
-  function onPresetChange(): void {
-    const preset = presetById(presetSelect.value);
+  /** Repaint which chip is pressed; the inputs are left untouched. */
+  function markSelected(id: PresetId): void {
+    presetId = id;
+    for (const chip of presetChips) {
+      const selected = chip.id === id;
+      chip.button.setAttribute("aria-pressed", selected ? "true" : "false");
+      chip.button.classList.toggle("is-selected", selected);
+    }
+  }
+
+  /** Repaint the chips and fill the form from the preset the user picked. */
+  function applyPreset(id: PresetId): void {
+    markSelected(id);
+    const preset = presetById(id);
     if (preset.id !== "custom") {
       protocol = preset.protocol;
       authStyle = defaultAuthStyle(preset.protocol);
@@ -276,7 +296,7 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
       setStatus("请先填写 API Key");
       return;
     }
-    const preset = presetById(presetSelect.value);
+    const preset = presetById(presetId);
     const region = regionInput.value.trim();
     const input: ProviderInput = {
       ...(profile === null ? {} : { id: profile.id }),
@@ -359,7 +379,13 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
   applyProtocolUi();
 
   const listeners: readonly [HTMLElement, string, EventListener][] = [
-    [presetSelect, "change", () => onPresetChange()],
+    ...presetChips.map(
+      (chip): [HTMLElement, string, EventListener] => [
+        chip.button,
+        "click",
+        () => applyPreset(chip.id),
+      ],
+    ),
     [authSelect, "change", () => {
       authStyle = authSelect.value as AuthStyle;
     }],
@@ -408,7 +434,7 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
           preset.protocol === stored.protocol &&
           preset.baseUrl === baseUrl,
       );
-      presetSelect.value = matched?.id ?? "custom";
+      markSelected(matched?.id ?? "custom");
       applyProtocolUi();
     })
     .catch(() => {

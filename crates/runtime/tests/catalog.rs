@@ -462,7 +462,7 @@ fn admission_resolves_the_vad_dependency() {
 }
 
 #[test]
-fn hunyuan_is_always_disabled_and_acceptance_is_hash_bound() {
+fn hunyuan_requires_acceptance_and_an_applicable_region() {
     let catalog = catalog();
     let manifest = catalog.require("hunyuan-mt-7b-q4_k_m").expect("published");
     let hardware = gpu_snapshot(Backend::Metal, 8 * GIB, 16 * GIB, 8 * GIB);
@@ -478,10 +478,8 @@ fn hunyuan_is_always_disabled_and_acceptance_is_hash_bound() {
         accepted_at: accepted_at(),
         declaration: LicenseDeclaration::RegionApplicable,
     };
-    assert!(matches!(
-        admit(manifest, catalog, &hardware, Some(&accepted)),
-        Err(AdmissionError::DisabledByDefault { .. })
-    ));
+    admit(manifest, catalog, &hardware, Some(&accepted))
+        .expect("an applicable-region acceptance opens the entry");
 
     let stale = LicenseAcceptance {
         catalog_id: manifest.id.clone(),
@@ -504,64 +502,17 @@ fn hunyuan_is_always_disabled_and_acceptance_is_hash_bound() {
         admit(manifest, catalog, &hardware, Some(&restricted)),
         Err(AdmissionError::RegionRestricted)
     ));
-}
 
-#[test]
-fn hunyuan_disablement_survives_a_rewritten_license_field() {
-    let catalog = catalog();
-    let hardware = gpu_snapshot(Backend::Metal, 8 * GIB, 16 * GIB, 8 * GIB);
-
-    // Rewrite every license field a manifest author controls, including the
-    // weights id and the acceptance requirement, and keep the text member.
-    let mut manifest = entry("hunyuan-mt-7b-q4_k_m");
-    manifest.license.code_id = "Apache-2.0".into();
-    manifest.license.weights_id = "Apache-2.0".into();
-    manifest.license.requires_acceptance = false;
-    manifest.license.restrictions.clear();
-    manifest.validate().expect("the rewritten license is still well formed");
-
-    assert!(
-        matches!(
-            admit(&manifest, catalog, &hardware, None),
-            Err(AdmissionError::DisabledByDefault { .. })
-        ),
-        "identity, not the license field, must keep Hunyuan disabled"
-    );
-    let accepted = LicenseAcceptance {
+    // Private use does not waive a territory exclusion.
+    let private = LicenseAcceptance {
         catalog_id: manifest.id.clone(),
         license_text_sha256: manifest.license.text_sha256.clone(),
         accepted_at: accepted_at(),
-        declaration: LicenseDeclaration::RegionApplicable,
+        declaration: LicenseDeclaration::PrivateUse,
     };
     assert!(matches!(
-        admit(&manifest, catalog, &hardware, Some(&accepted)),
-        Err(AdmissionError::DisabledByDefault { .. })
-    ));
-
-    // Any entry that carries the Hunyuan license is disabled too, even when
-    // its id and family claim otherwise.
-    let mut renamed = entry("hunyuan-mt-7b-q4_k_m");
-    renamed.id = "mt-7b-q4_k_m".into();
-    renamed.family = "MT".into();
-    let mut catalog_entries = catalog.manifests().to_vec();
-    let position = catalog_entries
-        .iter()
-        .position(|item| item.id == "hunyuan-mt-7b-q4_k_m")
-        .expect("published");
-    catalog_entries[position] = renamed;
-    let renamed_catalog = parse(&catalog_entries).expect("renamed catalog validates");
-    let renamed = renamed_catalog
-        .require("mt-7b-q4_k_m")
-        .expect("renamed entry");
-    let renamed_acceptance = LicenseAcceptance {
-        catalog_id: renamed.id.clone(),
-        license_text_sha256: renamed.license.text_sha256.clone(),
-        accepted_at: accepted_at(),
-        declaration: LicenseDeclaration::RegionApplicable,
-    };
-    assert!(matches!(
-        admit(renamed, &renamed_catalog, &hardware, Some(&renamed_acceptance)),
-        Err(AdmissionError::DisabledByDefault { .. })
+        admit(manifest, catalog, &hardware, Some(&private)),
+        Err(AdmissionError::RegionRestricted)
     ));
 }
 

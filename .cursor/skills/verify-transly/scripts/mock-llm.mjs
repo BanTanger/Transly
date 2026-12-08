@@ -20,12 +20,16 @@ import { createServer } from "node:http";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
-const args = { port: 18471, log: null };
+const args = { port: 18471, log: null, translate: null };
 for (let index = 2; index < process.argv.length; index += 1) {
   const next = () => process.argv[++index];
   switch (process.argv[index]) {
     case "--port": args.port = Number(next()); break;
     case "--log": args.log = next(); break;
+    // The window journey asserts the echoed source, so the default stays
+    // `【验证】<source>`. The headless driver asserts a real translation (no
+    // kana, has Han), so it passes a template instead.
+    case "--translate": args.translate = next(); break;
     default: break;
   }
 }
@@ -78,9 +82,12 @@ const server = createServer((request, response) => {
       .map((block) => block.text ?? "")
       .join("\n");
     const segments = segmentsFrom(user);
-    const translations = segments.map((segment) => ({
+    const translations = segments.map((segment, index) => ({
       id: segment.id,
-      text: `${PREFIX}${segment.text}`,
+      text:
+        args.translate === null
+          ? `${PREFIX}${segment.text}`
+          : args.translate.replaceAll("{n}", String(index + 1)),
     }));
     record({
       at: new Date().toISOString(),

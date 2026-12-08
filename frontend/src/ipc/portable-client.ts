@@ -1,5 +1,6 @@
 import { parseResult, unwrap } from "./envelope";
 import type { IpcTransport } from "./subscription";
+import type { RegisteredCommand } from "./command-routes.generated";
 
 /**
  * Typed portable import/export client (T23).
@@ -24,7 +25,7 @@ export interface PortableClient {
 
 async function call<T>(
   transport: IpcTransport,
-  command: string,
+  command: RegisteredCommand,
   args: Readonly<Record<string, unknown>>,
 ): Promise<T> {
   return unwrap(parseResult<T>(await transport.invoke(command, args)));

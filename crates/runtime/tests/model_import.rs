@@ -918,19 +918,22 @@ fn a_catalog_match_adopts_the_catalog_license_template_and_provenance() {
 }
 
 #[test]
-fn catalog_matched_hunyuan_stays_disabled_even_with_a_declaration() {
+fn catalog_matched_hunyuan_imports_after_an_applicable_region_declaration() {
     let temp = TempDir::new().expect("temp");
-    let catalog = one_entry_catalog(matched_gguf_manifest(
+    // The fixture omits acceptance by default; this entry's license requires it.
+    let mut manifest = matched_gguf_manifest(
         "Tencent-Hunyuan-Community-License",
         "hunyuan-community.txt",
-    ));
+    );
+    manifest.license.requires_acceptance = true;
+    let catalog = one_entry_catalog(manifest);
     let mut sessions = ImportSessions::new();
     let sources =
         FileSources::fixtures(&["qwen3-tiny-00001-of-00002.gguf", "qwen3-tiny-00002-of-00002.gguf"]);
     let inspection = sessions
         .inspect_gguf(&catalog, &sources, &InspectOptions::default(), now())
         .expect("inspection still reports the model");
-    let error = sessions
+    sessions
         .commit(
             Uuid::now_v7(),
             &inspection.summary.inspection_id,
@@ -940,8 +943,24 @@ fn catalog_matched_hunyuan_stays_disabled_even_with_a_declaration() {
             &temp.path().join("models").join("staging"),
             now(),
         )
-        .expect_err("Hunyuan is disabled");
-    assert!(matches!(error, ImportError::DisabledByDefault { .. }));
+        .expect("an applicable-region declaration opens the entry");
+
+    // The same license stays closed under a private-use declaration.
+    let mut sessions = ImportSessions::new();
+    let inspection = sessions
+        .inspect_gguf(&catalog, &sources, &InspectOptions::default(), now())
+        .expect("inspection still reports the model");
+    let error = sessions
+        .commit(
+            Uuid::now_v7(),
+            &inspection.summary.inspection_id,
+            &inspection.summary.aggregate_sha256,
+            Some(confirmation(&inspection.summary, LicenseDeclaration::PrivateUse)),
+            &sources,
+            &temp.path().join("models").join("staging"),
+            now(),
+        )
+        .expect_err("private use does not waive the territory clause");
     assert_eq!(error.code(), "LICENSE_RESTRICTED");
 }
 

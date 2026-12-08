@@ -2,8 +2,7 @@
 
 .preferences {
   display: flex;
-  /* The surface owns the full window height; the backup view stacks below it
-     in the scrollable preferences shell, so it must never shrink to fit. */
+  /* The surface owns the full 720x520 window; it never shrinks to fit. */
   flex: none;
   height: 100%;
   background: var(--bg);
