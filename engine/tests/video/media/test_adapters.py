@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import builtins
+import http.server
+import threading
 from pathlib import Path
 
 import pytest
@@ -53,6 +55,82 @@ def test_real_extractor_missing_ytdlp_raises_dependency_error(monkeypatch):
     assert exc.value.dependency == "yt-dlp"
 
 
+def _serve_one_response(content_type: str, body: bytes) -> http.server.ThreadingHTTPServer:
+    """Start a loopback server that answers every path with one response.
+
+    The reported link is a CDN script path whose media name lives in a query
+    parameter, so the extractor must see a real HTTP response, not a URL guess.
+    """
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Accept-Ranges", "bytes")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def _direct_link(server) -> str:
+    host, port = server.server_address[:2]
+    return f"http://{host}:{port}/remote_control.php?file=movie.mp4&acctoken=secret-token"
+
+
+def test_real_extractor_resolves_the_file_named_by_a_query_parameter(monkeypatch):
+    """A CDN script path whose `file` value names the mp4 resolves as one media.
+
+    `remote_control.php?file=<name>.mp4&acctoken=<token>` has no media
+    extension in its path; only the response says what it is. The signed query
+    must reach the format URL, because dropping it makes the link 403.
+    """
+
+    server = _serve_one_response("video/mp4", b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 512)
+    # The fixture server is loopback by construction. The gate itself is
+    # covered by `test_real_downloader_rejects_private_target`.
+    monkeypatch.setattr(adapters, "assert_public_target", lambda _host, **_kwargs: None)
+    try:
+        url = _direct_link(server)
+        info = adapters.real_extractor()(url, "none")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert info.kind == "link"
+    urls = [fmt.url for fmt in info.audio_formats] + [fmt.url for fmt in info.video_formats]
+    assert urls == [url]
+
+
+def test_real_extractor_classifies_a_media_shaped_link_that_returns_html(monkeypatch):
+    """A `.mp4` query name on an HTML response is a classified failure, not a crash."""
+
+    server = _serve_one_response(
+        "text/html; charset=utf-8", b"<html><body><p>not media</p></body></html>"
+    )
+    monkeypatch.setattr(adapters, "assert_public_target", lambda _host, **_kwargs: None)
+    try:
+        with pytest.raises(MediaError) as exc:
+            adapters.real_extractor()(_direct_link(server), "none")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert exc.value.code is VideoLinkError.EXTRACTION_FAILED
+
+
 def test_real_downloader_rejects_private_target(tmp_path):
     with pytest.raises(MediaError) as exc:
         adapters.real_downloader()("http://10.0.0.1/media.m4a", tmp_path)
@@ -91,6 +169,13 @@ def test_classify_ytdlp_mapping_matrix():
         (DownloadError("The download rate limited the request"), VideoLinkError.RATE_LIMITED),
         (DownloadError("read timed out"), VideoLinkError.TIMEOUT),
         (DownloadError("socket timeout"), VideoLinkError.TIMEOUT),
+        # A page where a media file was expected: the request worked, so it is
+        # a deterministic extraction failure, not a network fault, even though
+        # yt-dlp wraps it as a DownloadError and quotes the URL.
+        (
+            DownloadError("ERROR: Unsupported URL: https://cdn.test/login/page.html"),
+            VideoLinkError.EXTRACTION_FAILED,
+        ),
         # A 5xx/503 network error mentions "webpage" (which contains "age") and
         # must never be classified as a login wall.
         (DownloadError("ERROR: Unable to download webpage: HTTP Error 503: Service Unavailable"), VideoLinkError.NETWORK),
