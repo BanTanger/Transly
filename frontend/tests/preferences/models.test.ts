@@ -425,14 +425,16 @@ describe("model section", () => {
     unmount();
   });
 
-  it("explains an empty catalog with install, import and rescan actions", async () => {
+  it("explains an empty catalog without offering an action that cannot run", async () => {
     const { container, unmount } = mount(fakeClient());
     await settled(container);
     const remedy = container.querySelector('[data-testid="model-remedy"]');
     expect(remedy?.textContent).toContain("还没有可用的模型");
     expect(remedy?.querySelector('[data-action="refresh"]')).not.toBeNull();
-    expect(remedy?.querySelector('[data-action="install"]')).not.toBeNull();
-    expect(remedy?.querySelector('[data-action="import"]')).not.toBeNull();
+    // A section-level remedy has no row to act on: an install or import click
+    // here would return before any command reaches the host.
+    expect(remedy?.querySelector('[data-action="install"]')).toBeNull();
+    expect(remedy?.querySelector('[data-action="import"]')).toBeNull();
     unmount();
   });
 
@@ -450,6 +452,39 @@ describe("model section", () => {
     expect(text).toContain("模型服务未连接");
     expect(text).toContain("重新检测");
     expect(text).not.toMatch(/command\.unknown|Error:/);
+    unmount();
+  });
+
+  it("shows a retry-only remedy when the model service is down, and the retry reaches a working list", async () => {
+    // The service start failed. The backend classifies it with its own key, so
+    // the section must offer the retry, not an install of a model this build
+    // cannot fetch.
+    let attempts = 0;
+    const client = fakeClient({
+      list: vi.fn(async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw failure("MODEL_UNAVAILABLE", "error.model_service_unavailable");
+        }
+        return list([entry()]);
+      }),
+    });
+    const { container, unmount } = mount(client);
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-testid="model-remedy"]')).not.toBeNull(),
+    );
+
+    const remedy = container.querySelector('[data-testid="model-remedy"]')!;
+    expect(remedy.textContent).toContain("模型服务未连接");
+    expect(remedy.textContent).toContain("重新检测");
+    expect(container.querySelector('[data-action="download"]')).toBeNull();
+    expect(remedy.textContent).not.toMatch(
+      /MODEL_UNAVAILABLE|MODEL_SERVICE_UNAVAILABLE|error\.model_service_unavailable|Error:/,
+    );
+
+    container.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click();
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="model-row"]')).not.toBeNull());
+    expect(container.querySelector('[data-testid="model-remedy"]')).toBeNull();
     unmount();
   });
 

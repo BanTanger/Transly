@@ -233,7 +233,11 @@ export function mountModelsSection(
     })();
   }
 
-  function remedyBlock(code: string, catalogId: string): HTMLElement {
+  /** `catalogId` is `null` for a failure that belongs to the section: there is
+   * no row to act on, so only an action that reaches the backend without an
+   * entry may render. Every other action would return before any command runs,
+   * which is a button that does nothing when clicked. */
+  function remedyBlock(code: string, catalogId: string | null): HTMLElement {
     const remedy = remedyFor(code);
     const block = element("div", "models-remedy");
     block.dataset["testid"] = "model-remedy";
@@ -244,16 +248,17 @@ export function mountModelsSection(
     );
     const actions = element("div", "models-remedy-actions");
     for (const remedyAction of remedy.actions) {
+      if (catalogId === null && remedyAction.kind !== "refresh") continue;
       const button = element("button", "models-action", remedyAction.label);
       button.type = "button";
       button.dataset["action"] = remedyAction.kind;
-      button.dataset["catalogId"] = catalogId;
+      button.dataset["catalogId"] = catalogId ?? "";
       button.addEventListener("click", () => {
         if (remedyAction.kind === "refresh" || remedyAction.kind === "import") void reload();
-        else if (remedyAction.kind === "install") void run(catalogId, "download");
+        else if (remedyAction.kind === "install") void run(catalogId ?? "", "download");
         else if (remedyAction.kind === "open_system_settings")
-          void run(catalogId, "open_system_settings", remedyAction.pane);
-        else void run(catalogId, remedyAction.kind as ModelAction);
+          void run(catalogId ?? "", "open_system_settings", remedyAction.pane);
+        else void run(catalogId ?? "", remedyAction.kind as ModelAction);
       });
       actions.append(button);
     }
@@ -441,12 +446,12 @@ export function mountModelsSection(
     const failure = state.failure;
     const sectionFailure = failure !== null && failure.catalogId === null ? failure : null;
     if (sectionFailure !== null) {
-      const block = remedyBlock(sectionFailure.code, "");
+      const block = remedyBlock(sectionFailure.code, null);
       block.dataset["scope"] = "section";
       body.append(block);
     }
     if (state.entries.length === 0) {
-      if (sectionFailure === null) body.append(remedyBlock(EMPTY_LIST, ""));
+      if (sectionFailure === null) body.append(remedyBlock(EMPTY_LIST, null));
       syncPolling();
       return;
     }

@@ -222,10 +222,15 @@ pub(crate) struct Host {
     /// run. Never persisted: a video Job holds only `Document.source_ref` and an
     /// input fingerprint, so a restart requires re-input (T18/T21).
     pub(crate) video_refs: Mutex<HashMap<String, InputRef>>,
-    /// The resident model service (T22 model manager). `None` means the service
-    /// is not connected this session; `models_*` commands then report a
-    /// classified unavailable instead of a fake ready list.
-    pub(crate) models: Option<crate::model_operations::ModelOperations>,
+    /// The resident model service (T22 model manager). `None` means the start
+    /// has not succeeded yet. A start that failed is retried by the next
+    /// `models_*` command through [`Host::model_operations`], not cached for the
+    /// whole session, so 重新检测 can bring the service back.
+    models: Mutex<Option<Arc<crate::model_operations::ModelOperations>>>,
+    /// Where [`Host::model_operations`] builds the service when the start at
+    /// host open did not succeed.
+    models_root: PathBuf,
+    models_resources: Option<PathBuf>,
 }
 
 impl Host {
@@ -269,6 +274,21 @@ impl Host {
             .unwrap_or_else(|poison| poison.into_inner())
             .push(sender);
         receiver
+    }
+
+    /// The resident model service, starting it on first use after a failed
+    /// start. A start that failed at host open is not cached for the session:
+    /// the next `models_*` command tries again, so 重新检测 is a real retry.
+    pub(crate) fn model_operations(&self) -> Option<Arc<crate::model_operations::ModelOperations>> {
+        let mut slot = self.models.lock().unwrap_or_else(|poison| poison.into_inner());
+        if slot.is_none() {
+            *slot = crate::model_operations::build(
+                &self.models_root,
+                self.models_resources.as_deref(),
+            )
+            .map(Arc::new);
+        }
+        slot.clone()
     }
 
     pub(crate) fn record_observation(&self, observation: ModelCallObservation) {
@@ -452,12 +472,13 @@ impl JobHost {
         };
 
         // The model service is best-effort: a missing catalog or an unwritable
-        // models root leaves `models` `None` and the `models_*` commands report
-        // a classified unavailable instead of blocking the Job host.
-        let models = crate::model_operations::build(
-            &config.data_root.join("models"),
-            config.resources.as_deref(),
-        );
+        // models root leaves the slot empty and the `models_*` commands report
+        // a classified unavailable instead of blocking the Job host. The start
+        // is retried by the next command, so a transient failure at open is not
+        // a permanent one.
+        let models_root = config.data_root.join("models");
+        let models_resources = config.resources.clone();
+        let models = crate::model_operations::build(&models_root, models_resources.as_deref());
 
         let host = Arc::new(Host {
             data_root: config.data_root,
@@ -482,7 +503,9 @@ impl JobHost {
             speech_window: crate::speech_window::BarState::default(),
             quick_result: Mutex::new(crate::quick_result::Session::default()),
             video_refs: Mutex::new(HashMap::new()),
-            models,
+            models: Mutex::new(models.map(Arc::new)),
+            models_root,
+            models_resources,
         });
 
         recover::interrupt_stale(&host)?;

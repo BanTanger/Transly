@@ -393,6 +393,11 @@ pub fn build(models_root: &Path, resources: Option<&Path>) -> Option<ModelOperat
         Ok(catalog) => Arc::new(catalog.clone()),
         Err(error) => {
             eprintln!("transly-app warn model_service_catalog {error}");
+            crate::logging::log_event(crate::logging::LogEvent::new(
+                "warn",
+                "model_service",
+                "model_service_catalog",
+            ));
             return None;
         }
     };
@@ -400,6 +405,11 @@ pub fn build(models_root: &Path, resources: Option<&Path>) -> Option<ModelOperat
         Ok(client) => client,
         Err(error) => {
             eprintln!("transly-app warn model_service_http {error}");
+            crate::logging::log_event(crate::logging::LogEvent::new(
+                "warn",
+                "model_service",
+                "model_service_http",
+            ));
             return None;
         }
     };
@@ -408,6 +418,11 @@ pub fn build(models_root: &Path, resources: Option<&Path>) -> Option<ModelOperat
         Ok(manager) => Arc::new(manager),
         Err(error) => {
             eprintln!("transly-app warn model_service_manager {error}");
+            crate::logging::log_event(crate::logging::LogEvent::new(
+                "warn",
+                "model_service",
+                "model_service_manager",
+            ));
             return None;
         }
     };
@@ -442,7 +457,7 @@ fn to_json<T: Serialize>(value: T) -> Result<Value, ApiError> {
 /// classified, retryable `MODEL_UNAVAILABLE`, never a silent success and never
 /// `command.unknown`; the WebView renders the actionable remedy.
 pub fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, ApiError> {
-    let Some(operations) = &host.models else {
+    let Some(operations) = host.model_operations() else {
         return Err(api_error(
             ErrorCode::ModelUnavailable,
             "error.model_service_unavailable",
@@ -453,20 +468,20 @@ pub fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, Api
     macro_rules! call_db {
         ($ty:ty, $func:path) => {{
             let args = serde_json::from_value::<$ty>(arguments).map_err(|_| invalid())?;
-            to_json($func(operations, host.db.as_ref(), args).map_err(model_error_to_api)?)
+            to_json($func(&operations, host.db.as_ref(), args).map_err(model_error_to_api)?)
         }};
     }
     macro_rules! call {
         ($ty:ty, $func:path) => {{
             let args = serde_json::from_value::<$ty>(arguments).map_err(|_| invalid())?;
-            to_json($func(operations, args).map_err(model_error_to_api)?)
+            to_json($func(&operations, args).map_err(model_error_to_api)?)
         }};
     }
     match command {
-        "models_list" => to_json(models_list(operations, host.db.as_ref()).map_err(model_error_to_api)?),
+        "models_list" => to_json(models_list(&operations, host.db.as_ref()).map_err(model_error_to_api)?),
         "models_get_operation" => {
             let args = serde_json::from_value::<OperationArgs>(arguments).map_err(|_| invalid())?;
-            to_json(models_get_operation(operations, args).map_err(model_error_to_api)?)
+            to_json(models_get_operation(&operations, args).map_err(model_error_to_api)?)
         }
         "models_download" => call_db!(DownloadArgs, models_download),
         "models_open_download" => call!(CatalogArgs, models_open_download),
