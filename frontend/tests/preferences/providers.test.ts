@@ -144,6 +144,18 @@ function commands(transport: FakeTransport): string[] {
   return transport.calls.map((call) => call.command);
 }
 
+function presets(root: HTMLElement): HTMLButtonElement[] {
+  return [...control(root, "provider-presets").querySelectorAll<HTMLButtonElement>("button")];
+}
+
+function pressedPreset(root: HTMLElement): string | null {
+  return (
+    presets(root).find((chip) => chip.getAttribute("aria-pressed") === "true")?.dataset[
+      "presetId"
+    ] ?? null
+  );
+}
+
 function nextTask(): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, 0);
@@ -156,12 +168,10 @@ describe("provider sub-view", () => {
 
     const view = control(root, "provider-view");
     expect(view.tagName).toBe("SECTION");
-    await vi.waitFor(() =>
-      expect(control<HTMLSelectElement>(root, "provider-preset").value).toBe("deepseek"),
-    );
+    await vi.waitFor(() => expect(pressedPreset(root)).toBe("deepseek"));
 
-    const select = control<HTMLSelectElement>(root, "provider-preset");
-    expect([...select.options].map((option) => option.value)).toEqual([
+    const chips = presets(root);
+    expect(chips.map((chip) => chip.dataset["presetId"])).toEqual([
       "deepseek",
       "openai",
       "anthropic",
@@ -170,15 +180,19 @@ describe("provider sub-view", () => {
       "microsoft",
       "custom",
     ]);
-    expect([...select.options].map((option) => option.textContent)).toEqual([
-      "预设: DeepSeek",
-      "预设: OpenAI",
-      "预设: Anthropic",
-      "预设: Gemini",
-      "预设: Google 翻译",
-      "预设: Microsoft 翻译",
-      "预设: 自定义",
+    expect(chips.map((chip) => chip.textContent)).toEqual([
+      "DeepSeek",
+      "OpenAI",
+      "Anthropic",
+      "Gemini",
+      "Google 翻译",
+      "Microsoft 翻译",
+      "自定义",
     ]);
+    expect(chips.filter((chip) => chip.getAttribute("aria-pressed") === "true")).toEqual([
+      chips[0],
+    ]);
+    expect(control(root, "provider-presets").getAttribute("role")).toBe("group");
     expect(control<HTMLInputElement>(root, "provider-base-url").value).toBe(
       "https://api.deepseek.com/v1",
     );
@@ -194,11 +208,27 @@ describe("provider sub-view", () => {
     unmount();
   });
 
+  it("marks 自定义 and keeps the stored values when no preset matches", async () => {
+    const custom: ProviderProfile = {
+      ...STORED_PROFILE,
+      base_url: "https://gateway.example.com/v1",
+      models: { ...STORED_PROFILE.models, translate: "my-own-model" },
+      name: "自建网关",
+    };
+    const { root, unmount } = harness({ profile: custom });
+
+    await vi.waitFor(() => expect(pressedPreset(root)).toBe("custom"));
+    expect(control<HTMLInputElement>(root, "provider-base-url").value).toBe(
+      "https://gateway.example.com/v1",
+    );
+    expect(control<HTMLInputElement>(root, "provider-model").value).toBe("my-own-model");
+
+    unmount();
+  });
+
   it("saves with the existing profile id, stores the key and clears the key input", async () => {
     const { root, transport, unmount } = harness({ profile: STORED_PROFILE });
-    await vi.waitFor(() =>
-      expect(control<HTMLSelectElement>(root, "provider-preset").value).toBe("deepseek"),
-    );
+    await vi.waitFor(() => expect(pressedPreset(root)).toBe("deepseek"));
 
     const key = control<HTMLInputElement>(root, "provider-key");
     key.value = "sk-typed-key";
@@ -252,9 +282,7 @@ describe("provider sub-view", () => {
 
   it("refuses an empty key and makes no command", async () => {
     const { root, transport, unmount } = harness({ profile: STORED_PROFILE });
-    await vi.waitFor(() =>
-      expect(control<HTMLSelectElement>(root, "provider-preset").value).toBe("deepseek"),
-    );
+    await vi.waitFor(() => expect(pressedPreset(root)).toBe("deepseek"));
     transport.calls.length = 0;
 
     control<HTMLButtonElement>(root, "provider-save").click();
@@ -291,9 +319,7 @@ describe("provider sub-view", () => {
     ];
     for (const [testFailure, expected] of cases) {
       const { root, unmount } = harness({ profile: STORED_PROFILE, testFailure });
-      await vi.waitFor(() =>
-        expect(control<HTMLSelectElement>(root, "provider-preset").value).toBe("deepseek"),
-      );
+      await vi.waitFor(() => expect(pressedPreset(root)).toBe("deepseek"));
 
       control<HTMLButtonElement>(root, "provider-test").click();
       await vi.waitFor(() => expect(status(root)).toBe(expected));
@@ -305,9 +331,7 @@ describe("provider sub-view", () => {
 
   it("clears the secret through the stored profile", async () => {
     const { root, transport, unmount } = harness({ profile: STORED_PROFILE });
-    await vi.waitFor(() =>
-      expect(control<HTMLSelectElement>(root, "provider-preset").value).toBe("deepseek"),
-    );
+    await vi.waitFor(() => expect(pressedPreset(root)).toBe("deepseek"));
 
     control<HTMLButtonElement>(root, "provider-clear").click();
     await vi.waitFor(() => expect(status(root)).toBe("已清除密钥"));
@@ -322,9 +346,9 @@ describe("provider sub-view", () => {
     const { root, transport, unmount } = harness();
     await vi.waitFor(() => expect(commands(transport)).toContain("provider_list"));
 
-    const preset = control<HTMLSelectElement>(root, "provider-preset");
-    preset.value = "anthropic";
-    preset.dispatchEvent(new Event("change"));
+    const preset = control<HTMLButtonElement>(root, "provider-preset-anthropic");
+    preset.click();
+    expect(pressedPreset(root)).toBe("anthropic");
 
     const baseUrl = control<HTMLInputElement>(root, "provider-base-url");
     const model = control<HTMLInputElement>(root, "provider-model");
@@ -349,9 +373,9 @@ describe("provider sub-view", () => {
     const { root, transport, unmount } = harness();
     await vi.waitFor(() => expect(commands(transport)).toContain("provider_list"));
 
-    const preset = control<HTMLSelectElement>(root, "provider-preset");
-    preset.value = "google";
-    preset.dispatchEvent(new Event("change"));
+    const preset = control<HTMLButtonElement>(root, "provider-preset-google");
+    preset.click();
+    expect(pressedPreset(root)).toBe("google");
 
     expect(control<HTMLInputElement>(root, "provider-base-url").value).toBe(
       "https://translation.googleapis.com/language/translate/v2",
@@ -390,9 +414,9 @@ describe("provider sub-view", () => {
     const { root, transport, unmount } = harness();
     await vi.waitFor(() => expect(commands(transport)).toContain("provider_list"));
 
-    const preset = control<HTMLSelectElement>(root, "provider-preset");
-    preset.value = "microsoft";
-    preset.dispatchEvent(new Event("change"));
+    const preset = control<HTMLButtonElement>(root, "provider-preset-microsoft");
+    preset.click();
+    expect(pressedPreset(root)).toBe("microsoft");
 
     expect(control<HTMLInputElement>(root, "provider-base-url").value).toBe(
       "https://api.cognitive.microsofttranslator.com/translate",
@@ -490,14 +514,12 @@ describe("provider sub-view", () => {
 
   it("removes every listener on unmount", async () => {
     const { root, transport, unmount } = harness({ profile: STORED_PROFILE });
-    await vi.waitFor(() =>
-      expect(control<HTMLSelectElement>(root, "provider-preset").value).toBe("deepseek"),
-    );
+    await vi.waitFor(() => expect(pressedPreset(root)).toBe("deepseek"));
 
     const key = control<HTMLInputElement>(root, "provider-key");
     const save = control<HTMLButtonElement>(root, "provider-save");
     const toggle = control<HTMLInputElement>(root, "cloud-toggle");
-    const preset = control<HTMLSelectElement>(root, "provider-preset");
+    const preset = control<HTMLButtonElement>(root, "provider-preset-openai");
     key.value = "sk-typed-key";
 
     unmount();
@@ -505,8 +527,7 @@ describe("provider sub-view", () => {
 
     save.click();
     toggle.click();
-    preset.value = "openai";
-    preset.dispatchEvent(new Event("change"));
+    preset.click();
     await nextTask();
 
     expect(transport.calls).toHaveLength(0);

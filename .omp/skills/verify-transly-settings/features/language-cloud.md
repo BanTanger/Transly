@@ -8,8 +8,9 @@ OS credential store; it is never written to the database and never echoed back.
 
 - `LG-1` 源语言 popup (default 自动检测) and 目标语言 popup (default 简体中文).
 - `LG-2` 双语对照 switch writing `settings.bilingual`.
-- `LG-3` 云翻译服务: 预设 (自定义), Base URL, 模型, 认证方式, API Key, and the
-  允许云端翻译 switch writing `settings.cloud_enabled`.
+- `LG-3` 云翻译服务: seven preset chips visible at once (DeepSeek, OpenAI, Anthropic,
+  Gemini, Google 翻译, Microsoft 翻译, 自定义; the active one is pressed), Base URL,
+  模型, 认证方式, API Key, and the 允许云端翻译 switch writing `settings.cloud_enabled`.
 - `LG-4` The note under the heading: API Key 只保存在系统凭据中，不写入数据库，也不回显。
 
 ## How to get to it (user POV)
@@ -25,8 +26,9 @@ OS credential store; it is never written to the database and never echoed back.
 S=.cursor/skills/verify-transly/scripts/verify.mjs
 node $S window Preferences
 node $S ax click 语言
-node $S ax dump | grep -E 'AXPopUpButton|AXTextField|AXCheckBox'
-# 源语言 | 自动检测 ; 目标语言 | 简体中文 ; 双语对照 ; 预设 ; Base URL ; 模型 ;
+node $S ax dump | grep -E 'AXButton|AXPopUpButton|AXTextField|AXCheckBox'
+# chips DeepSeek | OpenAI | Anthropic | Gemini | Google 翻译 | Microsoft 翻译 | 自定义 ;
+# 源语言 | 自动检测 ; 目标语言 | 简体中文 ; 双语对照 ; Base URL ; 模型 ;
 # 认证方式 ; API Key ; 允许云端翻译
 node $S ax focus 双语对照
 osascript -e 'tell application "System Events" to keystroke " "'
@@ -43,8 +45,10 @@ labels after reopening the window.
   the harness's loopback stand-in (`scripts/mock-llm.mjs`), not user data. Never
   type a real key into this window; the adapter accepts the loopback URL on
   purpose for verification.
-- The 预设 / 认证方式 / 语言 popups open native menus on click; drive them only if
-  you then read the reopened menu, and never assert the menu as a settings write.
+- The 认证方式 / 语言 popups open native menus on click; drive them only if you then
+  read the reopened menu, and never assert the menu as a settings write. The 预设
+  chips are plain buttons: click one by label and assert the pressed chip, not a
+  menu.
 - `允许云端翻译` defaults off. With it off, cloud requests are refused before the
   network; that refusal is the correct behaviour, not a broken provider.
 - Typing into `Base URL` / `模型` / `API Key` uses `verify.mjs ax type-into <label> <text>`
