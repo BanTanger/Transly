@@ -76,9 +76,10 @@ pub(crate) fn translate(
         Protocol::AnthropicMessages => {
             anthropic_translate(profile, credential, request, cancel, observer)
         }
-        Protocol::GoogleTranslate | Protocol::AzureTranslator => {
-            cloud_mt::translate(profile, credential, request, cancel)
-        }
+        Protocol::GoogleTranslate
+        | Protocol::AzureTranslator
+        | Protocol::GoogleWeb
+        | Protocol::MicrosoftEdge => cloud_mt::translate(profile, credential, request, cancel),
         _ => Err(LlmError::UnsupportedProtocol),
     }
 }
@@ -143,7 +144,15 @@ fn anthropic_translate(
     let worker = thread::Builder::new()
         .name("transly-cloud-request".to_owned())
         .spawn(move || {
-            let outcome = perform(&client, url, &headers, &encoded, deadline, &worker_cancel);
+            let outcome = perform(
+                &client,
+                reqwest::Method::POST,
+                url,
+                &headers,
+                &encoded,
+                deadline,
+                &worker_cancel,
+            );
             let _ = sender.send(outcome);
         })
         .map_err(|_| LlmError::Runtime("cloud worker"))?;
@@ -218,6 +227,7 @@ pub(crate) fn build_client(timeout: Duration) -> Result<Client, LlmError> {
 
 pub(crate) fn perform(
     client: &Client,
+    method: reqwest::Method,
     url: Url,
     headers: &[(&'static str, String)],
     body: &[u8],
@@ -233,7 +243,7 @@ pub(crate) fn perform(
             origin: Origin::Cloud,
         });
     }
-    let mut request = client.post(url).timeout(remaining).body(body.to_vec());
+    let mut request = client.request(method, url).timeout(remaining).body(body.to_vec());
     for (name, value) in headers {
         request = request.header(*name, value.as_str());
     }
@@ -448,6 +458,7 @@ pub fn vision_text(
     let cancel = CancelToken::new();
     let reply = perform(
         &client,
+        reqwest::Method::POST,
         url,
         &headers,
         &encoded,

@@ -165,7 +165,10 @@ fn test_route(
             false,
         )
     })?;
-    if profile.kind == ProviderKind::Cloud && !has_secret {
+    if profile.kind == ProviderKind::Cloud
+        && profile.protocol.requires_credential()
+        && !has_secret
+    {
         return Err(api_error(
             ErrorCode::InputRequired,
             "provider.missing_secret",
@@ -241,7 +244,13 @@ fn upsert(db: &Database, args: ProviderUpsertArgs) -> Result<ProviderProfile, Ap
             enabled: true,
             protocol: args.protocol,
             base_url,
-            api_key_ref: Some(format!("provider/{}", id.as_str())),
+            // The keyless endpoints keep no reference: there is no secret and
+            // the seeds store NULL, so a saved free preset reads back the same.
+            api_key_ref: if args.protocol.requires_credential() {
+                Some(format!("provider/{}", id.as_str()))
+            } else {
+                None
+            },
             auth_style: args.auth_style.unwrap_or(plan.auth_style),
             model_ref: None,
             models: ProviderModels {
@@ -411,6 +420,22 @@ mod tests {
         profile
     }
 
+    fn keyless_profile(protocol: Protocol) -> ProviderProfile {
+        let mut profile = profile(protocol);
+        profile.auth_style = AuthStyle::None;
+        profile.api_key_ref = None;
+        profile.capabilities = transly_core::ProviderCapabilities {
+            stream: false,
+            json_object: false,
+            json_schema: false,
+            thinking_toggle: false,
+            effort_levels: Vec::new(),
+            vision: false,
+            max_context: None,
+        };
+        profile
+    }
+
     fn database() -> (tempfile::TempDir, Database) {
         let dir = tempfile::tempdir().expect("temp data root");
         let db = Database::open(dir.path()).expect("store");
@@ -461,6 +486,21 @@ mod tests {
             store.get(&reference(&id()).unwrap()).unwrap(),
             Some("sk-secret-value".to_owned())
         );
+    }
+
+    #[test]
+    fn a_keyless_protocol_reports_the_route_without_a_secret() {
+        let (_dir, db) = database();
+        let canonical = keyless_profile(Protocol::GoogleWeb);
+        db.insert_provider_profile(canonical.clone())
+            .expect("insert");
+        db.write_settings(1, None, cloud_enabled(), now()).expect("settings");
+
+        let route = test_route(&db, &canonical, false).expect("keyless route");
+        assert_eq!(route["protocol"], "google-web");
+        assert_eq!(route["auth_style"], "none");
+        assert_eq!(route["chat_path"], "");
+        assert_eq!(route["has_secret"], false);
     }
 
     #[test]

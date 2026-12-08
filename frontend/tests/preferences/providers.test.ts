@@ -163,7 +163,7 @@ function nextTask(): Promise<void> {
 }
 
 describe("provider sub-view", () => {
-  it("renders the contracted controls and the seven presets", async () => {
+  it("renders the contracted controls and the nine presets", async () => {
     const { root, transport, unmount } = harness({ profile: STORED_PROFILE });
 
     const view = control(root, "provider-view");
@@ -172,6 +172,8 @@ describe("provider sub-view", () => {
 
     const chips = presets(root);
     expect(chips.map((chip) => chip.dataset["presetId"])).toEqual([
+      "google-free",
+      "microsoft-free",
       "deepseek",
       "openai",
       "anthropic",
@@ -181,6 +183,8 @@ describe("provider sub-view", () => {
       "custom",
     ]);
     expect(chips.map((chip) => chip.textContent)).toEqual([
+      "Google 翻译（免费）",
+      "Microsoft 翻译（免费）",
       "DeepSeek",
       "OpenAI",
       "Anthropic",
@@ -190,7 +194,7 @@ describe("provider sub-view", () => {
       "自定义",
     ]);
     expect(chips.filter((chip) => chip.getAttribute("aria-pressed") === "true")).toEqual([
-      chips[0],
+      chips[2],
     ]);
     expect(control(root, "provider-presets").getAttribute("role")).toBe("group");
     expect(control<HTMLInputElement>(root, "provider-base-url").value).toBe(
@@ -406,6 +410,70 @@ describe("provider sub-view", () => {
       auth_style: "query-key",
     });
     expect(upsert?.args).not.toHaveProperty("region");
+
+    unmount();
+  });
+
+  it("saves a free preset without a key and states the endpoint can vanish", async () => {
+    const { root, transport, unmount } = harness();
+    await vi.waitFor(() => expect(commands(transport)).toContain("provider_list"));
+
+    const preset = control<HTMLButtonElement>(root, "provider-preset-google-free");
+    preset.click();
+    expect(pressedPreset(root)).toBe("google-free");
+
+    expect(control<HTMLInputElement>(root, "provider-base-url").value).toBe(
+      "https://clients5.google.com/translate_a/t",
+    );
+    expect(control<HTMLInputElement>(root, "provider-key").closest("label")?.style.display).toBe(
+      "none",
+    );
+    expect(control<HTMLButtonElement>(root, "provider-clear").style.display).toBe("none");
+    const note = control(root, "provider-mt-note");
+    expect(note.style.display).toBe("");
+    expect(note.textContent).toContain("未公开");
+    expect(note.textContent).toContain("随时可能失效");
+
+    transport.calls.length = 0;
+    control<HTMLButtonElement>(root, "provider-save").click();
+    await vi.waitFor(() => expect(status(root)).toBe("已保存，无需密钥"));
+
+    const upsert = transport.calls.find((call) => call.command === "provider_upsert");
+    expect(upsert?.args).toMatchObject({
+      name: "Google 翻译（免费）",
+      protocol: "google-web",
+      base_url: "https://clients5.google.com/translate_a/t",
+      model: "nmt",
+      auth_style: "none",
+    });
+    expect(commands(transport)).not.toContain("provider_set_secret");
+
+    unmount();
+  });
+
+  it("fills the Microsoft free preset with the Edge endpoint", async () => {
+    const { root, transport, unmount } = harness();
+    await vi.waitFor(() => expect(commands(transport)).toContain("provider_list"));
+
+    control<HTMLButtonElement>(root, "provider-preset-microsoft-free").click();
+    expect(pressedPreset(root)).toBe("microsoft-free");
+    expect(control<HTMLInputElement>(root, "provider-base-url").value).toBe(
+      "https://edge.microsoft.com/translate/translatetext",
+    );
+    expect(control<HTMLInputElement>(root, "provider-key").closest("label")?.style.display).toBe(
+      "none",
+    );
+
+    transport.calls.length = 0;
+    control<HTMLButtonElement>(root, "provider-save").click();
+    await vi.waitFor(() => expect(status(root)).toBe("已保存，无需密钥"));
+    expect(transport.calls.find((call) => call.command === "provider_upsert")?.args).toMatchObject({
+      name: "Microsoft 翻译（免费）",
+      protocol: "microsoft-edge",
+      base_url: "https://edge.microsoft.com/translate/translatetext",
+      model: "nmt",
+      auth_style: "none",
+    });
 
     unmount();
   });

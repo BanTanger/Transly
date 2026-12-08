@@ -142,7 +142,7 @@ CREATE TABLE provider_profile (
 	kind TEXT NOT NULL CHECK(kind IN ('local','cloud')),
 	revision INTEGER NOT NULL CHECK(revision >= 1),
 	enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
-	protocol TEXT NOT NULL CHECK(protocol IN ('llama-server','openai-chat','openai-responses','anthropic-messages','gemini-native','google-translate','azure-translator')),
+	protocol TEXT NOT NULL CHECK(protocol IN ('llama-server','openai-chat','openai-responses','anthropic-messages','gemini-native','google-translate','azure-translator','google-web','microsoft-edge')),
 	base_url TEXT,
 	api_key_ref TEXT,
 	auth_style TEXT NOT NULL CHECK(auth_style IN ('none','bearer','x-api-key','query-key')),
@@ -160,6 +160,8 @@ CREATE TABLE provider_profile (
 	CHECK((kind='local' AND protocol='llama-server' AND model_ref IS NOT NULL AND api_key_ref IS NULL)
 	   OR (kind='cloud' AND protocol<>'llama-server' AND model_ref IS NULL))
 ) STRICT;
+
+`protocol` 的 `google-web`（`https://clients5.google.com/translate_a/t`，GET）与 `microsoft-edge`（`https://edge.microsoft.com/translate/translatetext`，POST）是免密钥的机器翻译端点：`auth_style='none'`、`api_key_ref` 为 NULL，适配器不发送任何凭据。两者都是未公开的公共端点，随时可能变更或下线，因此不构成能力承诺；迁移 0005 种下这两个 profile，并把 `Google 翻译（免费）` 设为默认 provider。
 
 CREATE TABLE segment (
 	id TEXT PRIMARY KEY,

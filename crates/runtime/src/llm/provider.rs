@@ -96,7 +96,9 @@ pub fn ensure_route(profile: &ProviderProfile, gate: &ProviderGate) -> Result<()
             match profile.protocol {
                 Protocol::AnthropicMessages
                 | Protocol::GoogleTranslate
-                | Protocol::AzureTranslator => Ok(()),
+                | Protocol::AzureTranslator
+                | Protocol::GoogleWeb
+                | Protocol::MicrosoftEdge => Ok(()),
                 _ => Err(LlmError::UnsupportedProtocol),
             }
         }

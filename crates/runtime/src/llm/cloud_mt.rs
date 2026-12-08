@@ -1,12 +1,13 @@
-//! Machine-translation cloud adapters: Google Cloud Translation (Basic v2) and
-//! Azure Translator (v3).
+//! Machine-translation cloud adapters: Google Cloud Translation (Basic v2),
+//! Azure Translator (v3), and the keyless Google web and Microsoft Edge
+//! endpoints.
 //!
-//! Neither service takes a prompt. One `TranslationRequest` becomes 1..N
-//! provider requests, each carrying a slice of the batch in request order, and
-//! each response array maps back to those segments by index. Chunking keeps
-//! every request inside the documented per-request limits. The batch is
-//! all-or-nothing: a failed or malformed answer returns an error and no partial
-//! text.
+//! None of the four services takes a prompt. One `TranslationRequest` becomes
+//! 1..N provider requests, each carrying a slice of the batch in request order,
+//! and each response maps back to those segments by index. Chunking keeps every
+//! request inside the provider's limits, and a per-segment cap refuses an
+//! over-long string before a socket exists. The batch is all-or-nothing: a
+//! failed or malformed answer returns an error and no partial text.
 
 use std::sync::mpsc;
 use std::thread;
@@ -30,11 +31,25 @@ use crate::llm::request::{
 };
 use crate::llm::MAX_REQUEST_TIMEOUT;
 
-/// Per-request segment and character limits, from the public API documents.
+/// Request budgets and the per-segment cap. The keyed protocols come from the
+/// public API documents; the two free endpoints come from measured wire
+/// behaviour (a 2000-character Edge segment came back truncated).
 const GOOGLE_MAX_SEGMENTS: usize = 128;
 const GOOGLE_MAX_CHARS: usize = 5_000;
+const GOOGLE_MAX_SEGMENT_CHARS: usize = 5_000;
 const AZURE_MAX_SEGMENTS: usize = 1_000;
 const AZURE_MAX_CHARS: usize = 50_000;
+const AZURE_MAX_SEGMENT_CHARS: usize = 50_000;
+const GOOGLE_WEB_MAX_SEGMENTS: usize = 128;
+const GOOGLE_WEB_MAX_CHARS: usize = 5_000;
+const GOOGLE_WEB_MAX_SEGMENT_CHARS: usize = 5_000;
+const EDGE_MAX_SEGMENTS: usize = 1_000;
+const EDGE_MAX_CHARS: usize = 50_000;
+const EDGE_MAX_SEGMENT_CHARS: usize = 1_000;
+
+/// The free Edge endpoint refuses a request without a browser user agent.
+const EDGE_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
+    AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36 Edg/153.0.0.0";
 
 /// No prompt runs here, but provenance still names the request shape that ran.
 pub(crate) const TEMPLATE_VERSION: &str = "transly.mt.v1";
@@ -79,6 +94,16 @@ struct AzureTranslation {
     text: String,
 }
 
+#[derive(Deserialize)]
+struct EdgeEntry {
+    translations: Vec<EdgeTranslation>,
+}
+
+#[derive(Deserialize)]
+struct EdgeTranslation {
+    text: String,
+}
+
 /// Translate one batch with the profile's machine-translation protocol.
 pub(crate) fn translate(
     profile: &ProviderProfile,
@@ -86,9 +111,6 @@ pub(crate) fn translate(
     request: &TranslationRequest,
     cancel: &CancelToken,
 ) -> Result<TranslationBatch, LlmError> {
-    let credential = credential
-        .filter(|credential| !credential.is_empty())
-        .ok_or(LlmError::MissingCredential)?;
     let model_label = profile
         .models
         .translate
@@ -103,20 +125,43 @@ pub(crate) fn translate(
         .as_deref()
         .ok_or(LlmError::InvalidRequest("cloud profile has no base url"))?;
     let protocol = profile.protocol;
-    let (url, headers, max_segments, max_chars) = match protocol {
+    // The keyed protocols need a secret before the URL or headers exist; the
+    // two free endpoints take none and ignore whatever the caller resolved.
+    let (url, headers, max_segments, max_chars, max_segment_chars) = match protocol {
         Protocol::GoogleTranslate => (
-            google_url(base, credential.secret())?,
+            google_url(base, required_credential(credential)?.secret())?,
             google_headers(),
             GOOGLE_MAX_SEGMENTS,
             GOOGLE_MAX_CHARS,
+            GOOGLE_MAX_SEGMENT_CHARS,
         ),
         Protocol::AzureTranslator => (
             azure_url(base, request)?,
-            azure_headers(profile, credential)?,
+            azure_headers(profile, required_credential(credential)?)?,
             AZURE_MAX_SEGMENTS,
             AZURE_MAX_CHARS,
+            AZURE_MAX_SEGMENT_CHARS,
+        ),
+        Protocol::GoogleWeb => (
+            google_web_url(base, request)?,
+            Vec::new(),
+            GOOGLE_WEB_MAX_SEGMENTS,
+            GOOGLE_WEB_MAX_CHARS,
+            GOOGLE_WEB_MAX_SEGMENT_CHARS,
+        ),
+        Protocol::MicrosoftEdge => (
+            edge_url(base, request)?,
+            edge_headers(),
+            EDGE_MAX_SEGMENTS,
+            EDGE_MAX_CHARS,
+            EDGE_MAX_SEGMENT_CHARS,
         ),
         _ => return Err(LlmError::UnsupportedProtocol),
+    };
+    let method = if protocol == Protocol::GoogleWeb {
+        reqwest::Method::GET
+    } else {
+        reqwest::Method::POST
     };
 
     // A provider rejects the entire request when one string is over its
@@ -126,10 +171,10 @@ pub(crate) fn translate(
     if request
         .segments
         .iter()
-        .any(|segment| segment.source_text.chars().count() > max_chars)
+        .any(|segment| segment.source_text.chars().count() > max_segment_chars)
     {
         return Err(LlmError::InvalidRequest(
-            "a segment is longer than the provider's per-request character limit",
+            "a segment is longer than the provider's per-segment character limit",
         ));
     }
 
@@ -141,10 +186,20 @@ pub(crate) fn translate(
         if cancel.is_cancelled() {
             return Err(LlmError::Cancelled);
         }
+        // The keyless Google endpoint carries the batch in the query string,
+        // one `q` per segment; the other three carry it in a JSON body.
+        let mut request_url = url.clone();
+        if protocol == Protocol::GoogleWeb {
+            let mut query = request_url.query_pairs_mut();
+            for segment in chunk {
+                query.append_pair("q", &segment.source_text);
+            }
+        }
         let body = request_body(protocol, request, chunk)?;
         let reply = round_trip(
             &client,
-            url.clone(),
+            method.clone(),
+            request_url,
             headers.clone(),
             body,
             timeout,
@@ -254,6 +309,57 @@ fn azure_url(base: &str, request: &TranslationRequest) -> Result<Url, LlmError> 
     Ok(url)
 }
 
+/// A keyed protocol refuses to build a request without a non-empty secret.
+fn required_credential(
+    credential: Option<&ProviderCredential>,
+) -> Result<&ProviderCredential, LlmError> {
+    credential
+        .filter(|credential| !credential.is_empty())
+        .ok_or(LlmError::MissingCredential)
+}
+
+/// The free Google endpoint names the source, the target and one `q` per
+/// segment in the query string. `sl=auto` lets the endpoint detect the source.
+fn google_web_url(base: &str, request: &TranslationRequest) -> Result<Url, LlmError> {
+    let mut url = checked_url(base.trim().trim_end_matches('/'))?;
+    {
+        let mut query = url.query_pairs_mut();
+        query.append_pair("client", "dict-chrome-ex");
+        query.append_pair(
+            "sl",
+            if request.source_lang.is_unknown() {
+                "auto"
+            } else {
+                google_lang(&request.source_lang)
+            },
+        );
+        query.append_pair("tl", google_lang(&request.target_lang));
+    }
+    Ok(url)
+}
+
+/// The free Edge endpoint takes the target as-is and refuses `from=auto`, so an
+/// unknown source omits the parameter entirely.
+fn edge_url(base: &str, request: &TranslationRequest) -> Result<Url, LlmError> {
+    let mut url = checked_url(base.trim().trim_end_matches('/'))?;
+    {
+        let mut query = url.query_pairs_mut();
+        query.append_pair("to", request.target_lang.as_str());
+        query.append_pair("isEnterpriseClient", "false");
+        if !request.source_lang.is_unknown() {
+            query.append_pair("from", request.source_lang.as_str());
+        }
+    }
+    Ok(url)
+}
+
+fn edge_headers() -> Vec<(&'static str, String)> {
+    vec![
+        ("content-type", "application/json".to_owned()),
+        ("user-agent", EDGE_USER_AGENT.to_owned()),
+    ]
+}
+
 /// Google's v2 language table has no `zh-Hans` / `zh-Hant`; Azure accepts both.
 fn google_lang(lang: &Lang) -> &str {
     match lang.as_str() {
@@ -290,6 +396,8 @@ fn request_body(
     chunk: &[TranslationSegment],
 ) -> Result<Vec<u8>, LlmError> {
     let body = match protocol {
+        // Everything already sits in the query string.
+        Protocol::GoogleWeb => return Ok(Vec::new()),
         Protocol::GoogleTranslate => serde_json::to_vec(&GoogleBody {
             q: chunk
                 .iter()
@@ -311,6 +419,12 @@ fn request_body(
                 })
                 .collect::<Vec<_>>(),
         ),
+        Protocol::MicrosoftEdge => serde_json::to_vec(
+            &chunk
+                .iter()
+                .map(|segment| segment.source_text.as_str())
+                .collect::<Vec<_>>(),
+        ),
         _ => return Err(LlmError::UnsupportedProtocol),
     };
     body.map_err(|_| LlmError::Runtime("cloud request encoding"))
@@ -330,6 +444,39 @@ fn parse_translations(
             .map(|translation| translation.translated_text)
             .collect(),
         Protocol::AzureTranslator => serde_json::from_slice::<Vec<AzureResponse>>(body)
+            .map_err(|_| not_json())?
+            .into_iter()
+            .map(|entry| {
+                entry
+                    .translations
+                    .into_iter()
+                    .next()
+                    .map(|translation| translation.text)
+                    .unwrap_or_default()
+            })
+            .collect(),
+        // Measured shapes: `["你好","早上好"]` with an explicit source and
+        // `[["你好","ja"],["早上好","fr"]]` with `sl=auto`. The text is the
+        // first element of each entry either way.
+        Protocol::GoogleWeb => {
+            let entries = serde_json::from_slice::<Vec<serde_json::Value>>(body)
+                .map_err(|_| not_json())?;
+            let mut texts = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let text = match entry {
+                    serde_json::Value::String(text) => text,
+                    serde_json::Value::Array(parts) => parts
+                        .first()
+                        .and_then(|part| part.as_str())
+                        .map(str::to_owned)
+                        .ok_or_else(not_json)?,
+                    _ => return Err(not_json()),
+                };
+                texts.push(text);
+            }
+            texts
+        }
+        Protocol::MicrosoftEdge => serde_json::from_slice::<Vec<EdgeEntry>>(body)
             .map_err(|_| not_json())?
             .into_iter()
             .map(|entry| {
@@ -398,6 +545,7 @@ fn chunks(
 /// abandon a stalled socket. Mirrors the Anthropic adapter.
 fn round_trip(
     client: &Client,
+    method: reqwest::Method,
     url: Url,
     headers: Vec<(&'static str, String)>,
     body: Vec<u8>,
@@ -411,7 +559,7 @@ fn round_trip(
     let worker = thread::Builder::new()
         .name("transly-cloud-mt-request".to_owned())
         .spawn(move || {
-            let outcome = perform(&client, url, &headers, &body, deadline, &worker_cancel);
+            let outcome = perform(&client, method, url, &headers, &body, deadline, &worker_cancel);
             let _ = sender.send(outcome);
         })
         .map_err(|_| LlmError::Runtime("cloud worker"))?;
@@ -459,6 +607,16 @@ mod tests {
             url.query_pairs()
                 .find(|(key, _)| key == name)
                 .map(|(_, value)| value.into_owned())
+        }
+
+        fn queries(&self, name: &str) -> Vec<String> {
+            let Ok(url) = Url::parse(&format!("http://fixture{}", self.target)) else {
+                return Vec::new();
+            };
+            url.query_pairs()
+                .filter(|(key, _)| key == name)
+                .map(|(_, value)| value.into_owned())
+                .collect()
         }
     }
 
@@ -561,8 +719,18 @@ mod tests {
             "enabled": true,
             "protocol": protocol.as_str(),
             "base_url": base_url,
-            "api_key_ref": format!("provider/{PROFILE_ID}"),
-            "auth_style": if protocol == Protocol::GoogleTranslate { "query-key" } else { "x-api-key" },
+            "api_key_ref": if protocol.requires_credential() {
+                Some(format!("provider/{PROFILE_ID}"))
+            } else {
+                None
+            },
+            "auth_style": if protocol == Protocol::GoogleTranslate {
+                "query-key"
+            } else if protocol.requires_credential() {
+                "x-api-key"
+            } else {
+                "none"
+            },
             "model_ref": null,
             "models": {"translate": "nmt", "structured": null, "fast": null, "vision": null},
             "capabilities": {
@@ -839,6 +1007,213 @@ mod tests {
             .expect("azure accepts a 5001-character segment");
         assert_eq!(fixture.join().len(), 1);
         assert_eq!(batch.segments.len(), 1);
+    }
+
+    #[test]
+    fn google_web_carries_the_batch_in_the_query_and_keeps_the_order() {
+        let fixture = Fixture::start(vec![(200, json!(["你好", "早上好"]).to_string())]);
+        let profile = provider_profile(Protocol::GoogleWeb, &fixture.base(), None);
+        let request = translation_request("ja", "zh-Hans", &["こんにちは", "おはよう"]);
+
+        let batch = translate(&profile, None, &request, &CancelToken::new())
+            .expect("google-web batch");
+        let sent = fixture.join();
+
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].method, "GET");
+        assert_eq!(sent[0].target.split('?').next(), Some("/"));
+        assert_eq!(sent[0].query("client").as_deref(), Some("dict-chrome-ex"));
+        assert_eq!(sent[0].query("sl").as_deref(), Some("ja"));
+        assert_eq!(sent[0].query("tl").as_deref(), Some("zh-CN"));
+        assert_eq!(sent[0].query("key"), None, "the free endpoint takes no key");
+        assert_eq!(sent[0].queries("q"), vec!["こんにちは", "おはよう"]);
+        assert_eq!(sent[0].body, "");
+
+        assert_eq!(batch.segments.len(), 2);
+        assert_eq!(batch.segments[0].segment_id, request.segments[0].segment_id);
+        assert_eq!(batch.segments[0].text, "你好");
+        assert_eq!(batch.segments[1].segment_id, request.segments[1].segment_id);
+        assert_eq!(batch.segments[1].text, "早上好");
+        assert_eq!(batch.provenance.protocol, Protocol::GoogleWeb);
+        assert_eq!(batch.provenance.model_label, "nmt");
+        assert_eq!(
+            batch.provenance.endpoint,
+            Endpoint::Remote(fixture_address(&profile))
+        );
+    }
+
+    #[test]
+    fn google_web_asks_for_auto_detection_and_reads_the_nested_shape() {
+        let fixture = Fixture::start(vec![(
+            200,
+            json!([["你好", "ja"], ["早上好", "fr"]]).to_string(),
+        )]);
+        let profile = provider_profile(Protocol::GoogleWeb, &fixture.base(), None);
+        let request = translation_request("und", "zh-Hant", &["こんにちは", "Bonjour"]);
+
+        let batch = translate(&profile, None, &request, &CancelToken::new())
+            .expect("google-web auto batch");
+        let sent = fixture.join();
+
+        assert_eq!(sent[0].query("sl").as_deref(), Some("auto"));
+        assert_eq!(sent[0].query("tl").as_deref(), Some("zh-TW"));
+        assert_eq!(
+            batch
+                .segments
+                .iter()
+                .map(|segment| segment.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["你好", "早上好"]
+        );
+    }
+
+    #[test]
+    fn google_web_count_mismatch_is_a_typed_failure() {
+        let fixture = Fixture::start(vec![(200, json!(["only"]).to_string())]);
+        let profile = provider_profile(Protocol::GoogleWeb, &fixture.base(), None);
+        let request = translation_request("ja", "zh-Hans", &["a", "b"]);
+
+        let error = translate(&profile, None, &request, &CancelToken::new())
+            .expect_err("count mismatch");
+        assert!(matches!(
+            error,
+            LlmError::InvalidOutput {
+                origin: Origin::Cloud,
+                invalid: InvalidOutput::MissingTranslations,
+            }
+        ));
+        fixture.join();
+    }
+
+    #[test]
+    fn google_web_refuses_an_over_budget_segment_before_any_request() {
+        let fixture = Fixture::start(Vec::new());
+        let profile = provider_profile(Protocol::GoogleWeb, &fixture.base(), None);
+        let over_budget = "a".repeat(GOOGLE_WEB_MAX_SEGMENT_CHARS + 1);
+        let request = translation_request("en", "zh-Hans", &[over_budget.as_str()]);
+
+        let error = translate(&profile, None, &request, &CancelToken::new())
+            .expect_err("one segment over the free google budget");
+        assert!(matches!(error, LlmError::InvalidRequest(_)), "{error:?}");
+        assert!(fixture.join().is_empty(), "no request may reach the socket");
+    }
+
+    #[test]
+    fn edge_posts_the_batch_as_a_json_array_with_the_language_query() {
+        let fixture = Fixture::start(vec![(
+            200,
+            json!([
+                { "translations": [{ "text": "你好，世界", "to": "zh-Hans" }] },
+                { "translations": [{ "text": "早上好", "to": "zh-Hans" }] },
+            ])
+            .to_string(),
+        )]);
+        let profile = provider_profile(Protocol::MicrosoftEdge, &fixture.base(), None);
+        let request = translation_request("ja", "zh-Hans", &["こんにちは、世界", "おはよう"]);
+
+        let batch = translate(&profile, None, &request, &CancelToken::new())
+            .expect("edge batch");
+        let sent = fixture.join();
+
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].method, "POST");
+        assert_eq!(sent[0].query("to").as_deref(), Some("zh-Hans"));
+        assert_eq!(sent[0].query("from").as_deref(), Some("ja"));
+        assert_eq!(sent[0].query("isEnterpriseClient").as_deref(), Some("false"));
+        assert_eq!(sent[0].header("content-type"), Some("application/json"));
+        assert!(
+            sent[0]
+                .header("user-agent")
+                .unwrap_or_default()
+                .contains("Edg/"),
+            "the free endpoint needs the Edge user agent"
+        );
+        let body: serde_json::Value = serde_json::from_str(&sent[0].body).expect("json body");
+        assert_eq!(body, json!(["こんにちは、世界", "おはよう"]));
+
+        assert_eq!(batch.segments.len(), 2);
+        assert_eq!(batch.segments[0].text, "你好，世界");
+        assert_eq!(batch.segments[1].text, "早上好");
+        assert_eq!(batch.provenance.protocol, Protocol::MicrosoftEdge);
+    }
+
+    #[test]
+    fn edge_omits_from_for_an_unknown_source() {
+        let fixture = Fixture::start(vec![(
+            200,
+            json!([{ "translations": [{ "text": "你好" }] }]).to_string(),
+        )]);
+        let profile = provider_profile(Protocol::MicrosoftEdge, &fixture.base(), None);
+        let request = translation_request("und", "zh-Hans", &["hello"]);
+
+        let batch = translate(&profile, None, &request, &CancelToken::new())
+            .expect("edge auto batch");
+        let sent = fixture.join();
+
+        assert_eq!(sent[0].query("from"), None, "from=auto answers 400");
+        assert_eq!(sent[0].query("to").as_deref(), Some("zh-Hans"));
+        assert_eq!(batch.segments[0].text, "你好");
+    }
+
+    #[test]
+    fn edge_caps_a_segment_at_one_thousand_characters() {
+        let fixture = Fixture::start(Vec::new());
+        let profile = provider_profile(Protocol::MicrosoftEdge, &fixture.base(), None);
+        let over_budget = "a".repeat(EDGE_MAX_SEGMENT_CHARS + 1);
+        let request = translation_request("en", "zh-Hans", &[over_budget.as_str()]);
+
+        let error = translate(&profile, None, &request, &CancelToken::new())
+            .expect_err("a 1001-character segment is over the measured budget");
+        assert!(matches!(error, LlmError::InvalidRequest(_)), "{error:?}");
+        assert!(fixture.join().is_empty(), "no request may reach the socket");
+
+        let fixture = Fixture::start(vec![(
+            200,
+            json!([{ "translations": [{ "text": "translated" }] }]).to_string(),
+        )]);
+        let profile = provider_profile(Protocol::MicrosoftEdge, &fixture.base(), None);
+        let at_budget = "a".repeat(EDGE_MAX_SEGMENT_CHARS);
+        let request = translation_request("en", "zh-Hans", &[at_budget.as_str()]);
+        let batch = translate(&profile, None, &request, &CancelToken::new())
+            .expect("a 1000-character segment is accepted");
+        assert_eq!(fixture.join().len(), 1);
+        assert_eq!(batch.segments[0].text, "translated");
+    }
+
+    #[test]
+    #[ignore = "hits the live public endpoint"]
+    fn google_web_translates_against_the_live_endpoint() {
+        let mut profile = provider_profile(
+            Protocol::GoogleWeb,
+            "https://clients5.google.com/translate_a/t",
+            None,
+        );
+        profile.transport.timeout_ms = 20_000;
+        let request = translation_request("en", "zh-Hans", &["Hello, world."]);
+
+        let batch = translate(&profile, None, &request, &CancelToken::new())
+            .expect("live google-web batch");
+        assert_eq!(batch.segments.len(), 1);
+        assert!(!batch.segments[0].text.trim().is_empty());
+        println!("google-web: {}", batch.segments[0].text);
+    }
+
+    #[test]
+    #[ignore = "hits the live public endpoint"]
+    fn edge_translates_against_the_live_endpoint() {
+        let mut profile = provider_profile(
+            Protocol::MicrosoftEdge,
+            "https://edge.microsoft.com/translate/translatetext",
+            None,
+        );
+        profile.transport.timeout_ms = 20_000;
+        let request = translation_request("en", "zh-Hans", &["Hello, world."]);
+
+        let batch = translate(&profile, None, &request, &CancelToken::new())
+            .expect("live edge batch");
+        assert_eq!(batch.segments.len(), 1);
+        assert!(!batch.segments[0].text.trim().is_empty());
+        println!("microsoft-edge: {}", batch.segments[0].text);
     }
 
     #[test]
