@@ -296,12 +296,31 @@ def test_ggml_variant_resolves_ggml_vad(tmp_path):
 
 
 def test_ggml_only_install_is_a_missing_runtime(tmp_path):
-    # The ggml weights are granted but the whisper.cpp CLI is not bundled, so a
-    # ggml-only install is a DependencyError, never a ggml dir handed to CT2.
+    # Use a language SenseVoice does not cover so the new auto/en fallback (#149)
+    # does not swallow this packaging fault.
     assets = _granted_assets(tmp_path, {"silero-vad-ggml", "whisper-turbo-ggml"})
     normalized = normalize_media(FIXTURE_ROOT / "zh.wav")
     with pytest.raises(DependencyError, match="whisper-cli"):
-        run_transcribe(normalized, [], assets, FIXTURE_ROOT / "zh.wav", None, "en")
+        run_transcribe(normalized, [], assets, FIXTURE_ROOT / "zh.wav", None, "fr")
+
+
+def test_auto_falls_back_to_sensevoice_when_turbo_runtime_is_missing(monkeypatch, tmp_path):
+    assets = _granted_assets(tmp_path, {"silero-vad-onnx", "whisper-turbo-ct2"})
+    monkeypatch.setattr(ModelAssets, "require_sensevoice", lambda self: tmp_path)
+    seen: dict[str, object] = {}
+
+    def boom(*_args, **_kwargs):
+        raise DependencyError("faster-whisper")
+
+    def fake(normalized, model_dir, chunks):
+        seen["model_dir"] = model_dir
+        return []
+
+    monkeypatch.setattr("transly_engine.asr.transcribe._real_turbo", boom)
+    monkeypatch.setattr("transly_engine.asr.transcribe._real_sensevoice", fake)
+    normalized = normalize_media(FIXTURE_ROOT / "zh.wav")
+    assert run_transcribe(normalized, [], assets, FIXTURE_ROOT / "zh.wav", None, "auto") == []
+    assert seen["model_dir"] == tmp_path
 
 
 def test_real_path_without_fixture_and_without_weights_is_a_pause():

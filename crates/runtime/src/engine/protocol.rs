@@ -234,4 +234,35 @@ mod tests {
             Some(DomainCode::WebLink(WebLinkError::QueryNotDurable))
         );
     }
+
+
+    #[test]
+    fn a_runtime_error_frame_deserializes_its_domain_code() {
+        use transly_core::RuntimeError;
+        let frame: EngineErrorFrame = serde_json::from_value(serde_json::json!({
+            "v": 1,
+            "kind": "error",
+            "request_id": "019ba100-0000-7000-8000-000000000002",
+            "engine_generation": 3,
+            "error": {
+                "code": "ENGINE_NOT_READY",
+                "retryable": false,
+                "domain_code": "RT_MISSING_FFPROBE"
+            }
+        }))
+        .expect("runtime domain codes are part of the frozen contract");
+        assert_eq!(
+            frame.error.domain_code,
+            Some(DomainCode::Runtime(RuntimeError::MissingFfprobe))
+        );
+        let mapped = error_to_engine(&frame);
+        match mapped {
+            EngineError::Transport { code, retryable, domain_code } => {
+                assert_eq!(code, TransportCode::EngineNotReady);
+                assert!(!retryable);
+                assert_eq!(domain_code, Some(DomainCode::Runtime(RuntimeError::MissingFfprobe)));
+            }
+            other => panic!("expected transport error, got {other:?}"),
+        }
+    }
 }

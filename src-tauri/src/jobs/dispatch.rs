@@ -84,9 +84,9 @@ pub struct StageFailure {
     pub code: ErrorCode,
     pub message_key: &'static str,
     pub retryable: bool,
-    /// An additive closed domain code (``VL_*`` or ``WEB_*``) when a stage failed
-    /// with a classified domain rejection; ``None`` for text/image/ASR and
-    /// registry failures.
+    /// An additive closed domain code (``VL_*``, ``WEB_*``, or ``RT_*``) when a
+    /// stage failed with a classified domain rejection; ``None`` for unclassified
+    /// text/image/ASR and registry failures.
     pub domain_code: Option<transly_core::DomainCode>,
 }
 

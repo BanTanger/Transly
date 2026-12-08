@@ -15,7 +15,7 @@ use std::sync::Mutex;
 
 use transly_core::{
     transport_job_error, AsrOutput, DomainCode, EmptyPayload, ErrorCode, Id, OcrOutput, Stage,
-    TranslateOutput, UnitOutput, UnitPayload, VideoLinkError, WebLinkError,
+    RuntimeError, TranslateOutput, UnitOutput, UnitPayload, VideoLinkError, WebLinkError,
 };
 use transly_runtime::engine::EngineError;
 use transly_runtime::llm::{Backend, FailureClass, LlmError};
@@ -564,6 +564,7 @@ fn domain_error_code(code: DomainCode) -> ErrorCode {
     match code {
         DomainCode::VideoLink(code) => video_link_error_code(code),
         DomainCode::WebLink(code) => web_link_error_code(code),
+        DomainCode::Runtime(code) => runtime_error_code(code),
     }
 }
 
@@ -573,6 +574,7 @@ fn domain_message_key(code: DomainCode) -> &'static str {
     match code {
         DomainCode::VideoLink(_) => "stage.engine_transport",
         DomainCode::WebLink(code) => web_link_message_key(code),
+        DomainCode::Runtime(code) => runtime_message_key(code),
     }
 }
 
@@ -612,6 +614,34 @@ fn web_link_message_key(code: WebLinkError) -> &'static str {
         WebLinkError::FragmentNotDurable => "stage.web_fragment_not_durable",
         WebLinkError::HostUnresolved => "stage.web_host_unresolved",
         WebLinkError::PrivateTarget => "stage.web_private_target",
+    }
+}
+
+fn runtime_error_code(code: RuntimeError) -> ErrorCode {
+    use RuntimeError::*;
+    match code {
+        MissingFfmpeg | MissingFfprobe | MissingFasterWhisper | MissingSherpaOnnx
+        | MissingWhisperCli | MissingRuntime => ErrorCode::LocalInferenceFailed,
+        MissingSileroVadOnnx | MissingSileroVadGgml | MissingSensevoice
+        | MissingWhisperTurboCt2 | MissingWhisperTurboGgml | MissingModel => ErrorCode::ModelUnavailable,
+    }
+}
+
+fn runtime_message_key(code: RuntimeError) -> &'static str {
+    use RuntimeError::*;
+    match code {
+        MissingFfmpeg => "stage.missing_ffmpeg",
+        MissingFfprobe => "stage.missing_ffprobe",
+        MissingFasterWhisper => "stage.missing_runtime_faster_whisper",
+        MissingSherpaOnnx => "stage.missing_runtime_sherpa_onnx",
+        MissingWhisperCli => "stage.missing_runtime_whisper_cli",
+        MissingRuntime => "stage.missing_runtime",
+        MissingSileroVadOnnx => "stage.missing_silero_vad_onnx",
+        MissingSileroVadGgml => "stage.missing_silero_vad_ggml",
+        MissingSensevoice => "stage.missing_sensevoice",
+        MissingWhisperTurboCt2 => "stage.missing_whisper_turbo_ct2",
+        MissingWhisperTurboGgml => "stage.missing_whisper_turbo_ggml",
+        MissingModel => "stage.missing_model",
     }
 }
 
@@ -754,5 +784,47 @@ mod web_domain_tests {
         assert_eq!(failure.message_key, "stage.engine_not_ready");
         assert!(failure.retryable);
         assert_eq!(failure.domain_code, None);
+    }
+}
+
+#[cfg(test)]
+mod runtime_domain_tests {
+    use super::*;
+
+    #[test]
+    fn missing_ffmpeg_is_not_model_unavailable() {
+        let failure = engine_failure(EngineError::Transport {
+            code: transly_core::TransportCode::EngineNotReady,
+            retryable: false,
+            domain_code: Some(DomainCode::Runtime(RuntimeError::MissingFfprobe)),
+        });
+        assert_eq!(failure.code, ErrorCode::LocalInferenceFailed);
+        assert_eq!(failure.message_key, "stage.missing_ffprobe");
+        assert!(!failure.retryable);
+        assert_eq!(failure.domain_code, Some(DomainCode::Runtime(RuntimeError::MissingFfprobe)));
+    }
+
+    #[test]
+    fn missing_silero_stays_model_unavailable_with_named_key() {
+        let failure = engine_failure(EngineError::Transport {
+            code: transly_core::TransportCode::EngineNotReady,
+            retryable: true,
+            domain_code: Some(DomainCode::Runtime(RuntimeError::MissingSileroVadOnnx)),
+        });
+        assert_eq!(failure.code, ErrorCode::ModelUnavailable);
+        assert_eq!(failure.message_key, "stage.missing_silero_vad_onnx");
+        assert!(failure.retryable);
+    }
+
+    #[test]
+    fn missing_faster_whisper_is_a_runtime_packaging_fault() {
+        let failure = engine_failure(EngineError::Transport {
+            code: transly_core::TransportCode::EngineNotReady,
+            retryable: false,
+            domain_code: Some(DomainCode::Runtime(RuntimeError::MissingFasterWhisper)),
+        });
+        assert_eq!(failure.code, ErrorCode::LocalInferenceFailed);
+        assert_eq!(failure.message_key, "stage.missing_runtime_faster_whisper");
+        assert_ne!(failure.code, ErrorCode::ModelUnavailable);
     }
 }

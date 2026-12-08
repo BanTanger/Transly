@@ -63,4 +63,14 @@ describe("errorText", () => {
     expect(errorText(reason, "更新失败")).toBe("网络不可用，稍后重试。");
     expect(errorText(new Error("not an IPC failure"), "更新失败")).toBe("更新失败");
   });
+
+  it("names missing ffmpeg and models instead of a generic engine pause", () => {
+    expect(messageText("stage.missing_ffprobe", "LOCAL_INFERENCE_FAILED")).toContain("ffprobe");
+    expect(messageText("stage.missing_ffprobe", "LOCAL_INFERENCE_FAILED")).not.toBe("引擎尚未就绪");
+    expect(messageText("stage.missing_silero_vad_onnx", "MODEL_UNAVAILABLE")).toContain("silero-vad-onnx");
+    expect(messageText("stage.missing_runtime_faster_whisper", "LOCAL_INFERENCE_FAILED")).toContain(
+      "faster-whisper",
+    );
+  });
+
 });

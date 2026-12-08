@@ -10,7 +10,7 @@ import pytest
 from transly_engine.asr.fixtures import configure_test_fixtures
 from transly_engine.pipelines.registry import PipelineRegistry, RegistryError, Route, load_builtin_registry
 from transly_engine.pipelines.dispatch import build_dispatcher
-from transly_engine.protocol.errors import CapabilityUnavailable
+from transly_engine.protocol.errors import CapabilityFailure, CapabilityUnavailable
 
 FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures"
 ZH = str(FIXTURE_ROOT / "zh.wav")
@@ -144,12 +144,33 @@ def test_dispatcher_routes_silence_to_zero_cues(monkeypatch, tmp_path):
     assert output == {"cues": []}
 
 
-def test_dispatcher_missing_model_is_capability_unavailable_not_success(monkeypatch):
+def test_dispatcher_missing_model_is_capability_failure_with_rt_code(monkeypatch):
     monkeypatch.setenv("TRANSLY_MODEL_ASSETS", "/nonexistent-models")
     configure_test_fixtures(None)
     dispatcher = build_dispatcher()
-    with pytest.raises(CapabilityUnavailable):
+    with pytest.raises(CapabilityFailure) as raised:
         dispatcher.dispatch(asr_context("transcribe", media_path=ZH, source_lang="zh"))
+    assert raised.value.domain_code.startswith("RT_MISSING_")
+    assert raised.value.retryable is True
+    assert raised.value.detail
+
+
+def test_dispatcher_missing_ffmpeg_is_capability_failure_not_model_pause(monkeypatch, tmp_path):
+    from transly_engine.asr import errors as asr_errors
+    import transly_engine.pipelines.registrations.asr as asr_reg
+
+    def boom(*_args, **_kwargs):
+        raise asr_errors.DependencyError("ffprobe")
+
+    monkeypatch.setenv("TRANSLY_MODEL_ASSETS", str(tmp_path))
+    monkeypatch.setattr(asr_reg, "run_vad_stage", boom)
+    configure_test_fixtures(None)
+    dispatcher = build_dispatcher()
+    with pytest.raises(CapabilityFailure) as raised:
+        dispatcher.dispatch(asr_context("vad", media_path=ZH, source_lang="zh"))
+    assert raised.value.domain_code == "RT_MISSING_FFPROBE"
+    assert raised.value.detail == "ffprobe"
+    assert raised.value.retryable is False
 
 
 def test_dispatcher_ungranted_media_is_capability_unavailable(monkeypatch, tmp_path):

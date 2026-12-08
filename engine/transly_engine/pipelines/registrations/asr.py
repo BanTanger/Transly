@@ -37,7 +37,7 @@ from transly_engine.asr import (
 )
 from transly_engine.asr.fixtures import test_fixtures_dir
 from transly_engine.pipelines.registry import Route
-from transly_engine.protocol.errors import CapabilityUnavailable
+from transly_engine.protocol.errors import CapabilityFailure, CapabilityUnavailable
 
 __all__ = ["ROUTES", "transcribe", "vad"]
 
@@ -91,7 +91,40 @@ def _write_result(context: Any, stage: str, payload: Mapping[str, Any]) -> None:
     )
 
 
+def _dependency_domain_code(dependency: str) -> str:
+    return {
+        "ffmpeg": "RT_MISSING_FFMPEG",
+        "ffprobe": "RT_MISSING_FFPROBE",
+        "faster-whisper": "RT_MISSING_FASTER_WHISPER",
+        "sherpa-onnx": "RT_MISSING_SHERPA_ONNX",
+        "whisper-cli": "RT_MISSING_WHISPER_CLI",
+    }.get(dependency, "RT_MISSING_RUNTIME")
+
+
+def _missing_model_domain_code(model_id: str) -> str:
+    return {
+        "silero-vad-onnx": "RT_MISSING_SILERO_VAD_ONNX",
+        "silero-vad-ggml": "RT_MISSING_SILERO_VAD_GGML",
+        "sensevoice-small-int8": "RT_MISSING_SENSEVOICE",
+        "whisper-turbo-ct2": "RT_MISSING_WHISPER_TURBO_CT2",
+        "whisper-turbo-ggml": "RT_MISSING_WHISPER_TURBO_GGML",
+    }.get(model_id, "RT_MISSING_MODEL")
+
+
 def _asr_failure(error: Exception) -> None:
+    """Raise CapabilityFailure with RT_* so Job.error keeps a named message_key."""
+    if isinstance(error, MissingModelError):
+        raise CapabilityFailure(
+            _missing_model_domain_code(error.model_id),
+            detail=error.model_id,
+            retryable=True,
+        ) from error
+    if isinstance(error, DependencyError):
+        raise CapabilityFailure(
+            _dependency_domain_code(error.dependency),
+            detail=error.dependency,
+            retryable=False,
+        ) from error
     raise CapabilityUnavailable(str(error)) from error
 
 

@@ -224,4 +224,11 @@ def run_transcribe(
             raise
         model_dir = model_assets.require_sensevoice()
         return _real_sensevoice(normalized, model_dir, chunks)
-    return _real_turbo(normalized, turbo, chunks)
+    try:
+        return _real_turbo(normalized, turbo, chunks)
+    except DependencyError:
+        # Release builds may lack faster-whisper; SenseVoice-capable langs fall back (#149).
+        if not sensevoice_capable(source_lang):
+            raise
+        model_dir = model_assets.require_sensevoice()
+        return _real_sensevoice(normalized, model_dir, chunks)

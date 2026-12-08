@@ -1492,16 +1492,35 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       ["错误说明", message],
       ["可自动重试", error.retryable ? "是" : "否"],
     ];
+    if (error.domain_code) {
+      rows.push(["详细原因", error.domain_code]);
+    }
     for (const [key, value] of rows) {
       meta.append(element("dt", undefined, key), element("dd", undefined, value));
     }
+    const missingModel = error.message_key.startsWith("stage.missing_");
     const hint = element(
       "p",
       "launcher-job-error-hint",
-      "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
+      missingModel && !error.retryable
+        ? "这是环境或安装包问题，从失败阶段重试不会自行修好。请先按上面的说明补齐组件，再重试。"
+        : missingModel
+          ? "先在设置里安装缺失的模型，再从失败阶段继续；已完成的识别和译文会保留。"
+          : "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
     );
     const actions = element("div", "launcher-job-error-actions");
-    const resume = element("button", "launcher-primary", "从失败阶段重试");
+    if (missingModel) {
+      const openModels = element("button", "launcher-primary", "打开模型管理");
+      openModels.type = "button";
+      openModels.dataset["action"] = "open-models";
+      openModels.setAttribute("data-testid", "job-error-open-models");
+      actions.append(openModels);
+    }
+    const resume = element(
+      "button",
+      missingModel ? "launcher-ghost" : "launcher-primary",
+      "从失败阶段重试",
+    );
     resume.type = "button";
     resume.dataset["action"] = "resume";
     resume.setAttribute("data-testid", "job-error-resume");
@@ -2526,6 +2545,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (action === "resume") {
       const job = selectedJob();
       if (job !== null) void resumeJob(job);
+    } else if (action === "open-models") {
+      void context.openPreferences();
     } else if (action === "close") {
       jobErrorOpen = false;
       if (jobProjection !== null) renderJobCard(jobProjection);

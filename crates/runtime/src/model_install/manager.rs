@@ -338,12 +338,15 @@ impl ModelManager {
     /// `models_download`. A repeated `intent_key` returns the same active
     /// operation. An already-installed aggregate returns a completed snapshot
     /// instead of downloading again.
+    ///
+    /// Catalog `dependencies` are started first as companion operations (#149).
     pub fn start_download(&self, request: DownloadRequest) -> Result<OperationSnapshot, ModelError> {
         if self.inner.closed.load(Ordering::SeqCst) {
             return Err(ModelError::Worker("manager is shutting down".to_string()));
         }
         let manifest = self.inner.catalog.require(&request.catalog_id)?.clone();
         manifest.validate()?;
+        self.start_missing_dependencies(&request)?;
         // `intent_key` is idempotent even when two commands arrive at once.
         let _intent = self
             .inner
@@ -757,6 +760,27 @@ impl ModelManager {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    fn start_missing_dependencies(&self, request: &DownloadRequest) -> Result<(), ModelError> {
+        let dependencies = self.inner.catalog.resolve_dependencies(&request.catalog_id)?;
+        for dependency in dependencies {
+            if self
+                .find_installed(&dependency.aggregate_sha256)?
+                .is_some_and(|installed| installed.complete)
+            {
+                continue;
+            }
+            let dep_request = DownloadRequest {
+                catalog_id: dependency.id.clone(),
+                source_id: request.source_id.clone(),
+                intent_key: format!("{}::dep::{}", request.intent_key, dependency.id),
+                hardware: request.hardware.clone(),
+                acceptance: None,
+            };
+            self.start_download(dep_request)?;
+        }
+        Ok(())
     }
 
     fn find_installed(&self, aggregate: &Digest) -> Result<Option<InstalledModel>, ModelError> {
