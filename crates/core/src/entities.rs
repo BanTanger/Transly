@@ -587,6 +587,15 @@ pub struct ProviderHeaders {
     #[serde(rename = "X-Title", default, skip_serializing_if = "Option::is_none")]
     #[serde(deserialize_with = "crate::values::required_nullable")]
     pub x_title: Option<String>,
+    /// Azure Translator resource region.
+    // Not `required_nullable`: profiles stored before this field existed do not
+    // carry the key, so a missing key must deserialize as None.
+    #[serde(
+        rename = "Ocp-Apim-Subscription-Region",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub subscription_region: Option<String>,
 }
 
 impl Validate for ProviderHeaders {

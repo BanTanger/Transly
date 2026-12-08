@@ -1,4 +1,5 @@
-//! The `anthropic-messages` cloud adapter.
+//! The cloud adapters: the `anthropic-messages` model turn and the
+//! machine-translation protocols.
 //!
 //! One turn, one POST, no replay. The request is built from the selected
 //! profile, bounded by `transport.timeout_ms`, and cancellable. Only text
@@ -14,10 +15,12 @@ use reqwest::blocking::Client;
 use serde::Deserialize;
 use serde_json::json;
 use transly_core::{
-    EffortLevel, ProvenanceKind, ProviderProfile, TranslationParameters, TranslationUsage,
+    EffortLevel, Protocol, ProvenanceKind, ProviderProfile, TranslationParameters,
+    TranslationUsage,
 };
 use url::Url;
 
+use crate::llm::cloud_mt;
 use crate::llm::error::{InvalidOutput, LlmError, Origin};
 use crate::llm::provider::{auth_headers, ProviderCredential};
 use crate::llm::request::{
@@ -28,9 +31,9 @@ use crate::llm::{json_out, prompt, MAX_REQUEST_TIMEOUT};
 
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
-struct Reply {
-    status: u16,
-    body: Vec<u8>,
+pub(crate) struct Reply {
+    pub(crate) status: u16,
+    pub(crate) body: Vec<u8>,
 }
 
 #[derive(Deserialize)]
@@ -57,7 +60,30 @@ struct WireUsage {
     output_tokens: Option<u64>,
 }
 
+/// Run the batch on the adapter the profile's protocol names.
+///
+/// `anthropic-messages` answers a JSON object; the machine-translation
+/// protocols answer a plain array. Any other protocol is refused before a
+/// socket exists.
 pub(crate) fn translate(
+    profile: &ProviderProfile,
+    credential: Option<&ProviderCredential>,
+    request: &TranslationRequest,
+    cancel: &CancelToken,
+    observer: &mut dyn TranslationObserver,
+) -> Result<TranslationBatch, LlmError> {
+    match profile.protocol {
+        Protocol::AnthropicMessages => {
+            anthropic_translate(profile, credential, request, cancel, observer)
+        }
+        Protocol::GoogleTranslate | Protocol::AzureTranslator => {
+            cloud_mt::translate(profile, credential, request, cancel)
+        }
+        _ => Err(LlmError::UnsupportedProtocol),
+    }
+}
+
+fn anthropic_translate(
     profile: &ProviderProfile,
     credential: Option<&ProviderCredential>,
     request: &TranslationRequest,
@@ -182,7 +208,7 @@ pub(crate) fn translate(
     })
 }
 
-fn build_client(timeout: Duration) -> Result<Client, LlmError> {
+pub(crate) fn build_client(timeout: Duration) -> Result<Client, LlmError> {
     Client::builder()
         .timeout(timeout)
         .connect_timeout(Duration::from_secs(10))
@@ -190,7 +216,7 @@ fn build_client(timeout: Duration) -> Result<Client, LlmError> {
         .map_err(|_| LlmError::Runtime("http client"))
 }
 
-fn perform(
+pub(crate) fn perform(
     client: &Client,
     url: Url,
     headers: &[(&'static str, String)],
@@ -247,7 +273,7 @@ fn perform(
     Ok(Reply { status, body })
 }
 
-fn await_reply(
+pub(crate) fn await_reply(
     receiver: &mpsc::Receiver<Result<Reply, LlmError>>,
     cancel: &CancelToken,
     deadline: Instant,
@@ -354,7 +380,7 @@ fn messages_url(base: &str) -> Result<Url, LlmError> {
     Ok(url)
 }
 
-fn remote_host(url: &Url) -> String {
+pub(crate) fn remote_host(url: &Url) -> String {
     let host = url.host_str().unwrap_or_default();
     match url.port() {
         Some(port) => format!("{host}:{port}"),
@@ -375,6 +401,9 @@ pub fn vision_text(
     image: &[u8],
     prompt: &str,
 ) -> Result<String, LlmError> {
+    if profile.protocol != Protocol::AnthropicMessages {
+        return Err(LlmError::UnsupportedProtocol);
+    }
     let model = profile
         .models
         .vision

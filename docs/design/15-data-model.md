@@ -142,7 +142,7 @@ CREATE TABLE provider_profile (
 	kind TEXT NOT NULL CHECK(kind IN ('local','cloud')),
 	revision INTEGER NOT NULL CHECK(revision >= 1),
 	enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
-	protocol TEXT NOT NULL CHECK(protocol IN ('llama-server','openai-chat','openai-responses','anthropic-messages','gemini-native')),
+	protocol TEXT NOT NULL CHECK(protocol IN ('llama-server','openai-chat','openai-responses','anthropic-messages','gemini-native','google-translate','azure-translator')),
 	base_url TEXT,
 	api_key_ref TEXT,
 	auth_style TEXT NOT NULL CHECK(auth_style IN ('none','bearer','x-api-key','query-key')),

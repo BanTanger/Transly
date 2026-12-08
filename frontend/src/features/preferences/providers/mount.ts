@@ -5,7 +5,7 @@ import type { AuthStyle, ProviderProfile, Protocol, Settings } from "../../../ge
 
 import "./providers.css";
 
-type PresetId = "deepseek" | "openai" | "anthropic" | "gemini" | "custom";
+type PresetId = "deepseek" | "openai" | "anthropic" | "gemini" | "google" | "microsoft" | "custom";
 
 interface Preset {
   readonly id: PresetId;
@@ -44,6 +44,20 @@ const PRESETS: readonly Preset[] = [
     baseUrl: "https://generativelanguage.googleapis.com/v1beta",
     model: "gemini-2.0-flash",
   },
+  {
+    id: "google",
+    name: "Google 翻译",
+    protocol: "google-translate",
+    baseUrl: "https://translation.googleapis.com/language/translate/v2",
+    model: "nmt",
+  },
+  {
+    id: "microsoft",
+    name: "Microsoft 翻译",
+    protocol: "azure-translator",
+    baseUrl: "https://api.cognitive.microsofttranslator.com/translate",
+    model: "nmt",
+  },
   { id: "custom", name: "自定义", protocol: "openai-chat", baseUrl: "", model: "" },
 ];
 
@@ -73,8 +87,15 @@ const AUTH_STYLES: readonly { value: AuthStyle; label: string }[] = [
 function defaultAuthStyle(protocol: Protocol): AuthStyle {
   if (protocol === "anthropic-messages") return "x-api-key";
   if (protocol === "gemini-native") return "query-key";
+  if (protocol === "google-translate") return "query-key";
+  if (protocol === "azure-translator") return "x-api-key";
   if (protocol === "llama-server") return "none";
   return "bearer";
+}
+
+/** Both machine-translation protocols take an API key only, no model turn. */
+function isMachineTranslation(protocol: Protocol): boolean {
+  return protocol === "google-translate" || protocol === "azure-translator";
 }
 
 /** The Chinese outcome for a typed IPC failure; never the raw code. */
@@ -144,6 +165,12 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
   }
   authSelect.value = authStyle;
 
+  const regionInput = element("input", "providers-control");
+  regionInput.type = "text";
+  regionInput.dataset["testid"] = "provider-region";
+  regionInput.placeholder = "区域，例如 eastasia（可选）";
+  regionInput.autocomplete = "off";
+
   const keyInput = element("input", "providers-control");
   keyInput.type = "password";
   keyInput.dataset["testid"] = "provider-key";
@@ -183,18 +210,36 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
   cloudInput.dataset["testid"] = "cloud-toggle";
   cloudLabel.append(element("span", "providers-label", "允许云端翻译"), cloudInput);
 
+  const modelRow = row("模型", modelInput);
+  const authRow = row("认证方式", authSelect);
+  const regionRow = row("区域", regionInput);
+  const mtNote = element("p", "providers-hint", "机器翻译不支持术语表与质量档位。");
+  mtNote.dataset["testid"] = "provider-mt-note";
+
   section.append(
     title,
     hint,
     row("预设", presetSelect),
     row("Base URL", baseUrlInput),
-    row("模型", modelInput),
-    row("认证方式", authSelect),
+    modelRow,
+    authRow,
+    regionRow,
+    mtNote,
     row("API Key", keyInput),
     actions,
     status,
     cloudLabel,
   );
+
+  /** Machine translation hides the model and auth widgets; only Azure wants a
+   * region, and only machine translation shows the glossary note. */
+  function applyProtocolUi(): void {
+    const mt = isMachineTranslation(protocol);
+    modelRow.style.display = mt ? "none" : "";
+    authRow.style.display = mt ? "none" : "";
+    regionRow.style.display = protocol === "azure-translator" ? "" : "none";
+    mtNote.style.display = mt ? "" : "none";
+  }
 
   function setStatus(text: string): void {
     status.textContent = text;
@@ -208,11 +253,14 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
       authSelect.value = authStyle;
       baseUrlInput.value = preset.baseUrl;
       modelInput.value = preset.model;
+      regionInput.value = "";
     }
+    applyProtocolUi();
     setStatus("");
   }
 
   async function save(): Promise<void> {
+    const mt = isMachineTranslation(protocol);
     const baseUrl = baseUrlInput.value.trim();
     const model = modelInput.value.trim();
     const key = keyInput.value;
@@ -220,7 +268,7 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
       setStatus("请先填写 Base URL");
       return;
     }
-    if (model === "") {
+    if (!mt && model === "") {
       setStatus("请先填写模型");
       return;
     }
@@ -229,13 +277,15 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
       return;
     }
     const preset = presetById(presetSelect.value);
+    const region = regionInput.value.trim();
     const input: ProviderInput = {
       ...(profile === null ? {} : { id: profile.id }),
       name: preset.id === "custom" ? profile?.name ?? preset.name : preset.name,
       protocol,
       base_url: baseUrl,
-      model,
+      model: mt ? model || "nmt" : model,
       auth_style: authStyle,
+      ...(protocol === "azure-translator" && region !== "" ? { region } : {}),
     };
     try {
       const saved = await context.providers.upsert(input);
@@ -306,6 +356,8 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
     }
   }
 
+  applyProtocolUi();
+
   const listeners: readonly [HTMLElement, string, EventListener][] = [
     [presetSelect, "change", () => onPresetChange()],
     [authSelect, "change", () => {
@@ -349,6 +401,7 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
       const baseUrl = stored.base_url ?? "";
       baseUrlInput.value = baseUrl;
       modelInput.value = stored.models.translate ?? "";
+      regionInput.value = stored.headers["Ocp-Apim-Subscription-Region"] ?? "";
       const matched = PRESETS.find(
         (preset) =>
           preset.id !== "custom" &&
@@ -356,6 +409,7 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
           preset.baseUrl === baseUrl,
       );
       presetSelect.value = matched?.id ?? "custom";
+      applyProtocolUi();
     })
     .catch(() => {
       if (disposed) return;

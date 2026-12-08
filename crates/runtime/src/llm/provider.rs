@@ -94,7 +94,9 @@ pub fn ensure_route(profile: &ProviderProfile, gate: &ProviderGate) -> Result<()
                 return Err(LlmError::ProviderDisabled);
             }
             match profile.protocol {
-                Protocol::AnthropicMessages => Ok(()),
+                Protocol::AnthropicMessages
+                | Protocol::GoogleTranslate
+                | Protocol::AzureTranslator => Ok(()),
                 _ => Err(LlmError::UnsupportedProtocol),
             }
         }
@@ -235,6 +237,7 @@ mod tests {
             headers: ProviderHeaders {
                 http_referer: None,
                 x_title: None,
+                subscription_region: None,
             },
             runtime: None,
             created_at: time.clone(),

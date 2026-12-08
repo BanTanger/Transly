@@ -384,6 +384,7 @@ fn cloud_profile(name: &str, enabled: bool) -> ProviderProfile {
         headers: ProviderHeaders {
             http_referer: None,
             x_title: None,
+            subscription_region: None,
         },
         runtime: None,
         created_at: time(),
@@ -711,6 +712,76 @@ fn a_failed_migration_rolls_back_and_keeps_a_readable_backup() {
         })
         .expect("backup content");
     assert_eq!(copied_document, 1);
+}
+
+#[test]
+fn migrating_to_v4_keeps_provider_profiles_and_their_references() {
+    let builtin = builtin_migrations();
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = directory.path().join("transly.sqlite3");
+    let profile_id = {
+        let database =
+            Database::open_with_migrations(&path, &builtin[..3]).expect("open v3");
+        let mut profile = cloud_profile("legacy-anthropic", true);
+        profile.protocol = Protocol::AnthropicMessages;
+        profile.auth_style = AuthStyle::XApiKey;
+        let profile_id = profile.id.clone();
+        database.insert_provider_profile(profile).expect("profile");
+        let mut settings = Settings::default();
+        settings.cloud_enabled = true;
+        database
+            .write_settings(1, Some(profile_id.clone()), settings, time())
+            .expect("settings point at the profile");
+        assert_eq!(database.schema_version().expect("version"), 3);
+        profile_id
+    };
+
+    let database = Database::open_file(&path).expect("migrated database");
+    assert_eq!(
+        database.schema_version().expect("version"),
+        transly_store::CURRENT_SCHEMA_VERSION
+    );
+
+    // The rebuilt table keeps the row and the Settings reference to it.
+    let profile = database
+        .get_provider_profile(&profile_id)
+        .expect("profile row survives");
+    assert_eq!(profile.protocol, Protocol::AnthropicMessages);
+    assert_eq!(profile.auth_style, AuthStyle::XApiKey);
+    let settings = database.get_settings().expect("settings").expect("row");
+    assert_eq!(
+        settings.default_provider_profile_id.as_ref(),
+        Some(&profile_id)
+    );
+    assert!(settings.value.cloud_enabled);
+
+    // The widened CHECK accepts the new protocol.
+    let mut google = cloud_profile("google", true);
+    google.protocol = Protocol::GoogleTranslate;
+    google.auth_style = AuthStyle::QueryKey;
+    let google_id = google.id.clone();
+    database
+        .insert_provider_profile(google)
+        .expect("google-translate profile");
+    let stored = database
+        .get_provider_profile(&google_id)
+        .expect("google row");
+    assert_eq!(stored.protocol, Protocol::GoogleTranslate);
+
+    // `migrate()` turned foreign key enforcement back on, so a row that points
+    // at a missing Job is still refused.
+    let missing_job = id();
+    let refused = database.write(move |tx| {
+        tx.connection().execute(
+            "INSERT INTO hidden_job (job_id, hidden_at) VALUES (?1, ?2)",
+            rusqlite::params![missing_job.as_str(), "2026-12-04T00:00:00.000Z"],
+        )?;
+        Ok(())
+    });
+    assert!(
+        refused.is_err(),
+        "foreign keys stay enforced after the table rebuild"
+    );
 }
 
 #[test]

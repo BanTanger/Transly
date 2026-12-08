@@ -140,6 +140,7 @@ fn cloud_profile(name: &str, revision: u32, enabled: bool) -> ProviderProfile {
         headers: ProviderHeaders {
             http_referer: None,
             x_title: None,
+            subscription_region: None,
         },
         runtime: None,
         created_at: time(),

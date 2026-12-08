@@ -198,6 +198,66 @@ fn cloud_enabled_with_a_secret_resolves_the_route_without_the_key() {
 }
 
 #[test]
+fn machine_translation_profiles_store_the_azure_region_and_validate_it() {
+    let (_root, host) = host();
+    let azure = invoke_checked(
+        &host,
+        "provider_upsert",
+        Some(json!({
+            "name": "Microsoft 翻译",
+            "protocol": "azure-translator",
+            "base_url": "https://api.cognitive.microsofttranslator.com/translate",
+            "model": "nmt",
+            "region": "eastasia",
+        })),
+    )
+    .expect("azure upsert");
+    assert_eq!(azure["protocol"], "azure-translator");
+    assert_eq!(azure["headers"]["Ocp-Apim-Subscription-Region"], "eastasia");
+    let azure_id = azure["id"].as_str().expect("azure id").to_owned();
+    set_secret(&host, &azure_id, "azure-key-value");
+    set_cloud_enabled(&host, true);
+
+    let route = invoke_checked(
+        &host,
+        "provider_test",
+        Some(json!({ "profile_id": azure_id })),
+    )
+    .expect("azure route");
+    assert_eq!(route["protocol"], "azure-translator");
+    assert_eq!(route["auth_style"], "x-api-key");
+    assert_eq!(route["chat_path"], "/translate");
+    assert!(!route.to_string().contains("azure-key-value"));
+
+    let google = upsert(&host, "google-translate");
+    assert_eq!(google["protocol"], "google-translate");
+    assert!(
+        google["headers"]
+            .get("Ocp-Apim-Subscription-Region")
+            .is_none(),
+        "a Google profile must not carry a region"
+    );
+
+    for region in ["east asia", "a\nb", "   "] {
+        let error = invoke_checked(
+            &host,
+            "provider_upsert",
+            Some(json!({
+                "name": "bad region",
+                "protocol": "azure-translator",
+                "base_url": "https://api.cognitive.microsofttranslator.com/translate",
+                "model": "nmt",
+                "region": region,
+            })),
+        )
+        .expect_err("invalid region");
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+    }
+
+    host.shutdown();
+}
+
+#[test]
 fn an_env_file_credential_resolves_the_route_without_the_os_store() {
     // The startup seam hands the env-file key in as the in-memory credential
     // and leaves the OS store empty, exactly like a re-signed validation build

@@ -1,0 +1,866 @@
+//! Machine-translation cloud adapters: Google Cloud Translation (Basic v2) and
+//! Azure Translator (v3).
+//!
+//! Neither service takes a prompt. One `TranslationRequest` becomes 1..N
+//! provider requests, each carrying a slice of the batch in request order, and
+//! each response array maps back to those segments by index. Chunking keeps
+//! every request inside the documented per-request limits. The batch is
+//! all-or-nothing: a failed or malformed answer returns an error and no partial
+//! text.
+
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use reqwest::blocking::Client;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+use transly_core::{
+    Digest, EffortLevel, Lang, ProvenanceKind, Protocol, ProviderProfile, TranslationParameters,
+    TranslationUsage,
+};
+use url::Url;
+
+use crate::llm::cloud::{await_reply, build_client, perform, remote_host, Reply};
+use crate::llm::error::{InvalidOutput, LlmError, Origin};
+use crate::llm::provider::{push_header, ProviderCredential};
+use crate::llm::request::{
+    ActualProvenance, CancelToken, Endpoint, TranslatedSegment, TranslationBatch,
+    TranslationRequest, TranslationSegment,
+};
+use crate::llm::MAX_REQUEST_TIMEOUT;
+
+/// Per-request segment and character limits, from the public API documents.
+const GOOGLE_MAX_SEGMENTS: usize = 128;
+const GOOGLE_MAX_CHARS: usize = 5_000;
+const AZURE_MAX_SEGMENTS: usize = 1_000;
+const AZURE_MAX_CHARS: usize = 50_000;
+
+/// No prompt runs here, but provenance still names the request shape that ran.
+pub(crate) const TEMPLATE_VERSION: &str = "transly.mt.v1";
+
+#[derive(Serialize)]
+struct GoogleBody<'a> {
+    q: Vec<&'a str>,
+    target: &'a str,
+    format: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct AzureItem<'a> {
+    text: &'a str,
+}
+
+#[derive(Deserialize)]
+struct GoogleResponse {
+    data: GoogleData,
+}
+
+#[derive(Deserialize)]
+struct GoogleData {
+    translations: Vec<GoogleTranslation>,
+}
+
+#[derive(Deserialize)]
+struct GoogleTranslation {
+    #[serde(rename = "translatedText")]
+    translated_text: String,
+}
+
+#[derive(Deserialize)]
+struct AzureResponse {
+    translations: Vec<AzureTranslation>,
+}
+
+#[derive(Deserialize)]
+struct AzureTranslation {
+    text: String,
+}
+
+/// Translate one batch with the profile's machine-translation protocol.
+pub(crate) fn translate(
+    profile: &ProviderProfile,
+    credential: Option<&ProviderCredential>,
+    request: &TranslationRequest,
+    cancel: &CancelToken,
+) -> Result<TranslationBatch, LlmError> {
+    let credential = credential
+        .filter(|credential| !credential.is_empty())
+        .ok_or(LlmError::MissingCredential)?;
+    let model_label = profile
+        .models
+        .translate
+        .as_ref()
+        .ok_or(LlmError::InvalidRequest(
+            "cloud profile has no translate model",
+        ))?
+        .as_str()
+        .to_owned();
+    let base = profile
+        .base_url
+        .as_deref()
+        .ok_or(LlmError::InvalidRequest("cloud profile has no base url"))?;
+    let protocol = profile.protocol;
+    let (url, headers, max_segments, max_chars) = match protocol {
+        Protocol::GoogleTranslate => (
+            google_url(base, credential.secret())?,
+            google_headers(),
+            GOOGLE_MAX_SEGMENTS,
+            GOOGLE_MAX_CHARS,
+        ),
+        Protocol::AzureTranslator => (
+            azure_url(base, request)?,
+            azure_headers(profile, credential)?,
+            AZURE_MAX_SEGMENTS,
+            AZURE_MAX_CHARS,
+        ),
+        _ => return Err(LlmError::UnsupportedProtocol),
+    };
+
+    // A provider rejects the entire request when one string is over its
+    // character budget, and `chunks` never splits a source segment. Refuse
+    // before a socket exists so the Job gets a typed, deterministic failure
+    // instead of an HTTP 400.
+    if request
+        .segments
+        .iter()
+        .any(|segment| segment.source_text.chars().count() > max_chars)
+    {
+        return Err(LlmError::InvalidRequest(
+            "a segment is longer than the provider's per-request character limit",
+        ));
+    }
+
+    let timeout = Duration::from_millis(u64::from(profile.transport.timeout_ms.max(1)))
+        .min(MAX_REQUEST_TIMEOUT);
+    let client = build_client(timeout)?;
+    let mut segments = Vec::with_capacity(request.segments.len());
+    for chunk in chunks(&request.segments, max_segments, max_chars) {
+        if cancel.is_cancelled() {
+            return Err(LlmError::Cancelled);
+        }
+        let body = request_body(protocol, request, chunk)?;
+        let reply = round_trip(
+            &client,
+            url.clone(),
+            headers.clone(),
+            body,
+            timeout,
+            cancel,
+        )?;
+        // 401 is a bad or missing key. Both services also answer 403 for an
+        // exhausted quota or a disabled API, so that stays a request failure
+        // instead of blaming the credential.
+        if reply.status == 401 {
+            return Err(LlmError::CredentialRejected);
+        }
+        if !(200..300).contains(&reply.status) {
+            return Err(LlmError::CloudStatus(reply.status));
+        }
+        let texts = parse_translations(protocol, &reply.body, chunk.len())?;
+        for (segment, text) in chunk.iter().zip(texts) {
+            segments.push(TranslatedSegment {
+                segment_id: segment.segment_id.clone(),
+                text,
+            });
+        }
+    }
+
+    Ok(TranslationBatch {
+        segments,
+        provenance: ActualProvenance {
+            provider_profile_id: profile.id.clone(),
+            provider_profile_revision: profile.revision,
+            provider_kind: ProvenanceKind::Cloud,
+            protocol,
+            model_label,
+            model_asset_id: None,
+            runtime_version: None,
+            endpoint: Endpoint::Remote(remote_host(&url)),
+            parameters: TranslationParameters {
+                temperature: 0.0,
+                top_p: None,
+                top_k: None,
+                thinking: false,
+                effort: EffortLevel::None,
+            },
+            usage: TranslationUsage {
+                input_tokens: None,
+                output_tokens: None,
+            },
+            prompt_template_version: TEMPLATE_VERSION.to_owned(),
+            prompt_template_sha256: template_sha256(protocol),
+        },
+    })
+}
+
+/// SHA-256 of the fixed request skeleton. A provenance line can then tell a
+/// protocol change from a model change.
+fn template_sha256(protocol: Protocol) -> Digest {
+    let skeleton = format!("{}|{}", protocol.as_str(), TEMPLATE_VERSION);
+    let mut hasher = Sha256::new();
+    hasher.update(skeleton.as_bytes());
+    let hex = format!("{:x}", hasher.finalize());
+    Digest::of_hex(&hex).expect("sha256 hex is a valid digest")
+}
+
+/// Accepts a root, the full path, or a trailing slash. HTTPS is required except
+/// on loopback, where a fault-injection listener is legitimate.
+fn checked_url(full: &str) -> Result<Url, LlmError> {
+    let url = Url::parse(full).map_err(|_| LlmError::InvalidBaseUrl)?;
+    match url.scheme() {
+        "https" => {}
+        "http" => {
+            let host = url.host_str().unwrap_or_default();
+            if host != "127.0.0.1" && host != "::1" && host != "localhost" {
+                return Err(LlmError::InvalidBaseUrl);
+            }
+        }
+        _ => return Err(LlmError::InvalidBaseUrl),
+    }
+    Ok(url)
+}
+
+fn google_url(base: &str, key: &str) -> Result<Url, LlmError> {
+    let base = base.trim().trim_end_matches('/');
+    let full = if base.ends_with("/language/translate/v2") {
+        base.to_owned()
+    } else {
+        format!("{base}/language/translate/v2")
+    };
+    let mut url = checked_url(&full)?;
+    url.query_pairs_mut().append_pair("key", key);
+    Ok(url)
+}
+
+fn azure_url(base: &str, request: &TranslationRequest) -> Result<Url, LlmError> {
+    let base = base.trim().trim_end_matches('/');
+    let full = if base.ends_with("/translate") {
+        base.to_owned()
+    } else {
+        format!("{base}/translate")
+    };
+    let mut url = checked_url(&full)?;
+    {
+        let mut query = url.query_pairs_mut();
+        query.append_pair("api-version", "3.0");
+        query.append_pair("to", request.target_lang.as_str());
+        if !request.source_lang.is_unknown() {
+            query.append_pair("from", request.source_lang.as_str());
+        }
+    }
+    Ok(url)
+}
+
+/// Google's v2 language table has no `zh-Hans` / `zh-Hant`; Azure accepts both.
+fn google_lang(lang: &Lang) -> &str {
+    match lang.as_str() {
+        "zh-Hans" => "zh-CN",
+        "zh-Hant" => "zh-TW",
+        other => other,
+    }
+}
+
+fn google_headers() -> Vec<(&'static str, String)> {
+    vec![("content-type", "application/json".to_owned())]
+}
+
+fn azure_headers(
+    profile: &ProviderProfile,
+    credential: &ProviderCredential,
+) -> Result<Vec<(&'static str, String)>, LlmError> {
+    let mut headers = Vec::new();
+    push_header(&mut headers, "content-type", "application/json")?;
+    push_header(
+        &mut headers,
+        "Ocp-Apim-Subscription-Key",
+        credential.secret(),
+    )?;
+    if let Some(region) = &profile.headers.subscription_region {
+        push_header(&mut headers, "Ocp-Apim-Subscription-Region", region)?;
+    }
+    Ok(headers)
+}
+
+fn request_body(
+    protocol: Protocol,
+    request: &TranslationRequest,
+    chunk: &[TranslationSegment],
+) -> Result<Vec<u8>, LlmError> {
+    let body = match protocol {
+        Protocol::GoogleTranslate => serde_json::to_vec(&GoogleBody {
+            q: chunk
+                .iter()
+                .map(|segment| segment.source_text.as_str())
+                .collect(),
+            target: google_lang(&request.target_lang),
+            format: "text",
+            source: if request.source_lang.is_unknown() {
+                None
+            } else {
+                Some(google_lang(&request.source_lang))
+            },
+        }),
+        Protocol::AzureTranslator => serde_json::to_vec(
+            &chunk
+                .iter()
+                .map(|segment| AzureItem {
+                    text: segment.source_text.as_str(),
+                })
+                .collect::<Vec<_>>(),
+        ),
+        _ => return Err(LlmError::UnsupportedProtocol),
+    };
+    body.map_err(|_| LlmError::Runtime("cloud request encoding"))
+}
+
+fn parse_translations(
+    protocol: Protocol,
+    body: &[u8],
+    expected: usize,
+) -> Result<Vec<String>, LlmError> {
+    let texts: Vec<String> = match protocol {
+        Protocol::GoogleTranslate => serde_json::from_slice::<GoogleResponse>(body)
+            .map_err(|_| not_json())?
+            .data
+            .translations
+            .into_iter()
+            .map(|translation| translation.translated_text)
+            .collect(),
+        Protocol::AzureTranslator => serde_json::from_slice::<Vec<AzureResponse>>(body)
+            .map_err(|_| not_json())?
+            .into_iter()
+            .map(|entry| {
+                entry
+                    .translations
+                    .into_iter()
+                    .next()
+                    .map(|translation| translation.text)
+                    .unwrap_or_default()
+            })
+            .collect(),
+        _ => return Err(LlmError::UnsupportedProtocol),
+    };
+    if texts.len() != expected {
+        return Err(LlmError::InvalidOutput {
+            origin: Origin::Cloud,
+            invalid: InvalidOutput::MissingTranslations,
+        });
+    }
+    if texts.iter().any(|text| text.trim().is_empty()) {
+        return Err(LlmError::InvalidOutput {
+            origin: Origin::Cloud,
+            invalid: InvalidOutput::EmptyText,
+        });
+    }
+    Ok(texts)
+}
+
+fn not_json() -> LlmError {
+    LlmError::InvalidOutput {
+        origin: Origin::Cloud,
+        invalid: InvalidOutput::NotJson,
+    }
+}
+
+/// Split the batch into consecutive request-sized slices. `translate` refuses a
+/// segment over the character budget before this runs, so every slice is legal
+/// and a source segment is never split across requests.
+fn chunks(
+    segments: &[TranslationSegment],
+    max_segments: usize,
+    max_chars: usize,
+) -> Vec<&[TranslationSegment]> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    let mut count = 0;
+    let mut chars = 0;
+    for (index, segment) in segments.iter().enumerate() {
+        let size = segment.source_text.chars().count();
+        if count > 0 && (count + 1 > max_segments || chars + size > max_chars) {
+            chunks.push(&segments[start..index]);
+            start = index;
+            count = 0;
+            chars = 0;
+        }
+        count += 1;
+        chars += size;
+    }
+    if start < segments.len() {
+        chunks.push(&segments[start..]);
+    }
+    chunks
+}
+
+/// One request on its own worker thread, so a cancellation or a deadline can
+/// abandon a stalled socket. Mirrors the Anthropic adapter.
+fn round_trip(
+    client: &Client,
+    url: Url,
+    headers: Vec<(&'static str, String)>,
+    body: Vec<u8>,
+    timeout: Duration,
+    cancel: &CancelToken,
+) -> Result<Reply, LlmError> {
+    let deadline = Instant::now() + timeout;
+    let client = client.clone();
+    let worker_cancel = cancel.clone();
+    let (sender, receiver) = mpsc::channel();
+    let worker = thread::Builder::new()
+        .name("transly-cloud-mt-request".to_owned())
+        .spawn(move || {
+            let outcome = perform(&client, url, &headers, &body, deadline, &worker_cancel);
+            let _ = sender.send(outcome);
+        })
+        .map_err(|_| LlmError::Runtime("cloud worker"))?;
+    let reply = match await_reply(&receiver, cancel, deadline) {
+        Ok(reply) => reply?,
+        Err(error) => {
+            drop(worker);
+            return Err(error);
+        }
+    };
+    drop(worker);
+    Ok(reply)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+    use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+
+    use serde_json::json;
+    use transly_core::{ContextMode, Id, Quality};
+
+    use super::*;
+
+    const PROFILE_ID: &str = "019ba100-0000-7000-8000-000000000001";
+    const JOB_ID: &str = "019ba100-0000-7000-8000-0000000000ff";
+
+    struct Captured {
+        method: String,
+        target: String,
+        headers: Vec<(String, String)>,
+        body: String,
+    }
+
+    impl Captured {
+        fn header(&self, name: &str) -> Option<&str> {
+            self.headers
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        }
+
+        fn query(&self, name: &str) -> Option<String> {
+            let url = Url::parse(&format!("http://fixture{}", self.target)).ok()?;
+            url.query_pairs()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.into_owned())
+        }
+    }
+
+    /// A loopback server that answers a fixed sequence of responses and records
+    /// every request it saw.
+    struct Fixture {
+        address: SocketAddr,
+        captured: thread::JoinHandle<Vec<Captured>>,
+    }
+
+    impl Fixture {
+        fn start(responses: Vec<(u16, String)>) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("loopback listener");
+            let address = listener.local_addr().expect("local addr");
+            let captured = thread::spawn(move || {
+                let mut captured = Vec::new();
+                for (status, body) in responses {
+                    let (mut stream, _) = listener.accept().expect("accept");
+                    captured.push(read_request(&mut stream));
+                    let reason = if status == 200 { "OK" } else { "ERROR" };
+                    let response = format!(
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(response.as_bytes()).expect("write response");
+                    stream.flush().ok();
+                    stream.shutdown(Shutdown::Both).ok();
+                }
+                captured
+            });
+            Self { address, captured }
+        }
+
+        fn base(&self) -> String {
+            format!("http://{}", self.address)
+        }
+
+        fn join(self) -> Vec<Captured> {
+            self.captured.join().expect("server thread")
+        }
+    }
+
+    fn read_request(stream: &mut TcpStream) -> Captured {
+        let mut data = Vec::new();
+        let mut chunk = [0u8; 1024];
+        let header_end = loop {
+            if let Some(position) = data.windows(4).position(|window| window == b"\r\n\r\n") {
+                break position + 4;
+            }
+            let read = stream.read(&mut chunk).expect("read request");
+            assert!(read > 0, "connection closed before headers");
+            data.extend_from_slice(&chunk[..read]);
+        };
+        let head = String::from_utf8_lossy(&data[..header_end]).to_string();
+        let mut content_length = 0usize;
+        for line in head.split("\r\n").skip(1) {
+            if let Some((name, value)) = line.split_once(':') {
+                if name.eq_ignore_ascii_case("content-length") {
+                    content_length = value.trim().parse().expect("content length");
+                }
+            }
+        }
+        while data.len() < header_end + content_length {
+            let read = stream.read(&mut chunk).expect("read body");
+            assert!(read > 0, "connection closed before body");
+            data.extend_from_slice(&chunk[..read]);
+        }
+        let mut lines = head.split("\r\n");
+        let mut request_line = lines.next().expect("request line").split_whitespace();
+        let method = request_line.next().expect("method").to_owned();
+        let target = request_line.next().expect("target").to_owned();
+        let headers = lines
+            .filter_map(|line| line.split_once(':'))
+            .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_owned()))
+            .collect();
+        let body = String::from_utf8_lossy(&data[header_end..header_end + content_length])
+            .to_string();
+        Captured {
+            method,
+            target,
+            headers,
+            body,
+        }
+    }
+
+    fn id(value: &str) -> Id {
+        Id::try_from(value.to_owned()).expect("id")
+    }
+
+    fn lang(value: &str) -> Lang {
+        Lang::try_from(value.to_owned()).expect("lang")
+    }
+
+    fn provider_profile(protocol: Protocol, base_url: &str, region: Option<&str>) -> ProviderProfile {
+        serde_json::from_value(json!({
+            "id": PROFILE_ID,
+            "name": "mt",
+            "kind": "cloud",
+            "revision": 3,
+            "enabled": true,
+            "protocol": protocol.as_str(),
+            "base_url": base_url,
+            "api_key_ref": format!("provider/{PROFILE_ID}"),
+            "auth_style": if protocol == Protocol::GoogleTranslate { "query-key" } else { "x-api-key" },
+            "model_ref": null,
+            "models": {"translate": "nmt", "structured": null, "fast": null, "vision": null},
+            "capabilities": {
+                "stream": false,
+                "json_object": false,
+                "json_schema": false,
+                "thinking_toggle": false,
+                "effort_levels": [],
+                "vision": false,
+                "max_context": null
+            },
+            "pricing": {"input": null, "output": null, "cache_read": null, "currency": "USD"},
+            "limits": {"rpm": null, "tpm": null, "concurrency": null, "rpd": null},
+            "defaults": {
+                "temperature": 0.0,
+                "max_tokens": 1024,
+                "thinking": false,
+                "effort": "none",
+                "response_format": "none"
+            },
+            "transport": {"timeout_ms": 5000, "max_retries": 0, "proxy_ref": null},
+            "headers": {
+                "HTTP-Referer": null,
+                "X-Title": null,
+                "Ocp-Apim-Subscription-Region": region
+            },
+            "runtime": null,
+            "created_at": "2026-12-05T00:00:00.000Z",
+            "updated_at": "2026-12-05T00:00:00.000Z"
+        }))
+        .expect("canonical profile")
+    }
+
+    fn translation_request(source: &str, target: &str, texts: &[&str]) -> TranslationRequest {
+        TranslationRequest {
+            job_id: id(JOB_ID),
+            generation: 1,
+            source_lang: lang(source),
+            target_lang: lang(target),
+            quality: Quality::Standard,
+            context_mode: ContextMode::SentenceWindow,
+            segments: texts
+                .iter()
+                .enumerate()
+                .map(|(index, text)| TranslationSegment {
+                    segment_id: id(&format!("019ba100-0000-7000-8000-{index:012}")),
+                    source_text: (*text).to_owned(),
+                    source_revision: 1,
+                    context: Vec::new(),
+                })
+                .collect(),
+            glossary: Vec::new(),
+        }
+    }
+
+    fn google_response(texts: &[String]) -> String {
+        let translations: Vec<serde_json::Value> = texts
+            .iter()
+            .map(|text| json!({ "translatedText": text }))
+            .collect();
+        json!({ "data": { "translations": translations } }).to_string()
+    }
+
+    fn azure_response(texts: &[&str]) -> String {
+        let entries: Vec<serde_json::Value> = texts
+            .iter()
+            .map(|text| json!({ "translations": [{ "text": text, "to": "zh-Hans" }] }))
+            .collect();
+        serde_json::Value::Array(entries).to_string()
+    }
+
+    #[test]
+    fn google_request_carries_the_key_and_maps_the_target_and_order() {
+        let fixture = Fixture::start(vec![(
+            200,
+            google_response(&["你好".to_owned(), "世界".to_owned()]),
+        )]);
+        let profile = provider_profile(
+            Protocol::GoogleTranslate,
+            &format!("{}/language/translate/v2", fixture.base()),
+            None,
+        );
+        let credential = ProviderCredential::new("AIza-test-key");
+        let request = translation_request("ja", "zh-Hans", &["こんにちは", "世界"]);
+
+        let batch = translate(&profile, Some(&credential), &request, &CancelToken::new())
+            .expect("google batch");
+        let sent = fixture.join();
+
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].method, "POST");
+        assert_eq!(sent[0].target.split('?').next(), Some("/language/translate/v2"));
+        assert_eq!(sent[0].query("key").as_deref(), Some("AIza-test-key"));
+        let body: serde_json::Value = serde_json::from_str(&sent[0].body).expect("json body");
+        assert_eq!(body["q"], json!(["こんにちは", "世界"]));
+        assert_eq!(body["target"], "zh-CN");
+        assert_eq!(body["source"], "ja");
+        assert_eq!(body["format"], "text");
+
+        assert_eq!(batch.segments.len(), 2);
+        assert_eq!(batch.segments[0].segment_id, request.segments[0].segment_id);
+        assert_eq!(batch.segments[0].text, "你好");
+        assert_eq!(batch.segments[1].segment_id, request.segments[1].segment_id);
+        assert_eq!(batch.segments[1].text, "世界");
+        assert_eq!(batch.provenance.protocol, Protocol::GoogleTranslate);
+        assert_eq!(batch.provenance.model_label, "nmt");
+        assert_eq!(batch.provenance.provider_profile_revision, 3);
+        assert_eq!(
+            batch.provenance.prompt_template_version,
+            "transly.mt.v1"
+        );
+        assert_eq!(batch.provenance.usage.input_tokens, None);
+        assert_eq!(
+            batch.provenance.endpoint,
+            Endpoint::Remote(fixture_address(&profile))
+        );
+    }
+
+    fn fixture_address(profile: &ProviderProfile) -> String {
+        remote_host(&Url::parse(profile.base_url.as_deref().expect("base url")).expect("url"))
+    }
+
+    #[test]
+    fn google_omits_the_source_for_an_unknown_language() {
+        let fixture = Fixture::start(vec![(200, google_response(&["hello".to_owned()]))]);
+        let profile = provider_profile(Protocol::GoogleTranslate, &fixture.base(), None);
+        let credential = ProviderCredential::new("AIza-test-key");
+        let request = translation_request("und", "zh-Hant", &["hello"]);
+
+        translate(&profile, Some(&credential), &request, &CancelToken::new())
+            .expect("google batch");
+        let sent = fixture.join();
+
+        let body: serde_json::Value = serde_json::from_str(&sent[0].body).expect("json body");
+        assert!(body.get("source").is_none(), "source must be omitted");
+        assert_eq!(body["target"], "zh-TW");
+        assert!(sent[0].target.starts_with("/language/translate/v2?"));
+    }
+
+    #[test]
+    fn azure_request_carries_the_key_region_and_language_query() {
+        let fixture = Fixture::start(vec![(200, azure_response(&["你好"]))]);
+        let profile = provider_profile(
+            Protocol::AzureTranslator,
+            &fixture.base(),
+            Some("eastasia"),
+        );
+        let credential = ProviderCredential::new("azure-key-value");
+        let request = translation_request("ja", "zh-Hans", &["こんにちは"]);
+
+        let batch = translate(&profile, Some(&credential), &request, &CancelToken::new())
+            .expect("azure batch");
+        let sent = fixture.join();
+
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].method, "POST");
+        assert!(
+            sent[0].target.starts_with("/translate?"),
+            "path must be appended: {}",
+            sent[0].target
+        );
+        assert_eq!(sent[0].query("api-version").as_deref(), Some("3.0"));
+        assert_eq!(sent[0].query("to").as_deref(), Some("zh-Hans"));
+        assert_eq!(sent[0].query("from").as_deref(), Some("ja"));
+        assert_eq!(
+            sent[0].header("ocp-apim-subscription-key"),
+            Some("azure-key-value")
+        );
+        assert_eq!(
+            sent[0].header("ocp-apim-subscription-region"),
+            Some("eastasia")
+        );
+        let body: serde_json::Value = serde_json::from_str(&sent[0].body).expect("json body");
+        assert_eq!(body, json!([{ "text": "こんにちは" }]));
+
+        assert_eq!(batch.segments.len(), 1);
+        assert_eq!(batch.segments[0].text, "你好");
+        assert_eq!(batch.provenance.protocol, Protocol::AzureTranslator);
+    }
+
+    #[test]
+    fn a_google_batch_over_the_segment_limit_is_split_and_keeps_the_order() {
+        let texts = vec!["a"; 129];
+        let first: Vec<String> = (0..128).map(|index| format!("t{index}")).collect();
+        let fixture = Fixture::start(vec![
+            (200, google_response(&first)),
+            (200, google_response(&["t128".to_owned()])),
+        ]);
+        let profile = provider_profile(Protocol::GoogleTranslate, &fixture.base(), None);
+        let credential = ProviderCredential::new("AIza-test-key");
+        let request = translation_request("ja", "zh-Hans", &texts);
+
+        let batch = translate(&profile, Some(&credential), &request, &CancelToken::new())
+            .expect("split google batch");
+        let sent = fixture.join();
+
+        assert_eq!(sent.len(), 2);
+        let first_body: serde_json::Value = serde_json::from_str(&sent[0].body).expect("json");
+        let second_body: serde_json::Value = serde_json::from_str(&sent[1].body).expect("json");
+        assert_eq!(first_body["q"].as_array().expect("q").len(), 128);
+        assert_eq!(second_body["q"].as_array().expect("q").len(), 1);
+
+        assert_eq!(batch.segments.len(), 129);
+        for (index, segment) in batch.segments.iter().enumerate() {
+            assert_eq!(segment.segment_id, request.segments[index].segment_id);
+            assert_eq!(segment.text, format!("t{index}"));
+        }
+    }
+
+    #[test]
+    fn rejected_and_malformed_answers_are_typed_failures() {
+        let fixture = Fixture::start(vec![(401, String::new())]);
+        let profile = provider_profile(Protocol::GoogleTranslate, &fixture.base(), None);
+        let credential = ProviderCredential::new("AIza-test-key");
+        let request = translation_request("ja", "zh-Hans", &["a"]);
+        let error = translate(&profile, Some(&credential), &request, &CancelToken::new())
+            .expect_err("401");
+        assert!(matches!(error, LlmError::CredentialRejected));
+        fixture.join();
+
+        let fixture = Fixture::start(vec![(403, String::new())]);
+        let profile = provider_profile(Protocol::GoogleTranslate, &fixture.base(), None);
+        let error = translate(&profile, Some(&credential), &request, &CancelToken::new())
+            .expect_err("403 is a quota or API-state failure, not a bad key");
+        assert!(matches!(error, LlmError::CloudStatus(403)));
+        fixture.join();
+
+        let fixture = Fixture::start(vec![(200, google_response(&["only".to_owned()]))]);
+        let profile = provider_profile(Protocol::GoogleTranslate, &fixture.base(), None);
+        let request = translation_request("ja", "zh-Hans", &["a", "b"]);
+        let error = translate(&profile, Some(&credential), &request, &CancelToken::new())
+            .expect_err("count mismatch");
+        assert!(matches!(
+            error,
+            LlmError::InvalidOutput {
+                origin: Origin::Cloud,
+                invalid: InvalidOutput::MissingTranslations,
+            }
+        ));
+        fixture.join();
+    }
+
+    #[test]
+    fn a_missing_credential_is_refused_before_any_request() {
+        let profile = provider_profile(Protocol::GoogleTranslate, "https://example.com", None);
+        let request = translation_request("ja", "zh-Hans", &["a"]);
+        let error = translate(&profile, None, &request, &CancelToken::new())
+            .expect_err("missing credential");
+        assert!(matches!(error, LlmError::MissingCredential));
+    }
+
+    #[test]
+    fn a_segment_over_the_character_budget_is_refused_before_any_request() {
+        let fixture = Fixture::start(Vec::new());
+        let profile = provider_profile(Protocol::GoogleTranslate, &fixture.base(), None);
+        let credential = ProviderCredential::new("AIza-test-key");
+        let over_budget = "a".repeat(GOOGLE_MAX_CHARS + 1);
+        let request = translation_request("en", "zh-Hans", &[over_budget.as_str()]);
+        let error = translate(&profile, Some(&credential), &request, &CancelToken::new())
+            .expect_err("one segment over the google budget");
+        // Without the guard this batch reaches the socket and fails as a
+        // transport error, or (with a live provider) as an HTTP 400.
+        assert!(matches!(error, LlmError::InvalidRequest(_)), "{error:?}");
+        fixture.join();
+
+        // The same length sits inside the Azure budget.
+        let fixture = Fixture::start(vec![(
+            200,
+            azure_response(&["translated"]),
+        )]);
+        let profile = provider_profile(Protocol::AzureTranslator, &fixture.base(), None);
+        let request = translation_request("en", "zh-Hans", &[over_budget.as_str()]);
+        let batch = translate(&profile, Some(&credential), &request, &CancelToken::new())
+            .expect("azure accepts a 5001-character segment");
+        assert_eq!(fixture.join().len(), 1);
+        assert_eq!(batch.segments.len(), 1);
+    }
+
+    #[test]
+    fn plain_http_off_loopback_is_refused() {
+        assert!(matches!(
+            google_url("http://example.com", "k"),
+            Err(LlmError::InvalidBaseUrl)
+        ));
+        assert!(google_url("http://127.0.0.1:8787", "k").is_ok());
+        assert!(matches!(
+            azure_url("http://example.com", &translation_request("ja", "zh-Hans", &["a"])),
+            Err(LlmError::InvalidBaseUrl)
+        ));
+        assert!(azure_url("http://127.0.0.1:8787", &translation_request("ja", "zh-Hans", &["a"])).is_ok());
+    }
+
+    #[test]
+    fn the_template_hash_separates_the_two_protocols() {
+        let google = template_sha256(Protocol::GoogleTranslate);
+        let azure = template_sha256(Protocol::AzureTranslator);
+        assert_ne!(google, azure);
+        assert!(google.to_string().starts_with("sha256:"));
+        assert_eq!(google, template_sha256(Protocol::GoogleTranslate));
+    }
+}

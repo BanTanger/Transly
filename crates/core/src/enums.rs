@@ -307,6 +307,8 @@ string_enum!(Protocol {
     OpenaiResponses => "openai-responses",
     AnthropicMessages => "anthropic-messages",
     GeminiNative => "gemini-native",
+    GoogleTranslate => "google-translate",
+    AzureTranslator => "azure-translator",
 });
 
 string_enum!(AuthStyle {

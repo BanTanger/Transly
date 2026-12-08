@@ -3380,7 +3380,9 @@ export const contractsSchema: AnySchemaObject =   {
           "openai-chat",
           "openai-responses",
           "anthropic-messages",
-          "gemini-native"
+          "gemini-native",
+          "google-translate",
+          "azure-translator"
         ],
         "type": "string"
       },
@@ -3474,6 +3476,13 @@ export const contractsSchema: AnySchemaObject =   {
         "additionalProperties": false,
         "properties": {
           "HTTP-Referer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "Ocp-Apim-Subscription-Region": {
+            "description": "Azure Translator resource region.",
             "type": [
               "string",
               "null"

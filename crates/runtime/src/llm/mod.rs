@@ -8,6 +8,9 @@
 //!   `/props` verification, streaming decode and a verified stop.
 //! - The `anthropic-messages` cloud adapter sends one bounded, cancellable
 //!   request with the resolved credential and reads only text blocks.
+//! - The `google-translate` and `azure-translator` adapters split the batch into
+//!   provider requests inside the service limits and map each returned array
+//!   back to its segments by index.
 //!
 //! The two are separate calls under an exhaustive match: a local failure can
 //! never turn into a cloud request, even when cloud is enabled. The scheduler
@@ -18,6 +21,7 @@
 //! template is a deterministic failure.
 
 mod cloud;
+mod cloud_mt;
 mod error;
 pub mod guard;
 mod json_out;

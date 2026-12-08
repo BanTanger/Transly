@@ -17,7 +17,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use super::StoreError;
 
 /// Current schema version written into `PRAGMA user_version`.
-pub const CURRENT_SCHEMA_VERSION: i64 = 3;
+pub const CURRENT_SCHEMA_VERSION: i64 = 4;
 
 /// One bundled, compile-time schema migration.
 #[derive(Clone, Copy, Debug)]
@@ -33,7 +33,7 @@ impl Migration {
     }
 }
 
-static MIGRATIONS: [Migration; 3] = [
+static MIGRATIONS: [Migration; 4] = [
     Migration::new(
         1,
         "initial",
@@ -48,6 +48,11 @@ static MIGRATIONS: [Migration; 3] = [
         3,
         "hidden_job",
         include_str!("../../migrations/0003_hidden_job.sql"),
+    ),
+    Migration::new(
+        4,
+        "provider_mt_protocols",
+        include_str!("../../migrations/0004_provider_mt_protocols.sql"),
     ),
 ];
 
@@ -364,18 +369,37 @@ pub(crate) fn migrate(
         None
     };
 
+    // Rebuilding `provider_profile` drops a table that three other tables
+    // reference, so SQLite's table-rebuild rule applies: foreign key
+    // enforcement is suspended for the rebuild and the result is proven with
+    // `pragma_foreign_key_check` before the commit. The pragma is restored on
+    // every path below.
+    connection.pragma_update(None, "foreign_keys", "OFF")?;
+
     let outcome = (|| -> Result<(), StoreError> {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         for migration in &pending {
             transaction.execute_batch(migration.sql)?;
             transaction.pragma_update(None, "user_version", migration.version)?;
         }
+        let violations: i64 =
+            transaction.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })?;
+        if violations != 0 {
+            return Err(StoreError::Corrupt(format!(
+                "foreign key check found {violations} violations"
+            )));
+        }
         transaction.commit()?;
         Ok(())
     })();
 
+    let restored = connection.pragma_update(None, "foreign_keys", "ON");
     match outcome {
-        Ok(()) => {}
+        Ok(()) => {
+            restored?;
+        }
         Err(error) => {
             return Err(StoreError::MigrationFailed {
                 message: format!("migration to v{target} failed: {error}"),

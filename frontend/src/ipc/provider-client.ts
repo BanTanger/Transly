@@ -19,6 +19,8 @@ export interface ProviderInput {
   readonly model: string;
   /** Optional override of the protocol's default header style. */
   readonly auth_style?: AuthStyle;
+  /** Azure Translator resource region; stored only for `azure-translator`. */
+  readonly region?: string;
 }
 
 export interface ProviderList {

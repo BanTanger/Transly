@@ -1543,6 +1543,7 @@ impl Sample {
             headers: ProviderHeaders {
                 http_referer: None,
                 x_title: None,
+                subscription_region: None,
             },
             runtime: None,
             created_at: self.time(&self.now()),

@@ -77,7 +77,8 @@ pub enum LlmError {
     InvalidRequest(&'static str),
     /// Cloud is off, the profile is not the selected one, or it is disabled.
     ProviderDisabled,
-    /// This build speaks `llama-server` and `anthropic-messages` only.
+    /// This build speaks `llama-server`, `anthropic-messages` and the two
+    /// machine-translation protocols (`google-translate`, `azure-translator`).
     UnsupportedProtocol,
     UnsupportedCapability(&'static str),
     /// The selected cloud profile needs a credential and none was supplied.

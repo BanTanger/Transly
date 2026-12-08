@@ -1,6 +1,6 @@
 //! Provider protocol mapping (T24).
 //!
-//! `docs/design/15-data-model.md` §2.3 freezes five `Protocol` values and four
+//! `docs/design/15-data-model.md` §2.3 freezes seven `Protocol` values and four
 //! `AuthStyle` values. This module maps a profile to the wire plan it implies
 //! and rejects a capability the protocol cannot express, so a profile that asks
 //! for `json_schema` on `llama-server` fails before any socket is opened.
@@ -73,6 +73,24 @@ impl ProtocolPlan {
                 thinking: true,
                 streaming: true,
                 structured_output: StructuredOutput::JsonSchema,
+            },
+            // Machine translation answers a plain array, not a model turn:
+            // no thinking, no streaming and no structured-output channel.
+            Protocol::GoogleTranslate => Self {
+                protocol,
+                auth_style: AuthStyle::QueryKey,
+                chat_path: "/language/translate/v2",
+                thinking: false,
+                streaming: false,
+                structured_output: StructuredOutput::None,
+            },
+            Protocol::AzureTranslator => Self {
+                protocol,
+                auth_style: AuthStyle::XApiKey,
+                chat_path: "/translate",
+                thinking: false,
+                streaming: false,
+                structured_output: StructuredOutput::None,
             },
         }
     }
@@ -153,6 +171,16 @@ mod tests {
             (Protocol::OpenaiResponses, AuthStyle::Bearer, "/responses"),
             (Protocol::AnthropicMessages, AuthStyle::XApiKey, "/v1/messages"),
             (Protocol::GeminiNative, AuthStyle::QueryKey, "/v1beta/models"),
+            (
+                Protocol::GoogleTranslate,
+                AuthStyle::QueryKey,
+                "/language/translate/v2",
+            ),
+            (
+                Protocol::AzureTranslator,
+                AuthStyle::XApiKey,
+                "/translate",
+            ),
         ];
         for (protocol, auth, path) in cases {
             let plan = ProtocolPlan::for_protocol(protocol);

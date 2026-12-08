@@ -47,6 +47,9 @@ struct ProviderUpsertArgs {
     /// different auth header than the protocol's default.
     #[serde(default)]
     auth_style: Option<AuthStyle>,
+    /// Azure Translator resource region. Stored only for `azure-translator`.
+    #[serde(default)]
+    region: Option<String>,
 }
 
 pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, ApiError> {
@@ -94,6 +97,25 @@ fn get(db: &Database, profile_id: &Id) -> Result<ProviderProfile, ApiError> {
 fn reference(profile_id: &Id) -> Result<SecretRef, ApiError> {
     SecretRef::provider(profile_id.as_str())
         .map_err(|_| api_error(ErrorCode::InvalidArgument, "provider.invalid_reference", false))
+}
+
+/// Azure resource regions are short tokens such as `eastasia` or `west-europe`.
+fn validate_region(region: &str) -> Result<String, ApiError> {
+    const MAX_REGION_BYTES: usize = 64;
+    let trimmed = region.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > MAX_REGION_BYTES
+        || !trimmed
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    {
+        return Err(api_error(
+            ErrorCode::InvalidArgument,
+            "provider.invalid_region",
+            false,
+        ));
+    }
+    Ok(trimmed.to_owned())
 }
 
 fn set_secret(store: &dyn SecretStore, profile_id: &Id, secret: &str) -> Result<(), ApiError> {
@@ -187,6 +209,18 @@ fn upsert(db: &Database, args: ProviderUpsertArgs) -> Result<ProviderProfile, Ap
     let model = Label::try_from(args.model)
         .map_err(|_| api_error(ErrorCode::InvalidArgument, "provider.invalid_model", false))?;
 
+    let region = match args.region.as_deref() {
+        Some(region) => Some(validate_region(region)?),
+        None => None,
+    };
+    // The region header is an Azure Translator resource attribute; a profile of
+    // any other protocol must not carry it.
+    let subscription_region = if args.protocol == Protocol::AzureTranslator {
+        region
+    } else {
+        None
+    };
+
     let plan = ProtocolPlan::for_protocol(args.protocol);
     let id = args.id.unwrap_or_else(new_id);
     let base_url = Some(args.base_url);
@@ -252,6 +286,7 @@ fn upsert(db: &Database, args: ProviderUpsertArgs) -> Result<ProviderProfile, Ap
             headers: ProviderHeaders {
                 http_referer: None,
                 x_title: None,
+                subscription_region,
             },
             runtime: None,
             created_at,

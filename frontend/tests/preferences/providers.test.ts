@@ -151,7 +151,7 @@ function nextTask(): Promise<void> {
 }
 
 describe("provider sub-view", () => {
-  it("renders the contracted controls and the five presets", async () => {
+  it("renders the contracted controls and the seven presets", async () => {
     const { root, transport, unmount } = harness({ profile: STORED_PROFILE });
 
     const view = control(root, "provider-view");
@@ -166,6 +166,8 @@ describe("provider sub-view", () => {
       "openai",
       "anthropic",
       "gemini",
+      "google",
+      "microsoft",
       "custom",
     ]);
     expect([...select.options].map((option) => option.textContent)).toEqual([
@@ -173,6 +175,8 @@ describe("provider sub-view", () => {
       "预设: OpenAI",
       "预设: Anthropic",
       "预设: Gemini",
+      "预设: Google 翻译",
+      "预设: Microsoft 翻译",
       "预设: 自定义",
     ]);
     expect(control<HTMLInputElement>(root, "provider-base-url").value).toBe(
@@ -336,6 +340,79 @@ describe("provider sub-view", () => {
       protocol: "anthropic-messages",
       base_url: "https://api.anthropic.com/v1",
       model: "claude-3-5-sonnet-latest",
+    });
+
+    unmount();
+  });
+
+  it("selects the Google preset, hides the model row and saves without a region", async () => {
+    const { root, transport, unmount } = harness();
+    await vi.waitFor(() => expect(commands(transport)).toContain("provider_list"));
+
+    const preset = control<HTMLSelectElement>(root, "provider-preset");
+    preset.value = "google";
+    preset.dispatchEvent(new Event("change"));
+
+    expect(control<HTMLInputElement>(root, "provider-base-url").value).toBe(
+      "https://translation.googleapis.com/language/translate/v2",
+    );
+    expect(control<HTMLInputElement>(root, "provider-model").closest("label")?.style.display).toBe(
+      "none",
+    );
+    expect(control<HTMLSelectElement>(root, "provider-auth").closest("label")?.style.display).toBe(
+      "none",
+    );
+    expect(control<HTMLInputElement>(root, "provider-region").closest("label")?.style.display).toBe(
+      "none",
+    );
+    const note = control(root, "provider-mt-note");
+    expect(note.style.display).toBe("");
+    expect(note.textContent).toBe("机器翻译不支持术语表与质量档位。");
+
+    control<HTMLInputElement>(root, "provider-key").value = "AIza-google-key";
+    control<HTMLButtonElement>(root, "provider-save").click();
+    await vi.waitFor(() => expect(status(root)).toBe("密钥已保存到系统凭据"));
+
+    const upsert = transport.calls.find((call) => call.command === "provider_upsert");
+    expect(upsert?.args).toMatchObject({
+      name: "Google 翻译",
+      protocol: "google-translate",
+      base_url: "https://translation.googleapis.com/language/translate/v2",
+      model: "nmt",
+      auth_style: "query-key",
+    });
+    expect(upsert?.args).not.toHaveProperty("region");
+
+    unmount();
+  });
+
+  it("shows the region input and sends it with the Microsoft preset", async () => {
+    const { root, transport, unmount } = harness();
+    await vi.waitFor(() => expect(commands(transport)).toContain("provider_list"));
+
+    const preset = control<HTMLSelectElement>(root, "provider-preset");
+    preset.value = "microsoft";
+    preset.dispatchEvent(new Event("change"));
+
+    expect(control<HTMLInputElement>(root, "provider-base-url").value).toBe(
+      "https://api.cognitive.microsofttranslator.com/translate",
+    );
+    const region = control<HTMLInputElement>(root, "provider-region");
+    expect(region.closest("label")?.style.display).toBe("");
+    region.value = "eastasia";
+
+    control<HTMLInputElement>(root, "provider-key").value = "azure-key";
+    control<HTMLButtonElement>(root, "provider-save").click();
+    await vi.waitFor(() => expect(status(root)).toBe("密钥已保存到系统凭据"));
+
+    const upsert = transport.calls.find((call) => call.command === "provider_upsert");
+    expect(upsert?.args).toMatchObject({
+      name: "Microsoft 翻译",
+      protocol: "azure-translator",
+      base_url: "https://api.cognitive.microsofttranslator.com/translate",
+      model: "nmt",
+      auth_style: "x-api-key",
+      region: "eastasia",
     });
 
     unmount();
