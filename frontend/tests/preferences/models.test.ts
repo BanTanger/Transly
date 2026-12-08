@@ -301,6 +301,53 @@ describe("model section", () => {
     unmount();
   });
 
+  it("keeps the license selector stable while another install polls", async () => {
+    vi.useFakeTimers();
+    try {
+      const client = fakeClient({
+        list: vi.fn(async () =>
+          list([
+            entry({ catalog_id: "comic-text-detector-onnx", name: "Comic", license: { ...LICENSE } }),
+            entry({
+              catalog_id: "hunyuan-mt-7b-q4_k_m",
+              name: "Hunyuan",
+              install: {
+                phase: "downloading",
+                operation_id: "op-2",
+                bytes_done: 1,
+                bytes_total: 2,
+                file_index: null,
+                file_count: null,
+                partial_retained: false,
+                queue_position: null,
+                error_code: null,
+                retryable: true,
+                seq: 1,
+              },
+            }),
+          ]),
+        ),
+      });
+      const { container, unmount } = mount(client);
+      await vi.advanceTimersByTimeAsync(0);
+
+      container.querySelector<HTMLButtonElement>('[data-action="accept_license"]')!.click();
+      const select = container.querySelector<HTMLSelectElement>(
+        '[data-testid="license-declaration"]',
+      )!;
+      expect(select).not.toBeNull();
+
+      // The install poll runs every second. It must not rebuild the list while
+      // the license form is open, or the select closes under the cursor.
+      await vi.advanceTimersByTimeAsync(1_100);
+
+      expect(container.querySelector('[data-testid="license-declaration"]')).toBe(select);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows a download failure inline with a working continue action, not a toast", async () => {
     const client = fakeClient({
       list: vi.fn(async () =>

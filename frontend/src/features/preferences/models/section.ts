@@ -121,6 +121,11 @@ export function mountModelsSection(
     try {
       const list = await client.list();
       if (disposed) return;
+      // The license form owns the DOM until the user decides. A poll that
+      // rebuilt the list here would replace the open `<select>` under the
+      // cursor and discard the choice; the reload after the form closes
+      // refreshes the rows instead.
+      if (state.licenseFor !== null) return;
       state = {
         ...state,
         entries: list.items,
@@ -318,6 +323,7 @@ export function mountModelsSection(
     cancel.addEventListener("click", () => {
       state = { ...state, licenseFor: null };
       render();
+      void reload();
     });
     const actions = element("div", "models-remedy-actions");
     actions.append(select, confirm, cancel);
@@ -467,10 +473,12 @@ export function mountModelsSection(
   let poll: ReturnType<typeof setInterval> | null = null;
   function syncPolling(): void {
     if (disposed) return;
-    const active = state.entries.some((entry) => {
-      const phase = entry.install?.phase;
-      return phase === "queued" || phase === "downloading" || phase === "verifying";
-    });
+    const active =
+      state.licenseFor === null &&
+      state.entries.some((entry) => {
+        const phase = entry.install?.phase;
+        return phase === "queued" || phase === "downloading" || phase === "verifying";
+      });
     if (active && poll === null) {
       poll = setInterval(() => void reload(), 1000);
     } else if (!active && poll !== null) {
