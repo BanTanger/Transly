@@ -91,6 +91,9 @@ export function mountBarView(context: SpeechMountContext): Unmount {
   const root = context.root;
   const speech = context.speech;
   const settings = context.settings;
+  // Mirror the floating ball: the OS window is transparent, so the shell must
+  // not paint --bg or Windows WebView2 shows a solid rectangle behind the bar.
+  document.documentElement.dataset["window"] = "speech-bar";
   root.textContent = "";
 
   const bar = document.createElement("div");
@@ -645,5 +648,6 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     dragEl.removeEventListener("pointerdown", startMove);
     head.removeEventListener("pointerdown", startMove);
     root.textContent = "";
+    delete document.documentElement.dataset["window"];
   };
 }

@@ -1,6 +1,20 @@
 /* design-allow-hardcoded: fixed subtitle colour presets are explicit user choices. */
 /* Speech recording view and subtitle bar (T33). */
 
+/* Transparent OS windows: keep html/body/#app clear so WebView2 does not
+ * paint the global --bg behind the bar or the region picker (same pattern as
+ * the floating ball). The bar card and picker dim layer own their own fill. */
+html[data-window="speech-bar"],
+html[data-window="speech-bar"] body,
+html[data-window="speech-bar"] #app,
+html[data-window="speech-bar-region"],
+html[data-window="speech-bar-region"] body,
+html[data-window="speech-bar-region"] #app {
+  background: transparent;
+  overflow: hidden;
+  border-radius: 0;
+}
+
 .speech-recorder {
   display: flex;
   flex-direction: column;

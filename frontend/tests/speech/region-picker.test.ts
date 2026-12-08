@@ -32,18 +32,34 @@ const desktopState = {
   ],
 };
 
+const unmounts: Array<() => void> = [];
+
 function mount(transport: FakeTransport): HTMLElement {
   const root = document.createElement("div");
   document.body.appendChild(root);
-  mountRegionPickerView(context(root, transport));
+  unmounts.push(mountRegionPickerView(context(root, transport)));
   return root;
 }
 
 afterEach(() => {
+  for (const unmount of unmounts) unmount();
+  unmounts.length = 0;
   document.body.innerHTML = "";
+  delete document.documentElement.dataset["window"];
 });
 
 describe("region picker view", () => {
+  it("marks the transparent region window and clears it on unmount", async () => {
+    const transport = new FakeTransport();
+    transport.on("desktop_get_state", () => data(desktopState));
+    const root = mount(transport);
+    await settle();
+    expect(document.documentElement.dataset["window"]).toBe("speech-bar-region");
+    unmounts.pop()?.();
+    expect(document.documentElement.dataset["window"]).toBeUndefined();
+    expect(root.classList.contains("speech-region-picker")).toBe(false);
+  });
+
   it("maps a drag selection to a display id and physical rect", async () => {
     const transport = new FakeTransport();
     transport.on("desktop_get_state", () => data(desktopState));
