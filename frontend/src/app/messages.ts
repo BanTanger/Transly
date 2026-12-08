@@ -89,7 +89,7 @@ const MESSAGE_TEXT: Readonly<Record<string, string>> = {
   "update.token_invalid": "令牌无权读取 Releases，请确认它有本仓库的 Contents: Read。",
   "update.no_release": "仓库还没有已发布的版本。",
   "update.network": "网络不可用，稍后重试。",
-  "update.token_store": "系统钥匙串不可用，令牌没有保存。",
+  "update.token_store": "系统凭据不可用，配置文件也写不进去，令牌没有保存。",
   "update.check_failed": "检查失败，稍后重试。",
   "update.browser_unavailable": "无法打开浏览器，请手动访问 Releases 页面。",
   "update.no_update": "已是最新版本，无需更新。",

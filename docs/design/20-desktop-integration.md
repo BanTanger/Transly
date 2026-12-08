@@ -13,7 +13,7 @@ Transly 由 Rust 统一管理原生捕获、Python engine 与独立 llama-server
 | 划词 | 默认仅热键触发。可选“选中后显示”默认关闭，仅该模式安装鼠标事件 tap。链路 AX / UIA → 经同意的剪贴板 → 显式区域 OCR | 不为普通热键索要全局输入监听权限。不自动复制密码框，不后台轮询剪贴板 | `research/07-desktop-shell.md` §4–§6、§8；事件 tap 的细节是 [推断] |
 | 打包 | Python 使用 PyInstaller onedir，完整目录进入 `bundle.resources`，不用 `externalBin`。llama-server 与相邻动态库也按完整资源目录打包 | `externalBin` 只复制单文件，会遗失 `_internal`。直接 spawn 后自行管理进程组 | `research/14-packaging.md` §0.2、§2.1–§2.6，优先于 `07` §2.1 的旧建议 |
 | 签名 | macOS ad-hoc，关闭 Hardened Runtime，外层 App 与 engine 加稳定 DR；Windows NSIS per-user，不签名 | 个人自用不引入 Developer ID、公证或 Windows 证书。标识符稳定不等于真机 TCC 持久性已验证 | `research/14-packaging.md` §0.1、§3.2–§3.4 |
-| 更新 | Rust 用用户配置的只读 GitHub 令牌查询 Releases latest；设置页“版本更新”可一键下载本平台安装包、按发布清单校验、做完整本地备份，退出后由脱离进程的助手替换同一个安装路径并重启 | 私有仓库必须带凭据，令牌只存系统钥匙串，不进 WebView、不进日志、不随包分发。不注册 updater 插件、不产出 updater artifacts；下载只在用户点击后发生，不做后台轮询 | `research/14-packaging.md` §5.3、§6.2 |
+| 更新 | Rust 用用户配置的只读 GitHub 令牌查询 Releases latest；设置页“版本更新”可一键下载本平台安装包、按发布清单校验、做完整本地备份，退出后由脱离进程的助手替换同一个安装路径并重启 | 私有仓库必须带凭据，令牌存系统凭据；系统凭据不可用（非 macOS 构建）时存数据根的 `config.env`（`TRANSLY_UPDATE_TOKEN`，仅属主可读）。不进 WebView、不进日志、不随包分发。不注册 updater 插件、不产出 updater artifacts；下载只在用户点击后发生，不做后台轮询 | `research/14-packaging.md` §5.3、§6.2 |
 | 数据与诊断 | `appLocalDataDir(com.transly.app)` 为唯一数据根；SQLite 和 Asset 归 `15-data-model.md`；日志仅白名单元数据，无正文与 cookie | Windows 不使用 Roaming 放模型。诊断不保留可恢复正文的内存转储 | `research/14-packaging.md` §6.2；`research/10-browser-cookies.md` §5 |
 
 ## 契约

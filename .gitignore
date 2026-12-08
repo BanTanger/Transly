@@ -3,6 +3,8 @@
 .env
 .env.*
 !.env.example
+# The credential file the app writes where the OS store has no backend.
+config.env
 node_modules/
 dist/
 build/

@@ -242,7 +242,7 @@ PDF 是本入口的文件变体，不增加第七个入口。其前置 Stage 为
 ### 9. 安全与隐私边界
 
 - cookie 仅在 Python 视频任务 worker 内存。内存 SQLite 快照必须保留 #18 的 WAL / stat 检查，禁止调用上游磁盘复制 fallback。用户已有 cookies.txt 只读、单 Job、授权失效后不可复用，不变成 Asset。
-- BYOK key 在 macOS Keychain 或 Windows DPAPI 保护的当前用户凭据记录中保存，ProviderProfile 只存 secret reference。Rust 按显式 cloud_enabled 和 Job 选定 Profile 调用；Python 和 WebView 不拿明文 key。启用云不改变本地失败策略。
+- BYOK key 与只读更新令牌保存在 macOS Keychain 或 Windows DPAPI 保护的当前用户凭据记录中，ProviderProfile 只存 secret reference。系统凭据后端不可用时（当前所有非 macOS 构建）改存数据根 `config.env`（仅属主可读，只 `TRANSLY_*` 名称，进程环境优先），Rust 读文件优先、再读凭据库。Rust 按显式 cloud_enabled 和 Job 选定 Profile 调用；Python 和 WebView 不拿明文 key。启用云不改变本地失败策略。
 - 日志只接收 #20 §6 白名单字段，轮转按每份 2 MiB、最多 5 份、最长 7 天；崩溃记录最多 10 份、最长 30 天。第三方 stderr 在内存归类后只输出 code，cookie 读取阶段不留原始 stdout/stderr 窗口。诊断导出无正文、路径、标题、URL、请求头或内存转储。
 - 输入路径来自原生 picker 的不透明 grant。Rust 和 engine 都校验 canonical 路径、授权根、普通文件、符号链接、Windows reparse point、相对路径与 `..`；打开句柄后再次核验身份，防止校验后替换。导出目标只由 Rust 的授权句柄写入，Python 只写私有暂存目录。
 - 网页与视频只允许 http/https，逐次 DNS、重定向与媒体地址检查公网目标。隔离渲染不得访问 file、本机服务或用户 profile。清洗后的文档按文本和安全结构渲染，不执行原网页脚本，不直接把源 HTML 注入 WebView。

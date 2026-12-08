@@ -169,7 +169,7 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
   const hint = element(
     "p",
     "providers-hint",
-    "API Key 只保存在系统凭据中，不写入数据库，也不回显。",
+    "API Key 只保存在系统凭据或本地配置文件中，不写入数据库，也不回显。",
   );
 
   const presetGroup = element("div", "providers-presets");
@@ -363,7 +363,7 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
       await context.providers.setSecret(saved.id, key);
       if (disposed) return;
       keyInput.value = "";
-      setStatus("密钥已保存到系统凭据");
+      setStatus("密钥已保存到系统凭据或本地配置文件");
     } catch (error) {
       if (disposed) return;
       setStatus(failureText(error));

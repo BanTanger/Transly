@@ -238,7 +238,7 @@ describe("provider sub-view", () => {
     key.value = "sk-typed-key";
     control<HTMLButtonElement>(root, "provider-save").click();
 
-    await vi.waitFor(() => expect(status(root)).toBe("密钥已保存到系统凭据"));
+    await vi.waitFor(() => expect(status(root)).toContain("已保存"));
 
     const upsert = transport.calls.find((call) => call.command === "provider_upsert");
     expect(upsert?.args).toMatchObject({
@@ -267,7 +267,7 @@ describe("provider sub-view", () => {
     key.value = "sk-new-key";
     control<HTMLButtonElement>(root, "provider-save").click();
 
-    await vi.waitFor(() => expect(status(root)).toBe("密钥已保存到系统凭据"));
+    await vi.waitFor(() => expect(status(root)).toContain("已保存"));
 
     const upsert = transport.calls.find((call) => call.command === "provider_upsert");
     expect(upsert?.args).not.toHaveProperty("id");
@@ -361,7 +361,7 @@ describe("provider sub-view", () => {
 
     control<HTMLInputElement>(root, "provider-key").value = "sk-anthropic";
     control<HTMLButtonElement>(root, "provider-save").click();
-    await vi.waitFor(() => expect(status(root)).toBe("密钥已保存到系统凭据"));
+    await vi.waitFor(() => expect(status(root)).toContain("已保存"));
 
     expect(transport.calls.find((call) => call.command === "provider_upsert")?.args).toMatchObject({
       name: "Anthropic",
@@ -399,7 +399,7 @@ describe("provider sub-view", () => {
 
     control<HTMLInputElement>(root, "provider-key").value = "AIza-google-key";
     control<HTMLButtonElement>(root, "provider-save").click();
-    await vi.waitFor(() => expect(status(root)).toBe("密钥已保存到系统凭据"));
+    await vi.waitFor(() => expect(status(root)).toContain("已保存"));
 
     const upsert = transport.calls.find((call) => call.command === "provider_upsert");
     expect(upsert?.args).toMatchObject({
@@ -495,7 +495,7 @@ describe("provider sub-view", () => {
 
     control<HTMLInputElement>(root, "provider-key").value = "azure-key";
     control<HTMLButtonElement>(root, "provider-save").click();
-    await vi.waitFor(() => expect(status(root)).toBe("密钥已保存到系统凭据"));
+    await vi.waitFor(() => expect(status(root)).toContain("已保存"));
 
     const upsert = transport.calls.find((call) => call.command === "provider_upsert");
     expect(upsert?.args).toMatchObject({

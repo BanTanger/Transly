@@ -194,7 +194,7 @@ receipt.json v1
 - 有强 ETag 才发 `Range: bytes=n-` 和 `If-Range`。206 必须验证 Content-Range 起点、总大小。200 表示忽略续传，清空该 partial 从头下载。416 先核对长度，长度等于目标则完整校验，否则从头。ETag 改变、manifest_digest 变化或无可用强校验器时，该文件从头重取。已通过 SHA-256 的其他分片不重下。
 - 网络中断最多三次自动重试，退避 1、2、4 秒；429 遵循 Retry-After 且最多60秒。耗尽后保留 partial，状态 failed，用户可继续。401/403 不循环；用户调整来源或代理。暂停、取消下载都保留 partial，只有显式“清除未完成下载”才删除。
 - 默认 HF，用户可选 ModelScope 或配置 HTTPS 镜像 base URL。镜像只能替换同一固定文件，不能替换期望摘要；跨来源续传必须重新验证强 ETag，通常从头。重定向最多五跳，拒绝降级 HTTP；不向新 host 发送原站认证头。
-- 代理支持系统代理或显式 HTTP/HTTPS/SOCKS5，默认系统。凭据进 OS credential store，不进 Settings 导出或日志。内部 UDS、named pipe、127.0.0.1 永不走代理。不会读取浏览器 cookie 下载模型。
+- 代理支持系统代理或显式 HTTP/HTTPS/SOCKS5，默认系统。凭据进 OS credential store，无后端时进数据根 `config.env`，不进 Settings 导出或日志。内部 UDS、named pipe、127.0.0.1 永不走代理。不会读取浏览器 cookie 下载模型。
 - 全部文件完成后逐一流式 SHA-256，GGUF 再做结构、split、模板和张量检查；非 GGUF 检查文件组合并在禁止联网的 runtime 中做最小加载。失败文件进入隔离区，其他已校验分片保留。catalog 文件自动清空失败 partial 并从另一允许来源重下该文件一次，再失败则 `CHECKSUM_MISMATCH`，不得就绪。隔离区每 operation 最多保留一个坏文件，重试前删除旧副本，避免占两份坏权重。手动导入失败不自动下载。
 - 完整校验后先落 manifest、receipt 并 fsync，原子 rename staging 至 installed，再事务登记 Asset。崩溃恢复扫描 receipt：已 rename 未登记则补登记，已登记而文件缺失则标 unavailable。未有 receipt 的目录不能加载。重入相同 aggregate 且安装完整时返回已有 Asset，不重复复制。
 - 预留空间为 `尚未落盘的成员字节 + max(成员总字节×10%, 512MiB)`，加上其他活动 operation 的预留；离线复制需预留完整输入大小和余量。旧版本不被覆盖，新旧并存时旧版本已占空间也计入。权重按原文件下载，不在客户端解压模型 archive。空间低于预留则下载暂停为 `DISK_FULL`，不删除用户文件。

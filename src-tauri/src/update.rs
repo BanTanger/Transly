@@ -524,4 +524,32 @@ mod tests {
         );
         assert!(feed.tokens.borrow().is_empty());
     }
+
+    #[test]
+    fn a_config_file_token_checks_the_feed_without_an_os_store() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("config.env");
+        std::fs::write(&path, "TRANSLY_UPDATE_TOKEN=\"ghp_file\"\n").expect("write");
+        let store = crate::config_env::ConfigSecretStore::new(
+            Box::new(transly_runtime::secrets::UnavailableSecretStore),
+            Some(path.clone()),
+        );
+        let feed = FakeFeed::new(Ok(release("v9.9.9")));
+        let reply = check(&store, &feed);
+        assert_eq!(reply["data"]["update_available"], true, "{reply}");
+        assert_eq!(*feed.tokens.borrow(), vec!["ghp_file".to_owned()]);
+
+        // The save path on the same build lands in the file; a restart reads it.
+        store
+            .set(&SecretRef::update_token(), "ghp_saved")
+            .expect("save");
+        let restarted = crate::config_env::ConfigSecretStore::new(
+            Box::new(transly_runtime::secrets::UnavailableSecretStore),
+            Some(path),
+        );
+        let feed = FakeFeed::new(Ok(release("v9.9.9")));
+        let reply = check(&restarted, &feed);
+        assert_eq!(reply["data"]["update_available"], true, "{reply}");
+        assert_eq!(*feed.tokens.borrow(), vec!["ghp_saved".to_owned()]);
+    }
 }

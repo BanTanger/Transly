@@ -3,7 +3,7 @@
 mod asset_scheme;
 mod bootstrap;
 mod commands;
-mod config_env;
+pub mod config_env;
 pub mod desktop_windows;
 mod dialogs;
 pub mod file_grants;
@@ -122,8 +122,9 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             trackpad::install(&app.handle());
             bootstrap::install(&app.handle());
-            // An operator env file supplies the provider key for a validation
-            // run, so a re-signed build never needs the key retyped. The
+            // The operator's credential file stands in for an OS store this
+            // run cannot use (a re-signed dev build, or a target with no
+            // backend). Its key becomes this run's in-memory credential; the
             // process environment still wins over the file.
             let env_cwd = std::env::current_dir().ok();
             let env_data_root = crate::data_root(&app.handle()).ok();
@@ -291,7 +292,14 @@ fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>, env_key: Option<Strin
             return;
         }
     };
-    let mut config = crate::jobs::JobHostConfig::new(data_root, layout.engine_launch())
+    let mut config = crate::jobs::JobHostConfig::new(data_root.clone(), layout.engine_launch())
+        // The operator's config file answers where this build has no OS
+        // credential backend (every target outside macOS) and for a re-signed
+        // dev build whose Keychain item no longer resolves.
+        .with_secret_store(std::sync::Arc::new(config_env::ConfigSecretStore::new(
+            transly_runtime::secrets::default_store(),
+            config_env::config_file(Some(&data_root), std::env::current_dir().ok().as_deref()),
+        )))
         .with_supervisor(std::sync::Arc::new(supervisor))
         // The packaged resources hold the staged `llama-server` the model
         // download's hardware probe measures devices with.

@@ -8,12 +8,13 @@
 use std::sync::Arc;
 
 use serde_json::{json, Value};
+use transly_app::config_env::ConfigSecretStore;
 use transly_app::jobs::{JobHost, JobHostConfig};
 use transly_app::ui_dispatch::{invoke_checked, UiHost};
 use transly_core::{ApiError, ErrorCode, Id, Settings};
 use transly_runtime::engine::EngineLaunch;
 use transly_runtime::llm::ProviderCredential;
-use transly_runtime::secrets::MemorySecretStore;
+use transly_runtime::secrets::{MemorySecretStore, SecretStore, UnavailableSecretStore};
 
 const PROFILE_ID: &str = "019ba100-0000-7000-8000-000000000001";
 
@@ -316,6 +317,49 @@ fn an_env_file_credential_resolves_the_route_without_the_os_store() {
     .expect("provider_test");
     assert_eq!(route["has_secret"], true);
     assert!(!route.to_string().contains("sk-env-file"));
+
+    host.shutdown();
+}
+
+#[test]
+fn a_config_file_key_saves_and_resolves_without_an_os_store() {
+    // Every target outside macOS answers `Unavailable` from the OS store, so a
+    // save has to land in the operator's file and survive a restart.
+    let root = tempfile::tempdir().expect("data root");
+    let path = root.path().join("config.env");
+    let store = || {
+        Arc::new(ConfigSecretStore::new(
+            Box::new(UnavailableSecretStore),
+            Some(path.clone()),
+        )) as Arc<dyn SecretStore>
+    };
+    let config = JobHostConfig::new(root.path().to_path_buf(), EngineLaunch::new("python3"))
+        .with_secret_store(store());
+    let host = UiHost::new(Some(JobHost::open_hermetic(config).expect("hermetic job host")));
+    let profile = upsert(&host, "anthropic-messages");
+    let profile_id = profile["id"].as_str().expect("profile id").to_owned();
+    set_secret(&host, &profile_id, "sk-file-saved");
+    host.shutdown();
+
+    let text = std::fs::read_to_string(&path).expect("config file");
+    assert!(
+        text.contains("TRANSLY_PROVIDER_API_KEY=\"sk-file-saved\""),
+        "{text}"
+    );
+
+    // A restart: a fresh host over the same file and no OS store.
+    let config = JobHostConfig::new(root.path().to_path_buf(), EngineLaunch::new("python3"))
+        .with_secret_store(store());
+    let host = UiHost::new(Some(JobHost::open_hermetic(config).expect("hermetic job host")));
+    set_cloud_enabled(&host, true);
+    let route = invoke_checked(
+        &host,
+        "provider_test",
+        Some(json!({ "profile_id": profile_id })),
+    )
+    .expect("provider_test");
+    assert_eq!(route["has_secret"], true);
+    assert!(!route.to_string().contains("sk-file-saved"));
 
     host.shutdown();
 }

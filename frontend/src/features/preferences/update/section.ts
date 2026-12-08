@@ -48,7 +48,7 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
   const note = element(
     "p",
     "prefs-note",
-    "发现新版本后可一键更新：下载并校验安装包，先做一次完整本地备份，再退出替换并自动重启。只读令牌只写入系统钥匙串。",
+    "发现新版本后可一键更新：下载并校验安装包，先做一次完整本地备份，再退出替换并自动重启。只读令牌写入系统凭据；系统凭据不可用时写入本地配置文件（TRANSLY_UPDATE_TOKEN）。",
   );
 
   const tokenRow = element("div", "prefs-row");
