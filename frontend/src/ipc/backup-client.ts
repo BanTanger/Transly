@@ -1,9 +1,9 @@
 /**
- * Typed backup and package-check client (T25).
+ * Typed backup client (T25).
  *
- * Backup and package-check commands are preferences-scope transport primitives
- * (not §2.9 business commands), so they ride the raw transport and unwrap the
- * same `Result<T>` envelope as the T23 glossary/history clients.
+ * Backup commands are preferences-scope transport primitives (not §2.9
+ * business commands), so they ride the raw transport and unwrap the same
+ * `Result<T>` envelope as the T23 glossary/history clients.
  */
 
 import { parseResult, unwrap } from "./envelope";
@@ -42,28 +42,11 @@ export interface RestoreReport {
   readonly action: "restart_required";
 }
 
-export interface PackageCheck {
-  readonly name: string;
-  readonly passed: boolean;
-  readonly detail: string;
-}
-
-export type PackageAction = "replace" | "rebuild" | "downgrade" | "incompatible";
-
-export interface PackageCheckReport {
-  readonly compatible: boolean;
-  readonly action: PackageAction;
-  readonly current_version: string;
-  readonly candidate_version: string;
-  readonly checks: readonly PackageCheck[];
-}
-
 export interface BackupClient {
   list(): Promise<BackupSummary[]>;
   create(): Promise<BackupReport>;
   verify(name: string): Promise<VerifyReport>;
   restore(name: string): Promise<RestoreReport>;
-  checkPackage(content: string, artifactPath?: string): Promise<PackageCheckReport>;
 }
 
 async function call<T>(
@@ -89,11 +72,6 @@ export function createBackupClient(transport: IpcTransport): BackupClient {
     },
     restore(name) {
       return call<RestoreReport>(transport, "backup_restore", { name });
-    },
-    checkPackage(content, artifactPath) {
-      const args: Record<string, unknown> = { content };
-      if (artifactPath !== undefined) args.artifact_path = artifactPath;
-      return call<PackageCheckReport>(transport, "package_check", args);
     },
   };
 }

@@ -13,7 +13,7 @@ Transly 由 Rust 统一管理原生捕获、Python engine 与独立 llama-server
 | 划词 | 默认仅热键触发。可选“选中后显示”默认关闭，仅该模式安装鼠标事件 tap。链路 AX / UIA → 经同意的剪贴板 → 显式区域 OCR | 不为普通热键索要全局输入监听权限。不自动复制密码框，不后台轮询剪贴板 | `research/07-desktop-shell.md` §4–§6、§8；事件 tap 的细节是 [推断] |
 | 打包 | Python 使用 PyInstaller onedir，完整目录进入 `bundle.resources`，不用 `externalBin`。llama-server 与相邻动态库也按完整资源目录打包 | `externalBin` 只复制单文件，会遗失 `_internal`。直接 spawn 后自行管理进程组 | `research/14-packaging.md` §0.2、§2.1–§2.6，优先于 `07` §2.1 的旧建议 |
 | 签名 | macOS ad-hoc，关闭 Hardened Runtime，外层 App 与 engine 加稳定 DR；Windows NSIS per-user，不签名 | 个人自用不引入 Developer ID、公证或 Windows 证书。标识符稳定不等于真机 TCC 持久性已验证 | `research/14-packaging.md` §0.1、§3.2–§3.4 |
-| 更新 | 启动后一次只读检查：Rust 用用户配置的只读 GitHub 令牌查询 Releases latest，仅在头部提示“新版本 x.y.z”并打开发布页；不下载、不安装、不注册 updater 插件、不产出 updater artifacts。替换仍由用户覆盖同一个安装路径完成 | 私有仓库必须带凭据，令牌只存系统钥匙串，不进 WebView、不进日志、不随包分发。不引入更新服务器或自动安装器；程序目录与数据目录分离 | `research/14-packaging.md` §5.3、§6.2 |
+| 更新 | Rust 用用户配置的只读 GitHub 令牌查询 Releases latest；设置页“版本更新”可一键下载本平台安装包、按发布清单校验、做完整本地备份，退出后由脱离进程的助手替换同一个安装路径并重启 | 私有仓库必须带凭据，令牌只存系统钥匙串，不进 WebView、不进日志、不随包分发。不注册 updater 插件、不产出 updater artifacts；下载只在用户点击后发生，不做后台轮询 | `research/14-packaging.md` §5.3、§6.2 |
 | 数据与诊断 | `appLocalDataDir(com.transly.app)` 为唯一数据根；SQLite 和 Asset 归 `15-data-model.md`；日志仅白名单元数据，无正文与 cookie | Windows 不使用 Roaming 放模型。诊断不保留可恢复正文的内存转储 | `research/14-packaging.md` §6.2；`research/10-browser-cookies.md` §5 |
 
 ## 契约
@@ -435,7 +435,7 @@ Get-FileHash $Package.FullName -Algorithm SHA256
 
 Windows 不设证书配置，不调用签名命令。NSIS currentUser 不要求管理员。WebView2 bootstrapper 可能需要网络，离线安装由用户预装符合要求的 WebView2 Runtime，不联网时给出明确前置缺失错误，不能假称离线包完整。SmartScreen 或 Smart App Control 拦截时说明未签名限制，不自动关安全功能，不要求用户全局停用系统防护。
 
-构建清单是包内只读资源，并随产物单独导出一份供“关于 → 检查本地新版本”读取。
+构建清单是包内只读资源，并随产物单独导出一份 `*.manifest.json` 供应用内更新比对。
 
 ```text
 build-manifest.json：
@@ -524,19 +524,20 @@ Windows cache只删除cache/，不对appCacheDir()根递归清空
 6. 用户停止后释放SCK stream / CoreAudio tap / WASAPI client，关闭数据流，登记 `job_temp` 音频 Asset 并入队。设备丢失、权限撤销、engine崩溃、空间不足或 `AUDIO_OVERRUN` 都停止录制，保留已写部分并显示具体原因。
 7. 转写与翻译按普通 Job 提交完整 Segment 与 Translation；没有“当前句”可被覆盖。关闭悬浮球或主窗口不是停止录制，托盘仍显示停止入口。用户显式“保存录音”才把音频转为持久 Asset，否则 cleanup 删除。
 
-### 手动检查版本与替换程序
+### 应用内更新与手动替换
 
-应用内另有一条通知通道：设置页“通用 → 版本更新”填入只读令牌后，启动时与手动点“检查更新”都会读取 GitHub Releases 的 `latest`。发现更高版本时只在启动器头部显示“新版本 x.y.z”，点击打开固定发布页；检查失败静默，绝不下载、解压或替换，也不在后台轮询。私有仓库未配置令牌时该通道不运行，下面的手动流程仍然完整可用。
+设置页“通用 → 版本更新”填入只读令牌后，启动时与手动点“检查更新”都会读取 GitHub Releases 的 `latest`。发现更高版本时启动器弹出更新提示，显示版本与发行说明，提供“立即更新”和“稍后”；“稍后”只关闭本次提示。检查失败静默，不在后台轮询。私有仓库未配置令牌时通道不运行，设置页里仍可手动检查，手动替换也仍然可用。
 
-1. 设置页“版本更新”显示当前版本（build、架构、engine版本与数据schema仍在备份与包检查里）。用户选择新包旁的 `package-manifest.json` 进行检查，该本地检查不发送网络请求、不读令牌。
-2. Rust比较SemVer、目标OS / 架构、协议、数据schema可读范围与包SHA-256。相同版本不同build也标为“本地重建”，不能只看SemVer忽略DR问题。哈希仅检测传输完整性，不证明未签名发行者身份。
-3. 用户从自己可信的构建输出取得完整包。版本检查只显示结论与手动步骤，不自动下载、解压或启动安装器。
-4. 更新前导出本地完整备份，确认无运行Job，选择“退出Transly”。保留数据根，不点卸载中的数据清除选项。
-5. macOS把zip解压到暂存目录，核对 `codesign --verify --deep --strict` 与固定DR，退出旧版后将完整 `Transly.app` 替换到原安装路径。不能只覆盖 `Contents/MacOS`，也不能修改新包内资源。备份旧App以便回滚。来自浏览器下载的自用包可能需系统“仍要打开”，不由应用自动删quarantine。
-6. Windows退出App后运行同安装目录的per-user NSIS安装器，不先卸载。安装器只覆盖安装目录，绝不删除 `%LOCALAPPDATA%\com.transly.app`。安装目录与数据根不同；若实施时路径误设相同，构建验收必须失败。被锁文件导致失败时退出所有本应用子进程后重试，不删除数据。
-7. 新版首次启动先备份待迁移数据库，事务执行版本迁移，再检查engine与模型。模型与Asset路径仍从数据根解析，不触碰已下载模型目录。
-8. 验证已有HistoryEntry、Settings、GlossaryTerm及对应Document / Asset可读。macOS重新探测权限，发现失效时只引导恢复，不伪装已经授权。
-9. 若要回滚，先退出新版。旧版必须支持当前schema才可直接打开，否则恢复升级前完整备份后再启动旧App。不能只换旧二进制强写新数据库。v1无自动回滚或后台更新任务。
+1. 用户点“立即更新”。Rust 取该 release 中与本平台配对的两个资产：`*_aarch64.app.zip` / `*_x64-setup.exe` 与同名的 `*.manifest.json`。
+2. 下载清单，按 SemVer、product、OS / 架构、协议、数据 schema 可读范围与包 SHA-256 比对运行中的包和活动数据库。只接受严格更高的版本；重建或降级不算更新。任一硬检查失败即停止，不下载包体。
+3. 包体写入 `<data_root>/updates/<version>/`，先写 `.part` 再改名，哈希必须与清单一致。
+4. 有非终态 Job 时拒绝更新。随后执行完整本地备份到 `<data_root>/backups/`，备份失败即停止。
+5. 交替换手：助手进程先等本进程退出，再执行替换，日志写在 `<data_root>/updates/install-<version>.log`。
+   - macOS：在暂存目录解压，核对 `codesign --verify --deep --strict` 与固定 DR（`identifier "com.transly.app"`），把旧 `Transly.app` 移到 `<data_root>/updates/previous/`，再用 `ditto` 放入新包并重启。替换失败时还原旧包并重启旧版。
+   - Windows：以静默方式运行同安装目录的 per-user NSIS 安装器，完成后重启原可执行文件。安装器只覆盖安装目录，绝不删除 `%LOCALAPPDATA%\com.transly.app`。
+6. 新版首次启动先备份待迁移数据库，事务执行版本迁移，再检查 engine 与模型。模型与 Asset 路径仍从数据根解析。
+7. 回滚：旧包保留在 `<data_root>/updates/previous/`。旧版必须支持当前 schema 才可直接换回，否则先恢复更新前的完整备份。应用不做自动回滚。
+8. 手动替换仍可用于自建包：同一套清单字段，用户自行解压并覆盖安装路径。应用内更新不覆盖位于只读位置或开发构建的进程，遇到时明确提示走手动替换。
 
 ## 验收
 
@@ -561,7 +562,7 @@ Windows cache只删除cache/，不对appCacheDir()根递归清空
 | D15 | 签名后zip往返、重建App后替换；Windows同目录NSIS覆盖 | macOS固定DR且无runtime标记，所有资源Mach-O验证通过；Windows无证书要求。覆盖后数据根、Settings / GlossaryTerm / HistoryEntry / Asset与已有模型不丢失 |
 | D16 | 故障输入含选区正文、cookie、含token URL、文件路径与异常参数，导出诊断 | 日志与诊断包没有上述值、正文片段或原始stderr；没有heap/core/minidump。只出现白名单字段与stack地址 |
 | D17 | 数据库写入中做备份；备份未完成时中断；跨schema回滚 | 完成备份可恢复，partial不可选为恢复源；旧程序拒绝未来schema。备份恢复保留引用Asset，不把凭据 / cookie打包 |
-| D18 | 观察启动与空闲网络；检查新版本入口与打包配置 | 唯一外呼是配置令牌后的 Releases latest 只读请求，失败静默；无 updater 注册，`createUpdaterArtifacts=false`，不下载、不安装、不能替换程序 |
+| D18 | 观察空闲网络；点“检查更新”与“立即更新”；检查打包配置 | 空闲时无外呼；检查只读 Releases latest，失败静默；安装只在显式点击后下载本平台资产，校验失败不替换，更新前有完整备份；无 updater 注册，`createUpdaterArtifacts=false` |
 
 ### ad-hoc 重建与 TCC 持久性验证 [待测]
 

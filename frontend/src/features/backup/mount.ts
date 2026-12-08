@@ -1,21 +1,17 @@
 /**
- * The backup and package-compatibility view (T25).
+ * The backup view (T25).
  *
  * Backup is the canonical `docs/design/20-desktop-integration.md` §6 operation:
  * create a consistent full snapshot, list complete backups, verify one, and
- * request a stop-write restore. The package check validates a pasted
- * `package-manifest.json` against the running package with no network access.
+ * request a stop-write restore. Package compatibility now belongs to the
+ * in-app update, which downloads its own manifest.
  *
  * The view only calls the typed [`BackupClient`]; it never owns the transport,
  * a file picker or the restore file swap itself.
  */
 
 import type { FeatureMount, MountContext, Unmount } from "../../app/mount-contract";
-import type {
-  BackupClient,
-  BackupSummary,
-  PackageCheckReport,
-} from "../../ipc/backup-client";
+import type { BackupClient, BackupSummary } from "../../ipc/backup-client";
 
 import "./backup.css";
 
@@ -56,20 +52,6 @@ export function mountBackup(context: MountContext): Unmount {
   const status = element("p", "backup-status");
   shell.append(list, status);
 
-  const checkSection = element("section", "backup-check");
-  checkSection.append(element("h2", "backup-section-title", "检查本地新版本"));
-  const checkHint = element(
-    "p",
-    "backup-hint",
-    "粘贴新包旁的 package-manifest.json 内容，检查是否兼容手动替换。",
-  );
-  const checkInput = element("textarea", "backup-check-input");
-  checkInput.placeholder = '{ "product": "Transly", "version": "0.2.0", ... }';
-  const checkButton = element("button", "backup-check-run", "检查");
-  checkButton.type = "button";
-  const checkResult = element("p", "backup-check-result");
-  checkSection.append(checkHint, checkInput, checkButton, checkResult);
-  shell.append(checkSection);
   root.append(shell);
 
   function renderSummary(item: BackupSummary): HTMLElement {
@@ -113,18 +95,6 @@ export function mountBackup(context: MountContext): Unmount {
     return row;
   }
 
-  function renderCheck(report: PackageCheckReport): string {
-    const label = {
-      replace: "可替换（更新）",
-      rebuild: "可替换（本地重建）",
-      downgrade: "可替换（降级）",
-      incompatible: "不兼容",
-    }[report.action];
-    const failed = report.checks.filter((check) => !check.passed);
-    const detail = failed.map((check) => `${check.name}: ${check.detail}`).join("；");
-    return detail.length > 0 ? `${label} —— ${detail}` : label;
-  }
-
   async function refresh(): Promise<void> {
     if (disposed) return;
     list.textContent = "";
@@ -157,23 +127,6 @@ export function mountBackup(context: MountContext): Unmount {
   };
   createButton.addEventListener("click", onCreate);
   disposers.push(() => createButton.removeEventListener("click", onCreate));
-
-  const onCheck = async () => {
-    if (disposed) return;
-    const content = checkInput.value.trim();
-    if (content.length === 0) {
-      checkResult.textContent = "请先粘贴清单内容";
-      return;
-    }
-    try {
-      const report = await backup.checkPackage(content);
-      checkResult.textContent = renderCheck(report);
-    } catch (error) {
-      checkResult.textContent = error instanceof Error ? error.message : String(error);
-    }
-  };
-  checkButton.addEventListener("click", onCheck);
-  disposers.push(() => checkButton.removeEventListener("click", onCheck));
 
   void refresh();
 

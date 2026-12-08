@@ -421,6 +421,17 @@
   box-shadow: var(--focus-ring);
 }
 
+.prefs-update-install {
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.prefs-update-install:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.06);
+}
+
 .prefs-update-status {
   margin: var(--space-2) 0 0;
   color: var(--ink-2);

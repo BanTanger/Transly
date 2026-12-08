@@ -31,8 +31,7 @@
 }
 
 .backup-create,
-.backup-item-action,
-.backup-check-run {
+.backup-item-action {
   cursor: pointer;
 }
 
@@ -61,21 +60,7 @@
   font-size: 0.8rem;
 }
 
-.backup-status,
-.backup-check-result {
+.backup-status {
   min-height: 1.2em;
   font-size: 0.85rem;
-}
-
-.backup-check {
-  border-top: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 12px;
-}
-
-.backup-check-input {
-  min-height: 72px;
-  resize: vertical;
 }

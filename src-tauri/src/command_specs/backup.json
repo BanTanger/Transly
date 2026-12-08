@@ -2,10 +2,21 @@
   "schema_version": 1,
   "surface": "preferences",
   "commands": [
-    {"name": "backup_list", "implementation": "transly_app::commands::backup::invoke"},
-    {"name": "backup_create", "implementation": "transly_app::commands::backup::invoke"},
-    {"name": "backup_verify", "implementation": "transly_app::commands::backup::invoke"},
-    {"name": "backup_restore", "implementation": "transly_app::commands::backup::invoke"},
-    {"name": "package_check", "implementation": "transly_app::commands::backup::invoke"}
+    {
+      "name": "backup_list",
+      "implementation": "transly_app::commands::backup::invoke"
+    },
+    {
+      "name": "backup_create",
+      "implementation": "transly_app::commands::backup::invoke"
+    },
+    {
+      "name": "backup_verify",
+      "implementation": "transly_app::commands::backup::invoke"
+    },
+    {
+      "name": "backup_restore",
+      "implementation": "transly_app::commands::backup::invoke"
+    }
   ]
 }

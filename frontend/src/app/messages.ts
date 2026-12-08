@@ -7,6 +7,8 @@
  * back to the error code.
  */
 
+import { IpcCallError } from "../ipc/envelope";
+
 const MESSAGE_TEXT: Readonly<Record<string, string>> = {
   "stage.engine_transport": "引擎通信失败",
   "stage.engine_timeout": "引擎响应超时",
@@ -50,6 +52,24 @@ const MESSAGE_TEXT: Readonly<Record<string, string>> = {
   "error.no_audio_track": "没有音轨",
   "error.ocr_empty": "未识别到文字",
   "error.web_empty": "未提取到正文",
+  "error.host_unavailable": "本机服务未就绪，重启 Transly 后再试。",
+  "update.token_missing": "尚未配置只读令牌，更新检查不会运行。",
+  "update.token_empty": "令牌不能为空。",
+  "update.token_invalid": "令牌无权读取 Releases，请确认它有本仓库的 Contents: Read。",
+  "update.no_release": "仓库还没有已发布的版本。",
+  "update.network": "网络不可用，稍后重试。",
+  "update.token_store": "系统钥匙串不可用，令牌没有保存。",
+  "update.check_failed": "检查失败，稍后重试。",
+  "update.browser_unavailable": "无法打开浏览器，请手动访问 Releases 页面。",
+  "update.no_update": "已是最新版本，无需更新。",
+  "update.asset_missing": "这个版本没有当前平台的安装包。",
+  "update.download_failed": "下载失败，稍后重试。",
+  "update.incompatible_package": "新版本与当前数据不兼容，已停止更新。",
+  "update.backup_failed": "更新前的本地备份失败，已停止更新。",
+  "update.running_jobs": "还有任务在运行，等它们结束后再更新。",
+  "update.install_unsupported": "当前运行方式不支持应用内更新，请从 Releases 页面手动替换。",
+  "update.install_permission": "没有写入安装目录的权限，请从 Releases 页面手动替换。",
+  "update.install_failed": "无法启动安装程序，请重试。",
 };
 
 /** Display copy for one `Job.error`; never returns an empty string. */
@@ -60,4 +80,12 @@ export function messageText(messageKey: string, code: string): string {
   // engine key does not tell the user what to do.
   if (code === "MODEL_UNAVAILABLE") return "模型不可用，请在设置中安装模型";
   return messageKey === "" ? code : messageKey;
+}
+
+/** Display copy for a rejected IPC call, with a view-owned fallback. */
+export function errorText(reason: unknown, fallback: string): string {
+  if (reason instanceof IpcCallError) {
+    return messageText(reason.messageKey, String(reason.code));
+  }
+  return fallback;
 }

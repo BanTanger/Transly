@@ -30,6 +30,7 @@ import { DocumentStore } from "../../app/store/document-store";
 import { newId } from "../../ipc/ids";
 import { IpcCallError, unwrap } from "../../ipc/envelope";
 import type { SourceClient, SourceFailure } from "../../ipc/source-client";
+import type { UpdateReport } from "../../ipc/update-client";
 import type { Subscription } from "../../ipc/subscription";
 import type {
   DocumentKind,
@@ -51,7 +52,7 @@ import {
 } from "../../app/languages";
 
 import "./launcher.css";
-import { messageText } from "../../app/messages";
+import { errorText as ipcErrorText, messageText } from "../../app/messages";
 
 /**
  * The launcher's widened mount context (T23). The frozen v1 `MountContext`
@@ -388,14 +389,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   titlebarLabel.title = "返回首页";
   titlebarLabel.append(element("span", "launcher-appname", "Transly 译界"));
   const headerActions = element("div", "launcher-actions");
-  // The update notice lives beside the header actions and appears only after a
-  // check found a newer release. It is a notice, not an installer: the click
-  // opens the Releases page and the user replaces the one installed app.
-  const updateNotice = element("button", "launcher-update");
-  updateNotice.type = "button";
-  updateNotice.hidden = true;
-  updateNotice.setAttribute("data-testid", "launcher-update");
-  updateNotice.title = "打开 Releases 页面下载新版本，覆盖当前 Transly，不要保留旧版本";
   const barButton = element("button", "launcher-icon-button");
   barButton.type = "button";
   barButton.setAttribute("data-testid", "launcher-subtitle-bar");
@@ -424,7 +417,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   settingsButton.setAttribute("aria-label", "设置");
   settingsButton.title = "设置（⌘,）";
   settingsButton.append(icon("sliders"));
-  headerActions.append(updateNotice, barButton, historyButton, railToggle, settingsButton);
+  headerActions.append(barButton, historyButton, railToggle, settingsButton);
   header.append(titlebarLabel, headerActions);
 
   // --- home surface: centered hero + composer, six modes, task list, hints ---
@@ -973,11 +966,40 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     featuresSection.append(groupEl);
   }
   shell.append(featuresSection);
+
+  // --- update prompt ---
+  // One modal per launch when the token-backed check finds a newer release. It
+  // owns the install action, so an update never sends the user to GitHub.
+  const updateScrim = element("div", "launcher-update-scrim");
+  updateScrim.hidden = true;
+  const updateDialog = element("section", "launcher-overlay launcher-update-dialog");
+  updateDialog.hidden = true;
+  updateDialog.setAttribute("role", "dialog");
+  updateDialog.setAttribute("aria-modal", "true");
+  updateDialog.setAttribute("aria-labelledby", "launcher-update-title");
+  updateDialog.setAttribute("data-testid", "launcher-update-dialog");
+  const updateTitle = element("h2", "launcher-update-title", "发现新版本");
+  updateTitle.id = "launcher-update-title";
+  const updateLead = element("p", "launcher-update-lead");
+  const updateNotes = element("div", "launcher-update-notes");
+  const updateStatus = element("p", "launcher-update-status");
+  updateStatus.setAttribute("role", "status");
+  updateStatus.dataset["testid"] = "launcher-update-status";
+  const updateActions = element("div", "launcher-update-actions");
+  const updateInstallButton = element("button", "launcher-update-install", "立即更新");
+  updateInstallButton.type = "button";
+  updateInstallButton.dataset["testid"] = "launcher-update-install";
+  const updateLaterButton = element("button", "launcher-update-later", "稍后");
+  updateLaterButton.type = "button";
+  updateLaterButton.dataset["testid"] = "launcher-update-later";
+  updateActions.append(updateInstallButton, updateLaterButton);
+  updateDialog.append(updateTitle, updateLead, updateNotes, updateStatus, updateActions);
+
   // The header is built before the overlay list, so the clock only appears once
   // a history overlay exists to open.
   historyButton.hidden = !overlays.some((overlay) => overlay.spec.id === "history");
 
-  shell.append(header, homeView, workspace, hintBar, dropHint);
+  shell.append(header, homeView, workspace, hintBar, dropHint, updateScrim, updateDialog);
   root.append(shell);
 
   let currentSettings: Settings | null = null;
@@ -995,6 +1017,53 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   let jobSubscription: Subscription | null = null;
   let documentUnmount: Unmount | null = null;
   let disposed = false;
+  let updateBusy = false;
+
+  function closeUpdatePrompt(): void {
+    updateDialog.hidden = true;
+    updateScrim.hidden = true;
+  }
+
+  function openUpdatePrompt(report: UpdateReport): void {
+    updateTitle.textContent = `发现新版本 ${report.latest_version}`;
+    updateLead.textContent = `当前 ${report.current_version}。更新会先做完整本地备份，完成后 Transly 自动重启。`;
+    const notes = report.notes ?? "";
+    updateNotes.textContent = notes;
+    updateNotes.hidden = notes.trim() === "";
+    updateStatus.textContent = "";
+    updateStatus.dataset["state"] = "idle";
+    updateInstallButton.disabled = false;
+    updateInstallButton.textContent = "立即更新";
+    updateLaterButton.disabled = false;
+    updateScrim.hidden = false;
+    updateDialog.hidden = false;
+    updateInstallButton.focus();
+  }
+
+  async function installFromPrompt(): Promise<void> {
+    if (updateBusy || disposed) return;
+    const update = context.update;
+    if (update === undefined) return;
+    updateBusy = true;
+    updateInstallButton.disabled = true;
+    updateLaterButton.disabled = true;
+    updateStatus.textContent = "正在下载并校验安装包…";
+    updateStatus.dataset["state"] = "busy";
+    try {
+      const report = await update.install();
+      if (disposed) return;
+      updateStatus.textContent = `已安装 ${report.installed_version}，正在重启…`;
+      updateStatus.dataset["state"] = "done";
+      updateInstallButton.textContent = "正在重启…";
+    } catch (reason) {
+      if (disposed) return;
+      updateStatus.textContent = ipcErrorText(reason, "更新失败，稍后重试。");
+      updateStatus.dataset["state"] = "error";
+      updateInstallButton.disabled = false;
+      updateLaterButton.disabled = false;
+      updateBusy = false;
+    }
+  }
   let videoPath: string | null = null;
   let subtitleBusy = false;
   let audioBusy = false;
@@ -2437,10 +2506,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       /* a failed open leaves the launcher view as it was */
     });
   };
-  const updateListener = () => {
-    void context.update?.openRelease().catch(() => {
-      /* no browser, or the fixed URL could not be opened */
-    });
+  const updateInstallListener = () => void installFromPrompt();
+  const updateDismissListener = () => closeUpdatePrompt();
+  const updateKeyListener = (event: KeyboardEvent): void => {
+    if (event.key !== "Escape" || updateDialog.hidden) return;
+    event.preventDefault();
+    closeUpdatePrompt();
   };
   const historyListener = () => toggleOverlay("history");
   const jobErrorListener = () => {
@@ -2515,7 +2586,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   titlebarLabel.addEventListener("click", titleListener);
   titlebarLabel.addEventListener("keydown", titleKeyListener);
   barButton.addEventListener("click", barListener);
-  updateNotice.addEventListener("click", updateListener);
   historyButton.addEventListener("click", historyListener);
   jobError.addEventListener("click", jobErrorListener);
   jobErrorDetail.addEventListener("click", jobErrorDetailListener);
@@ -2524,6 +2594,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   railCollapseLeft.addEventListener("click", railLeftCollapseListener);
   railExpand.addEventListener("click", railLeftExpandListener);
   settingsButton.addEventListener("click", settingsListener);
+  updateInstallButton.addEventListener("click", updateInstallListener);
+  updateLaterButton.addEventListener("click", updateDismissListener);
+  updateScrim.addEventListener("click", updateDismissListener);
+  document.addEventListener("keydown", updateKeyListener);
   textarea.addEventListener("input", inputListener);
   document.addEventListener("keydown", submitKeyListener);
   videoPick.addEventListener("click", videoPickListener);
@@ -2564,7 +2638,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => titlebarLabel.removeEventListener("click", titleListener),
     () => titlebarLabel.removeEventListener("keydown", titleKeyListener),
     () => barButton.removeEventListener("click", barListener),
-    () => updateNotice.removeEventListener("click", updateListener),
     () => historyButton.removeEventListener("click", historyListener),
     () => jobError.removeEventListener("click", jobErrorListener),
     () => jobErrorDetail.removeEventListener("click", jobErrorDetailListener),
@@ -2573,6 +2646,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => railCollapseLeft.removeEventListener("click", railLeftCollapseListener),
     () => railExpand.removeEventListener("click", railLeftExpandListener),
     () => settingsButton.removeEventListener("click", settingsListener),
+    () => updateInstallButton.removeEventListener("click", updateInstallListener),
+    () => updateLaterButton.removeEventListener("click", updateDismissListener),
+    () => updateScrim.removeEventListener("click", updateDismissListener),
+    () => document.removeEventListener("keydown", updateKeyListener),
     () => textarea.removeEventListener("input", inputListener),
     () => document.removeEventListener("keydown", submitKeyListener),
     () => videoPick.removeEventListener("click", videoPickListener),
@@ -3034,8 +3111,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }, 1500);
   disposers.push(() => window.clearInterval(jobsTimer));
 
-  // One check per launch, and only once a token exists: without it the feed
-  // answers 404 for the private repository, so the notice simply stays absent.
+  // One check per launch, and only once a token exists: without it the check
+  // never reaches the private feed, so the prompt simply stays closed.
   void (async () => {
     const update = context.update;
     if (update === undefined) return;
@@ -3044,14 +3121,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       if (disposed || !status.has_token) return;
       const report = await update.check();
       if (disposed || !report.update_available) return;
-      updateNotice.textContent = `新版本 ${report.latest_version}`;
-      updateNotice.setAttribute(
-        "aria-label",
-        `新版本 ${report.latest_version}，打开 Releases 页面下载`,
-      );
-      updateNotice.hidden = false;
+      openUpdatePrompt(report);
     } catch {
-      // Offline, an invalid token or no published release: no notice, no error
+      // Offline, an invalid token or no published release: no prompt, no error
       // banner. The preferences surface owns the actionable message.
     }
   })();

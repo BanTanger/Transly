@@ -16,6 +16,12 @@ use crate::jobs::error::api_error;
 use crate::jobs::host::JobHost;
 use crate::ui_subscription::{Sink, SubscriptionHub};
 
+/// What an in-app install reads from the host before it replaces the app.
+pub(crate) struct UpdateGuard {
+    pub data_root: std::path::PathBuf,
+    pub data_schema_version: u32,
+}
+
 /// Owns the one `JobHost` and the live event subscriptions. `None` means this
 /// build mounted the window without a usable engine/store; commands answer
 /// `error.host_unavailable` instead of pretending the feature exists.
@@ -155,6 +161,56 @@ impl UiHost {
     pub(crate) fn secret_store(&self) -> Option<std::sync::Arc<dyn transly_runtime::secrets::SecretStore>> {
         let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
         guard.as_ref().map(|host| host.host().secrets.clone())
+    }
+
+    /// The data root and live schema an in-app install must be compatible with.
+    /// `None` when no host is mounted or the database cannot report its schema.
+    pub(crate) fn update_guard(&self) -> Option<UpdateGuard> {
+        let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+        let inner = guard.as_ref()?.host();
+        let schema = inner.db.schema_version().ok()?;
+        Some(UpdateGuard {
+            data_root: inner.data_root.clone(),
+            data_schema_version: u32::try_from(schema).unwrap_or(0),
+        })
+    }
+
+    /// A full local backup taken immediately before an install. It refuses a
+    /// live Job, because a backup restores state, and a Job still committing
+    /// would make the snapshot describe a moment that never finished.
+    pub(crate) fn backup_before_install(
+        &self,
+    ) -> Result<transly_store::BackupReport, ApiError> {
+        let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+        let Some(host) = guard.as_ref() else {
+            return Err(api_error(
+                ErrorCode::InternalError,
+                "error.host_unavailable",
+                true,
+            ));
+        };
+        let inner = host.host();
+        let running = inner
+            .db
+            .read(|connection| {
+                Ok(connection.query_row(
+                    "SELECT COUNT(*) FROM job WHERE state NOT IN ('succeeded', 'failed', 'cancelled')",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )?)
+            })
+            .map_err(|_| api_error(ErrorCode::StorageError, "update.backup_failed", true))?;
+        if running > 0 {
+            return Err(api_error(
+                ErrorCode::InvalidArgument,
+                "update.running_jobs",
+                false,
+            ));
+        }
+        inner
+            .db
+            .backup_to(&inner.assets, &inner.data_root.join("backups"), None)
+            .map_err(|_| api_error(ErrorCode::StorageError, "update.backup_failed", true))
     }
 
     /// The canonical Settings row, or `None` when no host is mounted.

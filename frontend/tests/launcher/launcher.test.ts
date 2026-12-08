@@ -218,60 +218,104 @@ describe("launcher surface", () => {
     expect(bar.hidden).toBe(true);
   });
 
-  it("shows the new-version notice only after a token-backed check and opens the release page", async () => {
-    const openRelease = vi.fn(async () => {});
-    const check = vi.fn(async () => ({
+  function newerReport() {
+    return {
       current_version: "0.1.2",
       latest_version: "0.1.3",
       update_available: true,
       release_url: "https://github.com/BanTanger/Transly/releases/tag/v0.1.3",
       published_at: null,
-      notes: null,
-    }));
-    const update: UpdateClient = {
+      notes: "- launcher 底部提示",
+    };
+  }
+
+  function updateClient(overrides: Partial<UpdateClient> = {}): UpdateClient {
+    return {
       status: async () => ({ current_version: "0.1.2", has_token: true }),
-      check,
+      check: async () => newerReport(),
       setToken: async () => ({ has_token: true }),
       clearToken: async () => ({ has_token: false }),
-      openRelease,
+      install: async () => ({
+        current_version: "0.1.2",
+        installed_version: "0.1.3",
+        backup: "backup-1",
+        restarting: true,
+      }),
+      openRelease: async () => {},
+      ...overrides,
     };
+  }
+
+  it("prompts when a newer release is found and installs from the prompt", async () => {
+    const install = vi.fn(async () => ({
+      current_version: "0.1.2",
+      installed_version: "0.1.3",
+      backup: "backup-1",
+      restarting: true,
+    }));
     const { root } = mount(
       (t) => {
         t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
       },
-      { update },
+      { update: updateClient({ install }) },
     );
 
-    const notice = query<HTMLButtonElement>(root, '[data-testid="launcher-update"]');
-    await expect.poll(() => notice.hidden).toBe(false);
-    expect(check).toHaveBeenCalledTimes(1);
-    expect(notice.textContent).toBe("新版本 0.1.3");
+    const dialog = query<HTMLElement>(root, '[data-testid="launcher-update-dialog"]');
+    await expect.poll(() => dialog.hidden).toBe(false);
+    expect(dialog.textContent).toContain("发现新版本 0.1.3");
+    expect(dialog.textContent).toContain("launcher 底部提示");
 
-    notice.click();
-    expect(openRelease).toHaveBeenCalledTimes(1);
+    query<HTMLButtonElement>(root, '[data-testid="launcher-update-install"]').click();
+    await vi.waitFor(() => expect(install).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(query(root, '[data-testid="launcher-update-status"]').textContent).toContain(
+        "正在重启",
+      ),
+    );
+  });
+
+  it("dismisses the update prompt for this launch without installing", async () => {
+    const install = vi.fn(async () => ({
+      current_version: "0.1.2",
+      installed_version: "0.1.3",
+      backup: "backup-1",
+      restarting: true,
+    }));
+    const { root } = mount(
+      (t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      },
+      { update: updateClient({ install }) },
+    );
+
+    const dialog = query<HTMLElement>(root, '[data-testid="launcher-update-dialog"]');
+    await expect.poll(() => dialog.hidden).toBe(false);
+    query<HTMLButtonElement>(root, '[data-testid="launcher-update-later"]').click();
+    expect(dialog.hidden).toBe(true);
+    expect(install).not.toHaveBeenCalled();
   });
 
   it("stays quiet while no read-only feed token is stored", async () => {
     const check = vi.fn(async () => {
       throw new Error("a token-less launch must not check");
     });
-    const update: UpdateClient = {
-      status: async () => ({ current_version: "0.1.2", has_token: false }),
-      check,
-      setToken: async () => ({ has_token: true }),
-      clearToken: async () => ({ has_token: false }),
-      openRelease: async () => {},
-    };
     const { root } = mount(
       (t) => {
         t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
       },
-      { update },
+      {
+        update: updateClient({
+          status: async () => ({ current_version: "0.1.2", has_token: false }),
+          check,
+        }),
+      },
     );
 
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(check).not.toHaveBeenCalled();
-    expect(query<HTMLButtonElement>(root, '[data-testid="launcher-update"]').hidden).toBe(true);
+    expect(
+      query<HTMLElement>(root, '[data-testid="launcher-update-dialog"]').hidden,
+    ).toBe(true);
   });
 
   it("creates a text job with the exact argument shape and opens the document in the workspace", async () => {

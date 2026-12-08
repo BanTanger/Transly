@@ -1,11 +1,9 @@
-//! T25 command-surface acceptance: `backup_list/create/verify/restore` and
-//! `package_check` through the frozen command table, the cosmetic stop-write
-//! restore path, the next-startup restore that makes backed-up content live,
-//! and the archive-hash path of the package check.
+//! T25 command-surface acceptance: `backup_list/create/verify/restore` through
+//! the frozen command table, the cosmetic stop-write restore path, and the
+//! next-startup restore that makes backed-up content live.
 //!
 //! Hermetic: no engine process is started and no network is touched.
 
-use std::fs;
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -16,24 +14,6 @@ use transly_runtime::engine::EngineLaunch;
 fn open_hermetic(data_root: &Path) -> UiHost {
     let config = JobHostConfig::new(data_root.to_path_buf(), EngineLaunch::new("python3"));
     UiHost::new(Some(JobHost::open_hermetic(config).expect("hermetic job host")))
-}
-
-fn host_platform() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "windows"
-    } else {
-        "darwin"
-    }
-}
-
-fn host_arch() -> &'static str {
-    if cfg!(target_arch = "aarch64") {
-        "aarch64"
-    } else if cfg!(target_arch = "x86_64") {
-        "x86_64"
-    } else {
-        "unsupported"
-    }
 }
 
 fn upsert(host: &UiHost, source: &str, target: &str) -> Value {
@@ -68,27 +48,6 @@ fn glossary_sources(host: &UiHost) -> Vec<String> {
     sources
 }
 
-fn package_manifest(artifact_sha256: &str) -> String {
-    json!({
-        "product": "Transly",
-        "version": "0.2.0",
-        "build_id": "abc123def",
-        "platform": host_platform(),
-        "arch": host_arch(),
-        "minimum_os": "13.0",
-        "protocol_version": 1,
-        "data_schema_version": 2,
-        "readable_schema_min": 2,
-        "readable_schema_max": 2,
-        "engine_version": "0.1.0",
-        "llama_build": "b4000",
-        "backend_names": ["metal"],
-        "artifact_name": "Transly.zip",
-        "artifact_sha256": artifact_sha256,
-    })
-    .to_string()
-}
-
 #[test]
 fn backup_commands_are_in_the_frozen_registry() {
     let names = ui_commands();
@@ -97,7 +56,6 @@ fn backup_commands_are_in_the_frozen_registry() {
         "backup_create",
         "backup_verify",
         "backup_restore",
-        "package_check",
     ] {
         assert!(names.contains(&name), "{name} missing from the registry");
     }
@@ -173,53 +131,4 @@ fn restore_applies_at_next_start_and_recovers_committed_content() {
     assert_eq!(glossary_sources(&host2), vec!["dog".to_owned()]);
     assert!(!data_root.join("restore.pending.json").exists(), "marker cleared");
     host2.shutdown();
-}
-
-#[test]
-fn package_check_reads_the_artifact_and_rejects_a_hash_mismatch() {
-    let root = tempfile::tempdir().expect("data root");
-    let host = open_hermetic(root.path());
-
-    // An archive whose bytes disagree with the manifest's recorded hash.
-    let artifact = root.path().join("Transly.zip");
-    fs::write(&artifact, b"corrupted archive bytes").expect("write artifact");
-    let wrong_hash = "0000000000000000000000000000000000000000000000000000000000000000";
-    let report = invoke_checked(
-        &host,
-        "package_check",
-        Some(json!({
-            "content": package_manifest(wrong_hash),
-            "artifact_path": artifact.to_str().expect("path"),
-        })),
-    )
-    .expect("package_check");
-    assert_eq!(report["compatible"].as_bool(), Some(false));
-    let hash_check = report["checks"]
-        .as_array()
-        .expect("checks")
-        .iter()
-        .find(|check| check["name"] == "hash")
-        .expect("hash check");
-    assert_eq!(hash_check["passed"].as_bool(), Some(false));
-
-    // The same archive with the measured hash passes the hash check.
-    let measured = transly_app::package_check::hash_artifact(&artifact).expect("hash_artifact");
-    let matching = invoke_checked(
-        &host,
-        "package_check",
-        Some(json!({
-            "content": package_manifest(&measured),
-            "artifact_path": artifact.to_str().expect("path"),
-        })),
-    )
-    .expect("package_check");
-    let hash_check = matching["checks"]
-        .as_array()
-        .expect("checks")
-        .iter()
-        .find(|check| check["name"] == "hash")
-        .expect("hash check");
-    assert_eq!(hash_check["passed"].as_bool(), Some(true));
-
-    host.shutdown();
 }

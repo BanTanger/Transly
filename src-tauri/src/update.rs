@@ -1,25 +1,28 @@
-//! Read-only release check behind the "new version" notice.
+//! Release check and one-click install behind the "new version" notice.
 //!
 //! The repository is private, so the release feed needs a user-supplied
 //! fine-grained token (`Contents: read`). The token lives in the OS secret
-//! store next to the BYOK keys and never crosses the WebView boundary. A check
-//! only reports: it downloads and installs nothing, and it is the only reason
-//! this binary talks to GitHub. Tauri's updater plugin stays unregistered
-//! because the package audit rejects updater artifacts; the hand-off is a
-//! manual replace of the single installed app, so a second version never sits
-//! next to the first.
+//! store next to the BYOK keys and never crosses the WebView boundary. The
+//! check only reports; `update_install` downloads the asset for this platform,
+//! verifies it against the release manifest, takes a full local backup and
+//! hands the replacement to a detached helper that runs after the app exits.
+//! Tauri's updater plugin stays unregistered because the package audit rejects
+//! updater artifacts; a single installed app is replaced in place, so a second
+//! version never sits next to the first.
 
 use std::io;
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tauri::State;
+use tauri::{Manager, State};
 
 use transly_core::{ApiError, ErrorCode};
 use transly_runtime::secrets::{SecretRef, SecretStore};
 
 use crate::ui_dispatch::UiHost;
+
+mod install;
 
 /// The page a notice sends the user to. Opening it is a fixed URL, never one
 /// the WebView supplies.
@@ -29,6 +32,16 @@ const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const TIMEOUT_SECONDS: u64 = 10;
 const NOTES_LIMIT: usize = 1200;
 
+/// One asset attached to a published release.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseAsset {
+    pub name: String,
+    /// The API URL (`.../releases/assets/<id>`); downloading it with the same
+    /// token avoids depending on a public `browser_download_url`.
+    pub api_url: String,
+    pub size: u64,
+}
+
 /// One published release, projected from the feed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LatestRelease {
@@ -36,6 +49,7 @@ pub struct LatestRelease {
     pub url: String,
     pub published_at: Option<String>,
     pub notes: Option<String>,
+    pub assets: Vec<ReleaseAsset>,
 }
 
 /// Why a check could not produce a release. Each maps to one user-facing remedy.
@@ -102,6 +116,16 @@ struct ReleaseJson {
     body: Option<String>,
     #[serde(default)]
     draft: bool,
+    #[serde(default)]
+    assets: Vec<AssetJson>,
+}
+
+#[derive(Deserialize)]
+struct AssetJson {
+    name: String,
+    url: String,
+    #[serde(default)]
+    size: u64,
 }
 
 fn parse_release(body: &str) -> Option<LatestRelease> {
@@ -117,6 +141,16 @@ fn parse_release(body: &str) -> Option<LatestRelease> {
             .body
             .filter(|text| !text.trim().is_empty())
             .map(|text| truncate(&text, NOTES_LIMIT)),
+        assets: release
+            .assets
+            .into_iter()
+            .filter(|asset| !asset.name.trim().is_empty() && !asset.url.trim().is_empty())
+            .map(|asset| ReleaseAsset {
+                name: asset.name.trim().to_owned(),
+                api_url: asset.url.trim().to_owned(),
+                size: asset.size,
+            })
+            .collect(),
     })
 }
 
@@ -284,6 +318,34 @@ pub async fn update_check(state: State<'_, UiHost>) -> Result<Value, ApiError> {
     )
 }
 
+/// Async because the download and backup must not run on the WebView's event
+/// thread. The reply is delivered before the scheduled exit, so the WebView can
+/// show "restarting" and then the app replaces itself.
+#[tauri::command]
+pub async fn update_install(
+    app: tauri::AppHandle,
+    state: State<'_, UiHost>,
+) -> Result<Value, ApiError> {
+    let Some(store) = state.secret_store() else {
+        return Ok(failure(ErrorCode::InternalError, "error.host_unavailable", true));
+    };
+    let token = match store.get(&SecretRef::update_token()) {
+        Ok(Some(token)) if !token.trim().is_empty() => token,
+        Ok(_) => return Ok(token_missing()),
+        Err(_) => return Ok(secret_unavailable()),
+    };
+    Ok(
+        tauri::async_runtime::spawn_blocking(move || {
+            let host = app.state::<UiHost>();
+            install::run(&host, &app, &token)
+        })
+        .await
+        .unwrap_or_else(|_| {
+            failure(ErrorCode::InternalError, "update.install_failed", true)
+        }),
+    )
+}
+
 #[tauri::command]
 pub fn update_open_release() -> Value {
     match open_external(RELEASES_PAGE) {
@@ -346,6 +408,7 @@ mod tests {
             url: format!("https://github.com/BanTanger/Transly/releases/tag/{tag}"),
             published_at: Some("2026-12-08T02:00:00Z".to_owned()),
             notes: Some("修复若干问题".to_owned()),
+            assets: Vec::new(),
         }
     }
 
@@ -423,12 +486,22 @@ mod tests {
             "html_url": "https://github.com/BanTanger/Transly/releases/tag/v0.1.2",
             "published_at": "2026-12-08T02:00:00Z",
             "body": "## 修复\n\n- launcher 底部提示",
-            "draft": false
+            "draft": false,
+            "assets": [
+                {
+                    "name": "Transly_0.1.2_aarch64.app.zip",
+                    "url": "https://api.github.com/repos/BanTanger/Transly/releases/assets/1",
+                    "size": 1234
+                },
+                {"name": " ", "url": "https://api.github.com/repos/BanTanger/Transly/releases/assets/2"}
+            ]
         })
         .to_string();
         let parsed = parse_release(&body).expect("release");
         assert_eq!(parsed.tag, "v0.1.2");
         assert_eq!(parsed.published_at.as_deref(), Some("2026-12-08T02:00:00Z"));
+        assert_eq!(parsed.assets.len(), 1);
+        assert_eq!(parsed.assets[0].size, 1234);
         assert!(parse_release("{}").is_none());
         assert!(parse_release(
             r#"{"tag_name":"v1.0.0","html_url":"https://example.com","draft":true}"#

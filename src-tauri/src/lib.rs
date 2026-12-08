@@ -101,6 +101,7 @@ pub fn run() {
             update::update_set_token,
             update::update_clear_token,
             update::update_check,
+            update::update_install,
             update::update_open_release
         ])
         .setup(|app| {

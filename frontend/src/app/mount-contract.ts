@@ -33,8 +33,8 @@ export interface MountContext {
   readonly windowLabel: string;
   /** Accessible title slot for the feature's own surface. */
   readonly title: string;
-  /** T25 backup/package surface; the preferences window injects it, the
-   *  launcher surface never reads it. */
+  /** T25 backup surface; the preferences window injects it, the launcher
+   *  surface never reads it. */
   readonly backup?: BackupClient;
   /** T22 resident entry: tray status, floating ball, permission pane. */
   readonly desktop?: DesktopClient;

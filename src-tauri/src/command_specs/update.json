@@ -2,10 +2,29 @@
   "schema_version": 1,
   "surface": "host",
   "commands": [
-    {"name": "update_token_status", "implementation": "transly_app::update::update_token_status"},
-    {"name": "update_set_token", "implementation": "transly_app::update::update_set_token"},
-    {"name": "update_clear_token", "implementation": "transly_app::update::update_clear_token"},
-    {"name": "update_check", "implementation": "transly_app::update::update_check"},
-    {"name": "update_open_release", "implementation": "transly_app::update::update_open_release"}
+    {
+      "name": "update_token_status",
+      "implementation": "transly_app::update::update_token_status"
+    },
+    {
+      "name": "update_set_token",
+      "implementation": "transly_app::update::update_set_token"
+    },
+    {
+      "name": "update_clear_token",
+      "implementation": "transly_app::update::update_clear_token"
+    },
+    {
+      "name": "update_check",
+      "implementation": "transly_app::update::update_check"
+    },
+    {
+      "name": "update_open_release",
+      "implementation": "transly_app::update::update_open_release"
+    },
+    {
+      "name": "update_install",
+      "implementation": "transly_app::update::update_install"
+    }
   ]
 }

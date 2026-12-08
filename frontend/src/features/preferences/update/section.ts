@@ -11,21 +11,8 @@
  */
 
 import type { Unmount } from "../../../app/mount-contract";
-import { IpcCallError } from "../../../ipc/envelope";
 import type { UpdateClient, UpdateReport } from "../../../ipc/update-client";
-import { messageText } from "../../../app/messages";
-
-const UPDATE_ERRORS: Readonly<Record<string, string>> = {
-  "update.token_missing": "尚未配置只读令牌，更新检查不会运行。",
-  "update.token_empty": "令牌不能为空。",
-  "update.token_invalid": "令牌无权读取 Releases，请确认它有本仓库的 Contents: Read。",
-  "update.no_release": "仓库还没有已发布的版本。",
-  "update.network": "网络不可用，稍后重试。",
-  "update.token_store": "系统钥匙串不可用，令牌没有保存。",
-  "update.check_failed": "检查失败，稍后重试。",
-  "update.browser_unavailable": "无法打开浏览器，请手动访问 Releases 页面。",
-  "error.host_unavailable": "本机服务未就绪，重启 Transly 后再试。",
-};
+import { errorText } from "../../../app/messages";
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -36,13 +23,6 @@ function element<K extends keyof HTMLElementTagNameMap>(
   if (className !== undefined) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
-}
-
-function errorText(reason: unknown): string {
-  if (reason instanceof IpcCallError) {
-    return UPDATE_ERRORS[reason.messageKey] ?? messageText(reason.messageKey, String(reason.code));
-  }
-  return UPDATE_ERRORS["update.check_failed"] ?? "检查失败，稍后重试。";
 }
 
 export function mountUpdateSection(root: HTMLElement, client: UpdateClient | undefined): Unmount {
@@ -68,7 +48,7 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
   const note = element(
     "p",
     "prefs-note",
-    "检查只读，不会自动下载或安装。私有仓库需要一个细粒度令牌（Contents: Read），令牌只写入系统钥匙串。下载后覆盖当前 Transly，不要保留旧版本。",
+    "发现新版本后可一键更新：下载并校验安装包，先做一次完整本地备份，再退出替换并自动重启。只读令牌只写入系统钥匙串。",
   );
 
   const tokenRow = element("div", "prefs-row");
@@ -95,13 +75,17 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
   const actionRow = element("div", "prefs-row");
   actionRow.append(element("span", "prefs-label", "检查"));
   const actions = element("span", "prefs-update-actions");
+  const installButton = element("button", "prefs-update-button prefs-update-install", "立即更新");
+  installButton.type = "button";
+  installButton.hidden = true;
+  installButton.dataset["testid"] = "update-install";
   const checkButton = element("button", "prefs-update-button", "检查更新");
   checkButton.type = "button";
   checkButton.dataset["testid"] = "update-check";
   const openButton = element("button", "prefs-update-button", "打开 Releases 页面");
   openButton.type = "button";
   openButton.dataset["testid"] = "update-open";
-  actions.append(clearButton, checkButton, openButton);
+  actions.append(clearButton, installButton, checkButton, openButton);
   actionRow.append(actions);
 
   const status = element("p", "prefs-update-status");
@@ -116,6 +100,7 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
   function renderBusy(): void {
     saveButton.disabled = busy;
     checkButton.disabled = busy || !hasToken;
+    installButton.disabled = busy;
     clearButton.disabled = busy;
     openButton.disabled = busy;
   }
@@ -127,13 +112,15 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
 
   function showReport(report: UpdateReport): void {
     if (report.update_available) {
+      installButton.hidden = false;
       setStatus(
-        `有新版本 ${report.latest_version}（当前 ${report.current_version}）。下载后覆盖当前 Transly。`,
+        `有新版本 ${report.latest_version}（当前 ${report.current_version}）。`,
         "done",
       );
       notes.textContent = report.notes ?? "";
       notes.hidden = report.notes === null || report.notes.trim() === "";
     } else {
+      installButton.hidden = true;
       setStatus(`已是最新版本 ${report.current_version}。`, "done");
       notes.hidden = true;
     }
@@ -149,7 +136,30 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
       if (disposed) return;
       showReport(report);
     } catch (reason) {
-      if (!disposed) setStatus(errorText(reason), "error");
+      if (!disposed) setStatus(errorText(reason, "更新失败，稍后重试。"), "error");
+    } finally {
+      busy = false;
+      if (!disposed) renderBusy();
+    }
+  }
+
+  async function runInstall(): Promise<void> {
+    if (busy || disposed) return;
+    busy = true;
+    renderBusy();
+    installButton.hidden = true;
+    setStatus("正在下载并校验安装包，完成后 Transly 会自动重启…", "busy");
+    try {
+      const report = await update.install();
+      if (disposed) return;
+      setStatus(
+        `已安装 ${report.installed_version}，正在重启…（更新前备份：${report.backup}）`,
+        "done",
+      );
+    } catch (reason) {
+      if (disposed) return;
+      setStatus(errorText(reason, "更新失败，稍后重试。"), "error");
+      installButton.hidden = false;
     } finally {
       busy = false;
       if (!disposed) renderBusy();
@@ -175,7 +185,7 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
         "idle",
       );
     } catch (reason) {
-      if (!disposed) setStatus(errorText(reason), "error");
+      if (!disposed) setStatus(errorText(reason, "更新失败，稍后重试。"), "error");
     }
   }
 
@@ -185,7 +195,7 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
     if (busy || disposed) return;
     const token = tokenInput.value.trim();
     if (token === "") {
-      setStatus(UPDATE_ERRORS["update.token_empty"] ?? "令牌不能为空。", "error");
+      setStatus("令牌不能为空。", "error");
       return;
     }
     busy = true;
@@ -198,7 +208,7 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
       hasToken = true;
       clearButton.hidden = false;
     } catch (reason) {
-      if (!disposed) setStatus(errorText(reason), "error");
+      if (!disposed) setStatus(errorText(reason, "更新失败，稍后重试。"), "error");
       busy = false;
       if (!disposed) renderBusy();
       return;
@@ -216,11 +226,12 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
       if (disposed) return;
       hasToken = false;
       clearButton.hidden = true;
+      installButton.hidden = true;
       tokenInput.placeholder = "ghp_…";
       notes.hidden = true;
       setStatus("已清除令牌，更新检查停止。", "idle");
     } catch (reason) {
-      if (!disposed) setStatus(errorText(reason), "error");
+      if (!disposed) setStatus(errorText(reason, "更新失败，稍后重试。"), "error");
     } finally {
       busy = false;
       if (!disposed) renderBusy();
@@ -235,9 +246,10 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
   listen(saveButton, "click", () => void saveToken());
   listen(clearButton, "click", () => void clearToken());
   listen(checkButton, "click", () => void runCheck());
+  listen(installButton, "click", () => void runInstall());
   listen(openButton, "click", () => {
     void update.openRelease().catch((reason: unknown) => {
-      if (!disposed) setStatus(errorText(reason), "error");
+      if (!disposed) setStatus(errorText(reason, "更新失败，稍后重试。"), "error");
     });
   });
   listen(tokenInput, "keydown", (event) => {

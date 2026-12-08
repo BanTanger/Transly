@@ -89,6 +89,9 @@ describe("preferences surface", () => {
       check: async () => {
         throw new Error("no token, no check");
       },
+      install: async () => {
+        throw new Error("no token, no install");
+      },
       openRelease: async () => {},
     };
     const ctx = context(

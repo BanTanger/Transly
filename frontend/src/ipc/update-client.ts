@@ -27,6 +27,14 @@ export interface UpdateReport {
   readonly notes: string | null;
 }
 
+/** The result of a one-click install. The app exits right after this arrives. */
+export interface InstallReport {
+  readonly current_version: string;
+  readonly installed_version: string;
+  readonly backup: string;
+  readonly restarting: boolean;
+}
+
 export interface UpdateClient {
   /** The running version and whether a read-only feed token is stored. */
   status(): Promise<UpdateTokenStatus>;
@@ -34,6 +42,12 @@ export interface UpdateClient {
   clearToken(): Promise<{ readonly has_token: boolean }>;
   /** Ask GitHub for the latest published release. Never installs anything. */
   check(): Promise<UpdateReport>;
+  /**
+   * Download this platform's package, verify it against the release manifest,
+   * take a full backup and hand the replacement to a helper that runs after
+   * the app exits. The reply arrives before the exit.
+   */
+  install(): Promise<InstallReport>;
   /** Open the fixed Releases page in the default browser. */
   openRelease(): Promise<void>;
 }
@@ -52,6 +66,7 @@ export function createUpdateClient(transport: IpcTransport): UpdateClient {
     setToken: (token) => read<{ has_token: boolean }>(transport, "update_set_token", { token }),
     clearToken: () => read<{ has_token: boolean }>(transport, "update_clear_token", {}),
     check: () => read<UpdateReport>(transport, "update_check", {}),
+    install: () => read<InstallReport>(transport, "update_install", {}),
     async openRelease() {
       await read<null>(transport, "update_open_release", {});
     },

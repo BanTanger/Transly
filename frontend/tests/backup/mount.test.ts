@@ -2,11 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { MountContext } from "../../src/app/mount-contract";
 import { mountBackup } from "../../src/features/backup/mount";
-import type {
-  BackupClient,
-  BackupSummary,
-  PackageCheckReport,
-} from "../../src/ipc/backup-client";
+import type { BackupClient, BackupSummary } from "../../src/ipc/backup-client";
 
 function base(root: HTMLElement): MountContext {
   return {
@@ -64,16 +60,6 @@ function summary(name: string): BackupSummary {
   };
 }
 
-function compatibleReport(): PackageCheckReport {
-  return {
-    compatible: true,
-    action: "replace",
-    current_version: "0.1.0",
-    candidate_version: "0.2.0",
-    checks: [{ name: "arch", passed: true, detail: "aarch64" }],
-  };
-}
-
 function client(overrides: Partial<BackupClient> = {}): BackupClient {
   return {
     list: async () => [summary("backup-1")],
@@ -99,7 +85,6 @@ function client(overrides: Partial<BackupClient> = {}): BackupClient {
       asset_count: 3,
       action: "restart_required",
     }),
-    checkPackage: async () => compatibleReport(),
     ...overrides,
   };
 }
@@ -144,26 +129,4 @@ describe("backup view", () => {
     );
   });
 
-  it("reports an incompatible package check", async () => {
-    const checkPackage = vi.fn(async () => ({
-      compatible: false,
-      action: "incompatible" as const,
-      current_version: "0.1.0",
-      candidate_version: "0.2.0",
-      checks: [
-        { name: "arch", passed: false, detail: "x86_64 does not match this host (aarch64)" },
-      ],
-    }));
-    const root = document.createElement("div");
-    const context: MountContext = { ...base(root), backup: client({ checkPackage }) };
-    mountBackup(context);
-
-    const input = root.querySelector<HTMLTextAreaElement>(".backup-check-input")!;
-    input.value = '{"product":"Transly"}';
-    root.querySelector<HTMLButtonElement>(".backup-check-run")!.click();
-
-    await vi.waitFor(() =>
-      expect(root.querySelector(".backup-check-result")?.textContent).toContain("不兼容"),
-    );
-  });
 });

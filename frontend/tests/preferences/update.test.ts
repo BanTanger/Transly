@@ -27,6 +27,12 @@ function client(overrides: Partial<UpdateClient> = {}): UpdateClient {
     setToken: async () => ({ has_token: true }),
     clearToken: async () => ({ has_token: false }),
     check: async () => LATEST,
+    install: async () => ({
+      current_version: "0.1.2",
+      installed_version: "0.1.3",
+      backup: "backup-1",
+      restarting: true,
+    }),
     openRelease: async () => {},
     ...overrides,
   };
@@ -112,6 +118,74 @@ describe("version update block", () => {
     release({ has_token: true });
     await vi.waitFor(() => expect(check).toHaveBeenCalledTimes(1));
     expect(setToken).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("installs the newer release in place and reports the restart", async () => {
+    const install = vi.fn(async () => ({
+      current_version: "0.1.2",
+      installed_version: "0.1.3",
+      backup: "backup-1",
+      restarting: true,
+    }));
+    const root = document.createElement("div");
+    const unmount = mountUpdateSection(
+      root,
+      client({
+        status: async () => ({ current_version: "0.1.2", has_token: true }),
+        check: async () => NEWER,
+        install,
+      }),
+    );
+
+    const checkButton = query(root, '[data-testid="update-check"]') as HTMLButtonElement;
+    await vi.waitFor(() => expect(checkButton.disabled).toBe(false));
+    checkButton.click();
+    const button = query(root, '[data-testid="update-install"]') as HTMLButtonElement;
+    await vi.waitFor(() => expect(button.hidden).toBe(false));
+    button.click();
+
+    await vi.waitFor(() => expect(install).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() =>
+      expect(query(root, '[data-testid="update-status"]').textContent).toContain(
+        "已安装 0.1.3，正在重启",
+      ),
+    );
+    unmount();
+  });
+
+  it("keeps the update button available when the install fails", async () => {
+    const install = vi.fn(async () => {
+      throw new IpcCallError({
+        code: "STORAGE_ERROR",
+        message_key: "update.backup_failed",
+        retryable: false,
+      });
+    });
+    const root = document.createElement("div");
+    const unmount = mountUpdateSection(
+      root,
+      client({
+        status: async () => ({ current_version: "0.1.2", has_token: true }),
+        check: async () => NEWER,
+        install,
+      }),
+    );
+
+    const checkButton = query(root, '[data-testid="update-check"]') as HTMLButtonElement;
+    await vi.waitFor(() => expect(checkButton.disabled).toBe(false));
+    checkButton.click();
+    const button = query(root, '[data-testid="update-install"]') as HTMLButtonElement;
+    await vi.waitFor(() => expect(button.hidden).toBe(false));
+    button.click();
+
+    await vi.waitFor(() =>
+      expect(query(root, '[data-testid="update-status"]').textContent).toContain(
+        "更新前的本地备份失败",
+      ),
+    );
+    expect(button.hidden).toBe(false);
+    expect(button.disabled).toBe(false);
     unmount();
   });
 

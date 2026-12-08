@@ -99,7 +99,7 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
     {
         return portable::invoke(host, command, arguments);
     }
-    if command.starts_with("backup_") || command == "package_check" {
+    if command.starts_with("backup_") {
         return backup::invoke(host, command, arguments);
     }
     jobs::invoke(host, command, arguments)

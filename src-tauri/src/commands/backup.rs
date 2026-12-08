@@ -1,4 +1,4 @@
-//! Full local backup and package compatibility commands (T25).
+//! Full local backup commands (T25).
 //!
 //! Backup is the canonical `docs/design/20-desktop-integration.md` §6 operation:
 //! the WebView triggers a consistent snapshot (SQLite + referenced persistent
@@ -8,34 +8,23 @@
 //! writer holds them, so the command verifies the candidate, confirms quiescence
 //! and reports `restart_required`.
 //!
-//! The package check reads the user-selected `package-manifest.json` and reports
-//! whether it is a compatible manual replacement; it performs no network access
-//! and no installation.
+//! The package compatibility check lives in `update::install`: an update now
+//! downloads its own manifest, so no command hands a pasted manifest in.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use transly_core::{ApiError, ErrorCode};
-use transly_runtime::engine::PROTOCOL_VERSION;
 use transly_store::{list_backups, verify_backup, PendingRestore, StoreError, write_pending_restore};
 
 use crate::jobs::error::api_error;
 use crate::jobs::host::Host;
 use crate::jobs::JobFailure;
-use crate::package_check::{check_package, parse_package_manifest, CurrentPackage};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BackupNameArgs {
     name: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PackageCheckArgs {
-    content: String,
-    #[serde(default)]
-    artifact_path: Option<String>,
 }
 
 pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, ApiError> {
@@ -59,10 +48,6 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
         "backup_restore" => {
             let args: BackupNameArgs = parse(arguments)?;
             restore(host, &args.name)
-        }
-        "package_check" => {
-            let args: PackageCheckArgs = parse(arguments)?;
-            check_candidate(host, &args.content, args.artifact_path.as_deref())
         }
         _ => Err(api_error(
             ErrorCode::InvalidArgument,
@@ -120,64 +105,12 @@ fn restore(host: &Host, name: &str) -> Result<Value, ApiError> {
     }))
 }
 
-fn check_candidate(
-    host: &Host,
-    content: &str,
-    artifact_path: Option<&str>,
-) -> Result<Value, ApiError> {
-    let candidate = parse_package_manifest(content.as_bytes())
-        .map_err(|_| api_error(ErrorCode::InvalidArgument, "package.manifest", false))?;
-    let schema = host
-        .db
-        .schema_version()
-        .map(|version| u32::try_from(version).unwrap_or(0))
-        .map_err(store_error)?;
-    let current = CurrentPackage::development(
-        env!("CARGO_PKG_VERSION"),
-        host_platform(),
-        host_arch(),
-        PROTOCOL_VERSION,
-        schema,
-    );
-    // When the user names the archive, hash its bytes and compare against the
-    // manifest, so a corrupted or swapped archive cannot pass on a well-formed
-    // hash string alone. The check stays offline: local read, no network.
-    let actual = match artifact_path {
-        Some(path) => Some(
-            crate::package_check::hash_artifact(std::path::Path::new(path)).map_err(|_error| {
-                api_error(ErrorCode::InvalidArgument, "package.artifact", false)
-            })?,
-        ),
-        None => None,
-    };
-    let report = check_package(&current, &candidate, actual.as_deref());
-    to_value(report)
-}
-
 fn backup_root(host: &Host) -> std::path::PathBuf {
     host.data_root.join("backups")
 }
 
 fn backup_dir(host: &Host, name: &str) -> std::path::PathBuf {
     backup_root(host).join(name)
-}
-
-fn host_platform() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "windows"
-    } else {
-        "darwin"
-    }
-}
-
-fn host_arch() -> &'static str {
-    if cfg!(target_arch = "aarch64") {
-        "aarch64"
-    } else if cfg!(target_arch = "x86_64") {
-        "x86_64"
-    } else {
-        "unsupported"
-    }
 }
 
 fn parse<T: serde::de::DeserializeOwned>(arguments: Value) -> Result<T, ApiError> {
