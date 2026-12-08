@@ -10,7 +10,6 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createIpc } from "../ipc/adapter";
 import { DIRECT_COMMANDS } from "../ipc/command-routes.generated";
 import { createDesktopClient } from "../ipc/desktop-client";
-import { createBackupClient } from "../ipc/backup-client";
 import { createGlossaryClient } from "../ipc/glossary-client";
 import { createHistoryClient } from "../ipc/history-client";
 import { createPortableClient } from "../ipc/portable-client";
@@ -23,7 +22,6 @@ import { createDocumentEditClient } from "../ipc/document-edit-client";
 import { createSpeechClient } from "../ipc/speech-client";
 import { createUpdateClient } from "../ipc/update-client";
 import type { IpcChannel, IpcTransport } from "../ipc/subscription";
-import backup from "../features/backup/mount";
 import { createModelsClient } from "../ipc/models-client";
 import { mountFloatingBall } from "../features/preferences/desktop/ball";
 import launcher from "../features/launcher/mount";
@@ -92,7 +90,6 @@ export async function startHost(
   const quick = createQuickResultClient(transport);
   const history = createHistoryClient(transport);
   const portable = createPortableClient(transport);
-  const backupClient = createBackupClient(transport);
   const speechClient = createSpeechClient(transport);
   const updateClient = createUpdateClient(transport);
   const sources = createSourceClient(transport);
@@ -109,24 +106,9 @@ export async function startHost(
   // Launcher-only: the element the speech feature builds its surface inside.
   let speechSlot: HTMLElement | null = null;
   if (windowLabel === PREFERENCES_LABEL) {
-    // The preferences surface keeps the full 720x520 window; the backup view
-    // stacks below it and is reached by scrolling, never by shrinking the
-    // five-category surface (shell.css `.preferences-window`).
-    root.classList.add("preferences-window");
+    // The five-category surface owns the whole 720x520 window; nothing stacks
+    // below it.
     registry.register(preferences);
-    // Backup is a data operation, not one of the five settings categories
-    // (P14), so it mounts into its own container below the preferences
-    // surface. The client is injected here, exactly like the T23 overlays.
-    registry.register({
-      id: "backup",
-      version: 1,
-      mount: (mountContext) => {
-        const backupRoot = document.createElement("div");
-        backupRoot.className = "backup-surface";
-        mountContext.root.appendChild(backupRoot);
-        return backup.mount({ ...mountContext, backup: backupClient, root: backupRoot });
-      },
-    });
   } else if (windowLabel === QUICK_RESULT_LABEL) {
     registry.register(quickResult);
   } else if (windowLabel === SPEECH_BAR_LABEL || windowLabel === SPEECH_REGION_LABEL) {

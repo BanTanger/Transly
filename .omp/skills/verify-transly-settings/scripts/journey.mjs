@@ -295,7 +295,7 @@ async function main() {
     must(["window", WINDOW]);
     must(["ax", "raise"]);
     const probes = {
-      捕获: "备份与恢复",
+      捕获: "自动划词",
       语言: "云翻译服务",
       输出: "质量",
       快捷键: "全局快捷键",

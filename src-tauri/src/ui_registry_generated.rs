@@ -121,7 +121,6 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
 ];
 
 pub(crate) static MOUNTS: &[&str] = &[
-    "backup",
     "document",
     "glossary",
     "history",

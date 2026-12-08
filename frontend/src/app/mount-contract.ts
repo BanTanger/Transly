@@ -13,7 +13,6 @@
 import type { DocumentIpc } from "../ipc/subscription";
 import type { ProviderClient } from "../ipc/provider-client";
 import type { SettingsClient } from "../ipc/settings-client";
-import type { BackupClient } from "../ipc/backup-client";
 import type { DesktopClient } from "../ipc/desktop-client";
 import type { ModelsClient } from "../ipc/models-client";
 import type { SpeechClient } from "../ipc/speech-client";
@@ -33,9 +32,6 @@ export interface MountContext {
   readonly windowLabel: string;
   /** Accessible title slot for the feature's own surface. */
   readonly title: string;
-  /** T25 backup surface; the preferences window injects it, the launcher
-   *  surface never reads it. */
-  readonly backup?: BackupClient;
   /** T22 resident entry: tray status, floating ball, permission pane. */
   readonly desktop?: DesktopClient;
   /** T22 model install/runtime surface. A build without the model commands
