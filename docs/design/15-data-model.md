@@ -161,7 +161,7 @@ CREATE TABLE provider_profile (
 	   OR (kind='cloud' AND protocol<>'llama-server' AND model_ref IS NULL))
 ) STRICT;
 
-`protocol` 的 `google-web`（`https://clients5.google.com/translate_a/t`，GET）与 `microsoft-edge`（`https://edge.microsoft.com/translate/translatetext`，POST）是免密钥的机器翻译端点：`auth_style='none'`、`api_key_ref` 为 NULL，适配器不发送任何凭据。两者都是未公开的公共端点，随时可能变更或下线，因此不构成能力承诺；迁移 0005 种下这两个 profile，并把 `Google 翻译（免费）` 设为默认 provider。
+`protocol` 的 `google-web`（`https://clients5.google.com/translate_a/t`，GET）与 `microsoft-edge`（`https://edge.microsoft.com/translate/translatetext`，POST）是免密钥的机器翻译端点：`auth_style='none'`、`api_key_ref` 为 NULL，适配器不发送任何凭据。两者都是未公开的公共端点，随时可能变更或下线，因此不构成能力承诺；迁移 0005 种下这两个 profile，并在库还没有选定 provider 时把 `Google 翻译（免费）` 设为默认，已选定的保持不动。
 
 CREATE TABLE segment (
 	id TEXT PRIMARY KEY,
