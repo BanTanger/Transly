@@ -15,6 +15,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -60,9 +61,20 @@ def schema_floor(platform: str) -> str:
     return "13.0" if platform == "darwin" else "10.0.19045"
 
 
+def highest_migration_version() -> int:
+    """The newest bundled migration, read independently of the packager's parsing."""
+    text = (ROOT / "crates" / "store" / "src" / "database" / "migrations.rs").read_text(
+        encoding="utf-8"
+    )
+    versions = [int(version) for version in re.findall(r"Migration::new\(\s*(\d+)", text)]
+    assert versions, "crates/store/src/database/migrations.rs declares no Migration::new"
+    return max(versions)
+
+
 def manifest_document(**overrides) -> dict:
     platform, arch = host_names()
     commit = build.source_state(ROOT)[0]
+    schema = build.data_schema_version(ROOT)
     document = {
         "product": "Transly",
         "version": "0.1.0",
@@ -75,9 +87,9 @@ def manifest_document(**overrides) -> dict:
         "minimum_os": schema_floor(platform),
         "minimum_os_measured": schema_floor(platform),
         "protocol_version": 1,
-        "data_schema_version": 1,
-        "readable_schema_min": 1,
-        "readable_schema_max": 1,
+        "data_schema_version": schema,
+        "readable_schema_min": schema,
+        "readable_schema_max": schema,
         "engine_version": "0.1.0",
         "llama_build": "8360 (test)",
         "backend_names": ["metal"],
@@ -109,6 +121,14 @@ def make_package(root: Path, document: dict | None = None) -> Path:
     shutil.copy(native, engine)
     (internal / "base_library.zip").write_bytes(b"zip")
     (internal / "libpython3.12.dylib").write_bytes(b"zip")
+    # The auditor derives the expected schema from the checkout it audits, so a
+    # temporary root must carry the store constant the real checkout declares.
+    migrations = root / "crates" / "store" / "src" / "database" / "migrations.rs"
+    migrations.parent.mkdir(parents=True, exist_ok=True)
+    migrations.write_text(
+        f"pub const CURRENT_SCHEMA_VERSION: i64 = {build.data_schema_version(ROOT)};\n",
+        encoding="utf-8",
+    )
     document = document or manifest_document()
     actual_minimum = audit.macho_minimum_os(engine)
     measured = document["minimum_os_measured"]
@@ -483,6 +503,40 @@ class ManifestTests(unittest.TestCase):
             report = AuditResourceTests.check(root)
             self.assertEqual(report.failures, [])
 
+    def test_the_manifest_schema_matches_the_highest_migration(self) -> None:
+        expected = highest_migration_version()
+        commit = build.source_state(ROOT)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(build, "source_state", return_value=(commit, False)):
+                document = build.manifest(
+                    ROOT,
+                    profile="smoke",
+                    target_platform=host_names()[0],
+                    arch=host_names()[1],
+                    runtime=self.runtime("26.0", False),
+                    resources=Path(directory) / "empty",
+                )
+        self.assertEqual(
+            (
+                document["data_schema_version"],
+                document["readable_schema_min"],
+                document["readable_schema_max"],
+            ),
+            (expected, expected, expected),
+            "the manifest schema must name the newest bundled migration",
+        )
+
+    def test_a_store_without_the_schema_constant_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = root / "crates" / "store" / "src" / "database"
+            database.mkdir(parents=True)
+            (database / "migrations.rs").write_text(
+                "pub const SCHEMA_CEILING: i64 = 5;\n", encoding="utf-8"
+            )
+            with self.assertRaisesRegex(build.BuildError, "CURRENT_SCHEMA_VERSION"):
+                build.data_schema_version(root)
+
 
 class AuditResourceTests(unittest.TestCase):
     @staticmethod
@@ -559,6 +613,28 @@ class AuditResourceTests(unittest.TestCase):
             root = Path(directory)
             make_package(root, manifest_document(protocol_version=9))
             self.assertTrue(any("protocol_version" in failure for failure in self.check(root).failures))
+
+    def test_a_schema_the_store_cannot_read_is_rejected(self) -> None:
+        expected = highest_migration_version()
+        self.assertNotEqual(expected, 1, "the store already migrated past the old hardcoded 1")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_package(
+                root,
+                manifest_document(
+                    data_schema_version=1,
+                    readable_schema_min=1,
+                    readable_schema_max=1,
+                ),
+            )
+            failures = self.check(root).failures
+            self.assertTrue(
+                any(
+                    "data_schema_version" in failure and str(expected) in failure
+                    for failure in failures
+                ),
+                failures,
+            )
 
     def test_minimum_os_outside_the_schema_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -965,7 +1041,7 @@ class SeparationGuardTests(unittest.TestCase):
             with mock.patch.object(audit, "INSTALL_PATHS", {"darwin": "/Shared/Root", "windows": "%LOCALAPPDATA%\\Root"}):
                 with mock.patch.object(audit, "DATA_ROOTS", {"darwin": "/Shared/Root", "windows": "%LOCALAPPDATA%\\Root"}):
                     audit.check_manifest(
-                        root / "Transly.app" / "Contents" / "Resources", report,
+                        root / "Transly.app" / "Contents" / "Resources", root, report,
                         expected_commit=build.source_state(ROOT)[0],
                     )
             self.assertTrue(any("not separate" in failure for failure in report.failures), report.failures)
