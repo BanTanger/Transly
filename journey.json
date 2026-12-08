@@ -1,0 +1,66 @@
+{
+  "id": "verify-73-product-ux",
+  "scenario": "pr-73-p0-p3-headless",
+  "gitHead": "e8ca8ec9ce299c4470bdd0c66200bf3916d5f059",
+  "branch": "fix/ux-errors-models-overlay-ocr",
+  "pr": 73,
+  "postedAtLocal": "2026-12-09 01:25:17 CST (Asia/Shanghai)",
+  "steps": [
+    {
+      "name": "checkout-pr-73",
+      "ok": true,
+      "detail": "worktree /workspace/transly-pr73 @ e8ca8ec"
+    },
+    {
+      "name": "P0-check-message-keys",
+      "ok": true,
+      "detail": "python3 scripts/check-message-keys.py → every emitted key has copy (108 keys)"
+    },
+    {
+      "name": "P0-messages-human-rt-codes",
+      "ok": true,
+      "detail": "vitest messages.test.ts: names missing ffmpeg and models instead of generic engine pause; stage.missing_* copy present"
+    },
+    {
+      "name": "P0-cargo-model-install-deps",
+      "ok": false,
+      "detail": "INCONCLUSIVE/verified-unreachable: cargo test blocked — rustc 1.85.1, uuid@1.29.3 needs 1.89. Test file present at crates/runtime/tests/model_install.rs:1796"
+    },
+    {
+      "name": "P1-capability-checklist",
+      "ok": true,
+      "detail": "vitest preferences/models.test.ts capability checklist: derives rows, speech needs ASR+VAD, renders install CTA"
+    },
+    {
+      "name": "P2-speech-bar-data-window-css",
+      "ok": true,
+      "detail": "vitest speech/bar.test.ts expects html[data-window=speech-bar]; speech.css sets transparent shell"
+    },
+    {
+      "name": "P2-windows-speech-bar-pixels",
+      "ok": false,
+      "detail": "INCONCLUSIVE/verified-unreachable on Linux box — no Windows screenshot of transparent overlay; manual recipe in REPORT.md"
+    },
+    {
+      "name": "P2-image-link-target",
+      "ok": true,
+      "detail": "vitest link-target: .png/.jpeg/.webp → image; page.png.html stays web"
+    },
+    {
+      "name": "P2-image-mode-and-create-image-job",
+      "ok": true,
+      "detail": "vitest modes shows 图片; creates image Job from file/URL; launcher/rail route image links to create_image_job"
+    },
+    {
+      "name": "P3-polish-indirect",
+      "ok": true,
+      "detail": "capability/empty-state CSS + tests present; no visual regression suite — treated as code-level only"
+    },
+    {
+      "name": "vitest-claim-suite",
+      "ok": true,
+      "detail": "125 passed / 7 files (launcher*, link-target, speech/bar, preferences/models)"
+    }
+  ],
+  "notes": "Overall INCONCLUSIVE: headless P0/P1/P2 logic tests passed; Windows overlay pixels and cargo model_install deps could not be proven on this Linux box. ok:false steps are verified-unreachable / blocked env, not product regressions observed."
+}

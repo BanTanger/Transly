@@ -1,0 +1,18 @@
+{
+  "verdict": "INCONCLUSIVE",
+  "reason": "Logic claims verified headlessly; Windows transparency pixels and cargo install-deps test unreachable on this box",
+  "gitHead": "e8ca8ec9ce299c4470bdd0c66200bf3916d5f059",
+  "vitest": {
+    "passed": 125,
+    "files": 7
+  },
+  "messageKeys": {
+    "ok": true,
+    "keys": 108
+  },
+  "blocked": [
+    "cargo/rust tests (rustc 1.85 < required 1.89)",
+    "Windows speech-bar pixel transparency screenshot",
+    "GUI OCR e2e with real weights"
+  ]
+}

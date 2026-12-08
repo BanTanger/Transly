@@ -1,0 +1,32 @@
+{
+  "ok": false,
+  "verdict": "inconclusive",
+  "environment": {
+    "os": "linux",
+    "rustc": "1.85.1",
+    "node": "v24.22.1",
+    "pnpm": "10.34.6",
+    "gui": false,
+    "windows": false
+  },
+  "checks": [
+    {
+      "name": "frontend-vitest-claim-suite",
+      "ok": true
+    },
+    {
+      "name": "check-message-keys",
+      "ok": true
+    },
+    {
+      "name": "cargo-tests",
+      "ok": false,
+      "detail": "rustc too old"
+    },
+    {
+      "name": "windows-overlay-pixels",
+      "ok": false,
+      "detail": "verified-unreachable"
+    }
+  ]
+}

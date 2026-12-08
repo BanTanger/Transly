@@ -1,0 +1,38 @@
+{
+  "skill": "verify-transly",
+  "runId": "transly-verify-73-product",
+  "verdict": "INCONCLUSIVE",
+  "sha": "c995680fdc3be81de699664760e1a47abbf75814",
+  "repo": "BanTanger/Transly",
+  "branch": "evidence/transly-verify-73-product",
+  "at": "2026-12-08T17:25:38.726Z",
+  "localPath": "/tmp/transly-verify-73-product",
+  "target": {
+    "type": "pr",
+    "number": 73
+  },
+  "files": [
+    {
+      "rel": "journey.json",
+      "size": 2620
+    },
+    {
+      "rel": "doctor.json",
+      "size": 562
+    },
+    {
+      "rel": "summary.json",
+      "size": 492
+    },
+    {
+      "rel": "00-linux-box-marker.png",
+      "size": 70
+    }
+  ],
+  "skipped": [
+    "REPORT.md",
+    "check-message-keys.log",
+    "vitest-claim-suite.log",
+    "vitest-verbose-models-bar-link.log"
+  ]
+}
