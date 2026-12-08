@@ -161,3 +161,77 @@ pub fn error_to_engine(error: &EngineErrorFrame) -> EngineError {
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use transly_core::{DomainCode, FrameError, TransportError, WebLinkError};
+
+    fn error_frame(
+        code: TransportCode,
+        retryable: bool,
+        domain_code: Option<DomainCode>,
+    ) -> EngineErrorFrame {
+        EngineErrorFrame {
+            version: PROTOCOL_VERSION,
+            kind: FrameError::Error,
+            request_id: next_request_id(),
+            engine_generation: 3,
+            error: TransportError {
+                code,
+                retryable,
+                domain_code,
+            },
+        }
+    }
+
+    #[test]
+    fn a_classified_domain_code_survives_the_not_ready_mapping() {
+        let error = error_to_engine(&error_frame(
+            TransportCode::EngineNotReady,
+            false,
+            Some(DomainCode::WebLink(WebLinkError::QueryNotDurable)),
+        ));
+        match error {
+            EngineError::Transport {
+                code,
+                retryable,
+                domain_code,
+            } => {
+                assert_eq!(code, TransportCode::EngineNotReady);
+                assert!(!retryable);
+                assert_eq!(
+                    domain_code,
+                    Some(DomainCode::WebLink(WebLinkError::QueryNotDurable))
+                );
+            }
+            other => panic!("expected a transport error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_bare_not_ready_stays_the_plain_variant() {
+        let error = error_to_engine(&error_frame(TransportCode::EngineNotReady, true, None));
+        assert!(matches!(error, EngineError::NotReady));
+    }
+
+    #[test]
+    fn a_web_error_frame_deserializes_its_domain_code() {
+        let frame: EngineErrorFrame = serde_json::from_value(serde_json::json!({
+            "v": 1,
+            "kind": "error",
+            "request_id": "019ba100-0000-7000-8000-000000000001",
+            "engine_generation": 3,
+            "error": {
+                "code": "ENGINE_NOT_READY",
+                "retryable": false,
+                "domain_code": "WEB_QUERY_NOT_DURABLE"
+            }
+        }))
+        .expect("the web domain code is part of the frozen contract");
+        assert_eq!(
+            frame.error.domain_code,
+            Some(DomainCode::WebLink(WebLinkError::QueryNotDurable))
+        );
+    }
+}

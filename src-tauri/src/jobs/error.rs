@@ -14,9 +14,9 @@ pub struct JobFailure {
     pub message_key: &'static str,
     pub retryable: bool,
     pub stage: Option<Stage>,
-    /// An additive closed ``VL_*`` code when a video-link stage failed with a
-    /// domain rejection; ``None`` otherwise.
-    pub domain_code: Option<transly_core::VideoLinkError>,
+    /// An additive closed domain code (``VL_*`` or ``WEB_*``) when a stage failed
+    /// with a domain rejection; ``None`` otherwise.
+    pub domain_code: Option<transly_core::DomainCode>,
 }
 
 impl JobFailure {
@@ -35,8 +35,8 @@ impl JobFailure {
         self
     }
 
-    pub fn domain_code(mut self, code: transly_core::VideoLinkError) -> Self {
-        self.domain_code = Some(code);
+    pub fn domain_code(mut self, code: impl Into<transly_core::DomainCode>) -> Self {
+        self.domain_code = Some(code.into());
         self
     }
 

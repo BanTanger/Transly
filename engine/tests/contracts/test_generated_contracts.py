@@ -216,3 +216,12 @@ def test_job_error_domain_semantics() -> None:
     assert not generated.is_valid("JobError", {**null_error, "domain_code": "VL_TIMEOUT"})
     assert not generated.is_valid("JobError", {**null_error, "code": "ENGINE_NOT_READY"})
     assert not generated.is_valid("JobError", {**null_error, "code": "SOMETHING_ELSE"})
+
+    # A web-link rejection pairs with its own closed family and never with the
+    # video-link one.
+    web_link_codes = _schema_enum("WebLinkError")
+    web_error = {**null_error, "domain": "web_link", "domain_code": web_link_codes[0]}
+    assert generated.is_valid("JobError", web_error)
+    assert not generated.is_valid("JobError", {**null_error, "domain": "web_link", "domain_code": None})
+    assert not generated.is_valid("JobError", {**web_error, "domain_code": "VL_TIMEOUT"})
+    assert not generated.is_valid("JobError", {**video_error, "domain": "web_link"})

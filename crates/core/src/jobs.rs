@@ -4,8 +4,8 @@
 //! plus an optional `video_link` domain qualifier. Transport codes never appear.
 
 use crate::enums::{
-    AttemptReason, ErrorCode, ErrorDomain, JobState, OutputFormat, Pipeline, Quality, Stage,
-    TerminalOutcome, VideoLinkError,
+    AttemptReason, DomainCode, ErrorCode, ErrorDomain, JobState, OutputFormat, Pipeline, Quality,
+    Stage, TerminalOutcome,
 };
 use crate::entities::{ProviderDefaults, ProviderRuntime, Progress, Warning};
 use crate::values::{Digest, Id, Label, Lang, Time, Validate, Validation};
@@ -126,7 +126,7 @@ pub struct JobError {
     #[serde(deserialize_with = "crate::values::required_nullable")]
     pub domain: Option<ErrorDomain>,
     #[serde(deserialize_with = "crate::values::required_nullable")]
-    pub domain_code: Option<VideoLinkError>,
+    pub domain_code: Option<DomainCode>,
     pub stage: Stage,
     pub retryable: bool,
     pub message_key: Label,
@@ -137,7 +137,7 @@ impl Validate for JobError {
     fn validate(&self) -> Validation {
         match (self.domain, self.domain_code) {
             (None, None) => Ok(()),
-            (Some(ErrorDomain::VideoLink), Some(_)) => Ok(()),
+            (Some(domain), Some(code)) if domain == code.domain() => Ok(()),
             _ => Err("INVALID_ARGUMENT"),
         }
     }

@@ -6,7 +6,8 @@ name arrive through the workspace manifest the Job layer materializes
 (``web-<job>.json``); the engine resolves the URL, validates every hop, extracts
 the ordered body through Trafilatura (rendering JavaScript pages in a fresh
 isolated context when the static body is empty), and downloads the body images.
-A private target, a login wall or a missing browser is a classified
+A refused URL is a classified ``CapabilityFailure`` carrying its ``WEB_*`` code,
+never a retryable ``ENGINE_NOT_READY``; a login wall or a missing browser is a
 ``CapabilityUnavailable`` pause, never a fabricated body; a failed image records
 an ``ASSET_MISSING`` warning and the body survives.
 
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from transly_engine.pipelines.registry import Route
-from transly_engine.protocol.errors import CapabilityUnavailable
+from transly_engine.protocol.errors import CapabilityFailure, CapabilityUnavailable
 from transly_engine.web.errors import (
     BrowserNotFoundError,
     ExtractionError,
@@ -103,6 +104,16 @@ def _classify(error: WebError) -> CapabilityUnavailable:
     return CapabilityUnavailable(str(error))
 
 
+def _reject(error: UrlValidationError | PrivateTargetError) -> CapabilityFailure:
+    """A refused link is deterministic: the user edits the URL, nothing retries.
+
+    ``domain_code`` names the exact rule (query, fragment, private target, ...)
+    so the Job layer can show actionable copy instead of ``MODEL_UNAVAILABLE``.
+    """
+
+    return CapabilityFailure(error.code.value, retryable=False)
+
+
 def resolve_link(context: Any) -> Mapping[str, Any]:
     """Validate the public URL and every redirect hop."""
 
@@ -114,7 +125,7 @@ def resolve_link(context: Any) -> Mapping[str, Any]:
             fetcher=seams["fetcher"] if seams else None,
         )
     except (UrlValidationError, PrivateTargetError) as error:
-        raise _classify(error) from error
+        raise _reject(error) from error
     _write_result(
         context,
         "resolve_link",

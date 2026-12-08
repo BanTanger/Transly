@@ -9,6 +9,8 @@ or a full signed URL.
 
 from __future__ import annotations
 
+from enum import Enum
+
 __all__ = [
     "BrowserNotFoundError",
     "DependencyError",
@@ -18,7 +20,23 @@ __all__ = [
     "PrivateTargetError",
     "UrlValidationError",
     "WebError",
+    "WebLinkError",
 ]
+
+
+class WebLinkError(str, Enum):
+    """The closed ``WEB_*`` domain-code set for the web link pipeline.
+
+    Mirrors ``crates/core/src/enums.rs``. A URL rejection is deterministic: the
+    user must paste a different link, so the code never drives an automatic
+    retry.
+    """
+
+    URL_INVALID = "WEB_URL_INVALID"
+    QUERY_NOT_DURABLE = "WEB_QUERY_NOT_DURABLE"
+    FRAGMENT_NOT_DURABLE = "WEB_FRAGMENT_NOT_DURABLE"
+    HOST_UNRESOLVED = "WEB_HOST_UNRESOLVED"
+    PRIVATE_TARGET = "WEB_PRIVATE_TARGET"
 
 
 class WebError(RuntimeError):
@@ -37,7 +55,17 @@ class UrlValidationError(WebError):
     """The URL is not a well-formed public http(s) link.
 
     Covers a missing scheme, userinfo, a fragment, or a non-canonical form.
+    ``code`` names the exact rule so the UI can explain what to change; it
+    defaults to the coarse ``WEB_URL_INVALID``.
     """
+
+    def __init__(
+        self,
+        message: str,
+        code: WebLinkError = WebLinkError.URL_INVALID,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class PrivateTargetError(WebError):
@@ -46,6 +74,14 @@ class PrivateTargetError(WebError):
     Loopback, link-local, site-local and other reserved address ranges are
     refused so a pasted URL cannot probe the local machine.
     """
+
+    def __init__(
+        self,
+        message: str,
+        code: WebLinkError = WebLinkError.PRIVATE_TARGET,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class LoginWallError(WebError):

@@ -146,6 +146,14 @@ string_enum!(VideoLinkError {
     ExtractionFailed => "VL_EXTRACTION_FAILED",
 });
 
+string_enum!(WebLinkError {
+    UrlInvalid => "WEB_URL_INVALID",
+    QueryNotDurable => "WEB_QUERY_NOT_DURABLE",
+    FragmentNotDurable => "WEB_FRAGMENT_NOT_DURABLE",
+    HostUnresolved => "WEB_HOST_UNRESOLVED",
+    PrivateTarget => "WEB_PRIVATE_TARGET",
+});
+
 string_enum!(TransportCode {
     PermissionDenied => "PERMISSION_DENIED",
     PermissionRestartRequired => "PERMISSION_RESTART_REQUIRED",
@@ -169,7 +177,55 @@ string_enum!(TransportCode {
 
 string_enum!(ErrorDomain {
     VideoLink => "video_link",
+    WebLink => "web_link",
 });
+
+/// A classified capability failure's closed domain code.
+///
+/// Each family names one pipeline's deterministic rejections: ``VL_*`` for
+/// video-link resolution and ``WEB_*`` for web-link URL validation. The variant
+/// fixes the `Job.error.domain` the code pairs with, so a code from one family
+/// can never be reported under the other domain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum DomainCode {
+    VideoLink(VideoLinkError),
+    WebLink(WebLinkError),
+}
+
+impl DomainCode {
+    pub fn domain(self) -> ErrorDomain {
+        match self {
+            Self::VideoLink(_) => ErrorDomain::VideoLink,
+            Self::WebLink(_) => ErrorDomain::WebLink,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::VideoLink(code) => code.as_str(),
+            Self::WebLink(code) => code.as_str(),
+        }
+    }
+}
+
+impl From<VideoLinkError> for DomainCode {
+    fn from(code: VideoLinkError) -> Self {
+        Self::VideoLink(code)
+    }
+}
+
+impl From<WebLinkError> for DomainCode {
+    fn from(code: WebLinkError) -> Self {
+        Self::WebLink(code)
+    }
+}
+
+impl crate::values::Validate for DomainCode {
+    fn validate(&self) -> Validation {
+        Ok(())
+    }
+}
 
 string_enum!(JobState {
     Queued => "queued",

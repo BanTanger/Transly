@@ -66,6 +66,8 @@ declare_contracts!(
     "ErrorCode" => ErrorCode,
     "WarningCode" => WarningCode,
     "VideoLinkError" => VideoLinkError,
+    "WebLinkError" => WebLinkError,
+    "DomainCode" => DomainCode,
     "TransportCode" => TransportCode,
     "ErrorDomain" => ErrorDomain,
     "JobState" => JobState,
@@ -259,6 +261,7 @@ pub const CONTRACTS: &[&str] = &[
     "ErrorCode",
     "WarningCode",
     "VideoLinkError",
+    "WebLinkError",
     "TransportCode",
     "JobState",
     "Stage",
@@ -401,6 +404,17 @@ pub fn job_error_domain_rules() -> Value {
                 "then": {
                     "properties": {
                         "domain_code": {"$ref": "#/$defs/VideoLinkError"}
+                    }
+                }
+            },
+            {
+                "if": {
+                    "properties": {"domain": {"const": "web_link"}},
+                    "required": ["domain"]
+                },
+                "then": {
+                    "properties": {
+                        "domain_code": {"$ref": "#/$defs/WebLinkError"}
                     }
                 }
             },

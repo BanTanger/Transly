@@ -588,9 +588,9 @@ fn check_review_band(
     Ok(())
 }
 
-fn domain_code(expected: &str) -> transly_core::VideoLinkError {
+fn domain_code(expected: &str) -> transly_core::DomainCode {
     serde_json::from_str(&format!("\"{expected}\""))
-        .unwrap_or_else(|_| panic!("not a VideoLinkError value: {expected}"))
+        .unwrap_or_else(|_| panic!("not a domain code value: {expected}"))
 }
 
 struct QuietObserver;

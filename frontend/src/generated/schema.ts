@@ -1025,6 +1025,17 @@ export const contractsSchema: AnySchemaObject =   {
         ],
         "type": "object"
       },
+      "DomainCode": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/VideoLinkError"
+          },
+          {
+            "$ref": "#/$defs/WebLinkError"
+          }
+        ],
+        "description": "A classified capability failure's closed domain code.\n\nEach family names one pipeline's deterministic rejections: ``VL_*`` for video-link resolution and ``WEB_*`` for web-link URL validation. The variant fixes the `Job.error.domain` the code pairs with, so a code from one family can never be reported under the other domain."
+      },
       "EffortLevel": {
         "enum": [
           "none",
@@ -1612,7 +1623,8 @@ export const contractsSchema: AnySchemaObject =   {
       },
       "ErrorDomain": {
         "enum": [
-          "video_link"
+          "video_link",
+          "web_link"
         ],
         "type": "string"
       },
@@ -2641,6 +2653,25 @@ export const contractsSchema: AnySchemaObject =   {
           {
             "if": {
               "properties": {
+                "domain": {
+                  "const": "web_link"
+                }
+              },
+              "required": [
+                "domain"
+              ]
+            },
+            "then": {
+              "properties": {
+                "domain_code": {
+                  "$ref": "#/$defs/WebLinkError"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
                 "domain_code": {
                   "type": "null"
                 }
@@ -2678,7 +2709,7 @@ export const contractsSchema: AnySchemaObject =   {
           "domain_code": {
             "anyOf": [
               {
-                "$ref": "#/$defs/VideoLinkError"
+                "$ref": "#/$defs/DomainCode"
               },
               {
                 "type": "null"
@@ -5743,13 +5774,13 @@ export const contractsSchema: AnySchemaObject =   {
           "domain_code": {
             "anyOf": [
               {
-                "$ref": "#/$defs/VideoLinkError"
+                "$ref": "#/$defs/DomainCode"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "An additive closed domain code (``VL_*``) carried by a classified capability failure; ``null`` for pure transport faults."
+            "description": "An additive closed domain code (``VL_*`` for video links, ``WEB_*`` for web links) carried by a classified capability failure; ``null`` for pure transport faults."
           },
           "retryable": {
             "type": "boolean"
@@ -6447,6 +6478,16 @@ export const contractsSchema: AnySchemaObject =   {
         ],
         "type": "object"
       },
+      "WebLinkError": {
+        "enum": [
+          "WEB_URL_INVALID",
+          "WEB_QUERY_NOT_DURABLE",
+          "WEB_FRAGMENT_NOT_DURABLE",
+          "WEB_HOST_UNRESOLVED",
+          "WEB_PRIVATE_TARGET"
+        ],
+        "type": "string"
+      },
       "WebSourceRef": {
         "additionalProperties": false,
         "properties": {
@@ -6497,6 +6538,7 @@ export const contractsSchema: AnySchemaObject =   {
         "ErrorCode",
         "WarningCode",
         "VideoLinkError",
+        "WebLinkError",
         "TransportCode",
         "JobState",
         "Stage",
