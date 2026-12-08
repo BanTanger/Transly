@@ -1138,11 +1138,7 @@ pub(crate) fn create_image_job(
         Some(1),
         created_at.clone(),
     );
-    let title = source
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .filter(|stem| !stem.is_empty())
-        .unwrap_or("Image");
+    let title = image_title(raw_path);
     let mime = match extension.as_str() {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -1155,7 +1151,7 @@ pub(crate) fn create_image_job(
     let document = Document {
         id: document_id.clone(),
         kind: DocumentKind::Image,
-        title: label(title),
+        title: label(&title),
         source_lang: args.source_lang.clone(),
         target_lang: target_lang.clone(),
         source_ref: SourceRef::Asset(transly_core::AssetSourceRef {
@@ -1375,6 +1371,41 @@ fn load_image_bytes(raw_path: &str) -> Result<(String, Vec<u8>), JobFailure> {
         load_remote_image_bytes(raw_path)
     } else {
         load_local_image_bytes(raw_path)
+    }
+}
+
+/// Document title for an image Job. A local pick keeps its file stem, as
+/// before. A pasted image URL uses the last non-empty segment of its path
+/// with the query and fragment dropped and a known image extension removed,
+/// so `https://cdn.example/shots/page.png?w=800` titles the document `page`.
+/// A URL with no path (`https://cdn.example/`) keeps its host. Falls back to
+/// "Image" when neither yields a name.
+fn image_title(raw_path: &str) -> String {
+    let title = if is_http_url(raw_path) {
+        let without_query = raw_path.split(['?', '#']).next().unwrap_or(raw_path);
+        let after_scheme = without_query
+            .split_once("://")
+            .map(|(_, rest)| rest)
+            .unwrap_or(without_query);
+        let (host, path) = after_scheme.split_once('/').unwrap_or((after_scheme, ""));
+        let segment = path
+            .rsplit('/')
+            .find(|segment| !segment.is_empty())
+            .unwrap_or(host);
+        match image_extension_of(segment) {
+            Some(extension) => &segment[..segment.len() - extension.len() - 1],
+            None => segment,
+        }
+    } else {
+        Path::new(raw_path)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("")
+    };
+    if title.is_empty() {
+        "Image".to_owned()
+    } else {
+        title.to_owned()
     }
 }
 
@@ -2211,6 +2242,15 @@ mod tests {
     use transly_runtime::engine::EngineLaunch;
 
     #[test]
+    #[test]
+    fn an_image_title_uses_the_file_stem_or_the_url_basename() {
+        assert_eq!(image_title("/home/u/shots/page.png"), "page");
+        assert_eq!(image_title("https://cdn.example/shots/page.png?w=800"), "page");
+        assert_eq!(image_title("https://cdn.example/shots/Page.JPEG#top"), "Page");
+        assert_eq!(image_title("https://cdn.example/"), "cdn.example");
+        assert_eq!(image_title("https://"), "Image");
+    }
+
     fn a_link_title_ignores_the_query_string() {
         let video: InputVideoRef = serde_json::from_value(serde_json::json!({
             "type": "video",
