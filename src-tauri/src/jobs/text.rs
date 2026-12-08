@@ -2242,7 +2242,6 @@ mod tests {
     use transly_runtime::engine::EngineLaunch;
 
     #[test]
-    #[test]
     fn an_image_title_uses_the_file_stem_or_the_url_basename() {
         assert_eq!(image_title("/home/u/shots/page.png"), "page");
         assert_eq!(image_title("https://cdn.example/shots/page.png?w=800"), "page");
@@ -2251,6 +2250,7 @@ mod tests {
         assert_eq!(image_title("https://"), "Image");
     }
 
+    #[test]
     fn a_link_title_ignores_the_query_string() {
         let video: InputVideoRef = serde_json::from_value(serde_json::json!({
             "type": "video",
