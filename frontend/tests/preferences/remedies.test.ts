@@ -5,6 +5,8 @@ import { EMPTY_LIST, remedyFor } from "../../src/features/preferences/desktop/re
 const DOMAINS = [
   "MODEL_MISSING",
   "MODEL_CORRUPT",
+  "MODEL_SERVICE_UNAVAILABLE",
+  "MODEL_OPERATION_FAILED",
   "CHECKSUM_MISMATCH",
   "NETWORK_OFFLINE",
   "NETWORK_RETRY_EXHAUSTED",

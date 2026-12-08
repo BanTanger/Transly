@@ -63,6 +63,12 @@ export interface ModelEntry {
   readonly name: string;
   readonly size_bytes: number;
   readonly installed_bytes: number;
+  /**
+   * Whether the catalog names a remote source for every member. A `local`
+   * origin entry (a controlled build shipped as an offline package) has none,
+   * so it can never be downloaded; the row must not offer the action.
+   */
+  readonly downloadable: boolean;
   readonly license: ModelLicense | null;
   /** `null` when no install operation or receipt exists. */
   readonly install: InstallSnapshot | null;

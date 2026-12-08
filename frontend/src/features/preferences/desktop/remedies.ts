@@ -48,6 +48,11 @@ const TABLE: Readonly<Record<string, Remedy>> = {
     detail: "当前没有可加载的本地模型。先安装一个内置模型。",
     actions: [{ kind: "download", label: "下载模型" }, REFRESH],
   },
+  MODEL_OPERATION_FAILED: {
+    title: "操作未完成",
+    detail: "这次操作被模型服务拒绝，本地文件没有改动。重新检测后再试。",
+    actions: [REFRESH],
+  },
   MODEL_CORRUPT: {
     title: "模型文件损坏",
     detail: "校验未通过。重新获取损坏的分片后会自动完整校验。",
