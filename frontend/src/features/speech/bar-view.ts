@@ -15,6 +15,7 @@
  */
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { messageText } from "../../app/messages";
 import type { Unmount } from "../../app/mount-contract";
 import type { BarPosition, Settings, SpeechBarTextColor } from "../../generated/types";
 import type { SpeechMountContext } from "./mount";
@@ -52,13 +53,9 @@ function messageOf(error: unknown): string {
     if (typeof key === "string") {
       const entry = parseEntry(key);
       if (entry !== null) return `第 ${entry} 条字幕格式错误`;
-      const known: Record<string, string> = {
-        "error.srt_file_type": "只支持 .srt 文件",
-        "error.srt_file_unreadable": "无法读取这个 SRT 文件",
-        "error.srt_file_too_large": "SRT 文件超过 8 MB",
-        "error.srt_file_encoding": "SRT 需要 UTF-8 编码",
-      };
-      return known[key] ?? key;
+      // One catalog: a key this view invents here would be invisible to the
+      // gate that keeps `messages.ts` in step with the Rust side.
+      return messageText(key, "");
     }
   }
   return error instanceof Error ? error.message : "字幕格式错误";

@@ -20,8 +20,19 @@ describe("messageText", () => {
   });
 
   it("turns a missing model into an install instruction", () => {
-    expect(messageText("stage.engine_not_ready", "MODEL_UNAVAILABLE")).toBe(
+    expect(messageText("stage.some_future_key", "MODEL_UNAVAILABLE")).toBe(
       "模型不可用，请在设置中安装模型",
+    );
+  });
+
+  it("renders the speech-bar and command keys the Rust side emits", () => {
+    // `scripts/check-message-keys.py` keeps this list complete; these two stand
+    // in for the subtitle-bar and IPC families that used to show a wire name.
+    expect(messageText("speech_bar.no_session", "INVALID_ARGUMENT")).toBe(
+      "没有正在运行的字幕会话",
+    );
+    expect(messageText("error.srt_file_unreadable", "SOURCE_UNAVAILABLE")).toBe(
+      "无法读取这个 SRT 文件",
     );
   });
 });
