@@ -91,18 +91,24 @@ pub(crate) fn translate(
         }
         Protocol::GeminiNative => {
             let (url, headers) = gemini_request(profile, credential, base, &model)?;
+            let mut generation = json!({
+                "temperature": parameters.temperature,
+                "maxOutputTokens": max_tokens,
+                "responseMimeType": "application/json",
+            });
+            // `thinkingConfig` exists on the 2.5+ models. Sending it to a 2.0
+            // model is a 400 for an unknown field, and those models do not
+            // think, so the budget only belongs there.
+            if model.starts_with("gemini-2.5") || model.starts_with("gemini-3") {
+                generation["thinkingConfig"] = json!({ "thinkingBudget": 0 });
+            }
             let body = json!({
                 "systemInstruction": { "parts": [{ "text": rendered.system }] },
                 "contents": [{
                     "role": "user",
                     "parts": [{ "text": rendered.user }],
                 }],
-                "generationConfig": {
-                    "temperature": parameters.temperature,
-                    "maxOutputTokens": max_tokens,
-                    "responseMimeType": "application/json",
-                    "thinkingConfig": { "thinkingBudget": 0 },
-                },
+                "generationConfig": generation,
             });
             (url, headers, body)
         }

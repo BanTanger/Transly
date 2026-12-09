@@ -370,11 +370,13 @@ fn openai_responses_sends_the_responses_shape() {
 fn gemini_native_sends_the_key_and_disables_thinking() {
     let reply = r#"{"candidates":[{"content":{"parts":[{"text":"{\"translations\":[{\"id\":\"01a259d4-bff4-7050-be4f-f3bf06ba8684\",\"text\":\"译文\"}]}"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":6}}"#;
     let (port, captured) = loopback_reply(reply.to_owned());
-    let profile = byok_profile(
+    let mut profile = byok_profile(
         Protocol::GeminiNative,
         &format!("http://127.0.0.1:{port}/v1beta"),
         AuthStyle::QueryKey,
     );
+    profile.models.translate =
+        Some(transly_core::Label::try_from("gemini-2.5-flash".to_owned()).expect("model"));
     let credential = ProviderCredential::new("gemini-key".to_owned());
     let request = request();
     let gate = ProviderGate {
@@ -397,7 +399,7 @@ fn gemini_native_sends_the_key_and_disables_thinking() {
     assert!(
         captured
             .request_line
-            .starts_with("POST /v1beta/models/m:generateContent?key=gemini-key "),
+            .starts_with("POST /v1beta/models/gemini-2.5-flash:generateContent?key=gemini-key "),
         "{}",
         captured.request_line
     );
