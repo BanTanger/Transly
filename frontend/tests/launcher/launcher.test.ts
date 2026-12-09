@@ -578,6 +578,45 @@ describe("launcher surface", () => {
     unmount();
   });
 
+  it("clears the step label once a job reaches a terminal state", async () => {
+    const { transport, root, unmount } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () =>
+        ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: null })),
+      );
+      t.on("desktop_subscribe", () =>
+        ok({
+          subscription_id: "sub-1",
+          snapshot: makeJobSummary({ id: JOB_ID, state: "running", document_id: null }),
+          event_seq: 0,
+        }),
+      );
+      t.on("desktop_ack", () => ok(null));
+    });
+
+    query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "こんにちは";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    const card = query<HTMLElement>(root, '[data-testid="job-card"]');
+    await expect.poll(() => card.dataset["state"]).toBe("running");
+    expect(query<HTMLElement>(root, '[data-testid="job-step"]').textContent).toBe("第 5/8 步");
+
+    transport.latestChannel.emit(
+      makeJobEvent({ document_id: null, event_seq: 20, state: "failed", stage: "cleanup" }),
+    );
+    await expect.poll(() => card.dataset["state"]).toBe("failed");
+    expect(query<HTMLElement>(root, '[data-testid="job-step"]').textContent).toBe("");
+    expect(query<HTMLElement>(root, '[data-testid="job-stage"]').textContent).toBe("");
+
+    transport.latestChannel.emit(
+      makeJobEvent({ document_id: null, event_seq: 21, state: "succeeded", stage: "cleanup" }),
+    );
+    await expect.poll(() => card.dataset["state"]).toBe("succeeded");
+    expect(query<HTMLElement>(root, '[data-testid="job-step"]').textContent).toBe("");
+    expect(query<HTMLElement>(root, '[data-testid="job-stage"]').textContent).toBe("");
+
+    unmount();
+  });
+
   it("advances the elapsed line on a local timer without re-rendering the card", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     try {
@@ -817,6 +856,100 @@ describe("launcher surface", () => {
     expect(detail.textContent).toContain("重试会从失败阶段继续");
 
     unmount();
+  });
+
+  it("replaces the stage retry with reimport for a failed video link job", async () => {
+    const failedVideo = makeJobSummary({
+      document_id: null,
+      error: jobError({ stage: "probe_media", message_key: "stage.engine_failed" }),
+      pipeline: "video_link",
+      stage: "cleanup",
+      state: "failed",
+    });
+    const harness = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () => ok(failedVideo));
+      t.on("desktop_subscribe", () =>
+        ok({ subscription_id: "sub-1", snapshot: failedVideo, event_seq: 0 }),
+      );
+      t.on("desktop_ack", () => ok(null));
+    });
+
+    query<HTMLTextAreaElement>(harness.root, '[data-testid="launcher-text"]').value = "文本";
+    query<HTMLButtonElement>(harness.root, '[data-testid="launcher-run"]').click();
+    const card = query<HTMLElement>(harness.root, '[data-testid="job-card"]');
+    await expect.poll(() => card.dataset["state"]).toBe("failed");
+    expect(query<HTMLElement>(harness.root, '[data-testid="job-step"]').textContent).toBe("");
+    expect(query<HTMLElement>(harness.root, '[data-testid="job-stage"]').textContent).toBe(
+      "探测媒体",
+    );
+    query<HTMLButtonElement>(harness.root, '[data-testid="job-error"]').click();
+    const detail = query<HTMLElement>(harness.root, '[data-testid="job-error-detail"]');
+    expect(detail.hidden).toBe(false);
+
+    expect(detail.querySelector('[data-testid="job-error-resume"]')).toBeNull();
+    const reimport = detail.querySelector<HTMLButtonElement>(
+      '[data-testid="job-error-reimport"]',
+    );
+    expect(reimport).not.toBeNull();
+    expect(detail.textContent).toContain("重新导入");
+
+    reimport?.click();
+    // Reimporting reopens the create panel for the job's own mode.
+    expect(query<HTMLElement>(harness.root, ".launcher-center").dataset["center"]).toBe("create");
+    const cancelCreate = query<HTMLButtonElement>(
+      harness.root,
+      '[data-testid="workspace-cancel-create"]',
+    );
+    expect(cancelCreate.parentElement?.hidden).toBe(false);
+    expect(query<HTMLElement>(harness.root, '[data-testid="mode-panel-video"]').hidden).toBe(
+      false,
+    );
+
+    harness.unmount();
+  });
+
+  it("keeps the dependency install guidance for a failed video link job", async () => {
+    const failedVideo = makeJobSummary({
+      document_id: null,
+      error: jobError({
+        code: "DEPENDENCY_MISSING",
+        details: { asset_id: null, component: "ffprobe", segment_id: null },
+        message_key: "stage.dependency_missing",
+        stage: "probe_media",
+      }),
+      pipeline: "video_link",
+      stage: "probe_media",
+      state: "failed",
+    });
+    const harness = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () => ok(failedVideo));
+      t.on("desktop_subscribe", () =>
+        ok({ subscription_id: "sub-1", snapshot: failedVideo, event_seq: 0 }),
+      );
+      t.on("desktop_ack", () => ok(null));
+    });
+
+    query<HTMLTextAreaElement>(harness.root, '[data-testid="launcher-text"]').value = "文本";
+    query<HTMLButtonElement>(harness.root, '[data-testid="launcher-run"]').click();
+    const card = query<HTMLElement>(harness.root, '[data-testid="job-card"]');
+    await expect.poll(() => card.dataset["state"]).toBe("failed");
+    query<HTMLButtonElement>(harness.root, '[data-testid="job-error"]').click();
+    const detail = query<HTMLElement>(harness.root, '[data-testid="job-error-detail"]');
+    expect(detail.hidden).toBe(false);
+
+    // The reimport sentence stays, and the media-binary install guidance the
+    // reimport branch used to swallow is still attached after it.
+    expect(detail.textContent).toContain("重新导入");
+    expect(detail.textContent).toContain("brew install ffmpeg");
+    expect(detail.textContent).toContain("winget install Gyan.FFmpeg");
+    expect(detail.querySelector('[data-testid="job-error-reimport"]')).not.toBeNull();
+    expect(detail.querySelector('[data-action="close"]')).not.toBeNull();
+    expect(detail.querySelector('[data-testid="job-error-resume"]')).toBeNull();
+    expect(detail.querySelector('[data-testid="job-error-open-models"]')).toBeNull();
+
+    harness.unmount();
   });
 
   it("never renders success after cancel, including a late succeeded event", async () => {

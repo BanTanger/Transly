@@ -75,6 +75,7 @@ const MESSAGE_TEXT: Readonly<Record<string, string>> = {
   "command.arguments": "命令参数无效",
   "command.invalid_arguments": "请求参数无效",
   "command.serialize": "结果序列化失败",
+  "job.source_reacquire_required": "该任务需要重新导入链接后才能继续",
   "speech_bar.open_failed": "字幕条打开失败",
   "speech_bar.close_failed": "字幕条关闭失败",
   "speech_bar.region_open_failed": "无法打开字幕区域选择",
