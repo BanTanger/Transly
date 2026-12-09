@@ -73,6 +73,12 @@ def gates(root: Path) -> tuple[Gate, ...]:
             (python, "scripts/set-version.py", "--check"),
         ),
         Gate(
+            "msrv",
+            "the declared Rust version covers every locked dependency",
+            (python, "scripts/check-msrv.py"),
+            ("cargo",),
+        ),
+        Gate(
             "deps-self-test",
             "the dependency gate rejects every planted violation",
             (python, "scripts/check-dependencies.py", "--self-test"),

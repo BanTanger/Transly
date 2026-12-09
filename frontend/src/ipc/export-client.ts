@@ -7,7 +7,7 @@
  * through the grant boundary, returning only the file name.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invokeCommand } from "./tauri-invoke";
 
 import type { OutputFormat } from "../generated/types";
 
@@ -36,7 +36,7 @@ function isResult(value: unknown): value is ExportSaveResult {
 
 export function createExportSaveClient(): SaveExport {
   return async (documentId, format) => {
-    const result = await invoke<unknown>("desktop_save_export", {
+    const result = await invokeCommand<unknown>("desktop_save_export", {
       documentId,
       outputFormat: format,
     });

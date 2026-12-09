@@ -4,7 +4,6 @@
  * `main.ts` only calls `startHost`.
  */
 
-import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { createIpc } from "../ipc/adapter";
@@ -23,6 +22,7 @@ import { createSourceClient } from "../ipc/source-client";
 import { createDocumentEditClient } from "../ipc/document-edit-client";
 import { createSpeechClient } from "../ipc/speech-client";
 import { createUpdateClient } from "../ipc/update-client";
+import { Channel, invokeCommand } from "../ipc/tauri-invoke";
 import type { IpcChannel, IpcTransport } from "../ipc/subscription";
 import { createModelsClient } from "../ipc/models-client";
 import { mountFloatingBall } from "../features/preferences/desktop/ball";
@@ -55,7 +55,9 @@ export function tauriTransport(): IpcTransport {
     // `DIRECT_COMMANDS` is generated from `generate_handler!`, so a command that
     // is registered in Rust is routed directly without a second edit here.
     invoke: (command, args) =>
-      DIRECT_COMMANDS.has(command) ? invoke(command, args) : invoke("ui_invoke", { command, args }),
+      DIRECT_COMMANDS.has(command)
+        ? invokeCommand(command, args)
+        : invokeCommand("ui_invoke", { command, args }),
     channel(): IpcChannel {
       return new Channel<unknown>();
     },
@@ -108,7 +110,7 @@ export async function startHost(
   const saveExport = createExportSaveClient();
   let status: HostHandle["status"] = "unknown";
   try {
-    const reported = await invoke<string>("ui_status");
+    const reported = await invokeCommand<string>("ui_status");
     status = reported === "ready" ? "ready" : "unavailable";
   } catch {
     status = "unavailable";
@@ -160,7 +162,7 @@ export async function startHost(
     });
   }
   const openPreferences = async (): Promise<void> => {
-    await invoke("open_preferences");
+    await invokeCommand("open_preferences");
   };
   // The frozen v1 context plus the T23 overlay composition. Features never
   // import each other, so the app layer builds the glossary and history

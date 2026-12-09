@@ -106,6 +106,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "speech_bar_pick_srt", surface: "speech" },
     CommandSpec { name: "speech_bar_play", surface: "speech" },
     CommandSpec { name: "speech_bar_resize", surface: "speech" },
+    CommandSpec { name: "speech_bar_resize_drag", surface: "speech" },
     CommandSpec { name: "speech_bar_sample", surface: "speech" },
     CommandSpec { name: "speech_bar_save_position", surface: "speech" },
     CommandSpec { name: "speech_bar_seek", surface: "speech" },
