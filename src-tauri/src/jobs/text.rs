@@ -1088,44 +1088,9 @@ pub(crate) fn create_image_job(
     if raw_path.is_empty() {
         return Err(JobFailure::invalid("image_path"));
     }
-    let source = Path::new(raw_path);
-    if !source.is_file() {
-        return Err(JobFailure::new(
-            ErrorCode::SourceUnavailable,
-            "error.source_unavailable",
-            false,
-        ));
-    }
-    let extension = source
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(|extension| extension.to_ascii_lowercase())
-        .filter(|extension| {
-            matches!(
-                extension.as_str(),
-                "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" | "gif" | "heic"
-                    | "heif"
-            )
-        })
-        .ok_or_else(|| JobFailure::invalid("image.format"))?;
-    let byte_size = std::fs::metadata(source)
-        .map_err(|_| {
-            JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
-        })?
-        .len();
-    if byte_size > MAX_IMAGE_BYTES {
-        return Err(JobFailure::invalid("image.size"));
-    }
-    // HEIC/HEIF is the iPhone default and Pillow cannot open it. macOS ships
-    // `sips`; convert once here so the OCR engine only ever sees a PNG.
-    let (extension, bytes) = if matches!(extension.as_str(), "heic" | "heif") {
-        ("png".to_owned(), heic_to_png_bytes(source)?)
-    } else {
-        let bytes = std::fs::read(source).map_err(|_| {
-            JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
-        })?;
-        (extension, bytes)
-    };
+    // A pasted image URL downloads here so the OCR pipeline always reads a
+    // store-owned local page; a local pick keeps the existing file path.
+    let (extension, bytes) = load_image_bytes(raw_path)?;
     let resolved = resolve_options(host, &args.options, &args.source_lang, args.target_lang.as_ref())?;
     let target_lang = resolved.options.target_lang.clone();
     let input_fingerprint =
@@ -1173,11 +1138,7 @@ pub(crate) fn create_image_job(
         Some(1),
         created_at.clone(),
     );
-    let title = source
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .filter(|stem| !stem.is_empty())
-        .unwrap_or("Image");
+    let title = image_title(raw_path);
     let mime = match extension.as_str() {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
@@ -1190,7 +1151,7 @@ pub(crate) fn create_image_job(
     let document = Document {
         id: document_id.clone(),
         kind: DocumentKind::Image,
-        title: label(title),
+        title: label(&title),
         source_lang: args.source_lang.clone(),
         target_lang: target_lang.clone(),
         source_ref: SourceRef::Asset(transly_core::AssetSourceRef {
@@ -1260,6 +1221,192 @@ pub(crate) fn create_image_job(
     }
     host.enqueue(job.id.clone());
     host.db.get_job(&job.id).map_err(JobFailure::from)
+}
+
+
+const IMAGE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "heic", "heif",
+];
+
+fn is_http_url(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+fn image_extension_of(value: &str) -> Option<String> {
+    let lower = value.to_ascii_lowercase();
+    IMAGE_EXTENSIONS
+        .iter()
+        .find(|extension| lower.ends_with(&format!(".{extension}")))
+        .map(|extension| (*extension).to_owned())
+}
+
+fn image_extension_from_content_type(content_type: &str) -> Option<&'static str> {
+    let mime = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    match mime.as_str() {
+        "image/png" => Some("png"),
+        "image/jpeg" | "image/jpg" => Some("jpg"),
+        "image/webp" => Some("webp"),
+        "image/bmp" | "image/x-ms-bmp" => Some("bmp"),
+        "image/tiff" => Some("tiff"),
+        "image/gif" => Some("gif"),
+        "image/heic" => Some("heic"),
+        "image/heif" => Some("heif"),
+        _ => None,
+    }
+}
+
+fn load_local_image_bytes(raw_path: &str) -> Result<(String, Vec<u8>), JobFailure> {
+    let source = Path::new(raw_path);
+    if !source.is_file() {
+        return Err(JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.source_unavailable",
+            false,
+        ));
+    }
+    let extension = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .filter(|extension| IMAGE_EXTENSIONS.contains(&extension.as_str()))
+        .ok_or_else(|| JobFailure::invalid("image.format"))?;
+    let byte_size = std::fs::metadata(source)
+        .map_err(|_| {
+            JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
+        })?
+        .len();
+    if byte_size > MAX_IMAGE_BYTES {
+        return Err(JobFailure::invalid("image.size"));
+    }
+    // HEIC/HEIF is the iPhone default and Pillow cannot open it. macOS ships
+    // `sips`; convert once here so the OCR engine only ever sees a PNG.
+    if matches!(extension.as_str(), "heic" | "heif") {
+        return Ok(("png".to_owned(), heic_to_png_bytes(source)?));
+    }
+    let bytes = std::fs::read(source).map_err(|_| {
+        JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
+    })?;
+    Ok((extension, bytes))
+}
+
+fn load_remote_image_bytes(raw_url: &str) -> Result<(String, Vec<u8>), JobFailure> {
+    if !is_http_url(raw_url) {
+        return Err(JobFailure::invalid("image_path"));
+    }
+    let path_part = raw_url.split(['?', '#']).next().unwrap_or(raw_url);
+    let path_extension = image_extension_of(path_part);
+    let query_extension = raw_url
+        .split_once('?')
+        .map(|(_, query)| query.split('#').next().unwrap_or(query))
+        .into_iter()
+        .flat_map(|query| query.split('&'))
+        .filter_map(|pair| pair.split_once('=').map(|(_, value)| value))
+        .find_map(image_extension_of);
+    let hinted = path_extension.or(query_extension);
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .build()
+        .map_err(|_| {
+            JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", true)
+        })?;
+    let response = client.get(raw_url).send().map_err(|_| {
+        JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", true)
+    })?;
+    if !response.status().is_success() {
+        return Err(JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "error.source_unavailable",
+            true,
+        ));
+    }
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    let content_length = response.content_length();
+    if content_length.is_some_and(|size| size > MAX_IMAGE_BYTES) {
+        return Err(JobFailure::invalid("image.size"));
+    }
+    let bytes = response.bytes().map_err(|_| {
+        JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", true)
+    })?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err(JobFailure::invalid("image.size"));
+    }
+    let extension = hinted
+        .or_else(|| {
+            content_type
+                .as_deref()
+                .and_then(image_extension_from_content_type)
+                .map(str::to_owned)
+        })
+        .ok_or_else(|| JobFailure::invalid("image.format"))?;
+    if matches!(extension.as_str(), "heic" | "heif") {
+        // Remote HEIC needs a local path for `sips`; write a short-lived file.
+        let temp = std::env::temp_dir().join(format!(
+            "transly-image-{}.{}",
+            uuid::Uuid::now_v7(),
+            extension
+        ));
+        std::fs::write(&temp, &bytes).map_err(|_| {
+            JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
+        })?;
+        let converted = heic_to_png_bytes(&temp);
+        let _ = std::fs::remove_file(&temp);
+        return Ok(("png".to_owned(), converted?));
+    }
+    Ok((extension, bytes.to_vec()))
+}
+
+fn load_image_bytes(raw_path: &str) -> Result<(String, Vec<u8>), JobFailure> {
+    if is_http_url(raw_path) {
+        load_remote_image_bytes(raw_path)
+    } else {
+        load_local_image_bytes(raw_path)
+    }
+}
+
+/// Document title for an image Job. A local pick keeps its file stem, as
+/// before. A pasted image URL uses the last non-empty segment of its path
+/// with the query and fragment dropped and a known image extension removed,
+/// so `https://cdn.example/shots/page.png?w=800` titles the document `page`.
+/// A URL with no path (`https://cdn.example/`) keeps its host. Falls back to
+/// "Image" when neither yields a name.
+fn image_title(raw_path: &str) -> String {
+    let title = if is_http_url(raw_path) {
+        let without_query = raw_path.split(['?', '#']).next().unwrap_or(raw_path);
+        let after_scheme = without_query
+            .split_once("://")
+            .map(|(_, rest)| rest)
+            .unwrap_or(without_query);
+        let (host, path) = after_scheme.split_once('/').unwrap_or((after_scheme, ""));
+        let segment = path
+            .rsplit('/')
+            .find(|segment| !segment.is_empty())
+            .unwrap_or(host);
+        match image_extension_of(segment) {
+            Some(extension) => &segment[..segment.len() - extension.len() - 1],
+            None => segment,
+        }
+    } else {
+        Path::new(raw_path)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("")
+    };
+    if title.is_empty() {
+        "Image".to_owned()
+    } else {
+        title.to_owned()
+    }
 }
 
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
@@ -2095,6 +2242,15 @@ mod tests {
     use transly_runtime::engine::EngineLaunch;
 
     #[test]
+    fn an_image_title_uses_the_file_stem_or_the_url_basename() {
+        assert_eq!(image_title("/home/u/shots/page.png"), "page");
+        assert_eq!(image_title("https://cdn.example/shots/page.png?w=800"), "page");
+        assert_eq!(image_title("https://cdn.example/shots/Page.JPEG#top"), "Page");
+        assert_eq!(image_title("https://cdn.example/"), "cdn.example");
+        assert_eq!(image_title("https://"), "Image");
+    }
+
+    #[test]
     fn a_link_title_ignores_the_query_string() {
         let video: InputVideoRef = serde_json::from_value(serde_json::json!({
             "type": "video",
@@ -2427,7 +2583,58 @@ mod tests {
         host.shutdown();
     }
 
+    #[test]
+    fn create_image_job_downloads_a_direct_image_url() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::thread;
+
+        let body = b"\x89PNG\r\n\x1a\nremote-mock";
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(header.as_bytes()).expect("write header");
+            stream.write_all(body).expect("write body");
+        });
+
+        let workspace = tempfile::tempdir().expect("workspace");
+        let host = hermetic_job_host(workspace.path());
+        let url = format!("http://{addr}/shots/page.png");
+        let value = host
+            .invoke(
+                "create_image_job",
+                serde_json::json!({
+                    "client_request_id": Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap().as_str(),
+                    "image_path": url,
+                    "source_lang": "ja",
+                    "target_lang": "zh-Hans",
+                    "options": {},
+                }),
+            )
+            .expect("create_image_job from url");
+        let summary: JobSummary = serde_json::from_value(value).expect("JobSummary");
+        let document = host
+            .host()
+            .db
+            .get_document_entity(&summary.document_id.expect("document_id"))
+            .expect("document");
+        assert_eq!(document.kind, DocumentKind::Image);
+        let job = host.host().db.get_job_entity(&summary.id).expect("job");
+        assert_eq!(job.stage, Stage::DetectText);
+        host.shutdown();
+        server.join().expect("server");
+    }
+
+
     #[cfg(target_os = "macos")]
+
     #[test]
     fn create_image_job_converts_an_iphone_heic_page_to_png() {
         const PNG: [u8; 75] = [

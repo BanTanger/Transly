@@ -129,9 +129,35 @@ afterEach(() => {
   unmounts.length = 0;
   windowMoved.handler = null;
   document.body.innerHTML = "";
+  delete document.documentElement.dataset["window"];
 });
 
 describe("subtitle bar view", () => {
+  it("marks the transparent speech-bar window and clears it on unmount", async () => {
+    const transport = new FakeTransport();
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("speech_bar_get_state", () =>
+      data({
+        session_active: false,
+        cue_count: 0,
+        clock_ms: 0,
+        playing: false,
+        current: null,
+        calibration: null,
+        status: "aligned",
+      }),
+    );
+    const root = mount(transport);
+    await settle();
+    expect(document.documentElement.dataset["window"]).toBe("speech-bar");
+    const css = readFileSync(resolve(process.cwd(), "src/features/speech/speech.css"), "utf8");
+    expect(css).toContain('html[data-window="speech-bar"]');
+    expect(css).toContain("background: transparent");
+    unmounts.pop()?.();
+    expect(document.documentElement.dataset["window"]).toBeUndefined();
+    expect(root.childElementCount).toBe(0);
+  });
+
   it("applies the persisted speech_bar style", async () => {
     const transport = new FakeTransport();
     transport.on("settings_get", () => data(defaultSettings));

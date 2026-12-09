@@ -118,6 +118,9 @@ export function mountBarView(context: SpeechMountContext): Unmount {
   const root = context.root;
   const speech = context.speech;
   const settings = context.settings;
+  // Mirror the floating ball: the OS window is transparent, so the shell must
+  // not paint --bg or Windows WebView2 shows a solid rectangle behind the bar.
+  document.documentElement.dataset["window"] = "speech-bar";
   root.textContent = "";
   // The bar is its own transparent OS window; `speech.css` scopes the painter
   // to `html[data-window="speech-bar"]` so only the card paints, the same way
@@ -754,6 +757,5 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     root.textContent = "";
     if (document.documentElement.dataset["window"] === "speech-bar") {
       delete document.documentElement.dataset["window"];
-    }
-  };
+    }  };
 }

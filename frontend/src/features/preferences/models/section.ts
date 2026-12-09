@@ -26,6 +26,13 @@ import {
   type UiState,
 } from "./types";
 import { actionsFor, formatBytes, progressPercent, progressText, projectUiState } from "./projection";
+import {
+  CAPABILITY_INTRO,
+  CAPABILITY_STATUS_LABEL,
+  REQUIREMENT_STATUS_LABEL,
+  projectCapabilities,
+  type FeatureCapability,
+} from "./capabilities";
 
 import "./models.css";
 
@@ -446,6 +453,86 @@ export function mountModelsSection(
     return labels[detail] ?? "运行中";
   }
 
+  function focusCatalogRow(catalogId: string): void {
+    const rows = body.querySelectorAll<HTMLElement>('[data-testid="model-row"]');
+    let target: HTMLElement | null = null;
+    for (const row of rows) {
+      if (row.dataset["catalogId"] === catalogId) {
+        target = row;
+        break;
+      }
+    }
+    if (target === null) return;
+    if (typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+    target.classList.add("is-focused");
+    window.setTimeout(() => target?.classList.remove("is-focused"), 1600);
+  }
+
+  function checklist(features: readonly FeatureCapability[]): HTMLElement {
+    const panel = element("div", "models-capabilities");
+    panel.dataset["testid"] = "models-capabilities";
+    panel.append(element("p", "models-capabilities-intro", CAPABILITY_INTRO));
+    const list = element("div", "models-capabilities-list");
+    for (const feature of features) {
+      const card = element("article", "models-capability");
+      card.dataset["testid"] = "models-capability";
+      card.dataset["feature"] = feature.id;
+      card.dataset["status"] = feature.status;
+      const head = element("div", "models-capability-head");
+      head.append(
+        element("span", "models-capability-title", feature.title),
+        element("span", "models-capability-status", CAPABILITY_STATUS_LABEL[feature.status]),
+      );
+      card.append(head);
+      card.append(element("p", "models-capability-detail", feature.detail));
+      const reqs = element("ul", "models-capability-reqs");
+      for (const requirement of feature.requirements) {
+        const item = element("li", "models-capability-req");
+        item.dataset["status"] = requirement.status;
+        item.dataset["kind"] = requirement.kind;
+        const label = element(
+          "span",
+          "models-capability-req-label",
+          `${REQUIREMENT_STATUS_LABEL[requirement.status]} · ${requirement.label}`,
+        );
+        item.append(label);
+        if (
+          requirement.kind === "model" &&
+          requirement.installCatalogId !== null &&
+          (requirement.status === "missing" || requirement.status === "blocked")
+        ) {
+          const jump = element("button", "models-action is-quiet", "查看");
+          jump.type = "button";
+          jump.dataset["action"] = "focus_model";
+          jump.dataset["catalogId"] = requirement.installCatalogId;
+          jump.addEventListener("click", () => focusCatalogRow(requirement.installCatalogId!));
+          item.append(jump);
+        }
+        reqs.append(item);
+      }
+      card.append(reqs);
+      if (feature.installCatalogId !== null) {
+        const actions = element("div", "models-capability-actions");
+        const install = element("button", "models-action", "安装所需模型");
+        install.type = "button";
+        install.dataset["action"] = "install_capability";
+        install.dataset["catalogId"] = feature.installCatalogId;
+        install.dataset["feature"] = feature.id;
+        install.addEventListener("click", () => {
+          focusCatalogRow(feature.installCatalogId!);
+          void run(feature.installCatalogId!, "download");
+        });
+        actions.append(install);
+        card.append(actions);
+      }
+      list.append(card);
+    }
+    panel.append(list);
+    return panel;
+  }
+
   function render(): void {
     body.textContent = "";
     // Only a list failure is section-wide; a row action's failure renders on
@@ -462,6 +549,7 @@ export function mountModelsSection(
       syncPolling();
       return;
     }
+    body.append(checklist(projectCapabilities(state.entries)));
     for (const entry of state.entries) body.append(row(entry));
     syncPolling();
   }

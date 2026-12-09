@@ -79,7 +79,7 @@ pub struct CreateSubtitleJobArgs {
     pub options: OptionsArgs,
 }
 
-/// Create an image/comic page Job from one picked image file.
+/// Create an image/comic page Job from one picked image file or a direct image URL.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateImageJobArgs {

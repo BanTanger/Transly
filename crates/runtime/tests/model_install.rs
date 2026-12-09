@@ -471,6 +471,11 @@ fn catalog_for(manifest: &Manifest) -> Catalog {
         .expect("catalog")
 }
 
+fn catalog_with(manifests: &[Manifest]) -> Catalog {
+    Catalog::from_json(&serde_json::to_string(&manifests.to_vec()).expect("json"))
+        .expect("catalog")
+}
+
 fn hardware() -> HardwareSnapshot {
     HardwareSnapshot {
         os: Os::Macos,
@@ -2098,4 +2103,90 @@ fn migration_refuses_a_non_empty_or_overlapping_target_and_keeps_the_old_root() 
     let error = manager.migrate_root(&missing).expect_err("refused");
     assert_eq!(error.code(), "PATH_DENIED");
     assert_eq!(manager.models_root(), old_root);
+}
+
+#[test]
+fn downloading_a_model_also_installs_its_catalog_dependencies() {
+    let primary_weights = body_of(64 * 1024, 11);
+    let dep_weights = body_of(16 * 1024, 13);
+    let license = b"Apache License 2.0".to_vec();
+
+    let mut dependency = manifest_for(&dep_weights, &license, false, "Apache-2.0");
+    dependency.id = "silero-vad-onnx".to_string();
+    dependency.family = "silero".to_string();
+    dependency.files[0].path = "dep-model.gguf".to_string();
+    dependency.files[0].sources = vec![format!(
+        "https://huggingface.co/fixture/model/resolve/{PINNED}/dep-model.gguf"
+    )];
+    dependency.files[1].path = "DEP-LICENSE".to_string();
+    dependency.files[1].sources = vec![format!(
+        "https://huggingface.co/fixture/model/resolve/{PINNED}/DEP-LICENSE"
+    )];
+    dependency.entrypoint = "dep-model.gguf".to_string();
+    dependency.license.text_path = "DEP-LICENSE".to_string();
+    dependency.size_bytes = dependency.files.iter().map(|m| m.size_bytes).sum();
+    dependency.aggregate_sha256 =
+        Digest::of_hex(&aggregate_hex(&dependency.files)).expect("dep aggregate");
+    dependency.validate().expect("dependency validates");
+
+    let mut primary = manifest_for(&primary_weights, &license, false, "Apache-2.0");
+    primary.id = "whisper-turbo-ct2".to_string();
+    primary.family = "whisper".to_string();
+    primary.dependencies = vec![dependency.id.clone()];
+    primary.validate().expect("primary with dependency validates");
+
+    let server = Server::start(Action::serve(primary_weights.clone()));
+    routes(
+        &server,
+        &[
+            (weights_path(), primary_weights.clone()),
+            (license_path(), license.clone()),
+            (format!("/fixture/model/resolve/{PINNED}/dep-model.gguf"), dep_weights.clone()),
+            (format!("/fixture/model/resolve/{PINNED}/DEP-LICENSE"), license.clone()),
+        ],
+    );
+
+    let root = TempDir::new().expect("root");
+    let catalog = catalog_with(&[dependency.clone(), primary.clone()]);
+    let config = ManagerConfig::new(client(&server), Arc::new(NoStructureCheck))
+        .with_sink(Arc::new(CollectSink(Arc::new(Mutex::new(Vec::new())))))
+        .with_space(Arc::new(FixedSpace(u64::MAX / 2)))
+        .with_retry(short_retry());
+    let manager = ModelManager::new(root.path(), Arc::new(catalog), config).expect("manager");
+
+    let started = start(&manager, &primary, "asr-with-deps");
+    let _finished = wait_for(
+        &manager,
+        started.operation_id,
+        |snapshot| snapshot.phase == OperationPhase::Installed,
+        Duration::from_secs(30),
+    );
+
+    let dep_ops: Vec<_> = manager
+        .operations()
+        .into_iter()
+        .filter(|op| op.catalog_id.as_deref() == Some(dependency.id.as_str()))
+        .collect();
+    assert!(!dep_ops.is_empty(), "dependency download was queued");
+    for op in &dep_ops {
+        let dep_finished = wait_for(
+            &manager,
+            op.operation_id,
+            |snapshot| {
+                snapshot.phase == OperationPhase::Installed
+                    || snapshot.phase == OperationPhase::Failed
+            },
+            Duration::from_secs(30),
+        );
+        assert_eq!(dep_finished.phase, OperationPhase::Installed, "{:?}", dep_finished.error);
+    }
+
+    let installed_ids: Vec<_> = manager
+        .installed()
+        .into_iter()
+        .filter(|m| m.complete)
+        .map(|m| m.catalog_id)
+        .collect();
+    assert!(installed_ids.iter().any(|id| id == &primary.id), "{installed_ids:?}");
+    assert!(installed_ids.iter().any(|id| id == &dependency.id), "{installed_ids:?}");
 }

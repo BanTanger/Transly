@@ -1039,9 +1039,12 @@ export const contractsSchema: AnySchemaObject =   {
           },
           {
             "$ref": "#/$defs/WebLinkError"
+          },
+          {
+            "$ref": "#/$defs/RuntimeError"
           }
         ],
-        "description": "A classified capability failure's closed domain code.\n\nEach family names one pipeline's deterministic rejections: ``VL_*`` for video-link resolution and ``WEB_*`` for web-link URL validation. The variant fixes the `Job.error.domain` the code pairs with, so a code from one family can never be reported under the other domain."
+        "description": "A classified capability failure's closed domain code.\n\nEach family names one pipeline's deterministic rejections: ``VL_*`` for video-link resolution, ``WEB_*`` for web-link URL validation, and ``RT_*`` for runtime/ASR packaging pauses (ffmpeg, inference deps, model weights). The variant fixes the `Job.error.domain` the code pairs with, so a code from one family can never be reported under another domain."
       },
       "EffortLevel": {
         "enum": [
@@ -1632,7 +1635,8 @@ export const contractsSchema: AnySchemaObject =   {
       "ErrorDomain": {
         "enum": [
           "video_link",
-          "web_link"
+          "web_link",
+          "runtime"
         ],
         "type": "string"
       },
@@ -3982,6 +3986,24 @@ export const contractsSchema: AnySchemaObject =   {
         ],
         "type": "string"
       },
+      "RuntimeError": {
+        "description": "Runtime / ASR packaging pauses: missing external tools, inference runtimes, or catalog model weights. Distinct from ``VL_*`` / ``WEB_*`` so a missing ``ffprobe`` never reads as ``MODEL_UNAVAILABLE`` (#148/#149).",
+        "enum": [
+          "RT_MISSING_FFMPEG",
+          "RT_MISSING_FFPROBE",
+          "RT_MISSING_FASTER_WHISPER",
+          "RT_MISSING_SHERPA_ONNX",
+          "RT_MISSING_WHISPER_CLI",
+          "RT_MISSING_RUNTIME",
+          "RT_MISSING_SILERO_VAD_ONNX",
+          "RT_MISSING_SILERO_VAD_GGML",
+          "RT_MISSING_SENSEVOICE",
+          "RT_MISSING_WHISPER_TURBO_CT2",
+          "RT_MISSING_WHISPER_TURBO_GGML",
+          "RT_MISSING_MODEL"
+        ],
+        "type": "string"
+      },
       "Segment": {
         "additionalProperties": false,
         "properties": {
@@ -5811,7 +5833,7 @@ export const contractsSchema: AnySchemaObject =   {
                 "type": "null"
               }
             ],
-            "description": "An additive closed domain code (``VL_*`` for video links, ``WEB_*`` for web links) carried by a classified capability failure; ``null`` for pure transport faults."
+            "description": "An additive closed domain code (``VL_*`` / ``WEB_*`` / ``RT_*``) carried by a classified capability failure; ``null`` for pure transport faults."
           },
           "retryable": {
             "type": "boolean"

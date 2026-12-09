@@ -57,10 +57,16 @@ export interface ModelLicense {
   readonly declaration: "region_applicable" | "region_restricted" | "private_use" | null;
 }
 
+export type ModelRole = "translate" | "asr" | "ocr" | "detect" | "inpaint";
+
 export interface ModelEntry {
   readonly catalog_id: string;
   readonly asset_id: string | null;
   readonly name: string;
+  /** Catalog role; drives the capability checklist. */
+  readonly role: ModelRole;
+  /** Other catalog ids this entry needs before it can run. */
+  readonly dependencies: readonly string[];
   readonly size_bytes: number;
   readonly installed_bytes: number;
   /**
