@@ -89,7 +89,7 @@ export async function startHost(
   // Every click and the commands it runs share an activity id. The sink is a
   // fire-and-forget Tauri command: a failed write never changes the action.
   const activity = createActivityLog((event) => {
-    void invoke("log_ui_event", { event }).catch(() => {
+    void invokeCommand("log_ui_event", { event }).catch(() => {
       /* diagnostics are best effort */
     });
   }, windowLabel);
