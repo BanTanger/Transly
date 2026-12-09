@@ -23,7 +23,8 @@ use transly_core::{
     TranslationUsage, UnitOutput, UnitPayload, UnitSpec, VideoLinkError,
 };
 use transly_runtime::llm::{
-    LocalLlmRuntime, ProviderGate, TranslationRequest, TranslationSegment, MAX_SEGMENTS,
+    LlmError, LocalFailure, LocalLlmRuntime, Liveness, ProviderGate, TranslationRequest,
+    TranslationSegment, MAX_SEGMENTS,
 };
 use transly_runtime::engine::EngineSupervisor;
 use transly_core::Validate;
@@ -2736,6 +2737,13 @@ impl<'a> LocalRuntimeLease<'a> {
                 runtime: Some(runtime),
             });
         }
+        // A session for another model, or one a Job is using, owns the single
+        // GPU slot. Starting a second process would break the one-model rule.
+        if host.local_session_conflict(&profile.id) {
+            return Err(
+                JobFailure::from(LlmError::Local(LocalFailure::Busy)).at_stage(Stage::Translate),
+            );
+        }
         Ok(Self {
             host,
             profile_id: profile.id.clone(),
@@ -2747,11 +2755,16 @@ impl<'a> LocalRuntimeLease<'a> {
 
 impl Drop for LocalRuntimeLease<'_> {
     fn drop(&mut self) {
-        let Some(runtime) = self.runtime.take() else {
+        let Some(mut runtime) = self.runtime.take() else {
             return;
         };
         if self.from_host {
-            self.host.restore_local_runtime(&self.profile_id, runtime);
+            if runtime.probe() == Liveness::Crashed {
+                self.host
+                    .discard_crashed_local_runtime(&self.profile_id, runtime);
+            } else {
+                self.host.restore_local_runtime(&self.profile_id, runtime);
+            }
         } else {
             let mut runtime = runtime;
             let _ = runtime.stop();

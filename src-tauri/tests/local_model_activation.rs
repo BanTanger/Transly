@@ -101,7 +101,7 @@ fn host(root: &Path) -> UiHost {
 }
 
 #[test]
-fn an_installed_model_becomes_an_asset_and_a_selected_local_profile() {
+fn an_installed_model_is_reconciled_and_a_failed_start_keeps_the_selection() {
     let root = tempfile::tempdir().expect("root");
     let asset_id = installed_fixture(root.path());
     let ui = host(root.path());
@@ -118,30 +118,32 @@ fn an_installed_model_becomes_an_asset_and_a_selected_local_profile() {
     assert_eq!(row["asset_id"], asset_id);
     assert_eq!(row["loadable"], true);
 
-    // 2. `models_load` writes the local profile and selects it as default. The
-    //    package has no runtime here, so the launch itself is a typed failure.
-    let failure = invoke_checked(&ui, "models_load", Some(json!({ "asset_id": asset_id })))
-        .expect_err("no packaged llama-server in the test tree");
+    // 2. `models_load` starts the runtime before it changes the selection. The
+    //    package has no runtime here, so the launch is a typed failure and the
+    //    previous provider selection must survive untouched.
+    let failure = invoke_checked(
+        &ui,
+        "models_load",
+        Some(json!({ "asset_id": asset_id })),
+    )
+    .expect_err("no packaged llama-server in the test tree");
     // Missing executable is MODEL_UNAVAILABLE, not the old
     // `stage.local_runtime_missing`: the factory ran and named the missing
     // piece.
     assert_eq!(failure.code, ErrorCode::ModelUnavailable);
 
     let providers = invoke_checked(&ui, "provider_list", Some(json!({}))).expect("provider_list");
-    let profile = providers["items"]
-        .as_array()
-        .expect("profiles")
-        .iter()
-        .find(|profile| profile["kind"] == "local")
-        .expect("local profile");
-    assert_eq!(profile["protocol"], "llama-server");
-    assert_eq!(profile["model_ref"], asset_id);
-    assert_eq!(profile["runtime"]["ctx_size"], 16384);
-    assert_eq!(profile["runtime"]["backend"], "auto");
-    assert_eq!(providers["default_profile_id"], profile["id"]);
+    assert!(
+        !providers["items"]
+            .as_array()
+            .expect("profiles")
+            .iter()
+            .any(|profile| profile["kind"] == "local"),
+        "a failed start must not write a local profile"
+    );
 
-    // 3. The row now reports the configured local runtime as stopped, not as a
-    //    fake running state.
+    // 3. The row therefore reports no runtime, not a stopped one behind a
+    //    selected profile that does not exist.
     let list = invoke_checked(&ui, "models_list", Some(json!({}))).expect("models_list");
     let row = list["items"]
         .as_array()
@@ -149,7 +151,7 @@ fn an_installed_model_becomes_an_asset_and_a_selected_local_profile() {
         .iter()
         .find(|item| item["catalog_id"] == CATALOG_ID)
         .expect("installed row");
-    assert_eq!(row["runtime"]["state"], "stopped");
+    assert!(row["runtime"].is_null());
 
     // 4. Unload with nothing running is an honest no-op.
     let unloaded = invoke_checked(&ui, "models_unload", Some(json!({ "asset_id": asset_id })))

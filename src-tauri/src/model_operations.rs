@@ -528,7 +528,7 @@ pub fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, Api
         }
         "models_unload" => {
             let args = serde_json::from_value::<AssetArgs>(arguments).map_err(|_| invalid())?;
-            to_json(models_unload(host, args)?)
+            to_json(models_unload(host.db.as_ref(), host, args)?)
         }
         "models_get_operation" => {
             let args = serde_json::from_value::<OperationArgs>(arguments).map_err(|_| invalid())?;
@@ -678,6 +678,9 @@ pub fn models_list(
 /// `models_load`: make one installed GGUF the selected local provider and start
 /// its llama-server. The profile is created once per asset and reused after
 /// that, so a second click never grows a duplicate preset.
+///
+/// The default selection is written only after the process starts. A missing
+/// runtime or a busy session leaves the previously selected profile in place.
 pub fn models_load(
     operations: &ModelOperations,
     database: &Database,
@@ -711,9 +714,20 @@ pub fn models_load(
             false,
         )
     })?;
-    let profile = ensure_local_profile(database, &asset).map_err(model_error_to_api)?;
+    let (profile, changed) = resolve_local_profile(database, &asset).map_err(model_error_to_api)?;
     host.load_local_runtime(&profile, &asset)
         .map_err(|error| JobFailure::from(error).to_api())?;
+    let already_selected = local_default_id(database)
+        .map_err(model_error_to_api)?
+        .as_ref()
+        == Some(&profile.id);
+    if changed || !already_selected {
+        if let Err(error) = persist_local_profile(database, &profile) {
+            // Never leave a running process that the settings do not name.
+            let _ = host.unload_local_runtime();
+            return Err(model_error_to_api(error));
+        }
+    }
     Ok(ModelActivation {
         asset_id: Some(asset_id.as_str().to_owned()),
         profile_id: Some(profile.id.as_str().to_owned()),
@@ -721,11 +735,19 @@ pub fn models_load(
     })
 }
 
-/// `models_unload`: stop and reap the loaded model. A Job that holds it gets a
-/// typed busy failure instead of a process killed under an active request.
-pub fn models_unload(host: &Host, args: AssetArgs) -> Result<ModelActivation, ApiError> {
+/// `models_unload`: stop and reap the loaded model, then remove the generated
+/// local profile and clear its selection. A Job that still holds the runtime
+/// gets a typed busy failure instead of a process killed under a live request.
+/// Removing the generated profile is what lets the model be deleted afterward.
+pub fn models_unload(
+    database: &Database,
+    host: &Host,
+    args: AssetArgs,
+) -> Result<ModelActivation, ApiError> {
+    let uuid = parse_asset_id(&args.asset_id).map_err(model_error_to_api)?;
     host.unload_local_runtime()
         .map_err(|error| JobFailure::from(error).to_api())?;
+    unbind_local_profile(database, &uuid).map_err(model_error_to_api)?;
     Ok(ModelActivation {
         asset_id: Some(args.asset_id),
         profile_id: None,
@@ -740,11 +762,8 @@ pub struct ModelActivation {
     pub state: String,
 }
 
-/// Find or create the local provider for one verified GGUF asset and select it
-/// as the default. Runtime parameters are the §6 defaults this build ships:
-/// 16K context, q8_0 KV on both sides, all layers on the GPU when one exists.
-fn ensure_local_profile(database: &Database, asset: &Asset) -> Result<ProviderProfile, ModelError> {
-    let existing = database
+fn provider_profiles(database: &Database) -> Result<Vec<ProviderProfile>, ModelError> {
+    database
         .read(|connection| {
             let mut statement =
                 connection.prepare("SELECT id FROM provider_profile ORDER BY id")?;
@@ -761,31 +780,60 @@ fn ensure_local_profile(database: &Database, asset: &Asset) -> Result<ProviderPr
             }
             Ok(profiles)
         })
-        .map_err(|error| ModelError::Worker(format!("provider profiles: {error}")))?;
-    let existing = existing.into_iter().find(|profile| {
+        .map_err(|error| ModelError::Worker(format!("provider profiles: {error}")))
+}
+
+fn local_default_id(database: &Database) -> Result<Option<Id>, ModelError> {
+    Ok(database
+        .get_settings()
+        .map_err(|error| ModelError::Worker(format!("settings: {error}")))?
+        .and_then(|record| record.default_provider_profile_id))
+}
+
+/// Find or build the local provider for one verified GGUF asset. `changed` is
+/// true when the profile is new or was disabled, so the caller knows a write is
+/// still required after a successful start.
+fn resolve_local_profile(
+    database: &Database,
+    asset: &Asset,
+) -> Result<(ProviderProfile, bool), ModelError> {
+    let existing = provider_profiles(database)?.into_iter().find(|profile| {
         profile.kind == ProviderKind::Local && profile.model_ref.as_ref() == Some(&asset.id)
     });
     let now = crate::jobs::util::now();
-    let profile = match existing {
+    match existing {
         Some(mut profile) => {
+            let changed = !profile.enabled;
             profile.enabled = true;
-            profile.updated_at = now.clone();
-            profile
+            profile.updated_at = now;
+            Ok((profile, changed))
         }
-        None => local_profile(asset, crate::jobs::util::new_id(), now.clone())?,
-    };
+        None => Ok((
+            local_profile(asset, crate::jobs::util::new_id(), now)?,
+            true,
+        )),
+    }
+}
+
+fn persist_local_profile(database: &Database, profile: &ProviderProfile) -> Result<(), ModelError> {
     let select = profile.clone();
+    let now = crate::jobs::util::now();
     database
         .write(move |tx| {
-            let previous = tx.provider_profile(&select.id)?;
-            let replacing = previous.is_some();
-            if replacing {
-                tx.connection().execute(
-                    "DELETE FROM provider_profile WHERE id = ?1",
-                    [select.id.as_str()],
-                )?;
+            // Re-loading an enabled profile must not delete and re-insert it:
+            // Job history points at this id. Only a disabled row needs the
+            // replace, and a missing one needs the insert.
+            match tx.provider_profile(&select.id)? {
+                Some(previous) if previous.enabled => {}
+                Some(_) => {
+                    tx.connection().execute(
+                        "DELETE FROM provider_profile WHERE id = ?1",
+                        [select.id.as_str()],
+                    )?;
+                    tx.insert_provider_profile(&select)?;
+                }
+                None => tx.insert_provider_profile(&select)?,
             }
-            tx.insert_provider_profile(&select)?;
             let current = transly_store::fetch::settings(tx.connection())?;
             let (revision, value) = match current {
                 Some(record) => (record.revision + 1, record.value),
@@ -794,8 +842,56 @@ fn ensure_local_profile(database: &Database, asset: &Asset) -> Result<ProviderPr
             tx.write_settings(revision, Some(&select.id), &value, &now)?;
             Ok(())
         })
-        .map_err(|error| ModelError::Worker(format!("local profile write: {error}")))?;
-    Ok(profile)
+        .map_err(|error| ModelError::Worker(format!("local profile write: {error}")))
+}
+
+/// Delete the generated local profile for one asset and clear every settings
+/// slot that named it, so `models_remove` no longer reports `MODEL_IN_USE`.
+fn unbind_local_profile(database: &Database, asset_id: &Uuid) -> Result<(), ModelError> {
+    let asset_id = Id::try_from(asset_id.to_string())
+        .map_err(|_| ModelError::Worker("asset id is not UUIDv7".to_owned()))?;
+    let Some(profile) = provider_profiles(database)?.into_iter().find(|profile| {
+        profile.kind == ProviderKind::Local && profile.model_ref.as_ref() == Some(&asset_id)
+    }) else {
+        return Ok(());
+    };
+    let removed = profile.id.clone();
+    let now = crate::jobs::util::now();
+    database
+        .write(move |tx| {
+            tx.connection()
+                .execute("DELETE FROM provider_profile WHERE id = ?1", [removed.as_str()])?;
+            let current = transly_store::fetch::settings(tx.connection())?;
+            let (revision, mut value) = match current {
+                Some(record) => (record.revision + 1, record.value),
+                None => return Ok(()),
+            };
+            if value.quality_overrides.fast.as_ref() == Some(&removed) {
+                value.quality_overrides.fast = None;
+            }
+            if value.quality_overrides.standard.as_ref() == Some(&removed) {
+                value.quality_overrides.standard = None;
+            }
+            if value.quality_overrides.refined.as_ref() == Some(&removed) {
+                value.quality_overrides.refined = None;
+            }
+            let default = tx
+                .connection()
+                .query_row(
+                    "SELECT default_provider_profile_id FROM settings WHERE id = 1",
+                    [],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .ok()
+                .flatten();
+            let keep = default
+                .as_deref()
+                .filter(|id| *id != removed.as_str())
+                .and_then(|id| Id::try_from(id.to_owned()).ok());
+            tx.write_settings(revision, keep.as_ref(), &value, &now)?;
+            Ok(())
+        })
+        .map_err(|error| ModelError::Worker(format!("local profile unbind: {error}")))
 }
 
 fn local_profile(asset: &Asset, id: Id, now: Time) -> Result<ProviderProfile, ModelError> {
@@ -1883,6 +1979,85 @@ mod tests {
         std::fs::create_dir_all(&data_root).expect("data root");
         let db = Database::open(&data_root).expect("store");
         (dir, operations, db)
+    }
+
+    fn local_asset() -> Asset {
+        let id = Id::try_from("01a259d4-bff4-7050-be4f-f3bf06ba8683".to_owned()).expect("id");
+        Asset {
+            id: id.clone(),
+            document_id: None,
+            job_id: None,
+            parent_asset_id: None,
+            kind: AssetKind::Model,
+            retention: Retention::Persistent,
+            relative_path: format!("models/installed/{id}/manifest.json"),
+            sha256: Some(Digest::of_hex(&"0".repeat(64)).expect("digest")),
+            mime_type: "application/octet-stream".to_owned(),
+            byte_size: 1,
+            page_index: None,
+            width_px: None,
+            height_px: None,
+            duration_ms: None,
+            metadata: AssetMetadata {
+                coordinate_space: None,
+                derivation: None,
+                translation_ids: Vec::new(),
+                model: Some(ModelMetadata {
+                    catalog_id: Label::try_from("qwen3-4b-q4_k_m".to_owned()).expect("catalog"),
+                    format: ModelFormat::Gguf,
+                    role: ModelRole::Translate,
+                    verified: true,
+                    manifest_hash: Digest::of_hex(&"0".repeat(64)).expect("digest"),
+                    files: vec![ModelFile {
+                        path: "model.gguf".to_owned(),
+                        sha256: Digest::of_hex(&"0".repeat(64)).expect("digest"),
+                        byte_size: 1,
+                    }],
+                }),
+            },
+            created_at: Time::try_from("2026-12-09T00:00:00.000Z".to_owned()).expect("time"),
+        }
+    }
+
+    #[test]
+    fn a_local_profile_is_selected_once_and_its_unbind_clears_every_slot() {
+        let (_dir, _operations, db) = operations_and_db();
+        let asset = local_asset();
+        let stored = asset.clone();
+        db.write(move |tx| tx.insert_asset(&stored))
+            .expect("asset row");
+        let (profile, changed) = resolve_local_profile(&db, &asset).expect("resolve");
+        assert!(changed);
+        assert_eq!(profile.kind, ProviderKind::Local);
+        assert_eq!(profile.protocol, Protocol::LlamaServer);
+        assert_eq!(profile.runtime.as_ref().expect("runtime").ctx_size, 16_384);
+        persist_local_profile(&db, &profile).expect("persist");
+        let settings = db.get_settings().expect("settings").expect("record");
+        assert_eq!(settings.default_provider_profile_id, Some(profile.id.clone()));
+
+        let (again, changed) = resolve_local_profile(&db, &asset).expect("resolve again");
+        assert!(!changed);
+        assert_eq!(again.id, profile.id);
+
+        let mut value = settings.value;
+        value.quality_overrides.standard = Some(profile.id.clone());
+        db.write_settings(
+            settings.revision + 1,
+            Some(profile.id.clone()),
+            value,
+            crate::jobs::util::now(),
+        )
+        .expect("quality override");
+
+        unbind_local_profile(&db, &Uuid::parse_str(asset.id.as_str()).expect("uuid"))
+            .expect("unbind");
+        assert!(!provider_profiles(&db)
+            .expect("profiles")
+            .iter()
+            .any(|profile| profile.kind == ProviderKind::Local));
+        let settings = db.get_settings().expect("settings").expect("record");
+        assert_eq!(settings.default_provider_profile_id, None);
+        assert_eq!(settings.value.quality_overrides.standard, None);
     }
 
     #[test]

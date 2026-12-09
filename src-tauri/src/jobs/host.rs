@@ -560,6 +560,46 @@ impl Host {
         Some(runtime)
     }
 
+    /// True when a session exists that this profile may not use: another model,
+    /// a Job holding it, or a slot whose runtime was taken. The worker must not
+    /// start a second llama-server in that state.
+    pub(crate) fn local_session_conflict(&self, profile_id: &Id) -> bool {
+        let slot = self
+            .local_session
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        slot.as_ref()
+            .is_some_and(|session| session.busy || &session.profile_id != profile_id)
+    }
+
+    /// A Job's runtime stopped answering. Drop the session, reap the process,
+    /// and charge one ordinary failure to the model's rolling budget so the next
+    /// load backs off instead of reusing a dead object.
+    pub(crate) fn discard_crashed_local_runtime(
+        &self,
+        profile_id: &Id,
+        mut runtime: LocalLlmRuntime,
+    ) {
+        let mut slot = self
+            .local_session
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let session = match slot.as_ref() {
+            Some(session) if &session.profile_id == profile_id => slot.take(),
+            _ => None,
+        };
+        let _ = runtime.stop();
+        let Some(session) = session else {
+            return;
+        };
+        let now = self.local_clock.now();
+        let mut budget = self
+            .local_restarts
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        budget.record_failure(&session.catalog_id, now, FailureClass::Ordinary);
+    }
+
     /// Put a Job's runtime back. A stop that raced the unload discards it here
     /// rather than leaking a process.
     pub(crate) fn restore_local_runtime(&self, profile_id: &Id, runtime: LocalLlmRuntime) {

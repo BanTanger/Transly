@@ -157,8 +157,9 @@ pub(crate) fn auth_headers(
         }
         AuthStyle::QueryKey => {
             // The adapter that owns a query-key protocol puts the secret in its
-            // URL; a header-only caller has no way to carry it.
-            credential.ok_or(LlmError::MissingCredential)?;
+            // URL. Reaching this header-only helper means the key would be
+            // dropped, so refuse instead of sending an unauthenticated request.
+            return Err(LlmError::UnsupportedCapability("query-key auth"));
         }
     }
     if profile.protocol == Protocol::AnthropicMessages {

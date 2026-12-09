@@ -14,7 +14,7 @@
 
 use serde_json::{json, Value};
 use transly_core::{
-    EffortLevel, Protocol, ProvenanceKind, ProviderProfile, TranslationParameters,
+    AuthStyle, EffortLevel, Protocol, ProvenanceKind, ProviderProfile, TranslationParameters,
     TranslationUsage,
 };
 use url::Url;
@@ -58,8 +58,8 @@ pub(crate) fn translate(
 
     let (url, headers, body) = match profile.protocol {
         Protocol::OpenaiChat => {
-            let url = chat_completions_url(base)?;
-            let headers = auth_headers(profile, credential)?;
+            let (url, headers) =
+                chat_url_and_headers(profile, credential, chat_completions_url(base)?)?;
             let body = json!({
                 "model": &model,
                 "messages": [
@@ -74,8 +74,8 @@ pub(crate) fn translate(
             (url, headers, body)
         }
         Protocol::OpenaiResponses => {
-            let url = responses_url(base)?;
-            let headers = auth_headers(profile, credential)?;
+            let (url, headers) =
+                chat_url_and_headers(profile, credential, responses_url(base)?)?;
             let body = json!({
                 "model": &model,
                 "instructions": rendered.system,
@@ -207,15 +207,45 @@ fn gemini_request(
         format!("{base}/models/{model}:generateContent")
     };
     let mut url = validated_url(full)?;
-    let mut headers = auth_headers(profile, credential)?;
-    if profile.auth_style == transly_core::AuthStyle::QueryKey {
-        let secret = credential.ok_or(LlmError::MissingCredential)?;
+    let secret = credential.ok_or(LlmError::MissingCredential)?;
+    let mut headers = base_headers(profile)?;
+    if profile.auth_style == AuthStyle::QueryKey {
         url.query_pairs_mut().append_pair("key", secret.secret());
-    } else if profile.auth_style == transly_core::AuthStyle::None {
-        let secret = credential.ok_or(LlmError::MissingCredential)?;
+    } else {
+        // Gemini reads its key from `x-goog-api-key`, never from an
+        // Authorization or x-api-key header. The style dropdown offers those,
+        // so the protocol ignores them here instead of sending a key Gemini
+        // would discard.
         headers.push(("x-goog-api-key", secret.secret().to_owned()));
     }
     Ok((url, headers))
+}
+
+/// An OpenAI-shaped endpoint carries the key either as a header or, for a
+/// gateway that asks for it, as `?key=`. Never silently drop it.
+fn chat_url_and_headers(
+    profile: &ProviderProfile,
+    credential: Option<&ProviderCredential>,
+    mut url: Url,
+) -> Result<(Url, Vec<(&'static str, String)>), LlmError> {
+    if profile.auth_style == AuthStyle::QueryKey {
+        let secret = credential.ok_or(LlmError::MissingCredential)?;
+        url.query_pairs_mut().append_pair("key", secret.secret());
+        return Ok((url, base_headers(profile)?));
+    }
+    let headers = auth_headers(profile, credential)?;
+    Ok((url, headers))
+}
+
+fn base_headers(profile: &ProviderProfile) -> Result<Vec<(&'static str, String)>, LlmError> {
+    let mut headers = vec![("content-type", "application/json".to_owned())];
+    if let Some(referer) = &profile.headers.http_referer {
+        crate::llm::provider::push_header(&mut headers, "http-referer", referer)?;
+    }
+    if let Some(title) = &profile.headers.x_title {
+        crate::llm::provider::push_header(&mut headers, "x-title", title)?;
+    }
+    Ok(headers)
 }
 
 fn origin_only(base: &str) -> bool {
@@ -396,6 +426,37 @@ mod tests {
             .path(),
             "/v1beta/models/m:generateContent"
         );
+    }
+
+    #[test]
+    fn query_key_is_not_dropped_for_openai_and_gemini_ignores_foreign_header_styles() {
+        let credential = ProviderCredential::new("secret".to_owned());
+        let mut openai = gemini_profile("http://127.0.0.1:1234/v1");
+        openai.protocol = Protocol::OpenaiChat;
+        openai.auth_style = AuthStyle::QueryKey;
+        let (url, headers) = chat_url_and_headers(
+            &openai,
+            Some(&credential),
+            chat_completions_url("http://127.0.0.1:1234/v1").unwrap(),
+        )
+        .unwrap();
+        assert!(url.as_str().ends_with("/chat/completions?key=secret"));
+        assert!(!headers.iter().any(|(name, _)| *name == "authorization"));
+
+        let mut gemini = gemini_profile("https://example.com/v1beta");
+        gemini.auth_style = AuthStyle::XApiKey;
+        let (url, headers) = gemini_request(
+            &gemini,
+            Some(&credential),
+            "https://example.com/v1beta",
+            "gemini-2.0-flash",
+        )
+        .unwrap();
+        assert!(!url.as_str().contains("key="));
+        assert!(headers
+            .iter()
+            .any(|(name, value)| *name == "x-goog-api-key" && value == "secret"));
+        assert!(!headers.iter().any(|(name, _)| *name == "x-api-key"));
     }
 
     #[test]
