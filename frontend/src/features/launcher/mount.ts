@@ -26,6 +26,8 @@ import { linkTargetOf } from "../../app/link-target";
 import type { OverlaySpec } from "../../app/launcher-overlays";
 import type { JobProjection } from "../../app/store/job-projection";
 import { applyJobEvent, projectJobSnapshot } from "../../app/store/job-projection";
+import type { JobClock } from "../../app/job-progress";
+import { elapsedLabel, formatProgress, stepLabel } from "../../app/job-progress";
 import { DocumentStore } from "../../app/store/document-store";
 import { newId } from "../../ipc/ids";
 import { IpcCallError, unwrap } from "../../ipc/envelope";
@@ -317,11 +319,6 @@ function icon(name: IconName, size = 16): SVGSVGElement {
   const host = document.createElement("span");
   host.innerHTML = `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
   return host.firstElementChild as SVGSVGElement;
-}
-
-function formatProgress(progress: JobProjection["progress"]): string {
-  const total = progress.total;
-  return total === null ? String(progress.completed) : `${progress.completed}/${total}`;
 }
 
 function errorLabel(error: JobError): string {
@@ -693,11 +690,19 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const jobHead = element("div", "launcher-job-head");
   const jobStateLabel = element("span", "launcher-job-state");
   jobStateLabel.setAttribute("data-testid", "job-state");
+  const jobStep = element("span", "launcher-job-step");
+  jobStep.setAttribute("data-testid", "job-step");
   const jobStage = element("span", "launcher-job-stage");
   jobStage.setAttribute("data-testid", "job-stage");
   const jobProgress = element("span", "launcher-job-count");
   jobProgress.setAttribute("data-testid", "job-progress");
-  jobHead.append(jobStateLabel, jobStage, jobProgress);
+  jobHead.append(jobStateLabel, jobStep, jobStage, jobProgress);
+  // The one line that moves without an event: a local interval repaints this
+  // text node alone. `role="timer"` is a live region with `aria-live="off"`, so
+  // a per-second tick never interrupts a screen reader.
+  const jobElapsed = element("p", "launcher-job-elapsed");
+  jobElapsed.setAttribute("data-testid", "job-elapsed");
+  jobElapsed.setAttribute("role", "timer");
   const jobBar = element("div", "launcher-job-bar");
   jobBar.setAttribute("role", "progressbar");
   jobBar.setAttribute("aria-valuemin", "0");
@@ -714,7 +719,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const cancelButton = element("button", "launcher-ghost", "暂停");
   cancelButton.type = "button";
   cancelButton.setAttribute("data-testid", "job-cancel");
-  jobCard.append(jobHead, jobBar, jobError, jobErrorDetail, cancelButton);
+  jobCard.append(jobHead, jobElapsed, jobBar, jobError, jobErrorDetail, cancelButton);
 
   const documentRoot = element("div", "launcher-document");
   documentRoot.hidden = true;
@@ -1120,6 +1125,15 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   function isTerminal(state: JobState): boolean {
     return state === "succeeded" || state === "failed" || state === "cancelled";
+  }
+
+  /** A terminal Job freezes its elapsed line; a live one keeps counting. */
+  function clockOf(projection: JobProjection): JobClock {
+    return {
+      createdAt: projection.createdAt,
+      updatedAt: projection.updatedAt,
+      terminal: isTerminal(effectiveState(projection.state)),
+    };
   }
 
   /** Any overlay above the home surface hides the composer behind it. */
@@ -1543,8 +1557,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       const state = effectiveState(projection.state);
       jobCard.dataset["state"] = state;
       jobStateLabel.textContent = STATE_LABELS[state] ?? state;
+      jobStep.textContent = stepLabel(projection.pipeline, projection.stage);
       jobStage.textContent = STAGE_LABELS[projection.stage] ?? projection.stage;
       jobProgress.textContent = formatProgress(projection.progress);
+      jobElapsed.textContent = elapsedLabel(clockOf(projection), Date.now());
       cancelButton.hidden = isTerminal(state);
       if (state === "failed") {
         const error = projection.error;
@@ -1644,6 +1660,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobErrorOpen = false;
     jobErrorDetail.hidden = true;
     jobBar.hidden = true;
+    jobStep.textContent = "";
+    jobElapsed.textContent = "";
     cancelButton.disabled = false;
   }
 
@@ -1730,8 +1748,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     const message = errorText(error);
     jobCard.dataset["state"] = "failed";
     jobStateLabel.textContent = STATE_LABELS.failed;
+    jobStep.textContent = "";
     jobStage.textContent = "";
     jobProgress.textContent = "";
+    jobElapsed.textContent = "";
     jobBar.hidden = true;
     jobError.hidden = false;
     jobError.textContent = `失败：${message}`;
@@ -3133,6 +3153,19 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (currentSettings !== null) currentSettings = { ...currentSettings, theme };
   });
   disposers.push(stopThemeWatch);
+
+  // The elapsed line is the one thing that advances without an event. One
+  // local interval repaints only that text node: it never re-renders the card,
+  // never reads the store, and stops at a terminal state (where the line is
+  // frozen at `updated_at - created_at`).
+  const elapsedTimer = window.setInterval(() => {
+    if (disposed || jobProjection === null || center !== "job") return;
+    const clock = clockOf(jobProjection);
+    if (clock.terminal) return;
+    const next = elapsedLabel(clock, Date.now());
+    if (next !== "" && jobElapsed.textContent !== next) jobElapsed.textContent = next;
+  }, 1000);
+  disposers.push(() => window.clearInterval(elapsedTimer));
 
   // The canonical list is polled in both views; it only repaints the lists and
   // never restarts the selected Job store. The active Job still repaints from

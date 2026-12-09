@@ -9,6 +9,8 @@
  */
 
 import { messageText } from "../../app/messages";
+import type { JobClock } from "../../app/job-progress";
+import { elapsedLabel, formatProgress, stepLabel } from "../../app/job-progress";
 
 export type QuickSurfacePhase =
   | "idle"
@@ -35,6 +37,11 @@ export interface QuickSurfaceProgress {
   readonly stage: string;
   readonly completed: number;
   readonly total: number | null;
+  readonly unit: string;
+  /** The Job's pipeline and start time; both come from a snapshot, never an event. */
+  readonly pipeline: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
 }
 
 export interface QuickSurfaceView {
@@ -145,15 +152,22 @@ export function remedyFor(error: QuickSurfaceError | null): Remedy | null {
     : null;
 }
 
+const TERMINAL_JOB_STATES: ReadonlySet<string> = new Set<string>(["succeeded", "failed", "cancelled"]);
+
+/**
+ * The same information set as the launcher card: state, pipeline step, stage
+ * and count. Elapsed time follows in its own node so the timer can advance it
+ * without repainting this line.
+ */
 function progressLabel(progress: QuickSurfaceProgress | null): string {
   if (progress === null) return "";
-  const stage = STAGE_LABELS[progress.stage] ?? progress.stage;
-  const state = STATE_LABELS[progress.state] ?? progress.state;
-  const count =
-    progress.total === null
-      ? String(progress.completed)
-      : `${progress.completed}/${progress.total}`;
-  return `${state} · ${stage} · ${count}`;
+  const parts = [
+    STATE_LABELS[progress.state] ?? progress.state,
+    stepLabel(progress.pipeline, progress.stage),
+    STAGE_LABELS[progress.stage] ?? progress.stage,
+    formatProgress(progress),
+  ];
+  return parts.filter((part) => part !== "").join(" · ");
 }
 
 export function mountQuickResult(options: {
@@ -190,6 +204,11 @@ export function mountQuickResult(options: {
   progressLine.className = "quick-result-progress";
   progressLine.setAttribute("data-testid", "quick-result-progress");
   progressLine.hidden = true;
+  const progressSummary = document.createElement("span");
+  const progressElapsed = document.createElement("span");
+  progressElapsed.setAttribute("data-testid", "quick-result-elapsed");
+  progressElapsed.setAttribute("role", "timer");
+  progressLine.append(progressSummary, progressElapsed);
 
   const errorBlock = document.createElement("section");
   errorBlock.className = "quick-result-error";
@@ -288,6 +307,18 @@ export function mountQuickResult(options: {
   const dispose = bindThemeSelector(surface);
   root.append(surface);
 
+  let summaryText = "";
+  let clock: JobClock | null = null;
+
+  /** The timer writes this one span; the rest of the surface is untouched. */
+  function paintElapsed(): void {
+    const elapsed = clock === null ? "" : elapsedLabel(clock, Date.now());
+    const next = elapsed === "" ? "" : summaryText === "" ? elapsed : ` · ${elapsed}`;
+    if (progressElapsed.textContent !== next) progressElapsed.textContent = next;
+  }
+
+  const elapsedTimer = window.setInterval(paintElapsed, 1000);
+
   function update(view: QuickSurfaceView): void {
     surface.dataset["phase"] = view.phase;
     surface.dataset["cancelled"] = String(view.cancelled);
@@ -295,8 +326,20 @@ export function mountQuickResult(options: {
     phaseLabel.dataset["phase"] = view.phase;
 
     const progress = progressLabel(view.progress);
-    progressLine.hidden = progress === "" || view.phase === "succeeded" || view.phase === "cancelled";
-    progressLine.textContent = progress;
+    const hideProgress =
+      progress === "" || view.phase === "succeeded" || view.phase === "cancelled";
+    progressLine.hidden = hideProgress;
+    summaryText = hideProgress ? "" : progress;
+    progressSummary.textContent = summaryText;
+    clock =
+      hideProgress || view.progress === null
+        ? null
+        : {
+            createdAt: view.progress.createdAt,
+            updatedAt: view.progress.updatedAt,
+            terminal: TERMINAL_JOB_STATES.has(view.progress.state),
+          };
+    paintElapsed();
 
     const remedy = remedyFor(view.error);
     errorBlock.hidden = view.error === null;
@@ -349,6 +392,7 @@ export function mountQuickResult(options: {
   }
 
   function destroy(): void {
+    window.clearInterval(elapsedTimer);
     dispose();
     root.textContent = "";
   }

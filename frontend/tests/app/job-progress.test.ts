@@ -1,0 +1,120 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  elapsedLabel,
+  formatElapsed,
+  formatProgress,
+  pipelineStep,
+  stepLabel,
+} from "../../src/app/job-progress";
+
+const CREATED_AT = "2026-12-04T00:00:00.000Z";
+
+function at(seconds: number): number {
+  return Date.parse(CREATED_AT) + seconds * 1000;
+}
+
+describe("elapsed time", () => {
+  it("formats m:ss under an hour and h:mm:ss at or above it", () => {
+    expect(formatElapsed(0)).toBe("00:00");
+    expect(formatElapsed(59_000)).toBe("00:59");
+    expect(formatElapsed(60_000)).toBe("01:00");
+    expect(formatElapsed(3_599_000)).toBe("59:59");
+    expect(formatElapsed(3_600_000)).toBe("1:00:00");
+    // Never negative, even if the host clock steps back.
+    expect(formatElapsed(-5_000)).toBe("00:00");
+  });
+
+  it("advances while the Job is live and freezes once it is terminal", () => {
+    const live = { createdAt: CREATED_AT, updatedAt: new Date(at(130)).toISOString(), terminal: false };
+    expect(elapsedLabel(live, at(134))).toBe("已用 02:14");
+
+    // A terminal Job stops at updated_at - created_at, whatever the clock says.
+    const terminal = {
+      createdAt: CREATED_AT,
+      updatedAt: new Date(at(134)).toISOString(),
+      terminal: true,
+    };
+    expect(elapsedLabel(terminal, at(900))).toBe("已用 02:14");
+  });
+
+  it("says so when a live Job has shown no event for a minute", () => {
+    const quiet = {
+      createdAt: CREATED_AT,
+      updatedAt: new Date(at(10)).toISOString(),
+      terminal: false,
+    };
+    // Exactly 60s without an event is still fine; the hint starts after it.
+    expect(elapsedLabel(quiet, at(70))).toBe("已用 01:10");
+    expect(elapsedLabel(quiet, at(71))).toBe("已用 01:11 · 60 秒无新事件");
+    // A terminal Job never claims to be waiting on a worker.
+    expect(elapsedLabel({ ...quiet, terminal: true }, at(71))).toBe("已用 00:10");
+  });
+
+  it("shows nothing rather than a made-up duration for an unparsable start", () => {
+    expect(elapsedLabel({ createdAt: "", updatedAt: CREATED_AT, terminal: false }, at(5))).toBe("");
+  });
+});
+
+describe("progress count", () => {
+  it("appends the unit so 128/640 reads as segments or pages", () => {
+    expect(formatProgress({ completed: 128, total: 640, unit: "segment" })).toBe("128/640 段");
+    expect(formatProgress({ completed: 3, total: 12, unit: "page" })).toBe("3/12 页");
+    expect(formatProgress({ completed: 512, total: 4096, unit: "byte" })).toBe("512/4096 字节");
+    expect(formatProgress({ completed: 900, total: 2_500, unit: "millisecond" })).toBe(
+      "900/2500 毫秒",
+    );
+    expect(formatProgress({ completed: 2, total: 8, unit: "step" })).toBe("2/8 步");
+  });
+
+  it("keeps the count and drops the suffix for an unknown unit or a missing total", () => {
+    expect(formatProgress({ completed: 5, total: 9, unit: "widget" })).toBe("5/9");
+    expect(formatProgress({ completed: 5, total: null, unit: "segment" })).toBe("5 段");
+  });
+});
+
+describe("pipeline step", () => {
+  it("counts the current stage as in progress on a single-path pipeline", () => {
+    // audio: ingest, vad, transcribe, segment, ...
+    expect(pipelineStep("audio", "ingest")).toEqual({ index: 1, total: 9 });
+    expect(pipelineStep("audio", "segment")).toEqual({ index: 4, total: 9 });
+    expect(pipelineStep("audio", "cleanup")).toEqual({ index: 9, total: 9 });
+    expect(stepLabel("subtitle", "translate")).toBe("第 5/8 步");
+  });
+
+  it("picks the shortest legal path that contains the stage", () => {
+    // capture has seven paths containing `ocr`; the shortest is
+    // capture_input → detect_text → ocr → segment, so it is 3 of 8.
+    expect(pipelineStep("capture", "ocr")).toEqual({ index: 3, total: 8 });
+    // `translate` sits at 4 of 6 on the shortest capture path.
+    expect(pipelineStep("capture", "translate")).toEqual({ index: 4, total: 6 });
+    // video_link: the shortest path with `segment` is the bitmap-subtitle one
+    // (9 stages), even though earlier paths also contain it.
+    expect(pipelineStep("video_link", "segment")).toEqual({ index: 4, total: 9 });
+  });
+
+  it("breaks a shortest-path tie by stagePaths order", () => {
+    // video_link keeps two 10-stage paths for `vad` (download_audio and
+    // extract_audio). The earlier one in stagePaths wins, and here both agree
+    // on the position; the rule matters when they would not.
+    const paths = [
+      "probe_media download_audio vad transcribe segment screen_keywords translate reflow_subtitles export cleanup".split(
+        " ",
+      ),
+      "probe_media extract_audio vad transcribe segment screen_keywords translate reflow_subtitles export cleanup".split(
+        " ",
+      ),
+    ];
+    const positions = paths.map((path) => ({ index: path.indexOf("vad") + 1, total: path.length }));
+    expect(positions[0]).toEqual(positions[1]);
+    expect(pipelineStep("video_link", "vad")).toEqual(positions[0]);
+  });
+
+  it("degrades a stage on no legal path to no step at all", () => {
+    // subtitle never runs a hard-subtitle OCR stage.
+    expect(pipelineStep("subtitle", "ocr_hardsub")).toBeNull();
+    expect(stepLabel("subtitle", "ocr_hardsub")).toBe("");
+    // A pipeline this build does not know is not a 0/0 claim either.
+    expect(pipelineStep("plugin_pipeline", "translate")).toBeNull();
+  });
+});

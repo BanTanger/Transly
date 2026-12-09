@@ -12,8 +12,9 @@ import { createIpc } from "../../src/ipc/adapter";
 import { createSourceClient } from "../../src/ipc/source-client";
 import type { UpdateClient } from "../../src/ipc/update-client";
 import { ok } from "../../src/ipc/envelope";
-import { FakeTransport } from "../ipc/fake-transport";
+import { FakeTransport, settle } from "../ipc/fake-transport";
 import {
+  CREATED_AT,
   DOCUMENT_ID,
   JOB_ID,
   makeDocumentSummary,
@@ -405,13 +406,13 @@ describe("launcher surface", () => {
 
     // The snapshot (0/1200) painted the progress row.
     const progress = query<HTMLElement>(root, '[data-testid="job-progress"]');
-    expect(progress.textContent).toBe("0/1200");
+    expect(progress.textContent).toBe("0/1200 段");
 
     // A progress event advances the projection and the card in one frame.
     transport.latestChannel.emit(
       makeJobEvent({ event_seq: 11, progress: { completed: 12, total: 1200, unit: "segment" } }),
     );
-    await expect.poll(() => progress.textContent).toBe("12/1200");
+    await expect.poll(() => progress.textContent).toBe("12/1200 段");
     await expect
       .poll(() => transport.calls.some((call) => call.command === "desktop_ack"))
       .toBe(true);
@@ -506,6 +507,80 @@ describe("launcher surface", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }));
     expect(transport.commands()).not.toContain("create_text_job");
     unmount();
+  });
+
+  it("shows the pipeline step and the unit beside the stage", async () => {
+    const { transport, root, unmount } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () =>
+        ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+      );
+      scriptReadHandlers(t);
+    });
+
+    query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "こんにちは";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    await expect
+      .poll(() => query<HTMLElement>(root, '[data-testid="job-card"]').dataset["state"])
+      .toBe("running");
+
+    // subtitle: ingest, parse_subtitle, segment, screen_keywords, translate, ...
+    expect(query<HTMLElement>(root, '[data-testid="job-step"]').textContent).toBe("第 5/8 步");
+    expect(query<HTMLElement>(root, '[data-testid="job-stage"]').textContent).toBe("翻译中");
+    expect(query<HTMLElement>(root, '[data-testid="job-progress"]').textContent).toBe("0/1200 段");
+
+    // A progress event keeps the step and moves only the count.
+    transport.latestChannel.emit(makeJobEvent({ event_seq: 11 }));
+    await expect
+      .poll(() => query<HTMLElement>(root, '[data-testid="job-progress"]').textContent)
+      .toBe("1/1200 段");
+    expect(query<HTMLElement>(root, '[data-testid="job-step"]').textContent).toBe("第 5/8 步");
+    unmount();
+  });
+
+  it("advances the elapsed line on a local timer without re-rendering the card", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      vi.setSystemTime(new Date(CREATED_AT));
+      const { transport, root, unmount } = mount((t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+        t.on("create_text_job", () =>
+          ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+        );
+        scriptReadHandlers(t);
+      });
+      await settle();
+
+      query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "こんにちは";
+      query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+
+      const card = query<HTMLElement>(root, '[data-testid="job-card"]');
+      await expect.poll(() => card.dataset["state"]).toBe("running");
+      const elapsed = query<HTMLElement>(root, '[data-testid="job-elapsed"]');
+      const progress = query<HTMLElement>(root, '[data-testid="job-progress"]');
+      const head = query<HTMLElement>(root, ".launcher-job-head");
+      // A node no render creates; a full card redraw would drop it.
+      const sentinel = document.createElement("i");
+      card.append(sentinel);
+      expect(elapsed.textContent).toBe("已用 00:00");
+
+      // No event arrives: only the local tick moves the clock.
+      vi.advanceTimersByTime(3_000);
+      expect(elapsed.textContent).toBe("已用 00:03");
+      expect(card.contains(sentinel)).toBe(true);
+      expect(query<HTMLElement>(root, '[data-testid="job-progress"]')).toBe(progress);
+      expect(query<HTMLElement>(root, ".launcher-job-head")).toBe(head);
+
+      // A terminal state freezes the line at updated_at - created_at.
+      transport.latestChannel.emit(makeJobEvent({ event_seq: 11, state: "succeeded" }));
+      await expect.poll(() => card.dataset["state"]).toBe("succeeded");
+      const frozen = elapsed.textContent;
+      vi.advanceTimersByTime(5_000);
+      expect(elapsed.textContent).toBe(frozen);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows a video stage by its Chinese name, not the raw stage id", async () => {
@@ -689,7 +764,7 @@ describe("launcher surface", () => {
       }),
     );
     const progress = query<HTMLElement>(root, '[data-testid="job-progress"]');
-    await expect.poll(() => progress.textContent).toBe("1200/1200");
+    await expect.poll(() => progress.textContent).toBe("1200/1200 段");
     expect(card.dataset["state"]).toBe("cancelling");
     expect(root.querySelector('[data-testid="document-view"]')).toBeNull();
 

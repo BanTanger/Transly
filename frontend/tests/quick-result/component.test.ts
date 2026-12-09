@@ -7,6 +7,7 @@ import {
 } from "../../src/components/quick-result/result";
 
 const ASSET_ID = "019ba100-0000-7000-8000-0000000000aa";
+const CREATED_AT = "2026-12-04T00:00:00.000Z";
 
 function emptyView(patch: Partial<QuickSurfaceView> = {}): QuickSurfaceView {
   return {
@@ -14,7 +15,16 @@ function emptyView(patch: Partial<QuickSurfaceView> = {}): QuickSurfaceView {
     originalText: "今日は晴れです。",
     translationText: null,
     imageUrl: null,
-    progress: { state: "running", stage: "translate", completed: 2, total: 8 },
+    progress: {
+      state: "running",
+      stage: "translate",
+      completed: 2,
+      total: 8,
+      unit: "segment",
+      pipeline: "subtitle",
+      createdAt: CREATED_AT,
+      updatedAt: CREATED_AT,
+    },
     warnings: [],
     blockedCount: 0,
     error: null,
@@ -52,8 +62,9 @@ describe("quick-result component", () => {
     handle.update(emptyView());
 
     expect(query<HTMLElement>('[data-testid="quick-result-phase"]').textContent).toBe("处理中");
-    expect(query<HTMLElement>('[data-testid="quick-result-progress"]').textContent).toBe(
-      "进行中 · 翻译中 · 2/8",
+    const progress = query<HTMLElement>('[data-testid="quick-result-progress"]');
+    expect(progress.textContent?.startsWith("进行中 · 第 5/8 步 · 翻译中 · 2/8 段 · 已用 ")).toBe(
+      true,
     );
     expect(query<HTMLElement>('[data-testid="quick-result-original"]').hidden).toBe(false);
     expect(query<HTMLElement>('[data-testid="quick-result-cancel"]').hidden).toBe(false);
@@ -195,6 +206,41 @@ describe("quick-result component", () => {
     query<HTMLButtonElement>('[data-testid="quick-result-close"]').click();
     expect(actions.cancel).toHaveBeenCalledTimes(1);
     expect(actions.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("advances the elapsed line on a timer and freezes it at a terminal state", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      vi.setSystemTime(new Date(CREATED_AT));
+      const { handle, query } = harness();
+      handle.update(emptyView());
+      const elapsed = query<HTMLElement>('[data-testid="quick-result-elapsed"]');
+      expect(elapsed.textContent).toBe(" · 已用 00:00");
+
+      // No new event: the local tick, and the stall hint once a minute passes.
+      vi.advanceTimersByTime(65_000);
+      expect(elapsed.textContent).toBe(" · 已用 01:05 · 60 秒无新事件");
+
+      const running = emptyView().progress;
+      if (running === null) throw new Error("fixture progress is missing");
+      handle.update(
+        emptyView({
+          phase: "failed",
+          canCancel: false,
+          progress: {
+            ...running,
+            state: "failed",
+            updatedAt: new Date(Date.parse(CREATED_AT) + 5_000).toISOString(),
+          },
+        }),
+      );
+      expect(elapsed.textContent).toBe(" · 已用 00:05");
+      vi.advanceTimersByTime(30_000);
+      expect(elapsed.textContent).toBe(" · 已用 00:05");
+      handle.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("maps permission and engine failures to a settings remedy", () => {

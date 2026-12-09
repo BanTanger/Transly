@@ -56,6 +56,8 @@ interface FeatureState {
   translationText: string | null;
   imageUrl: string | null;
   progress: QuickSurfaceView["progress"];
+  /** Snapshot-carried Job fields; an event patches progress but carries neither. */
+  jobBase: { readonly createdAt: string; readonly pipeline: string } | null;
   warnings: QuickSurfaceView["warnings"][number][];
   blockedCount: number;
   error: QuickSurfaceView["error"];
@@ -72,6 +74,7 @@ function initialState(): FeatureState {
     translationText: null,
     imageUrl: null,
     progress: null,
+    jobBase: null,
     warnings: [],
     blockedCount: 0,
     error: null,
@@ -239,11 +242,16 @@ export function mountQuickResultFeature(context: QuickResultMountContext): Unmou
     if (!mounted || state.cancelled) return;
     state.phase = phaseOfJob(summary);
     state.canCancel = !TERMINAL_STATES.has(summary.state);
+    state.jobBase = { createdAt: summary.created_at, pipeline: summary.pipeline };
     state.progress = {
       state: summary.state,
       stage: summary.stage,
       completed: summary.progress.completed,
       total: summary.progress.total,
+      unit: summary.progress.unit,
+      pipeline: summary.pipeline,
+      createdAt: summary.created_at,
+      updatedAt: summary.updated_at,
     };
     if (summary.state === "failed") {
       state.error = errorOf(summary.error);
@@ -329,12 +337,20 @@ export function mountQuickResultFeature(context: QuickResultMountContext): Unmou
         }
         state.phase = "running";
         state.canCancel = true;
-        state.progress = {
-          state: event.state,
-          stage: event.stage,
-          completed: event.progress.completed,
-          total: event.progress.total,
-        };
+        // The event carries no `created_at` and no pipeline; without a snapshot
+        // there is no honest step or duration to show, so the snapshot wins.
+        if (state.jobBase !== null) {
+          state.progress = {
+            state: event.state,
+            stage: event.stage,
+            completed: event.progress.completed,
+            total: event.progress.total,
+            unit: event.progress.unit,
+            pipeline: state.jobBase.pipeline,
+            createdAt: state.jobBase.createdAt,
+            updatedAt: event.updated_at,
+          };
+        }
         render();
       },
     });
