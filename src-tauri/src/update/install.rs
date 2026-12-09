@@ -637,6 +637,7 @@ mod tests {
         )));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_read_only_directory_is_not_writable() {
         use std::os::unix::fs::PermissionsExt;
