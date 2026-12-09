@@ -108,6 +108,28 @@ def test_fake_ip_mixed_with_private_is_refused():
         validate_public_url("https://public.test/a", resolver=mixed)
 
 
+def test_mixed_public_and_non_public_answers_are_accepted_and_pinned():
+    # A real host commonly answers with one public address and one address the
+    # gate cannot dial (a Teredo or poisoned AAAA). The link is reachable at the
+    # public address, so it must pass and the fetch must dial only that address.
+    def mixed(host: str, port: int):
+        return ["190.115.31.243", "2001::68f4:2bb6"]
+
+    fetched: list[tuple[str, tuple[str, ...]]] = []
+
+    def fetch(url: str, addresses: list[str]):
+        fetched.append((url, tuple(addresses)))
+        return b"<html>video</html>", 200, {"Content-Type": "text/html"}
+
+    body, canonical, status, _headers = fetch_public(
+        "https://video.test/watch/1", resolver=mixed, fetch=fetch
+    )
+    assert body == b"<html>video</html>"
+    assert status == 200
+    assert canonical.url == "https://video.test/watch/1"
+    assert fetched == [("https://video.test/watch/1", ("190.115.31.243",))]
+
+
 def test_unresolvable_host_is_refused():
     with pytest.raises(UrlValidationError) as error:
         validate_public_url("https://nope.test/a", resolver=resolver)
