@@ -238,4 +238,30 @@ describe("version update block", () => {
     );
     unmount();
   });
+
+  it("renders release notes as a heading and list instead of raw markdown", async () => {
+    const root = document.createElement("div");
+    const unmount = mountUpdateSection(
+      root,
+      client({
+        status: async () => ({ current_version: "0.1.2", has_token: true }),
+        check: async () => ({
+          ...NEWER,
+          notes: "## 标题\n- 条目",
+        }),
+      }),
+    );
+
+    const checkButton = query(root, '[data-testid="update-check"]') as HTMLButtonElement;
+    await vi.waitFor(() => expect(checkButton.disabled).toBe(false));
+    checkButton.click();
+
+    await vi.waitFor(() => expect(query(root, ".prefs-update-notes").hidden).toBe(false));
+    const notes = query(root, ".prefs-update-notes");
+    expect(notes.querySelector("h4") ?? notes.querySelector("h5")).not.toBeNull();
+    expect(notes.querySelector("ul li")?.textContent).toBe("条目");
+    expect(notes.textContent).not.toContain("##");
+    expect(notes.textContent).not.toContain("- 条目");
+    unmount();
+  });
 });

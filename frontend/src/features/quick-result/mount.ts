@@ -17,7 +17,11 @@
 import type { FeatureMount, MountContext, Unmount } from "../../app/mount-contract";
 import { assetUrl } from "../../ipc/asset-url";
 import { IpcCallError, unwrap } from "../../ipc/envelope";
-import type { QuickResultClient, QuickResultSnapshot } from "../../ipc/quick-result-client";
+import type {
+  QuickError,
+  QuickResultClient,
+  QuickResultSnapshot,
+} from "../../ipc/quick-result-client";
 import type { Subscription } from "../../ipc/subscription";
 import type {
   DocumentSummary,
@@ -56,6 +60,8 @@ interface FeatureState {
   translationText: string | null;
   imageUrl: string | null;
   progress: QuickSurfaceView["progress"];
+  /** Snapshot-carried Job fields; an event patches progress but carries neither. */
+  jobBase: { readonly createdAt: string; readonly pipeline: string } | null;
   warnings: QuickSurfaceView["warnings"][number][];
   blockedCount: number;
   error: QuickSurfaceView["error"];
@@ -72,6 +78,7 @@ function initialState(): FeatureState {
     translationText: null,
     imageUrl: null,
     progress: null,
+    jobBase: null,
     warnings: [],
     blockedCount: 0,
     error: null,
@@ -82,7 +89,27 @@ function initialState(): FeatureState {
 
 function errorOf(error: JobError | null): QuickSurfaceView["error"] {
   if (error === null) return null;
-  return { code: error.code, message_key: error.message_key, retryable: error.retryable };
+  return {
+    code: error.code,
+    message_key: error.message_key,
+    retryable: error.retryable,
+    component: error.details.component,
+  };
+}
+
+/**
+ * The overlay's own failure is an `ApiError`, not a `JobError`; a dependency
+ * failure carries its component in the envelope's documented `detail` field.
+ * That identity is what lets the remedy name the absent install.
+ */
+function snapshotErrorOf(error: QuickError | null): QuickSurfaceView["error"] {
+  if (error === null) return null;
+  return {
+    code: error.code,
+    message_key: error.message_key,
+    retryable: error.retryable,
+    component: error.code === "DEPENDENCY_MISSING" ? (error.detail ?? null) : null,
+  };
 }
 
 function messageOf(error: unknown): string {
@@ -239,11 +266,16 @@ export function mountQuickResultFeature(context: QuickResultMountContext): Unmou
     if (!mounted || state.cancelled) return;
     state.phase = phaseOfJob(summary);
     state.canCancel = !TERMINAL_STATES.has(summary.state);
+    state.jobBase = { createdAt: summary.created_at, pipeline: summary.pipeline };
     state.progress = {
       state: summary.state,
       stage: summary.stage,
       completed: summary.progress.completed,
       total: summary.progress.total,
+      unit: summary.progress.unit,
+      pipeline: summary.pipeline,
+      createdAt: summary.created_at,
+      updatedAt: summary.updated_at,
     };
     if (summary.state === "failed") {
       state.error = errorOf(summary.error);
@@ -291,14 +323,24 @@ export function mountQuickResultFeature(context: QuickResultMountContext): Unmou
       }
       state.phase = "succeeded";
       state.canCancel = false;
-      state.progress = null;
+      // The succeeded snapshot already carries the terminal timestamps. Keeping
+      // it freezes the elapsed total (#74) instead of hiding it once the
+      // document finishes hydrating.
+      if (state.progress !== null) {
+        state.progress = { ...state.progress, state: "succeeded" };
+      }
       state.error = null;
       render();
     } catch (error) {
       if (!mounted || state.cancelled) return;
       hydratedJob = null;
       state.phase = "failed";
-      state.error = { code: "INTERNAL_ERROR", message_key: messageOf(error), retryable: true };
+      state.error = {
+        code: "INTERNAL_ERROR",
+        message_key: messageOf(error),
+        retryable: true,
+        component: null,
+      };
       render();
     }
   }
@@ -329,12 +371,20 @@ export function mountQuickResultFeature(context: QuickResultMountContext): Unmou
         }
         state.phase = "running";
         state.canCancel = true;
-        state.progress = {
-          state: event.state,
-          stage: event.stage,
-          completed: event.progress.completed,
-          total: event.progress.total,
-        };
+        // The event carries no `created_at` and no pipeline; without a snapshot
+        // there is no honest step or duration to show, so the snapshot wins.
+        if (state.jobBase !== null) {
+          state.progress = {
+            state: event.state,
+            stage: event.stage,
+            completed: event.progress.completed,
+            total: event.progress.total,
+            unit: event.progress.unit,
+            pipeline: state.jobBase.pipeline,
+            createdAt: state.jobBase.createdAt,
+            updatedAt: event.updated_at,
+          };
+        }
         render();
       },
     });
@@ -368,7 +418,7 @@ export function mountQuickResultFeature(context: QuickResultMountContext): Unmou
 
     state.phase = snapshot.phase;
     state.needsInput = snapshot.phase === "needs_input" && !state.cancelled;
-    state.error = snapshot.error ?? null;
+    state.error = snapshotErrorOf(snapshot.error ?? null);
     state.canCancel = !state.cancelled && snapshot.phase === "running";
     if (snapshot.text !== undefined) state.originalText = snapshot.text;
     if (snapshot.text !== undefined) state.imageUrl = snapshot.asset_id
@@ -394,7 +444,12 @@ export function mountQuickResultFeature(context: QuickResultMountContext): Unmou
     } catch (error) {
       if (!mounted) return;
       state.phase = "failed";
-      state.error = { code: "INTERNAL_ERROR", message_key: messageOf(error), retryable: true };
+      state.error = {
+        code: "INTERNAL_ERROR",
+        message_key: messageOf(error),
+        retryable: true,
+        component: null,
+      };
       render();
     }
   }
@@ -425,6 +480,7 @@ export function mountQuickResultFeature(context: QuickResultMountContext): Unmou
           code: "INTERNAL_ERROR",
           message_key: messageOf(error),
           retryable: true,
+          component: null,
         };
         render();
       });
@@ -442,7 +498,12 @@ export function mountQuickResultFeature(context: QuickResultMountContext): Unmou
       .then(applySnapshot)
       .catch((error: unknown) => {
         if (!mounted) return;
-        state.error = { code: "INVALID_ARGUMENT", message_key: messageOf(error), retryable: false };
+        state.error = {
+          code: "INVALID_ARGUMENT",
+          message_key: messageOf(error),
+          retryable: false,
+          component: null,
+        };
         render();
       });
   }

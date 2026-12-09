@@ -150,6 +150,10 @@ pub struct JobErrorDetails {
     pub segment_id: Option<Id>,
     #[serde(deserialize_with = "crate::values::required_nullable")]
     pub asset_id: Option<Id>,
+    /// The missing component's stable name (a Python module, an external binary,
+    /// or a model id); ``null`` when the failure names no single component.
+    #[serde(deserialize_with = "crate::values::required_nullable")]
+    pub component: Option<Label>,
 }
 
 impl Validate for JobErrorDetails {

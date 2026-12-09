@@ -111,16 +111,23 @@ export interface SpeechClient {
   setCalibration(enabled: boolean, displayId?: number, rect?: BarRegion): Promise<BarState>;
   barSample(): Promise<BarState>;
   barState(): Promise<BarState>;
-  /** Transport primitives: create/destroy the bar window. */
-  barOpen(): Promise<void>;
+  /** Transport primitives: create/destroy the bar window. `documentId` is the
+   * result document the caller has open; a fresh bar mounts it on first paint. */
+  barOpen(documentId?: string): Promise<void>;
+  /** Take the document a fresh bar should mount, once; null when none is queued. */
+  barTakeMount(): Promise<string | null>;
   barClose(): Promise<void>;
   /** Open/close the full-screen region picker overlay. */
   barOpenRegion(): Promise<void>;
   barCloseRegion(): Promise<void>;
   /** Apply bar geometry (content height, width, position) without a reopen. */
   barApplyGeometry(args: BarGeometryArgs): Promise<void>;
-  /** Persist the bar's current position to `desktop.speech_bar.position`. */
-  barSavePosition(): Promise<void>;
+  /** Resize the bar by an incremental pointer delta on one edge/corner. */
+  barResizeDrag(edge: string, dx: number, dy: number): Promise<void>;
+  /** Persist the bar's resting geometry. `edge` is the resize grip that ended
+   * (if any); only a vertical edge persists the live height as the user's
+   * chosen height, so a drag or a width-only resize keeps hugging the content. */
+  barSavePosition(edge?: string): Promise<void>;
 }
 
 async function read<T>(
@@ -162,7 +169,12 @@ export function createSpeechClient(transport: IpcTransport): SpeechClient {
       }),
     barSample: () => read<BarState>(transport, "speech_bar_sample", {}),
     barState: () => read<BarState>(transport, "speech_bar_get_state", {}),
-    barOpen: () => read<void>(transport, "speech_bar_open", {}),
+    barOpen: (documentId) =>
+      read<void>(transport, "speech_bar_open", { document_id: documentId ?? null }),
+    barTakeMount: () =>
+      read<{ document_id: string | null }>(transport, "speech_bar_take_mount", {}).then(
+        (result) => result.document_id,
+      ),
     barClose: () => read<void>(transport, "speech_bar_close", {}),
     barOpenRegion: () => read<void>(transport, "speech_bar_open_region", {}),
     barCloseRegion: () => read<void>(transport, "speech_bar_close_region", {}),
@@ -172,6 +184,9 @@ export function createSpeechClient(transport: IpcTransport): SpeechClient {
         height: args.height,
         position: args.position,
       }),
-    barSavePosition: () => read<void>(transport, "speech_bar_save_position", {}),
+    barResizeDrag: (edge, dx, dy) =>
+      read<void>(transport, "speech_bar_resize_drag", { edge, dx, dy }),
+    barSavePosition: (edge) =>
+      read<void>(transport, "speech_bar_save_position", edge ? { edge } : {}),
   };
 }

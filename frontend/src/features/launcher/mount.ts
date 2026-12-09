@@ -26,10 +26,14 @@ import { linkTargetOf } from "../../app/link-target";
 import type { OverlaySpec } from "../../app/launcher-overlays";
 import type { JobProjection } from "../../app/store/job-projection";
 import { applyJobEvent, projectJobSnapshot } from "../../app/store/job-projection";
+import type { JobClock } from "../../components/job-progress";
+import { elapsedLabel, formatProgress, stepLabel } from "../../components/job-progress";
 import { DocumentStore } from "../../app/store/document-store";
 import { newId } from "../../ipc/ids";
 import { IpcCallError, unwrap } from "../../ipc/envelope";
 import type { SourceClient, SourceFailure } from "../../ipc/source-client";
+import type { DiagnosticsClient, LogEntry, LogPage } from "../../ipc/diagnostics-client";
+import type { ActivityLog } from "../../app/activity";
 import type { UpdateReport } from "../../ipc/update-client";
 import type { Subscription } from "../../ipc/subscription";
 import type {
@@ -52,7 +56,13 @@ import {
 } from "../../app/languages";
 
 import "./launcher.css";
-import { errorText as ipcErrorText, messageText } from "../../app/messages";
+import {
+  dependencyHint,
+  errorText as ipcErrorText,
+  isModelComponent,
+  messageText,
+} from "../../app/messages";
+import { renderMarkdown } from "../../app/markdown";
 
 /**
  * The launcher's widened mount context (T23). The frozen v1 `MountContext`
@@ -62,6 +72,10 @@ import { errorText as ipcErrorText, messageText } from "../../app/messages";
  */
 export interface LauncherMountContext extends MountContext {
   readonly overlays?: readonly OverlaySpec[];
+  /** Diagnostic log read/reveal. A build without it shows an actionable note. */
+  readonly diagnostics?: DiagnosticsClient;
+  /** The click/command audit log, used to find the action behind a Job. */
+  readonly activity?: ActivityLog;
 }
 
 type ModeId = "subtitle" | "audio" | "link" | "image" | "speech" | "screen" | "video";
@@ -320,11 +334,6 @@ function icon(name: IconName, size = 16): SVGSVGElement {
   return host.firstElementChild as SVGSVGElement;
 }
 
-function formatProgress(progress: JobProjection["progress"]): string {
-  const total = progress.total;
-  return total === null ? String(progress.completed) : `${progress.completed}/${total}`;
-}
-
 function errorLabel(error: JobError): string {
   return messageText(error.message_key, error.code);
 }
@@ -371,6 +380,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const { root, ipc, settings } = context;
   const sources: SourceClient | undefined = context.sources;
   const edits = context.edits;
+  const diagnostics = context.diagnostics;
+  const activityLog = context.activity;
   const disposers: Unmount[] = [];
   root.textContent = "";
   root.dataset["feature"] = "launcher";
@@ -731,11 +742,19 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const jobHead = element("div", "launcher-job-head");
   const jobStateLabel = element("span", "launcher-job-state");
   jobStateLabel.setAttribute("data-testid", "job-state");
+  const jobStep = element("span", "launcher-job-step");
+  jobStep.setAttribute("data-testid", "job-step");
   const jobStage = element("span", "launcher-job-stage");
   jobStage.setAttribute("data-testid", "job-stage");
   const jobProgress = element("span", "launcher-job-count");
   jobProgress.setAttribute("data-testid", "job-progress");
-  jobHead.append(jobStateLabel, jobStage, jobProgress);
+  jobHead.append(jobStateLabel, jobStep, jobStage, jobProgress);
+  // The one line that moves without an event: a local interval repaints this
+  // text node alone. `role="timer"` is a live region with `aria-live="off"`, so
+  // a per-second tick never interrupts a screen reader.
+  const jobElapsed = element("p", "launcher-job-elapsed");
+  jobElapsed.setAttribute("data-testid", "job-elapsed");
+  jobElapsed.setAttribute("role", "timer");
   const jobBar = element("div", "launcher-job-bar");
   jobBar.setAttribute("role", "progressbar");
   jobBar.setAttribute("aria-valuemin", "0");
@@ -749,10 +768,40 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const jobErrorDetail = element("div", "launcher-job-error-detail");
   jobErrorDetail.setAttribute("data-testid", "job-error-detail");
   jobErrorDetail.hidden = true;
+  // The failed-job log viewer. It opens from the detail card and asks Rust for
+  // the current Job's entries plus the action that created it, so the chain
+  // reads click → command → stage → outcome.
+  const jobLogs = element("section", "launcher-job-logs");
+  jobLogs.setAttribute("data-testid", "job-logs");
+  jobLogs.hidden = true;
+  const jobLogsHead = element("div", "launcher-job-logs-head");
+  const jobLogsTitle = element("h3", "launcher-job-logs-title", "执行日志");
+  const jobLogsMeta = element("span", "launcher-job-logs-meta");
+  jobLogsMeta.setAttribute("data-testid", "job-logs-meta");
+  jobLogsHead.append(jobLogsTitle, jobLogsMeta);
+  const jobLogsList = element("ol", "launcher-job-logs-list");
+  jobLogsList.setAttribute("data-testid", "job-logs-list");
+  const jobLogsEmpty = element("p", "launcher-job-logs-empty", "本次运行还没有写入日志。");
+  jobLogsEmpty.setAttribute("data-testid", "job-logs-empty");
+  const jobLogsActions = element("div", "launcher-job-logs-actions");
+  const jobLogsCopy = element("button", "launcher-ghost", "复制日志");
+  jobLogsCopy.type = "button";
+  jobLogsCopy.dataset["action"] = "copy";
+  jobLogsCopy.setAttribute("data-testid", "job-logs-copy");
+  const jobLogsReveal = element("button", "launcher-ghost", "打开日志目录");
+  jobLogsReveal.type = "button";
+  jobLogsReveal.dataset["action"] = "reveal";
+  jobLogsReveal.setAttribute("data-testid", "job-logs-reveal");
+  const jobLogsRefresh = element("button", "launcher-ghost", "刷新");
+  jobLogsRefresh.type = "button";
+  jobLogsRefresh.dataset["action"] = "refresh";
+  jobLogsRefresh.setAttribute("data-testid", "job-logs-refresh");
+  jobLogsActions.append(jobLogsCopy, jobLogsReveal, jobLogsRefresh);
+  jobLogs.append(jobLogsHead, jobLogsList, jobLogsEmpty, jobLogsActions);
   const cancelButton = element("button", "launcher-ghost", "暂停");
   cancelButton.type = "button";
   cancelButton.setAttribute("data-testid", "job-cancel");
-  jobCard.append(jobHead, jobBar, jobError, jobErrorDetail, cancelButton);
+  jobCard.append(jobHead, jobElapsed, jobBar, jobError, jobErrorDetail, jobLogs, cancelButton);
 
   const documentRoot = element("div", "launcher-document");
   documentRoot.hidden = true;
@@ -1025,19 +1074,25 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const updateTitle = element("h2", "launcher-update-title", "发现新版本");
   updateTitle.id = "launcher-update-title";
   const updateLead = element("p", "launcher-update-lead");
+  const updateNotesLabel = element("h3", "launcher-update-notes-label", "更新内容");
+  updateNotesLabel.hidden = true;
   const updateNotes = element("div", "launcher-update-notes");
   const updateStatus = element("p", "launcher-update-status");
   updateStatus.setAttribute("role", "status");
   updateStatus.dataset["testid"] = "launcher-update-status";
   const updateActions = element("div", "launcher-update-actions");
+  const updateManualButton = element("button", "launcher-update-manual", "手动下载安装包");
+  updateManualButton.type = "button";
+  updateManualButton.hidden = true;
+  updateManualButton.dataset["testid"] = "launcher-update-manual";
   const updateInstallButton = element("button", "launcher-update-install", "立即更新");
   updateInstallButton.type = "button";
   updateInstallButton.dataset["testid"] = "launcher-update-install";
   const updateLaterButton = element("button", "launcher-update-later", "稍后");
   updateLaterButton.type = "button";
   updateLaterButton.dataset["testid"] = "launcher-update-later";
-  updateActions.append(updateInstallButton, updateLaterButton);
-  updateDialog.append(updateTitle, updateLead, updateNotes, updateStatus, updateActions);
+  updateActions.append(updateManualButton, updateInstallButton, updateLaterButton);
+  updateDialog.append(updateTitle, updateLead, updateNotesLabel, updateNotes, updateStatus, updateActions);
 
   // The header is built before the overlay list, so the clock only appears once
   // a history overlay exists to open.
@@ -1053,6 +1108,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   let rightRailCollapsed = false;
   let leftRailCollapsed = false;
   let jobErrorOpen = false;
+  let jobLogsOpen = false;
+  let jobLogsLoading = false;
+  let jobLogsPage: LogPage | null = null;
+  let jobLogsError: string | null = null;
   let center: Center = "empty";
   let activeJob: { id: string; cancelRequested: boolean } | null = null;
   let jobProjection: JobProjection | null = null;
@@ -1064,20 +1123,25 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   let updateBusy = false;
 
   function closeUpdatePrompt(): void {
+    updateManualButton.hidden = true;
     updateDialog.hidden = true;
     updateScrim.hidden = true;
   }
 
   function openUpdatePrompt(report: UpdateReport): void {
     updateTitle.textContent = `发现新版本 ${report.latest_version}`;
-    updateLead.textContent = `当前 ${report.current_version}。更新会先做完整本地备份，完成后 Transly 自动重启。`;
+    updateLead.textContent = `当前版本 ${report.current_version}。更新前会自动备份本地数据，完成后应用自动重启。`;
     const notes = report.notes ?? "";
-    updateNotes.textContent = notes;
-    updateNotes.hidden = notes.trim() === "";
+    renderMarkdown(updateNotes, notes);
+    const notesEmpty = notes.trim() === "";
+    updateNotesLabel.hidden = notesEmpty;
+    updateNotes.hidden = notesEmpty;
     updateStatus.textContent = "";
     updateStatus.dataset["state"] = "idle";
     updateInstallButton.disabled = false;
     updateInstallButton.textContent = "立即更新";
+    updateManualButton.hidden = true;
+    updateManualButton.disabled = false;
     updateLaterButton.disabled = false;
     updateScrim.hidden = false;
     updateDialog.hidden = false;
@@ -1090,6 +1154,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (update === undefined) return;
     updateBusy = true;
     updateInstallButton.disabled = true;
+    updateManualButton.disabled = true;
     updateLaterButton.disabled = true;
     updateStatus.textContent = "正在下载并校验安装包…";
     updateStatus.dataset["state"] = "busy";
@@ -1099,11 +1164,14 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       updateStatus.textContent = `已安装 ${report.installed_version}，正在重启…`;
       updateStatus.dataset["state"] = "done";
       updateInstallButton.textContent = "正在重启…";
+      updateManualButton.hidden = true;
     } catch (reason) {
       if (disposed) return;
-      updateStatus.textContent = ipcErrorText(reason, "更新失败，稍后重试。");
+      updateStatus.textContent = `更新未完成：${ipcErrorText(reason, "更新失败，稍后重试。")}`;
       updateStatus.dataset["state"] = "error";
       updateInstallButton.disabled = false;
+      updateManualButton.hidden = false;
+      updateManualButton.disabled = false;
       updateLaterButton.disabled = false;
       updateBusy = false;
     }
@@ -1159,6 +1227,15 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   function isTerminal(state: JobState): boolean {
     return state === "succeeded" || state === "failed" || state === "cancelled";
+  }
+
+  /** A terminal Job freezes its elapsed line; a live one keeps counting. */
+  function clockOf(projection: JobProjection): JobClock {
+    return {
+      createdAt: projection.createdAt,
+      updatedAt: projection.updatedAt,
+      terminal: isTerminal(effectiveState(projection.state)),
+    };
   }
 
   /** Any overlay above the home surface hides the composer behind it. */
@@ -1525,53 +1602,238 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobBar.setAttribute("aria-valuemax", String(total));
   }
 
-  function renderJobErrorDetail(error: JobProjection["error"]): void {
+  function logTime(entry: LogEntry): string {
+    if (entry.timestamp === undefined) return "—";
+    return new Date(entry.timestamp * 1000).toLocaleTimeString("zh-CN", { hour12: false });
+  }
+
+  function logLabel(entry: LogEntry): string {
+    const subject = entry.action ?? entry.command ?? entry.stage ?? entry.component ?? "";
+    return [entry.code ?? "log", subject].filter((part) => part !== "").join(" · ");
+  }
+
+  function logDetail(entry: LogEntry): string {
+    const parts: string[] = [];
+    if (entry.outcome !== undefined) parts.push(`结果 ${entry.outcome}`);
+    if (entry.error_code !== undefined) parts.push(`错误码 ${entry.error_code}`);
+    if (entry.missing_component !== undefined) parts.push(`缺失组件 ${entry.missing_component}`);
+    if (entry.duration_ms !== undefined) parts.push(`${entry.duration_ms} ms`);
+    if (entry.generation !== undefined) parts.push(`第 ${entry.generation} 代`);
+    return parts.join(" · ");
+  }
+
+  function logLine(entry: LogEntry): string {
+    const detail = logDetail(entry);
+    return [logTime(entry), entry.level ?? "info", logLabel(entry), detail]
+      .filter((part) => part !== "")
+      .join(" | ");
+  }
+
+  function renderJobLogs(): void {
+    jobLogs.hidden = !jobLogsOpen;
+    if (!jobLogsOpen) return;
+    const entries = jobLogsPage?.entries ?? [];
+    jobLogsMeta.textContent = jobLogsLoading
+      ? "读取中…"
+      : (jobLogsError ??
+        (diagnostics === undefined
+          ? "此构建没有安装诊断日志。"
+          : `${entries.length} 条${jobLogsPage?.truncated === true ? " · 已截断" : ""}`));
+    if (jobLogsPage !== null && jobLogsPage.log_dir !== "") {
+      jobLogsMeta.title = jobLogsPage.log_dir;
+    }
+    jobLogsList.replaceChildren();
+    for (const entry of entries) {
+      const row = element("li", "launcher-log-row");
+      row.dataset["level"] = entry.level ?? "info";
+      row.append(
+        element("time", "launcher-log-time", logTime(entry)),
+        element("span", "launcher-log-label", logLabel(entry)),
+        element("span", "launcher-log-detail", logDetail(entry)),
+      );
+      jobLogsList.append(row);
+    }
+    jobLogsEmpty.hidden =
+      jobLogsLoading || (entries.length > 0 && jobLogsError === null);
+    jobLogsEmpty.textContent =
+      jobLogsError ??
+      (diagnostics === undefined ? "此构建没有安装诊断日志。" : "本次运行还没有写入日志。");
+    jobLogsCopy.disabled = entries.length === 0;
+    jobLogsReveal.disabled = diagnostics === undefined;
+    jobLogsRefresh.disabled = jobLogsLoading || diagnostics === undefined;
+  }
+
+  async function loadJobLogs(): Promise<void> {
+    const projection = jobProjection;
+    if (projection === null) return;
+    jobLogsOpen = true;
+    if (diagnostics === undefined) {
+      jobLogsPage = null;
+      jobLogsError = "此构建没有安装诊断日志。";
+      renderJobLogs();
+      return;
+    }
+    jobLogsLoading = true;
+    jobLogsError = null;
+    renderJobLogs();
+    try {
+      // The action that created the Job is the first half of the chain; the
+      // Rust filter returns lines matching either id.
+      const activityId = activityLog?.activityForJob(projection.id);
+      const page = await diagnostics.read({
+        jobId: projection.id,
+        activityId,
+        limit: 200,
+      });
+      if (disposed) return;
+      jobLogsPage = page;
+      jobLogsError = page.entries.length === 0 && page.log_dir === "" ? "日志目录还没有创建。" : null;
+    } catch (error) {
+      if (disposed) return;
+      jobLogsPage = null;
+      jobLogsError = `读取日志失败：${errorText(error)}`;
+    } finally {
+      jobLogsLoading = false;
+      if (!disposed) renderJobLogs();
+    }
+  }
+
+  async function copyText(text: string): Promise<boolean> {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // A WebView without the async clipboard API (or without permission)
+      // falls back to the selection command that has always worked.
+    }
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    }
+    area.remove();
+    return copied;
+  }
+
+  async function copyJobLogs(): Promise<void> {
+    const entries = jobLogsPage?.entries ?? [];
+    if (entries.length === 0) return;
+    const copied = await copyText(entries.map(logLine).join("\n"));
+    jobLogsMeta.textContent = copied ? "已复制" : "复制失败";
+  }
+
+  async function revealJobLogs(): Promise<void> {
+    if (diagnostics === undefined) return;
+    try {
+      await diagnostics.reveal();
+      jobLogsMeta.textContent = "已打开日志目录";
+    } catch (error) {
+      jobLogsMeta.textContent = `打开失败：${errorText(error)}`;
+    }
+  }
+
+  function toggleJobLogs(): void {
+    if (jobProjection === null) return;
+    jobLogsOpen = !jobLogsOpen;
+    if (!jobLogsOpen) {
+      jobLogs.hidden = true;
+      return;
+    }
+    void loadJobLogs();
+  }
+
+  function resetJobLogs(): void {
+    jobLogsOpen = false;
+    jobLogsLoading = false;
+    jobLogsPage = null;
+    jobLogsError = null;
+    jobLogs.hidden = true;
+    jobLogsList.replaceChildren();
+    jobLogsEmpty.hidden = false;
+    jobLogsEmpty.textContent = "本次运行还没有写入日志。";
+    jobLogsMeta.textContent = "";
+    jobLogsMeta.removeAttribute("title");
+  }
+
+  function renderJobErrorDetail(projection: JobProjection): void {
     jobErrorDetail.replaceChildren();
+    const error = projection.error;
     if (error === null) return;
     const message = errorLabel(error);
+    const component = error.details.component;
+    // A link pipeline drops its transient input ref when the run ends, so a
+    // stage retry can never resume it; the card re-opens the import instead.
+    const reimport = projection.pipeline === "video_link";
+    // A missing dependency is a deterministic install problem: only an install
+    // fixes it, so the detail offers the install path and no stage retry.
+    const deterministic = error.code === "DEPENDENCY_MISSING";
     const meta = element("dl", "launcher-job-error-meta");
     const rows: Array<[string, string]> = [
       ["失败阶段", STAGE_LABELS[error.stage] ?? error.stage],
       ["错误码", error.code],
       ["错误说明", message],
-      ["可自动重试", error.retryable ? "是" : "否"],
     ];
-    if (error.domain_code) {
-      rows.push(["详细原因", error.domain_code]);
-    }
+    if (component !== null) rows.push(["缺失组件", component]);
+    if (error.domain_code !== null) rows.push(["详细原因", error.domain_code]);
+    rows.push(["可自动重试", error.retryable ? "是" : "否"]);
     for (const [key, value] of rows) {
       meta.append(element("dt", undefined, key), element("dd", undefined, value));
     }
-    const missingModel = error.message_key.startsWith("stage.missing_");
+    const reimportHint =
+      "该任务需要重新导入链接后才能继续，重新导入后会从探测媒体阶段重新开始。";
     const hint = element(
       "p",
       "launcher-job-error-hint",
-      missingModel && !error.retryable
-        ? "这是环境或安装包问题，从失败阶段重试不会自行修好。请先按上面的说明补齐组件，再重试。"
-        : missingModel
-          ? "先在设置里安装缺失的模型，再从失败阶段继续；已完成的识别和译文会保留。"
+      reimport
+        ? deterministic
+          ? `${reimportHint}${dependencyHint(component ?? "")}`
+          : reimportHint
+        : deterministic
+          ? dependencyHint(component ?? "")
           : "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
     );
     const actions = element("div", "launcher-job-error-actions");
-    if (missingModel) {
-      const openModels = element("button", "launcher-primary", "打开模型管理");
-      openModels.type = "button";
-      openModels.dataset["action"] = "open-models";
-      openModels.setAttribute("data-testid", "job-error-open-models");
-      actions.append(openModels);
-    }
-    const resume = element(
-      "button",
-      missingModel ? "launcher-ghost" : "launcher-primary",
-      "从失败阶段重试",
-    );
-    resume.type = "button";
-    resume.dataset["action"] = "resume";
-    resume.setAttribute("data-testid", "job-error-resume");
     const close = element("button", "launcher-ghost", "收起");
     close.type = "button";
     close.dataset["action"] = "close";
-    actions.append(resume, close);
+    if (reimport) {
+      const reimportButton = element("button", "launcher-primary", "重新导入");
+      reimportButton.type = "button";
+      reimportButton.dataset["action"] = "reimport";
+      reimportButton.setAttribute("data-testid", "job-error-reimport");
+      actions.append(reimportButton);
+    } else if (!deterministic) {
+      const resume = element("button", "launcher-primary", "从失败阶段重试");
+      resume.type = "button";
+      resume.dataset["action"] = "resume";
+      resume.setAttribute("data-testid", "job-error-resume");
+      actions.append(resume);
+    }
+    // A catalog model id (never a media binary or a shipped inference runtime)
+    // is fixed by installing it, so the card opens the model manager instead of
+    // offering a stage retry that can never succeed. For a video link the
+    // install path accompanies the reimport rather than replacing it.
+    if (deterministic && component !== null && isModelComponent(component)) {
+      const openModels = element("button", "launcher-primary", "打开模型管理");
+      openModels.type = "button";
+      openModels.dataset["action"] = "open_models";
+      openModels.setAttribute("data-testid", "job-error-open-models");
+      actions.append(openModels);
+    }
+    const logs = element("button", "launcher-ghost", jobLogsOpen ? "收起日志" : "查看日志");
+    logs.type = "button";
+    logs.dataset["action"] = "logs";
+    logs.setAttribute("data-testid", "job-error-logs");
+    actions.append(logs);
+    actions.append(close);
     jobErrorDetail.append(meta, hint, actions);
   }
 
@@ -1580,8 +1842,17 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       const state = effectiveState(projection.state);
       jobCard.dataset["state"] = state;
       jobStateLabel.textContent = STATE_LABELS[state] ?? state;
-      jobStage.textContent = STAGE_LABELS[projection.stage] ?? projection.stage;
+      jobStep.textContent = isTerminal(state)
+        ? ""
+        : stepLabel(projection.pipeline, projection.stage);
+      const stage = isTerminal(state)
+        ? projection.error !== null
+          ? projection.error.stage
+          : null
+        : projection.stage;
+      jobStage.textContent = stage !== null ? STAGE_LABELS[stage] ?? stage : "";
       jobProgress.textContent = formatProgress(projection.progress);
+      jobElapsed.textContent = elapsedLabel(clockOf(projection), Date.now());
       cancelButton.hidden = isTerminal(state);
       if (state === "failed") {
         const error = projection.error;
@@ -1589,11 +1860,13 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         jobError.textContent = `${error !== null ? errorLabel(error) : "失败"} · 查看详情`;
         jobError.setAttribute("aria-expanded", jobErrorOpen ? "true" : "false");
         jobErrorDetail.hidden = !jobErrorOpen;
-        renderJobErrorDetail(error);
+        renderJobErrorDetail(projection);
       } else {
         jobErrorOpen = false;
         jobError.hidden = true;
         jobErrorDetail.hidden = true;
+        jobLogsOpen = false;
+        jobLogs.hidden = true;
       }
       syncProgressBar(projection.progress);
     }
@@ -1680,7 +1953,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobError.hidden = true;
     jobErrorOpen = false;
     jobErrorDetail.hidden = true;
+    resetJobLogs();
     jobBar.hidden = true;
+    jobStep.textContent = "";
+    jobElapsed.textContent = "";
     cancelButton.disabled = false;
   }
 
@@ -1767,8 +2043,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     const message = errorText(error);
     jobCard.dataset["state"] = "failed";
     jobStateLabel.textContent = STATE_LABELS.failed;
+    jobStep.textContent = "";
     jobStage.textContent = "";
     jobProgress.textContent = "";
+    jobElapsed.textContent = "";
     jobBar.hidden = true;
     jobError.hidden = false;
     jobError.textContent = `失败：${message}`;
@@ -2598,11 +2876,21 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     void context.openPreferences();
   };
   const barListener = () => {
-    void context.speech?.barOpen().catch(() => {
+    // The bar mounts whatever result document the workspace has open; with
+    // none open it starts at the idle loader instead of an invented document.
+    const documentId = center === "document" ? jobStore?.documentId : undefined;
+    void context.speech?.barOpen(documentId).catch(() => {
       /* a failed open leaves the launcher view as it was */
     });
   };
   const updateInstallListener = () => void installFromPrompt();
+  const updateManualListener = (): void => {
+    const update = context.update;
+    if (update === undefined || updateBusy) return;
+    void update.openRelease().catch(() => {
+      /* a failed open leaves the manual download path as it was */
+    });
+  };
   const updateDismissListener = () => closeUpdatePrompt();
   const updateKeyListener = (event: KeyboardEvent): void => {
     if (event.key !== "Escape" || updateDialog.hidden) return;
@@ -2622,11 +2910,31 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (action === "resume") {
       const job = selectedJob();
       if (job !== null) void resumeJob(job);
-    } else if (action === "open-models") {
+    } else if (action === "reimport") {
+      const job = selectedJob();
+      if (job !== null) {
+        workspaceMode = modeOfJob(job);
+        onNewTask();
+      }
+    } else if (action === "open_models") {
       void context.openPreferences();
+    } else if (action === "logs") {
+      toggleJobLogs();
     } else if (action === "close") {
       jobErrorOpen = false;
       if (jobProjection !== null) renderJobCard(jobProjection);
+    }
+  };
+  const jobLogsListener = (event: Event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const action = target.closest<HTMLElement>("[data-action]")?.dataset["action"];
+    if (action === "copy") {
+      void copyJobLogs();
+    } else if (action === "reveal") {
+      void revealJobLogs();
+    } else if (action === "refresh") {
+      void loadJobLogs();
     }
   };
   const railToggleListener = () => {
@@ -2688,12 +2996,14 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   historyButton.addEventListener("click", historyListener);
   jobError.addEventListener("click", jobErrorListener);
   jobErrorDetail.addEventListener("click", jobErrorDetailListener);
+  jobLogs.addEventListener("click", jobLogsListener);
   railToggle.addEventListener("click", railToggleListener);
   railCollapse.addEventListener("click", railCollapseListener);
   railCollapseLeft.addEventListener("click", railLeftCollapseListener);
   railExpand.addEventListener("click", railLeftExpandListener);
   settingsButton.addEventListener("click", settingsListener);
   updateInstallButton.addEventListener("click", updateInstallListener);
+  updateManualButton.addEventListener("click", updateManualListener);
   updateLaterButton.addEventListener("click", updateDismissListener);
   updateScrim.addEventListener("click", updateDismissListener);
   document.addEventListener("keydown", updateKeyListener);
@@ -2741,12 +3051,14 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => historyButton.removeEventListener("click", historyListener),
     () => jobError.removeEventListener("click", jobErrorListener),
     () => jobErrorDetail.removeEventListener("click", jobErrorDetailListener),
+    () => jobLogs.removeEventListener("click", jobLogsListener),
     () => railToggle.removeEventListener("click", railToggleListener),
     () => railCollapse.removeEventListener("click", railCollapseListener),
     () => railCollapseLeft.removeEventListener("click", railLeftCollapseListener),
     () => railExpand.removeEventListener("click", railLeftExpandListener),
     () => settingsButton.removeEventListener("click", settingsListener),
     () => updateInstallButton.removeEventListener("click", updateInstallListener),
+    () => updateManualButton.removeEventListener("click", updateManualListener),
     () => updateLaterButton.removeEventListener("click", updateDismissListener),
     () => updateScrim.removeEventListener("click", updateDismissListener),
     () => document.removeEventListener("keydown", updateKeyListener),
@@ -3203,6 +3515,19 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (currentSettings !== null) currentSettings = { ...currentSettings, theme };
   });
   disposers.push(stopThemeWatch);
+
+  // The elapsed line is the one thing that advances without an event. One
+  // local interval repaints only that text node: it never re-renders the card,
+  // never reads the store, and stops at a terminal state (where the line is
+  // frozen at `updated_at - created_at`).
+  const elapsedTimer = window.setInterval(() => {
+    if (disposed || jobProjection === null || center !== "job") return;
+    const clock = clockOf(jobProjection);
+    if (clock.terminal) return;
+    const next = elapsedLabel(clock, Date.now());
+    if (next !== "" && jobElapsed.textContent !== next) jobElapsed.textContent = next;
+  }, 1000);
+  disposers.push(() => window.clearInterval(elapsedTimer));
 
   // The canonical list is polled in both views; it only repaints the lists and
   // never restarts the selected Job store. The active Job still repaints from

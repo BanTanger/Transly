@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { EMPTY_LIST, remedyFor } from "../../src/features/preferences/desktop/remedies";
 
 const DOMAINS = [
+  "DEPENDENCY_MISSING",
   "MODEL_MISSING",
   "MODEL_CORRUPT",
   "MODEL_SERVICE_UNAVAILABLE",

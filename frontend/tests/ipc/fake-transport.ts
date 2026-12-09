@@ -4,7 +4,12 @@
  * can assert ack batching and teardown.
  */
 
-import type { FrameScheduler, IpcChannel, IpcTransport } from "../../src/ipc/subscription";
+import type {
+  FrameScheduler,
+  IpcChannel,
+  IpcTransport,
+  TransportCommand,
+} from "../../src/ipc/subscription";
 
 export interface CallLog {
   readonly command: string;
@@ -49,7 +54,7 @@ export class FakeTransport implements IpcTransport {
     return channel;
   }
 
-  async invoke(command: string, args: Readonly<Record<string, unknown>>): Promise<unknown> {
+  async invoke(command: TransportCommand, args: Readonly<Record<string, unknown>>): Promise<unknown> {
     this.calls.push({ command, args });
     if (command === "desktop_ack") {
       this.acks.push({

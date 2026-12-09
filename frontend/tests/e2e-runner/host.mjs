@@ -624,6 +624,8 @@ async function runSpeech() {
     "speech_bar_open_region",
     "speech_bar_close_region",
     "speech_bar_resize",
+    "speech_bar_resize_drag",
+    "speech_bar_take_mount",
     "speech_bar_save_position",
     "speech_bar_import_srt",
     "speech_bar_mount_document",

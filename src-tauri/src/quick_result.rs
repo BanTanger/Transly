@@ -577,15 +577,19 @@ pub(crate) fn run_ocr(
                 false,
             ))
         }
-        Err(StageFailure {
-            code,
-            message_key,
-            retryable,
-            ..
-        }) => return Err(api_error(code, message_key, retryable)),
+        Err(failure) => return Err(stage_error(failure)),
     };
     let text = read_ocr_text(host, &job_id)?;
     Ok((text, warnings))
+}
+
+/// The classified dispatch failure as the overlay receives it. The missing
+/// component rides the envelope's `detail` so the remedy can name the exact
+/// binary, runtime or model instead of only the generic key.
+fn stage_error(failure: StageFailure) -> ApiError {
+    let mut error = api_error(failure.code, failure.message_key, failure.retryable);
+    error.detail = failure.component.map(|label| label.as_str().to_owned());
+    error
 }
 
 /// The stage needs a `JobOptions` snapshot but owns no Job; resolve the product
@@ -859,7 +863,7 @@ mod tests {
         Capability, ControlInfo, ControlKind, Display, DisplayId, DisplayLayout, FakePlatform,
         PermissionStatus, Rect,
     };
-    use transly_core::{ApiError, ErrorCode, ProviderProfile};
+    use transly_core::{ApiError, ErrorCode, Label, ProviderProfile};
     use transly_runtime::engine::EngineLaunch;
     use transly_runtime::llm::ProviderCredential;
 
@@ -1185,6 +1189,32 @@ mod tests {
         let missing = new_id();
         let error = read_ocr_text(host.host(), &missing).expect_err("missing");
         assert_eq!(error.message_key.as_str(), "quick_result.ocr_result_missing");
+    }
+
+    #[test]
+    fn a_dispatched_ocr_failure_keeps_its_missing_component() {
+        // The direct OCR path is not a Job, so the component has to ride the
+        // ApiError; without it the overlay could only show the generic key.
+        let error = stage_error(
+            StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
+                .missing_component(Label::try_from("onnxruntime").expect("component")),
+        );
+        assert_eq!(error.code, ErrorCode::DependencyMissing);
+        assert_eq!(error.message_key.as_str(), "stage.dependency_missing");
+        assert_eq!(error.detail.as_deref(), Some("onnxruntime"));
+    }
+
+    #[test]
+    fn the_failed_snapshot_exposes_the_missing_component_on_the_wire() {
+        let mut session = Session::default();
+        session.error = Some(stage_error(
+            StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
+                .missing_component(Label::try_from("faster-whisper").expect("component")),
+        ));
+        let value = serde_json::to_value(session.snapshot()).expect("snapshot");
+        assert_eq!(value["error"]["code"], "DEPENDENCY_MISSING");
+        assert_eq!(value["error"]["message_key"], "stage.dependency_missing");
+        assert_eq!(value["error"]["detail"], "faster-whisper");
     }
 
     #[test]

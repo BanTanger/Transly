@@ -302,6 +302,7 @@ fn execute(config: &Config) -> Result<(), String> {
         workspace: Some(root.clone()),
         worker: true,
         resources: None,
+        models_root: None,
     })
     .map_err(|error| format!("open job host: {error:?}"))?;
 

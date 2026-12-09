@@ -465,7 +465,7 @@ fn real_engine_reports_missing_capability_instead_of_faking_a_unit() {
         Duration::from_secs(5),
     );
     assert!(
-        matches!(result, Err(EngineError::NotReady)),
+        matches!(result, Err(EngineError::NotReady { .. })),
         "the default dispatcher must fail closed, got {result:?}"
     );
     assert!(supervisor.active_jobs().is_empty());

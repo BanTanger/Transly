@@ -13,7 +13,8 @@
 use std::time::Duration;
 
 use transly_core::{
-    ErrorCode, Id, InputRef, JobOptions, Pipeline, ProviderProfile, Stage, UnitOutput, UnitSpec,
+    ErrorCode, Id, InputRef, JobOptions, Label, Pipeline, ProviderProfile, Stage, UnitOutput,
+    UnitSpec,
 };
 use transly_runtime::engine::EngineSupervisor;
 use transly_runtime::llm::{
@@ -88,6 +89,10 @@ pub struct StageFailure {
     /// stage failed with a classified domain rejection; ``None`` for unclassified
     /// text/image/ASR and registry failures.
     pub domain_code: Option<transly_core::DomainCode>,
+    /// The missing dependency's stable name (a Python module, an external binary,
+    /// or a model id) when the failure is a deterministic install problem;
+    /// ``None`` for every other failure.
+    pub component: Option<Label>,
 }
 
 impl StageFailure {
@@ -97,6 +102,7 @@ impl StageFailure {
             message_key,
             retryable: false,
             domain_code: None,
+            component: None,
         }
     }
 
@@ -107,6 +113,11 @@ impl StageFailure {
 
     pub fn domain_code(mut self, domain_code: impl Into<transly_core::DomainCode>) -> Self {
         self.domain_code = Some(domain_code.into());
+        self
+    }
+
+    pub fn missing_component(mut self, component: Label) -> Self {
+        self.component = Some(component);
         self
     }
 }

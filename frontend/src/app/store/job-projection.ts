@@ -13,6 +13,7 @@ import type {
   JobEvent,
   JobState,
   JobSummary,
+  Pipeline,
   Progress,
   Stage,
   Time,
@@ -24,12 +25,24 @@ export interface JobProjection {
   readonly state: JobState;
   readonly stage: Stage;
   readonly progress: Progress;
+  readonly pipeline: Pipeline;
   readonly warnings: readonly Warning[];
   readonly warningsCount: number;
   readonly error: JobError | null;
   readonly generation: number;
   readonly eventSeq: number;
+  readonly createdAt: Time;
   readonly updatedAt: Time;
+}
+
+/**
+ * The fields only a snapshot carries. An event patches everything else on top
+ * of them, so a projection is never seeded from an event alone; that would
+ * need a placeholder timestamp and a pipeline guess.
+ */
+export interface JobSnapshotFields {
+  readonly createdAt: Time;
+  readonly pipeline: Pipeline;
 }
 
 const TERMINAL_STATES: ReadonlySet<JobState> = new Set<JobState>([
@@ -53,26 +66,31 @@ export function projectJobSnapshot(summary: JobSummary): JobProjection {
     state: summary.state,
     stage: summary.stage,
     progress: copyProgress(summary.progress),
+    pipeline: summary.pipeline,
     warnings: [],
     warningsCount: summary.warnings_count,
     error: summary.error,
     generation: summary.generation,
     eventSeq: summary.event_seq,
+    createdAt: summary.created_at,
     updatedAt: summary.updated_at,
   };
 }
 
-export function projectJobEvent(event: JobEvent): JobProjection {
+/** Patch one event over the snapshot-carried fields; the event has neither. */
+export function projectJobEvent(event: JobEvent, base: JobSnapshotFields): JobProjection {
   return {
     id: event.job_id,
     state: event.state,
     stage: event.stage,
     progress: copyProgress(event.progress),
+    pipeline: base.pipeline,
     warnings: [...event.warnings],
     warningsCount: event.warnings_count,
     error: event.error,
     generation: event.generation,
     eventSeq: event.event_seq,
+    createdAt: base.createdAt,
     updatedAt: event.updated_at,
   };
 }
@@ -97,16 +115,20 @@ export interface JobProjectionChange {
   readonly progressChanged: boolean;
 }
 
-/** Apply one event, or `null` when it is stale. Never mutates `current`. */
+/**
+ * Apply one event, or `null` when it is stale. Never mutates `current`.
+ *
+ * An event carries neither `created_at` nor `pipeline`, so it cannot seed a
+ * projection: with no snapshot yet the event is dropped and the snapshot that
+ * follows carries the whole Job, including its own progress.
+ */
 export function applyJobEvent(
   current: JobProjection | null,
   event: JobEvent,
 ): JobProjectionChange | null {
+  if (current === null) return null;
   if (isStaleJobEvent(current, event)) return null;
-  const projection = projectJobEvent(event);
-  if (current === null) {
-    return { projection, stateChanged: true, progressChanged: true };
-  }
+  const projection = projectJobEvent(event, current);
   const stateChanged = current.state !== projection.state;
   const progressChanged =
     stateChanged ||

@@ -17,6 +17,9 @@ pub struct JobFailure {
     /// An additive closed domain code (``VL_*`` or ``WEB_*``) when a stage failed
     /// with a domain rejection; ``None`` otherwise.
     pub domain_code: Option<transly_core::DomainCode>,
+    /// The missing dependency's stable name (a Python module, an external binary,
+    /// or a model id); ``None`` when the failure names no single component.
+    pub component: Option<Label>,
 }
 
 impl JobFailure {
@@ -27,6 +30,7 @@ impl JobFailure {
             retryable,
             stage: None,
             domain_code: None,
+            component: None,
         }
     }
 
@@ -37,6 +41,11 @@ impl JobFailure {
 
     pub fn domain_code(mut self, code: impl Into<transly_core::DomainCode>) -> Self {
         self.domain_code = Some(code.into());
+        self
+    }
+
+    pub fn missing_component(mut self, component: Label) -> Self {
+        self.component = Some(component);
         self
     }
 
@@ -58,6 +67,7 @@ impl JobFailure {
             message_key: Label::try_from(self.message_key.to_owned())
                 .unwrap_or_else(|_| Label::try_from("error.internal".to_owned()).expect("static")),
             retryable: self.retryable,
+            detail: None,
         }
     }
 }

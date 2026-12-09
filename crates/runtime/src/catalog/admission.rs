@@ -103,7 +103,9 @@ pub struct LicenseAcceptance {
 pub struct Admission<'a> {
     pub manifest: &'a Manifest,
     pub matched: &'a HardwareRequirement,
-    /// Transitive dependencies in load order (dependencies first).
+    /// Transitive dependencies in load order (dependencies first). Each one
+    /// passed existence, cycle and hardware checks; its license is gated when
+    /// that dependency installs.
     pub dependencies: Vec<&'a Manifest>,
 }
 
@@ -156,14 +158,7 @@ pub fn admit<'a>(
     let mut dependencies = Vec::new();
     let mut stack = vec![manifest.id.as_str()];
     for dependency in &manifest.dependencies {
-        collect_dependency(
-            dependency,
-            catalog,
-            hardware,
-            acceptance,
-            &mut stack,
-            &mut dependencies,
-        )?;
+        collect_dependency(dependency, catalog, hardware, &mut stack, &mut dependencies)?;
     }
 
     gate_license(manifest, acceptance)?;
@@ -181,11 +176,14 @@ pub fn admit<'a>(
     })
 }
 
+/// Walks a dependency tree for existence, cycles and hardware fit. Its license
+/// is the dependency's own install's business: an acceptance record names one
+/// catalog entry, so the parent's can never open the child's gate, and the
+/// child installs as its own operation with its own row.
 fn collect_dependency<'a>(
     id: &str,
     catalog: &'a Catalog,
     hardware: &HardwareSnapshot,
-    acceptance: Option<&LicenseAcceptance>,
     stack: &mut Vec<&'a str>,
     resolved: &mut Vec<&'a Manifest>,
 ) -> Result<(), AdmissionError> {
@@ -204,10 +202,9 @@ fn collect_dependency<'a>(
     };
     stack.push(manifest.id.as_str());
     for dependency in &manifest.dependencies {
-        collect_dependency(dependency, catalog, hardware, acceptance, stack, resolved)?;
+        collect_dependency(dependency, catalog, hardware, stack, resolved)?;
     }
     stack.pop();
-    gate_license(manifest, acceptance)?;
     if !manifest
         .minimum_hardware
         .iter()
@@ -261,6 +258,7 @@ fn gate_license(
 
 /// Resolves a dependency set ahead of download so T08 can reject a manifest
 /// whose dependency is not admissible on this device before any bytes move.
+/// The dependency's own license gate runs when its install operation starts.
 pub fn resolve_for_download<'a>(
     manifest: &'a Manifest,
     catalog: &'a Catalog,
@@ -269,7 +267,7 @@ pub fn resolve_for_download<'a>(
     let mut dependencies = Vec::new();
     let mut stack = vec![manifest.id.as_str()];
     for dependency in &manifest.dependencies {
-        collect_dependency(dependency, catalog, hardware, None, &mut stack, &mut dependencies)?;
+        collect_dependency(dependency, catalog, hardware, &mut stack, &mut dependencies)?;
     }
     Ok(dependencies)
 }

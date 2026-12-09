@@ -118,6 +118,9 @@ pub struct ModelErrorView {
     pub message_key: String,
     pub action_ids: Vec<String>,
     pub diagnostic_id: String,
+    /// The prerequisite catalog id that blocked this operation, when the
+    /// failure is about another model rather than this one.
+    pub dependency: Option<String>,
 }
 
 impl ModelErrorView {
@@ -128,6 +131,7 @@ impl ModelErrorView {
             message_key: error.message_key(),
             action_ids: error.action_ids().into_iter().map(str::to_string).collect(),
             diagnostic_id: operation_id.to_string(),
+            dependency: error.dependency_catalog_id().map(str::to_string),
         }
     }
 }

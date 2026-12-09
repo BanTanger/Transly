@@ -6,7 +6,7 @@ the matching feature file as the recipe.
 
 ## Baseline preconditions
 
-- The checkout is `/private/tmp/transly-t21` on `feat/t21-product`, built by
+- The checkout is this repository root (`git rev-parse --show-toplevel`), built by
   `cargo tauri dev` and launched through
   `node .cursor/skills/verify-transly/scripts/verify.mjs launch --fresh`
   (isolated `HOME=/tmp/transly-verify-home`).

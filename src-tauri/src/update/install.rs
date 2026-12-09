@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use transly_core::ErrorCode;
 use transly_runtime::engine::PROTOCOL_VERSION;
 
+use crate::app_paths::bundle_path;
 use crate::package_check::{
     check_package, hash_artifact, parse_package_manifest, CurrentPackage, PackageAction,
 };
@@ -294,15 +295,6 @@ fn download_asset(
     })
 }
 
-/// The first ancestor that is an app bundle. `None` for a development build,
-/// which has no bundle to replace.
-fn bundle_path(executable: &Path) -> Option<PathBuf> {
-    executable
-        .ancestors()
-        .find(|path| path.extension().is_some_and(|extension| extension == "app"))
-        .map(Path::to_path_buf)
-}
-
 /// Whatever is needed to replace one installed app.
 #[cfg(target_os = "macos")]
 struct MacInstall {
@@ -501,16 +493,6 @@ mod tests {
         assert!(script.contains(r#"tasklist /FI "PID eq 4242""#));
         assert!(script.contains(r#"start "" /wait "C:\Users\zz\Downloads\Transly_0.2.0_x64-setup.exe" /S"#));
         assert!(script.contains(r#"start "" "C:\Users\zz\AppData\Local\Transly\Transly.exe""#));
-    }
-
-    #[test]
-    fn bundle_path_walks_up_to_the_app_ancestor() {
-        let exe = Path::new("/Applications/Transly.app/Contents/MacOS/transly-app");
-        assert_eq!(
-            bundle_path(exe).as_deref(),
-            Some(Path::new("/Applications/Transly.app"))
-        );
-        assert!(bundle_path(Path::new("/tmp/target/debug/transly-app")).is_none());
     }
 
     #[cfg(target_os = "macos")]

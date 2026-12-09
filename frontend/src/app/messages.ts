@@ -14,6 +14,7 @@ const MESSAGE_TEXT: Readonly<Record<string, string>> = {
   "stage.engine_timeout": "引擎响应超时",
   "stage.engine_failed": "引擎执行失败",
   "stage.engine_not_ready": "引擎尚未就绪",
+  "stage.dependency_missing": "缺少运行依赖",
   "stage.translation_failed": "翻译失败",
   "stage.translation_missing": "翻译结果缺失",
   "stage.invalid_output": "引擎返回了无效结果",
@@ -41,6 +42,23 @@ const MESSAGE_TEXT: Readonly<Record<string, string>> = {
   "stage.missing_whisper_turbo_ct2": "缺少模型 whisper-turbo-ct2（语音识别）。请在设置 → 模型与运行 中安装",
   "stage.missing_whisper_turbo_ggml": "缺少模型 whisper-turbo-ggml（语音识别）。请在设置 → 模型与运行 中安装",
   "stage.missing_model": "缺少所需模型，请在设置 → 模型与运行 中安装",
+  "stage.video_login_required": "该链接需要登录或观看权限。译界不会代你登录，请用有权限的账号打开原网页确认。",
+  "stage.video_region_restricted": "该内容在当前地区不可用。译界不会绕过地域限制，请改用本地媒体或字幕。",
+  "stage.video_permission_denied": "没有读取浏览器会话的权限。请在系统设置中授权，或改用一次性 cookies.txt 导入。",
+  "stage.video_ytdlp_outdated": "内置解析器与该网站不兼容，请安装较新的译界版本后重试。",
+  "stage.video_disk_full": "临时磁盘空间不足，任务已停止并清理临时下载。请释放空间后重试。",
+  "stage.video_cookie_unavailable": "浏览器会话无法安全读取。请完整退出浏览器后重新读取。",
+  "stage.video_cookie_file_invalid": "cookies.txt 格式无效，或文件中没有该站点的登录态。",
+  "stage.video_browser_unavailable": "所选浏览器不可读取，请选择受支持的会话来源或导入 cookies.txt。",
+  "stage.video_not_single_media": "只接受一个已结束的视频链接，不支持合集、频道或直播。",
+  "stage.video_no_audio": "没有可用字幕或独立音频，无法继续转写。请导入本地媒体或字幕。",
+  "stage.video_hardsub_region_invalid": "这一区域没有识别到字幕，请重新框选或改用音频转写。",
+  "stage.video_media_too_large": "该媒体超过单条处理上限，请导入裁剪后的本地文件。",
+  "stage.video_rate_limited": "站点暂时限制请求，请至少等待 60 秒后再试。",
+  "stage.video_network_unavailable": "连接未完成，当前任务已停止。请检查网络后重试。",
+  "stage.video_asr_failed": "本地转写未完成，没有发送到云端。请检查本地模型后重试。",
+  "stage.video_cleanup_failed": "临时文件清理未完成，请关闭占用文件的程序后重试清理。",
+  "stage.video_extraction_failed": "此链接暂时无法解析，请改用本地媒体或字幕。",
   "stage.pdf_manifest_unavailable": "PDF 内容不可用",
   "stage.pdf_manifest_io": "PDF 内容读取失败",
   "stage.pdf_manifest_malformed": "PDF 内容格式错误",
@@ -71,6 +89,7 @@ const MESSAGE_TEXT: Readonly<Record<string, string>> = {
   "error.ocr_empty": "未识别到文字",
   "error.web_empty": "未提取到正文",
   "error.host_unavailable": "本机服务未就绪，重启 Transly 后再试。",
+  "error.logs_unavailable": "日志暂不可用，请重启 Transly 后重试。",
   "error.window_open": "无法打开窗口",
   "error.window_missing": "窗口不存在，请重新打开",
   "error.window_position": "无法保存窗口位置",
@@ -86,6 +105,7 @@ const MESSAGE_TEXT: Readonly<Record<string, string>> = {
   "command.arguments": "命令参数无效",
   "command.invalid_arguments": "请求参数无效",
   "command.serialize": "结果序列化失败",
+  "job.source_reacquire_required": "该任务需要重新导入链接后才能继续",
   "speech_bar.open_failed": "字幕条打开失败",
   "speech_bar.close_failed": "字幕条关闭失败",
   "speech_bar.region_open_failed": "无法打开字幕区域选择",
@@ -128,6 +148,63 @@ export function messageText(messageKey: string, code: string): string {
   // engine key does not tell the user what to do.
   if (code === "MODEL_UNAVAILABLE") return "模型不可用，请在设置中安装模型";
   return messageKey === "" ? code : messageKey;
+}
+
+/** Media binaries the package audit forbids: the user installs them. */
+const EXTERNAL_BINARIES: ReadonlySet<string> = new Set(["ffmpeg", "ffprobe"]);
+
+/**
+ * Inference runtimes the bundle ships. Their absence means the install is
+ * damaged, so a reinstall is the correct repair.
+ */
+const SHIPPED_RUNTIMES: ReadonlySet<string> = new Set([
+  "onnxruntime",
+  "sherpa-onnx",
+  "sherpa_onnx",
+]);
+
+/**
+ * Runtime packages and binaries this build cannot ship (#71): the model
+ * variants that need them are not offered, and no reinstall adds them.
+ */
+const UNSHIPPED_RUNTIMES: ReadonlySet<string> = new Set([
+  "ctranslate2",
+  "torch",
+  "transformers",
+  "faster-whisper",
+  "whisper-cli",
+]);
+
+/**
+ * Install guidance for a stage's missing dependency.
+ *
+ * The release bundle ships no media binary: the package audit rejects FFmpeg
+ * and GPL media libraries, so the absent `ffprobe`/`ffmpeg` is an install the
+ * user performs. The hint names both installers rather than assuming the host
+ * OS. A runtime the bundle ships is a broken install and a reinstall repairs
+ * it; a runtime it cannot ship is unavailable in this build and a reinstall
+ * cannot add it. Only a model id gets the model-manager path.
+ */
+export function dependencyHint(component: string): string {
+  if (EXTERNAL_BINARIES.has(component)) {
+    return "缺少 FFmpeg（含 ffprobe）。macOS 可运行 brew install ffmpeg，Windows 可运行 winget install Gyan.FFmpeg，安装后重新运行任务。";
+  }
+  if (SHIPPED_RUNTIMES.has(component)) {
+    return `缺少推理运行时 ${component}。本版本随包提供该运行时，缺失说明安装已损坏，请重新安装应用。`;
+  }
+  if (UNSHIPPED_RUNTIMES.has(component)) {
+    return `缺少推理运行时 ${component}。本版本未随包提供，重新安装也不会补上；请改用可用的模型或云端服务。`;
+  }
+  return `缺少模型权重 ${component}。请先在「模型管理」中安装，再重新运行任务。`;
+}
+
+/** Whether a dependency component names a model the model manager installs. */
+export function isModelComponent(component: string): boolean {
+  return (
+    !EXTERNAL_BINARIES.has(component) &&
+    !SHIPPED_RUNTIMES.has(component) &&
+    !UNSHIPPED_RUNTIMES.has(component)
+  );
 }
 
 /** Display copy for a rejected IPC call, with a view-owned fallback. */

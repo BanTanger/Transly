@@ -82,7 +82,7 @@ export interface ModelEntry {
   /** The first pinned weights URL; `null` when this build pins no source. */
   readonly download_url: string | null;
   /** Why this build cannot fetch the entry, or `null` when it can. */
-  readonly download_blocked: "offline_package" | null;
+  readonly download_blocked: "offline_package" | "runtime_missing" | null;
 }
 
 export interface ModelCapabilities {

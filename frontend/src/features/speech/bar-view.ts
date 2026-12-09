@@ -42,6 +42,33 @@ const SAMPLE_MS = 500;
 /** The close handle's minimum hit area (the §22 contract, ≥28 px). */
 const EXIT_MIN_PX = 28;
 
+/** The bar card's height band (§22). The window follows the card inside it. */
+const MIN_HEIGHT_PX = 96;
+const MAX_HEIGHT_PX = 320;
+
+/** `desktop.speech_bar.height_px` at the factory default (the Rust
+ * `SpeechBar::default`, mirrored in `contracts/default-settings.json`) means
+ * the user never chose a height, so the bar hugs its content. A vertical
+ * resize writes a different value, which the bar then honours as a floor. */
+const FACTORY_HEIGHT_PX = 148;
+
+/** The height the user last chose, or `0` when they never resized. `0` lets
+ * the window hug the content; a vertical resize raises it, and a content
+ * change never lowers it but may raise the window above it. */
+function userHeightFrom(heightPx: number | undefined): number {
+  return heightPx === undefined || heightPx === FACTORY_HEIGHT_PX ? 0 : heightPx;
+}
+
+function clampHeight(value: number): number {
+  return Math.min(Math.max(value, MIN_HEIGHT_PX), MAX_HEIGHT_PX);
+}
+
+/** An edge that changes the window height (everything but the left/right
+ * sides). A horizontal-only resize must not touch the user's chosen height. */
+function isVerticalEdge(edge: string): boolean {
+  return edge.includes("n") || edge.includes("s");
+}
+
 function parseEntry(messageKey: string): number | null {
   const match = /^speech_bar\.srt_parse_failed\.(\d+)$/.exec(messageKey);
   return match === null ? null : Number(match[1]);
@@ -95,6 +122,10 @@ export function mountBarView(context: SpeechMountContext): Unmount {
   // not paint --bg or Windows WebView2 shows a solid rectangle behind the bar.
   document.documentElement.dataset["window"] = "speech-bar";
   root.textContent = "";
+  // The bar is its own transparent OS window; `speech.css` scopes the painter
+  // to `html[data-window="speech-bar"]` so only the card paints, the same way
+  // the floating ball scopes its window.
+  document.documentElement.dataset["window"] = "speech-bar";
 
   const bar = document.createElement("div");
   bar.className = "speech-bar";
@@ -102,42 +133,63 @@ export function mountBarView(context: SpeechMountContext): Unmount {
   bar.dataset.textColor = "follow_theme";
   root.appendChild(bar);
 
+  // The padded content column, measured for the content-driven height. The
+  // outer card fills the window; this wrapper hugs its content so a taller
+  // window leaves the extra height as card surface, not desktop.
+  const inner = document.createElement("div");
+  inner.className = "speech-bar-inner";
+  bar.appendChild(inner);
+
   let disposed = false;
   let poll: ReturnType<typeof setInterval> | null = null;
   let sampleTimer: ReturnType<typeof setInterval> | null = null;
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let currentSettings: Settings | null = null;
   /** The last height applied to the window, so the poll never re-sends it. */
-  let applyingGeometry = false;
+  let lastHeight = 0;
+  /** The height the user last chose with a vertical resize (`0` = never). */
+  let userHeight = 0;
+
+  /** One programmatic geometry write (width/position from settings, height
+   * from the measured card). Only an explicit drag end or the native `moved`
+   * debounce persists geometry, so a content-height resize is never saved as a
+   * user resize. */
+  const applyGeometry = (args: {
+    readonly width?: number;
+    readonly height?: number;
+    readonly position?: BarPosition;
+  }): void => {
+    void speech.barApplyGeometry(args).catch(() => {
+      /* the window applies them on the next open if this fails */
+    });
+  };
 
   // The drag handle sits above the header so an undecorated bar can still move;
   // Tauri treats `data-tauri-drag-region` as a native drag start.
   const dragEl = document.createElement("div");
   dragEl.className = "speech-bar-drag";
   dragEl.setAttribute("data-tauri-drag-region", "");
-  bar.appendChild(dragEl);
+  inner.appendChild(dragEl);
 
   const head = document.createElement("div");
   head.className = "speech-bar-head";
-  head.setAttribute("data-tauri-drag-region", "");
+  // The whole header drags (brand, mark, title, copy); the exit button and any
+  // clickable child still block the drag (Tauri drag.js walks the composed
+  // path and stops at a button/input without a drag attribute).
+  head.setAttribute("data-tauri-drag-region", "deep");
   const brand = document.createElement("div");
   brand.className = "speech-bar-brand";
-  brand.setAttribute("data-tauri-drag-region", "");
   const mark = document.createElement("span");
   mark.className = "speech-bar-mark";
-  mark.setAttribute("data-tauri-drag-region", "");
   mark.setAttribute("aria-hidden", "true");
   mark.innerHTML = svg(ICONS.captions);
   const copy = document.createElement("div");
   copy.className = "speech-bar-copy";
-  copy.setAttribute("data-tauri-drag-region", "");
   const title = document.createElement("p");
   title.className = "speech-bar-title";
-  title.setAttribute("data-tauri-drag-region", "");
   title.textContent = "字幕条";
   const sub = document.createElement("p");
   sub.className = "speech-bar-sub";
-  sub.setAttribute("data-tauri-drag-region", "");
   sub.textContent = "加载 SRT 文件，或从结果文档挂载";
   copy.append(title, sub);
   brand.append(mark, copy);
@@ -165,27 +217,14 @@ export function mountBarView(context: SpeechMountContext): Unmount {
   exit.style.minWidth = `${EXIT_MIN_PX}px`;
   exit.style.minHeight = `${EXIT_MIN_PX}px`;
   head.append(brand, exit);
-  bar.appendChild(head);
-
-  const startMove = (event: PointerEvent): void => {
-    const target = event.target as Element | null;
-    if (target?.closest("button") !== null && target?.closest("button") !== undefined) return;
-    event.preventDefault();
-    try {
-      void getCurrentWindow().startDragging().catch(() => {
-        /* a denied permission leaves the window in place */
-      });
-    } catch {
-      /* no Tauri window in jsdom */
-    }
-  };
-  dragEl.addEventListener("pointerdown", startMove);
-  head.addEventListener("pointerdown", startMove);
+  inner.appendChild(head);
 
   const body = document.createElement("div");
   body.className = "speech-bar-body";
-  body.setAttribute("data-tauri-drag-region", "");
-  bar.appendChild(body);
+  // The cue text, status, clock and the empty card area all drag; the loader
+  // and the transport controls are buttons and block the drag.
+  body.setAttribute("data-tauri-drag-region", "deep");
+  inner.appendChild(body);
 
   // --- Idle: pick or drop one SRT file. The node stays across polls. ---
   const dropzone = document.createElement("button");
@@ -250,33 +289,85 @@ export function mountBarView(context: SpeechMountContext): Unmount {
   stylePopover.appendChild(styleRow);
   bar.appendChild(stylePopover);
 
-  // Eight native resize handles plus the header drag region: corners and
-  // edges resize, the header and top grip move. Tauri owns the pointer drag;
-  // the window bounds clamp to the §22 range.
-  const RESIZE_DIRECTIONS = [
-    ["n", "North"],
-    ["ne", "NorthEast"],
-    ["e", "East"],
-    ["se", "SouthEast"],
-    ["s", "South"],
-    ["sw", "SouthWest"],
-    ["w", "West"],
-    ["nw", "NorthWest"],
-  ] as const;
-  for (const [edge, direction] of RESIZE_DIRECTIONS) {
+  // Eight edge/corner resize handles. macOS tao returns `NotSupported` for
+  // `startResizeDragging`, so the bar drives the resize itself: it captures
+  // the pointer, sends incremental logical deltas to `speech_bar_resize_drag`
+  // and persists the resting geometry on release. The handles sit outside the
+  // drag regions, so they resize the bar instead of moving it.
+  const RESIZE_EDGES = ["n", "ne", "e", "se", "s", "sw", "w", "nw"] as const;
+  const startResize = (handle: HTMLDivElement, edge: string): void => {
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      let lastX = event.screenX;
+      let lastY = event.screenY;
+      let moved = false;
+      let captured = false;
+      try {
+        handle.setPointerCapture(event.pointerId);
+        captured = true;
+      } catch {
+        /* jsdom has no pointer capture; the window listeners still fire */
+      }
+      const onMove = (move: PointerEvent): void => {
+        const dx = move.screenX - lastX;
+        const dy = move.screenY - lastY;
+        lastX = move.screenX;
+        lastY = move.screenY;
+        if (dx === 0 && dy === 0) return;
+        moved = true;
+        void speech.barResizeDrag(edge, dx, dy).catch(() => {
+          /* a rejected resize leaves the frame as-is */
+        });
+      };
+      const finish = (): void => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+        if (captured) {
+          try {
+            handle.releasePointerCapture(event.pointerId);
+          } catch {
+            /* already released */
+          }
+        }
+        // A tap on an edge is not a resize; only a real drag persists geometry.
+        if (moved) {
+          // Only a vertical grip (any edge with a north/south component)
+          // carries the edge marker, so only a vertical resize persists the
+          // live height as the user's chosen height. A drag or a width-only
+          // resize saves with no marker and keeps hugging the content.
+          const vertical = isVerticalEdge(edge);
+          void speech
+            .barSavePosition(vertical ? edge : undefined)
+            .then(async () => {
+              // A vertical grip changed the height, so adopt the height the
+              // Rust side just persisted as the user's chosen height.
+              if (!vertical) return;
+              try {
+                const fresh = await settings.get();
+                userHeight = userHeightFrom(fresh.desktop.speech_bar.height_px);
+                syncHeight();
+              } catch {
+                /* keep the in-session user height on a re-read failure */
+              }
+            })
+            .catch(() => {
+              /* a rejected write keeps the live window as-is */
+            });
+        }
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", finish);
+      window.addEventListener("pointercancel", finish);
+    });
+  };
+  for (const edge of RESIZE_EDGES) {
     const handle = document.createElement("div");
     handle.className = `speech-bar-resize speech-bar-resize--${edge}`;
     handle.setAttribute("aria-hidden", "true");
-    handle.addEventListener("pointerdown", (event) => {
-      event.preventDefault();
-      try {
-        void getCurrentWindow().startResizeDragging(direction).catch(() => {
-          /* no Tauri window in jsdom or a denied permission */
-        });
-      } catch {
-        /* no Tauri window in jsdom */
-      }
-    });
+    startResize(handle, edge);
     bar.appendChild(handle);
   }
 
@@ -369,27 +460,43 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     );
   };
 
+  /**
+   * The padded content column's laid-out height. `scrollHeight` reflects the
+   * rendered cue and whether the loader is showing; jsdom never lays out, so it
+   * reports 0 and the tests model the content with `offsetHeight`. Measured on
+   * the inner wrapper, not the outer card: the card fills the window, so its
+   * own height would lock the window and never shrink.
+   */
+  const contentHeight = (): number => {
+    const scrolled = inner.scrollHeight;
+    return scrolled > 0 ? scrolled : inner.offsetHeight;
+  };
+
+  /** Mirror the window onto the taller of the content and the user's chosen
+   * height, inside the §22 band, only when the value changed: the 100 ms poll
+   * must not re-send the same height. */
+  const syncHeight = (): void => {
+    const desired = clampHeight(Math.max(contentHeight(), userHeight));
+    if (desired === lastHeight) return;
+    lastHeight = desired;
+    applyGeometry({ height: desired });
+  };
+
   const applyStyle = (value: Settings): void => {
     currentSettings = value;
     const spec = value.desktop.speech_bar;
     bar.dataset.theme = value.theme;
     bar.style.opacity = String(spec.opacity / 100);
-    bar.style.width = `${spec.width_px}px`;
     bar.style.setProperty("--speech-font-scale", String(spec.font_scale));
     bar.dataset.textColor = spec.text_color;
-    applyingGeometry = true;
-    void speech
-      .barApplyGeometry({
-        width: spec.width_px,
-        height: spec.height_px,
-        position: spec.position ?? undefined,
-      })
-      .finally(() => {
-        applyingGeometry = false;
-      })
-      .catch(() => {
-        /* the window applies them on the next open if this fails */
-      });
+    // Follow a settings re-read (first load and every style change): a vertical
+    // resize the Rust side persisted shows up here as a new `height_px`.
+    userHeight = userHeightFrom(spec.height_px);
+    // Width and position are settings; the card fills the window via CSS
+    // (`width: 100%`), so the window width is the only width to apply. Height
+    // is the taller of the measured content and the user's chosen height.
+    applyGeometry({ width: spec.width_px, position: spec.position ?? undefined });
+    syncHeight();
   };
 
   const renderCue = (text: string | null): void => {
@@ -404,6 +511,7 @@ export function mountBarView(context: SpeechMountContext): Unmount {
         cueEl.appendChild(row);
       });
     }
+    syncHeight();
   };
 
   const renderStatus = (status: string): void => {
@@ -426,6 +534,7 @@ export function mountBarView(context: SpeechMountContext): Unmount {
       stylePopover.hidden = true;
       sub.textContent = "加载 SRT 文件，或从结果文档挂载";
     }
+    syncHeight();
   };
 
   const refresh = async (): Promise<void> => {
@@ -507,14 +616,16 @@ export function mountBarView(context: SpeechMountContext): Unmount {
   };
 
   const updateSettings = async (patch: (value: Settings) => void): Promise<void> => {
-    if (currentSettings === null) {
-      try {
-        currentSettings = await settings.get();
-      } catch {
-        return;
-      }
+    // Re-read every time: the Rust side writes the window geometry (position,
+    // width, height) after a drag or resize, so a cached copy would overwrite
+    // that geometry on the next style change and snap the window back.
+    let fresh: Settings;
+    try {
+      fresh = await settings.get();
+    } catch {
+      return;
     }
-    const next = structuredClone(currentSettings);
+    const next = structuredClone(fresh);
     patch(next);
     try {
       currentSettings = await settings.set(next);
@@ -538,7 +649,29 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     }
   };
 
-  // Load settings, build the persistent style controls and start the poll.
+  /**
+   * Mount the result document the launcher handed to this window. The id is
+   * taken once, so a failed mount keeps the loader instead of retrying on the
+   * next paint; no id (or no read) also keeps the loader.
+   */
+  const mountPendingDocument = async (): Promise<void> => {
+    let documentId: string | null = null;
+    try {
+      documentId = await speech.barTakeMount();
+    } catch {
+      return;
+    }
+    if (disposed || documentId === null) return;
+    try {
+      await speech.importDocument(documentId);
+      await refresh();
+    } catch (error) {
+      report(error);
+    }
+  };
+
+  // Load settings, build the persistent style controls, mount the document the
+  // launcher handed over (if any) and start the poll.
   void (async () => {
     try {
       currentSettings = await settings.get();
@@ -547,6 +680,7 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     } catch {
       /* default style */
     }
+    await mountPendingDocument();
     void refresh();
     poll = setInterval(() => {
       void refresh();
@@ -576,30 +710,6 @@ export function mountBarView(context: SpeechMountContext): Unmount {
       });
   } catch {
     /* jsdom/test: no Tauri window, so no move listener */
-  }
-
-  let unlistenResized: (() => void) | null = null;
-  try {
-    const current = getCurrentWindow();
-    void current
-      .onResized(() => {
-        if (applyingGeometry) return;
-        if (saveTimer !== null) clearTimeout(saveTimer);
-        saveTimer = setTimeout(() => {
-          void speech.barSavePosition().catch(() => {
-            /* a rejected write keeps the live window as-is */
-          });
-        }, 300);
-      })
-      .then((unlisten) => {
-        if (disposed) {
-          unlisten();
-        } else {
-          unlistenResized = unlisten;
-        }
-      });
-  } catch {
-    /* jsdom/test: no Tauri window, so no resize listener */
   }
 
   // A file dropped anywhere on the bar goes through the same Rust read
@@ -641,13 +751,11 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     if (saveTimer !== null) clearTimeout(saveTimer);
     stopSampling();
     if (unlistenMoved !== null) unlistenMoved();
-    if (unlistenResized !== null) unlistenResized();
     if (unlistenDrop !== null) unlistenDrop();
     document.removeEventListener("keydown", onKeyDown);
     bar.removeEventListener("keydown", onKeyDown);
-    dragEl.removeEventListener("pointerdown", startMove);
-    head.removeEventListener("pointerdown", startMove);
     root.textContent = "";
-    delete document.documentElement.dataset["window"];
-  };
+    if (document.documentElement.dataset["window"] === "speech-bar") {
+      delete document.documentElement.dataset["window"];
+    }  };
 }

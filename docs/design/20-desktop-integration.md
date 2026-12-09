@@ -295,7 +295,7 @@ Windows“选中后显示”只订阅当前前台UIA元素的TextSelectionChange
 
 悬浮球是默认关闭、由 Settings 控制的单个原生 always-on-top 小窗口。它不是另一个主页或监听开关。单击显示启动器，拖动移动位置，右键复用托盘菜单；位置按显示器工作区归一化保存，显示器移除时回到主屏可见区域。关闭开关立即销毁该窗口，不停止Job、不撤销权限、不关闭托盘。悬浮球不读剪贴板、不安装tap、不捕获声音。截图时排除 / 隐藏悬浮球；全屏或无可见工作区时暂时隐藏，恢复后显示。
 
-字幕条是第二个 always-on-top 原生窗口，只在挂载会话存在时创建，结束即销毁。播放本身不请求屏幕捕获：导入的 SRT 点击“开始”后立即按一个单调时钟播放，应用生成的 SRT 也一样。只有用户显式打开“画面校准”时，才请求屏幕录制权限并框选区域，用低频 OCR 校准时钟。它默认鼠标穿透，只有两个命中区接收事件，右下角常驻“退出挂载”（点击区不小于 28px）与悬停时出现的 24×24 拖动手柄；同一时刻最多两行，没有 partial。右键这两处可切换「锁定 / 解锁」，解锁后显示八向缩放手柄。出现与文本更新不抢焦点，不激活 Dock 或任务栏项。宽度 360–1200、高度 96–240，缩放后最高 320，拖动与缩放后按显示器工作区归一化保存。字号 0.85–1.6 倍、不透明度 40–100%、文字色为四个命名预设（跟随主题 / 白 / 黑 / 暖黄），预设各自映射到 `tokens.css` 的语义变量，组件不写十六进制。全部值写入 canonical Settings 的 `desktop.speech_bar`，不另建窗口配置文件。截图与录屏时排除该窗口；显示器移除后回到主屏可见区，越界时夹回工作区。
+字幕条是第二个 always-on-top 原生窗口，只在挂载会话存在时创建，结束即销毁。播放本身不请求屏幕捕获：导入的 SRT 点击“开始”后立即按一个单调时钟播放，应用生成的 SRT 也一样。只有用户显式打开“画面校准”时，才请求屏幕录制权限并框选区域，用低频 OCR 校准时钟。窗口按卡片高度收边（#76），没有留白区域，因此不再实现“默认鼠标穿透、只保留两个命中区”的旧规则：卡片就是唯一表面，点击由卡片自身接收；右下角常驻“退出挂载”（点击区不小于 28px）与悬停时出现的 24×24 拖动手柄；同一时刻最多两行，没有 partial。右键这两处可切换「锁定 / 解锁」，解锁后显示八向缩放手柄。出现与文本更新不抢焦点，不激活 Dock 或任务栏项。宽度 360–1200、高度 96–240，缩放后最高 320，拖动与缩放后按显示器工作区归一化保存。字号 0.85–1.6 倍、不透明度 40–100%、文字色为四个命名预设（跟随主题 / 白 / 黑 / 暖黄），预设各自映射到 `tokens.css` 的语义变量，组件不写十六进制。全部值写入 canonical Settings 的 `desktop.speech_bar`，不另建窗口配置文件。截图与录屏包含该窗口：它是用户要看、要反馈的内容，排除后截图只能得到一块黑色矩形（#78）；悬浮球仍保持截图排除；显示器移除后回到主屏可见区，越界时夹回工作区。
 
 时钟规则如下。关闭画面校准时，SRT 当前时间没有 cue 就不显示，有 cue 就显示，不做任何猜测。开启校准后，时钟从 0 走，识别命中就把时钟拉回该条 cue 的起点；`←`/`→` 手动微调 0.5 秒；画面静止超过 2 秒判为暂停；连续 10 秒没有命中标“仅按时间”；画面有字却连续两条对不上，标“字幕可能不对应”，由用户选择继续按时间显示还是换文件。画面本来没有字时不做这个判断。导入的 SRT 只解析进内存，不复制、不落库、不记住路径。详细匹配算法见 `22-hardsub-ocr.md` §6。
 
@@ -469,7 +469,6 @@ build-manifest.json：
 <appLocalDataDir(com.transly.app)>/
 	transly.sqlite3                # Document / Segment / Settings 等canonical数据
 	assets/                        # 持久Asset，细分与GC见15
-	models/                        # 已校验模型、下载.part与模型索引，见16
 	runtime/
 		app.lock
 		sessions/<session_nonce>/    # PID身份、短期运行清单，不是业务恢复事实源
@@ -485,9 +484,13 @@ macOS UDS：$TMPDIR/transly-<short_session>/，不放长数据根路径
 Windows cache只删除cache/，不对appCacheDir()根递归清空
 ```
 
+模型根目录按 `16-model-manager.md` §1 从安装位置解析，不属于上面的数据根目录树。
+
 正常设置、热键、悬浮球开关和权限引导已读标记只由 canonical Settings 保存。系统权限的真实来源是 OS，数据库不能把旧 `granted` 视为永久授权。云端 BYOK 密钥不进通用备份、日志或 `ProviderProfile` 导出，使用系统凭据存储，引用数据文档中的 secret reference。
 
-日志字段限于 `timestamp, level, component, code, build_id, session_id, job_id, generation, duration_ms, byte_count, exit_code`。禁止标题、正文、选区、OCR / ASR 中间结果、提示词、cookie、Authorization、URL、文件路径、原始命令行与原始第三方异常文本。stderr 只在受限内存窗口内用于匹配已知错误分类，落盘只写分类码；yt-dlp cookie读取阶段不保留原始stdout/stderr窗口。不能先写全日志再用正则删敏感字段。
+日志字段限于 `timestamp, level, component, code, build_id, session_id, job_id, generation, duration_ms, byte_count, exit_code, stage, missing_component, activity_id, action, command, outcome, window, target_kind, target_id, error_code`。禁止标题、正文、选区、OCR / ASR 中间结果、提示词、cookie、Authorization、URL、文件路径、原始命令行与原始第三方异常文本。stderr 只在受限内存窗口内用于匹配已知错误分类，落盘只写分类码；yt-dlp cookie读取阶段不保留原始stdout/stderr窗口。不能先写全日志再用正则删敏感字段。
+
+用户操作以 `activity_id` 串成审计链：一次点击写 `ui.click`，它触发的每个命令写 `ui.command`（含命令名、结果、耗时、错误码与目标对象），Job 阶段写 `jobs.stage_started / stage_finished / job_queued / job_failed / job_cancelled / dependency_missing`。`action` 是稳定控件名（如 `launcher.run`），`command` 是冻结命令名，`outcome` 只取 `ok / failed / cancelled`，`target_kind` 只取 `job / document / asset / settings / model / profile / update`，`target_id` 只接受规范 UUID。WebView 只能通过 `log_ui_event` 写入这些字段，未知字段整条丢弃；读取走 `get_diagnostics_log`，按 `job_id` / `activity_id` 过滤并同时限制条数与字节，只返回白名单结构体，不返回原始行。`desktop_reveal_logs` 在系统文件管理器中打开轮转目录。
 
 日志每份上限 2MiB，最多 5 份，最长保留 7 天，触发任一条件就轮转 / 清理。默认不注册上传与遥测。用户导出诊断包前显示文件清单，包只含清单、脱敏结构化日志与 stack-only 崩溃记录，不含数据库、Asset、模型、cookie或凭据。
 
@@ -498,7 +501,7 @@ Windows cache只删除cache/，不对appCacheDir()根递归清空
 1. 用户可按 `15-data-model.md` 导入导出 Settings / GlossaryTerm / HistoryEntry。导出不是云同步，不包含凭据、浏览器登录态或原始录音。
 2. 完整本地备份由 Rust 暂停新写入、停止提交者，用 SQLite backup API 产生一致性数据库，并复制该快照引用的持久 Asset。复制期间禁止对应Asset的GC。写入 `.partial` 目录，完成哈希清单后原子改名。恢复前停止 engine 与所有写入，校验 schema / hashes 后再切换。
 3. 完整备份默认排除模型、可再获取的 runtime、cache、logs、crashes与凭据。模型可由用户另行选择本地复制，不重复下载也不是恢复业务数据的前提。
-4. macOS `models/`、缓存与可再获取运行时标为 excluded-from-backup，不能把整个 Application Support 排除，避免丢失数据库与资产。
+4. macOS 缓存与可再获取运行时标为 excluded-from-backup，不能把整个 Application Support 排除，避免丢失数据库与资产。
 5. 磁盘不足则保留现有程序与数据，取消备份 / 替换，不继续执行数据库升级。未完成的备份目录不参与恢复候选。
 
 ## 流程
@@ -536,9 +539,9 @@ Windows cache只删除cache/，不对appCacheDir()根递归清空
 3. 包体写入 `<data_root>/updates/<version>/`，先写 `.part` 再改名，哈希必须与清单一致。
 4. 有非终态 Job 时拒绝更新。随后执行完整本地备份到 `<data_root>/backups/`，备份失败即停止。
 5. 交替换手：助手进程先等本进程退出，再执行替换，日志写在 `<data_root>/updates/install-<version>.log`。
-   - macOS：在暂存目录解压，核对 `codesign --verify --deep --strict` 与固定 DR（`identifier "com.transly.app"`），把旧 `Transly.app` 移到 `<data_root>/updates/previous/`，再用 `ditto` 放入新包并重启。替换失败时还原旧包并重启旧版。
-   - Windows：以静默方式运行同安装目录的 per-user NSIS 安装器，完成后重启原可执行文件。安装器只覆盖安装目录，绝不删除 `%LOCALAPPDATA%\com.transly.app`。
-6. 新版首次启动先备份待迁移数据库，事务执行版本迁移，再检查 engine 与模型。模型与 Asset 路径仍从数据根解析。
+   - macOS：在暂存目录解压，核对 `codesign --verify --deep --strict` 与固定 DR（`identifier "com.transly.app"`），把旧 `Transly.app` 移到 `<data_root>/updates/previous/`，再用 `ditto` 放入新包并重启。替换只触及 `Transly.app`，保留同级 `Transly-models/`。替换失败时还原旧包并重启旧版。
+   - Windows：以静默方式运行同安装目录的 per-user NSIS 安装器，完成后重启原可执行文件。安装器只覆盖程序文件，保留同级 `models/`，绝不删除 `%LOCALAPPDATA%\com.transly.app`。
+6. 新版首次启动先备份待迁移数据库，事务执行版本迁移，再检查 engine 与模型。模型路径按 #16 §1 解析，其他 Asset 路径仍从数据根解析。从 App Translocation 或其他只读位置运行时无法写入安装位置模型根目录，按 #16 §1 回退，且不能自替换。
 7. 回滚：旧包保留在 `<data_root>/updates/previous/`。旧版必须支持当前 schema 才可直接换回，否则先恢复更新前的完整备份。应用不做自动回滚。
 8. 手动替换仍可用于自建包：同一套清单字段，用户自行解压并覆盖安装路径。应用内更新不覆盖位于只读位置或开发构建的进程，遇到时明确提示走手动替换。
 

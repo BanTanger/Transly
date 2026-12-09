@@ -1,11 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "speech-bar",
-  "description": "Subtitle-bar window only: native window drag, native corner/edge resize, and the moved-event listener that persists its resting size and position. No shell, filesystem, HTTP or menu access.",
+  "description": "Subtitle-bar window only: native window drag and the moved-event listener that persists its resting size and position. Edge/corner resize is driven by the WebView through the app's own speech_bar_resize_drag command, so no resize-dragging permission is needed. No shell, filesystem, HTTP or menu access.",
   "windows": ["speech-bar"],
   "permissions": [
     "core:window:allow-start-dragging",
-    "core:window:allow-start-resize-dragging",
     "core:event:allow-listen"
   ]
 }

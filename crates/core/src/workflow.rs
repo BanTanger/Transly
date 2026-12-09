@@ -214,8 +214,8 @@ impl JobState {
 /// All legal `(from, to)` pairs in `JobState::ALL` order.
 pub fn state_transitions() -> Vec<(JobState, JobState)> {
     let mut pairs = Vec::new();
-    for from in JobState::ALL {
-        for to in JobState::ALL {
+    for &from in JobState::ALL {
+        for &to in JobState::ALL {
             if from.can_transition_to(to) {
                 pairs.push((from, to));
             }

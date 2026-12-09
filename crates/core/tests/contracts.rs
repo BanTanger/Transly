@@ -541,6 +541,7 @@ fn error_codes_are_separated_from_transport_and_video_link_codes() {
         details: JobErrorDetails {
             segment_id: None,
             asset_id: None,
+            component: None,
         },
     };
     error.validate().expect("video link domain pair");
@@ -576,6 +577,54 @@ fn error_codes_are_separated_from_transport_and_video_link_codes() {
     );
     assert_eq!(transport_job_error(TransportCode::EventGap), None);
     assert_eq!(transport_job_error(TransportCode::CursorStale), None);
+}
+
+#[test]
+fn missing_component_is_a_required_nullable_key() {
+    let error = TransportError {
+        code: TransportCode::EngineNotReady,
+        retryable: true,
+        domain_code: None,
+        component: None,
+    };
+    let value = serde_json::to_value(&error).expect("transport error serializes");
+    assert!(
+        value
+            .as_object()
+            .expect("transport error is an object")
+            .contains_key("component"),
+        "the component key is always present"
+    );
+    assert_eq!(value["component"], Value::Null);
+    assert_eq!(
+        serde_json::from_value::<TransportError>(value).expect("the null key round-trips"),
+        error
+    );
+
+    // A frame without the key is not the frozen contract, and neither is one
+    // with a field the contract never named.
+    let absent = json!({"code": "ENGINE_NOT_READY", "retryable": true, "domain_code": null});
+    assert!(serde_json::from_value::<TransportError>(absent).is_err());
+    let unknown = json!({
+        "code": "ENGINE_NOT_READY",
+        "retryable": true,
+        "domain_code": null,
+        "component": null,
+        "extra": 1,
+    });
+    assert!(serde_json::from_value::<TransportError>(unknown).is_err());
+
+    let details = JobErrorDetails {
+        segment_id: None,
+        asset_id: None,
+        component: Some(Label::try_from("onnxruntime".to_owned()).expect("label")),
+    };
+    let value = serde_json::to_value(&details).expect("details serialize");
+    assert_eq!(value["component"], json!("onnxruntime"));
+    assert_eq!(
+        serde_json::from_value::<JobErrorDetails>(value).expect("details round-trip"),
+        details
+    );
 }
 
 #[test]

@@ -356,6 +356,17 @@ where
         if predicate(&snapshot) {
             return snapshot;
         }
+        // A failed or cancelled operation never advances on its own, so the
+        // assertion has already decided; waiting out the budget only hides it.
+        if matches!(
+            snapshot.phase,
+            OperationPhase::Failed | OperationPhase::Cancelled
+        ) {
+            panic!(
+                "operation stopped in phase {:?} ({:?})",
+                snapshot.phase, snapshot.error
+            );
+        }
         if Instant::now() >= deadline {
             panic!(
                 "timed out in phase {:?} ({:?})",
@@ -378,7 +389,10 @@ fn body_of(size: usize, seed: u8) -> Vec<u8> {
 
 #[test]
 fn closing_settings_never_cancels_a_download_and_app_exit_pauses_it() {
-    let weights = body_of(512 * 1024, 11);
+    // 2 MiB at 8 KiB per 5 ms is more than a second of transfer: closing the
+    // surface and shutting the app down can never outlast it, even when the
+    // test thread is starved by parallel work.
+    let weights = body_of(2 * 1024 * 1024, 11);
     let license = b"Apache License 2.0".to_vec();
     let manifest = download_manifest(&weights, &license, false);
     let server = Server::start();
@@ -408,15 +422,25 @@ fn closing_settings_never_cancels_a_download_and_app_exit_pauses_it() {
     )
     .bytes_done;
 
-    // The preferences surface is closed and rebuilt; nothing about that event
-    // may touch the operation.
+    // Closing the surface must leave the transfer alone. Under parallel load a
+    // fixed sleep can outlive a short transfer, so wait on evidence instead of
+    // on the clock: either bytes advanced or the operation already finished.
     drop(settings);
     let reopened = ModelOperations::new(first_run.clone(), grants.clone());
-    std::thread::sleep(Duration::from_millis(120));
-    let after = first_run
-        .operation(started.operation_id)
-        .expect("operation survives the settings window");
-    assert_eq!(after.phase, OperationPhase::Downloading);
+    let after = wait_for(
+        &first_run,
+        started.operation_id,
+        |snapshot| snapshot.bytes_done > before || !snapshot.phase.is_active(),
+        Duration::from_secs(10),
+    );
+    assert!(
+        matches!(
+            after.phase,
+            OperationPhase::Downloading | OperationPhase::Verifying | OperationPhase::Installed
+        ),
+        "closing the surface never pauses, cancels or fails the operation: {:?}",
+        after.phase
+    );
     assert!(after.bytes_done >= before, "transfer keeps running");
     assert!(reopened.manager().operations().iter().any(|snapshot| {
         snapshot.operation_id == started.operation_id

@@ -433,7 +433,9 @@ impl EngineProcess {
 fn clone_error(error: &EngineError) -> EngineError {
     match error {
         EngineError::Stopped => EngineError::Stopped,
-        EngineError::NotReady => EngineError::NotReady,
+        EngineError::NotReady { component } => EngineError::NotReady {
+            component: component.clone(),
+        },
         EngineError::Timeout => EngineError::Timeout,
         EngineError::HandshakeTimeout => EngineError::HandshakeTimeout,
         EngineError::FrameTooLarge => EngineError::FrameTooLarge,
@@ -683,7 +685,10 @@ impl EngineSupervisor {
     fn process(&self) -> Result<Arc<EngineProcess>, EngineError> {
         match self.inner.phase() {
             EnginePhase::Ready => {
-                let process = self.inner.current_process().ok_or(EngineError::NotReady)?;
+                let process = self
+                    .inner
+                    .current_process()
+                    .ok_or(EngineError::NotReady { component: None })?;
                 let failure = process.failure.lock()
                     .unwrap_or_else(|poison| poison.into_inner()).clone();
                 match failure {
@@ -693,7 +698,7 @@ impl EngineSupervisor {
             }
             EnginePhase::Failed(failure) => Err(EngineError::Failed(failure)),
             EnginePhase::Stopped => Err(EngineError::Stopped),
-            _ => Err(EngineError::NotReady),
+            _ => Err(EngineError::NotReady { component: None }),
         }
     }
 
@@ -1021,7 +1026,7 @@ fn failure_from_error(error: &EngineError) -> EngineFailure {
 
 fn other_display(error: &EngineError) -> &'static str {
     match error {
-        EngineError::NotReady => "engine not ready",
+        EngineError::NotReady { .. } => "engine not ready",
         EngineError::Cancelled => "engine cancelled",
         EngineError::Transport { .. } => "engine reported an error",
         EngineError::ResourceVerification(_) => "resource verification",

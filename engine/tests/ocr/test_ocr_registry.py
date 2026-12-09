@@ -196,3 +196,38 @@ def test_invalid_detector_geometry_is_a_classified_contract_failure(monkeypatch)
     for handler in (registration.detect_text, registration.ocr):
         with pytest.raises(DispatchContractError):
             handler(page_context("ocr", image_path=PAGE))
+
+
+def test_missing_model_names_the_absent_weight(monkeypatch):
+    # A missing weight pauses the Job and names the model, so the UI can point
+    # at the absent asset instead of a bare not-ready.
+    from transly_engine.ocr.errors import MissingModelError
+    from transly_engine.pipelines.registrations import ocr as registration
+
+    def _missing_weight(*args, **kwargs):
+        raise MissingModelError("comic-text-detector-onnx")
+
+    monkeypatch.setattr(registration, "run_detect_text", _missing_weight)
+    configure_test_fixtures(FIXTURE_ROOT)
+    with pytest.raises(CapabilityUnavailable) as raised:
+        registration.detect_text(page_context("detect_text", image_path=PAGE))
+    assert raised.value.component == "comic-text-detector-onnx"
+
+
+def test_missing_inference_runtime_is_capability_unavailable_with_component(monkeypatch):
+    # A missing onnxruntime is a packaging defect: it must reach the worker as a
+    # classified pause naming the component, never the bare DependencyError the
+    # worker turns into an unclassified ENGINE_CRASHED (issue #77).
+    from transly_engine.ocr.errors import DependencyError
+    from transly_engine.pipelines.registrations import ocr as registration
+
+    def _missing_runtime(*args, **kwargs):
+        raise DependencyError("onnxruntime")
+
+    monkeypatch.setattr(registration, "run_detect_text", _missing_runtime)
+    monkeypatch.setattr(registration, "run_ocr", _missing_runtime)
+    configure_test_fixtures(FIXTURE_ROOT)
+    for handler in (registration.detect_text, registration.ocr):
+        with pytest.raises(CapabilityUnavailable) as raised:
+            handler(page_context("ocr", image_path=PAGE))
+        assert raised.value.component == "onnxruntime"

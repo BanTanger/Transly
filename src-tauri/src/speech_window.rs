@@ -29,7 +29,7 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 use transly_capture::{Capability, Display, PermissionStatus, Rect};
-use transly_core::{ApiError, BarPosition, ErrorCode, Label};
+use transly_core::{ApiError, BarPosition, ErrorCode, Id, Label};
 
 use crate::jobs::error::api_error;
 use crate::jobs::host::Host;
@@ -57,6 +57,10 @@ pub struct SpeechBarSpec {
     pub max_height: u32,
     /// The initial height before any cue is shown.
     pub default_height: u32,
+    /// Whether the OS blanks this window from screen capture. The bar is user
+    /// content — a person reports what it looks like — so it stays capturable,
+    /// unlike the floating ball, whose exclusion is deliberate.
+    pub content_protected: bool,
 }
 
 pub fn speech_bar_spec() -> SpeechBarSpec {
@@ -66,6 +70,7 @@ pub fn speech_bar_spec() -> SpeechBarSpec {
         min_height: 96,
         max_height: 320,
         default_height: 96,
+        content_protected: false,
     }
 }
 
@@ -238,12 +243,16 @@ impl BarSession {
 /// surfaces use.
 pub(crate) struct BarState {
     session: Mutex<Option<BarSession>>,
+    /// The result document the launcher handed to the next bar mount. Taken
+    /// once by the WebView, so a remount never mounts the same document twice.
+    pending_mount: Mutex<Option<Id>>,
 }
 
 impl Default for BarState {
     fn default() -> Self {
         Self {
             session: Mutex::new(None),
+            pending_mount: Mutex::new(None),
         }
     }
 }
@@ -253,6 +262,23 @@ impl BarState {
     /// frame. Called when the bar window closes and at exit.
     pub(crate) fn clear(&self) {
         *self.session.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        // A pending mount belongs to the window that just closed: the next
+        // open must start from the loader, not from a document the user
+        // opened in a bar they already dismissed.
+        *self.pending_mount.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+
+    /// Hand one document id to the next bar window mount.
+    pub(crate) fn queue_mount(&self, document_id: Id) {
+        *self.pending_mount.lock().unwrap_or_else(|p| p.into_inner()) = Some(document_id);
+    }
+
+    /// Take the queued document id, clearing it so it mounts at most once.
+    pub(crate) fn take_mount(&self) -> Option<Id> {
+        self.pending_mount
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
     }
 }
 
@@ -590,11 +616,20 @@ fn next_status(
 }
 
 /// Open (or focus) the bar window. Width and height come from the canonical
-/// `desktop.speech_bar` setting; a manual resize persists there.
-pub fn open<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+/// `desktop.speech_bar` setting; a manual resize persists there. A fresh window
+/// queues `document_id` (the result document the launcher has open) for its
+/// first mount; an already-open bar keeps its live session untouched.
+pub fn open<R: Runtime>(app: &AppHandle<R>, document_id: Option<Id>) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
         let _ = window.show();
         return Ok(());
+    }
+    // Queued before the build: the WebView mounts asynchronously once the
+    // window exists, and the mount reads it back with `speech_bar_take_mount`.
+    if let Some(document_id) = document_id {
+        if let Some(ui) = app.try_state::<crate::ui_dispatch::UiHost>() {
+            ui.queue_speech_bar_mount(document_id);
+        }
     }
     let spec = speech_bar_spec();
     let settings = app
@@ -624,7 +659,7 @@ pub fn open<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
         .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
-        .content_protected(true)
+        .content_protected(spec.content_protected)
         .focused(false)
         .position(x, y)
         .build()
@@ -701,11 +736,23 @@ pub fn close<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
 
 /// Tauri command: create or focus the subtitle-bar window.
 ///
+/// `document_id` is the result document the caller has open; a fresh bar mounts
+/// its cues on first paint instead of stopping at the idle loader. An id that
+/// is not a canonical UUIDv7 is refused here, so the bar never mounts a
+/// document that cannot exist.
+///
 /// `async` because it builds a window: a window built on the event-loop thread
 /// deadlocks WebView2 on Windows (`WebviewWindowBuilder::new` docs, wry#583).
-#[tauri::command]
-pub async fn speech_bar_open(app: AppHandle) -> Value {
-    match open(&app) {
+///
+/// `rename_all` keeps the frozen snake_case argument names the rest of the IPC
+/// surface uses (`document_id`), not Tauri's camelCase default.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn speech_bar_open(app: AppHandle, document_id: Option<String>) -> Value {
+    let document_id = match mount_document_id(document_id) {
+        Ok(value) => value,
+        Err(error) => return error_envelope(&error),
+    };
+    match open(&app, document_id) {
         Ok(()) => json!({ "schema_version": 1, "ok": true, "data": null }),
         Err(error) => json!({
             "schema_version": 1,
@@ -713,6 +760,56 @@ pub async fn speech_bar_open(app: AppHandle) -> Value {
             "error": { "code": "INTERNAL_ERROR", "message_key": "speech_bar.open_failed", "retryable": true, "detail": error }
         }),
     }
+}
+
+/// Tauri command: take the document a fresh bar window should mount, once.
+///
+/// The bar WebView calls this after mount. A caller outside the bar window gets
+/// the same classification as the geometry command instead of mounting a
+/// document the window cannot show; an empty queue leaves the idle loader.
+#[tauri::command]
+pub fn speech_bar_take_mount(
+    app: AppHandle,
+    state: State<'_, crate::ui_dispatch::UiHost>,
+) -> Value {
+    if let Some(refusal) = window_presence_fail(app.get_webview_window(WINDOW_LABEL).is_some()) {
+        return refusal;
+    }
+    json!({
+        "schema_version": 1,
+        "ok": true,
+        "data": { "document_id": state.take_speech_bar_mount() }
+    })
+}
+
+/// The handoff reply when the bar window a command targets is gone. A caller
+/// that lost its window is told so instead of acting on state nothing renders.
+fn window_presence_fail(window_present: bool) -> Option<Value> {
+    (!window_present).then(|| geometry_fail("speech_bar.window_missing"))
+}
+
+/// Parse the optional document id `speech_bar_open` carries. `Id` only accepts
+/// a canonical lowercase UUIDv7, so any other string is an argument error.
+fn mount_document_id(raw: Option<String>) -> Result<Option<Id>, ApiError> {
+    raw.map(|value| {
+        Id::try_from(value)
+            .map_err(|_| api_error(ErrorCode::InvalidArgument, "command.invalid_arguments", false))
+    })
+    .transpose()
+}
+
+/// One `Result<T>` envelope for a failure the command hit before it could call
+/// a handler (argument validation).
+fn error_envelope(error: &ApiError) -> Value {
+    json!({
+        "schema_version": 1,
+        "ok": false,
+        "error": {
+            "code": error.code,
+            "message_key": error.message_key,
+            "retryable": error.retryable,
+        },
+    })
 }
 
 /// Tauri command: destroy the bar window and release its session.
@@ -842,6 +939,23 @@ fn current_logical_size<R: Runtime>(window: &tauri::WebviewWindow<R>) -> (f64, f
         .unwrap_or((720.0, 96.0))
 }
 
+/// The window's current logical frame `(x, y, width, height)`, or a fixed
+/// fallback. The top-left is the outer position; the size is the inner size,
+/// matching `speech_bar_save_position` and `current_logical_size`.
+fn current_logical_frame<R: Runtime>(window: &tauri::WebviewWindow<R>) -> (f64, f64, f64, f64) {
+    let (width, height) = current_logical_size(window);
+    let scale = window.scale_factor().unwrap_or(1.0).max(0.0);
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let (x, y) = window
+        .outer_position()
+        .map(|position| {
+            let logical = position.to_logical::<f64>(scale);
+            (logical.x, logical.y)
+        })
+        .unwrap_or((0.0, 0.0));
+    (x, y, width, height)
+}
+
 /// Tauri command: apply bar geometry without a reopen. `width`/`height` are
 /// logical pixels (clamped to the §22 bounds); `position` is the normalized
 /// `[0, 1]` workspace pair from `desktop.speech_bar.position`. The WebView
@@ -887,11 +1001,105 @@ pub fn speech_bar_resize(
     json!({ "schema_version": 1, "ok": true, "data": null })
 }
 
+/// Compute the new window frame after an incremental resize delta on one of
+/// the eight edges/corners. `frame` is the current logical `(x, y, width,
+/// height)`; `dx`/`dy` are the pointer deltas since the last sample (positive
+/// = right/down). The edge opposite the grip stays anchored: resizing the
+/// left or top edge also moves the top-left so the far edge does not drift.
+/// The size clamps to the §22 bounds. An unknown edge is a no-op.
+fn resized_frame(
+    edge: &str,
+    frame: (f64, f64, f64, f64),
+    dx: f64,
+    dy: f64,
+) -> (f64, f64, f64, f64) {
+    let (x0, y0, w0, h0) = frame;
+    let spec = speech_bar_spec();
+    let (w_delta, h_delta) = match edge {
+        "e" => (dx, 0.0),
+        "w" => (-dx, 0.0),
+        "s" => (0.0, dy),
+        "n" => (0.0, -dy),
+        "se" => (dx, dy),
+        "sw" => (-dx, dy),
+        "ne" => (dx, -dy),
+        "nw" => (-dx, -dy),
+        _ => (0.0, 0.0),
+    };
+    let width = (w0 + w_delta).clamp(spec.min_width as f64, spec.max_width as f64);
+    let height = (h0 + h_delta).clamp(spec.min_height as f64, spec.max_height as f64);
+    // A grip on the left edge moves that edge (the right edge stays put); a
+    // grip on the top edge moves it (the bottom edge stays put).
+    let moves_left = matches!(edge, "w" | "sw" | "nw");
+    let moves_top = matches!(edge, "n" | "nw" | "ne");
+    let x = if moves_left { x0 + w0 - width } else { x0 };
+    let y = if moves_top { y0 + h0 - height } else { y0 };
+    (x, y, width, height)
+}
+
+/// Tauri command: resize the bar from one of the eight edges/corners by an
+/// incremental logical delta. macOS tao returns `NotSupported` for
+/// `startResizeDragging`, so the WebView drives the resize itself with pointer
+/// capture and sends deltas here; this command reads the current frame, applies
+/// the delta and sets both size and position (a left/top grip also moves the
+/// window). The resting geometry is persisted by `speech_bar_save_position`.
+#[tauri::command]
+pub fn speech_bar_resize_drag(app: AppHandle, edge: String, dx: f64, dy: f64) -> Value {
+    let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
+        return geometry_fail("speech_bar.window_missing");
+    };
+    let frame = current_logical_frame(&window);
+    let (x, y, width, height) = resized_frame(&edge, frame, dx, dy);
+    if window
+        .set_size(Size::Logical(LogicalSize::new(width, height)))
+        .is_err()
+    {
+        return geometry_fail("speech_bar.resize_failed");
+    }
+    if window
+        .set_position(Position::Logical(LogicalPosition::new(x, y)))
+        .is_err()
+    {
+        return geometry_fail("speech_bar.resize_failed");
+    }
+    json!({ "schema_version": 1, "ok": true, "data": null })
+}
+
+/// The geometry a save persists. `position` (the normalized `[0, 1]` pair) and
+/// `width_px` are always written from the live window; `height_px` is written
+/// only when the save carries a vertical-resize marker — an edge with a
+/// north/south component — clamped to the §22 bounds. A marker-free save (a
+/// window drag or a width-only resize) returns `None` for the height so the
+/// stored height survives and the bar keeps hugging its content.
+fn persisted_geometry(
+    edge: Option<&str>,
+    position: (f64, f64),
+    size: (f64, f64),
+) -> (BarPosition, u16, Option<u16>) {
+    let spec = speech_bar_spec();
+    let (x, y) = position;
+    let (width, height) = size;
+    let width_px = width.round().clamp(spec.min_width as f64, spec.max_width as f64) as u16;
+    let height_px = match edge {
+        Some(edge) if edge.contains('n') || edge.contains('s') => {
+            Some(height.round().clamp(spec.min_height as f64, spec.max_height as f64) as u16)
+        }
+        _ => None,
+    };
+    (BarPosition { x, y }, width_px, height_px)
+}
+
 /// Tauri command: persist the bar's current position as the normalized
 /// `[0, 1]` workspace pair. Called after a drag ends; the next open restores
-/// the same spot.
+/// the same spot. `edge` is the resize grip that ended (if any): only a
+/// vertical edge persists the live height as the user's chosen height, so a
+/// drag or a width-only resize never freezes the bar's content-hugging.
 #[tauri::command]
-pub fn speech_bar_save_position(app: AppHandle, state: State<'_, crate::ui_dispatch::UiHost>) -> Value {
+pub fn speech_bar_save_position(
+    app: AppHandle,
+    state: State<'_, crate::ui_dispatch::UiHost>,
+    edge: Option<String>,
+) -> Value {
     let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
         return geometry_fail("speech_bar.window_missing");
     };
@@ -914,12 +1122,12 @@ pub fn speech_bar_save_position(app: AppHandle, state: State<'_, crate::ui_dispa
     let Some(mut settings) = state.settings_snapshot() else {
         return geometry_fail("error.host_unavailable");
     };
-    let spec = speech_bar_spec();
-    settings.desktop.speech_bar.position = Some(BarPosition { x, y });
-    settings.desktop.speech_bar.width_px =
-        width.round().clamp(spec.min_width as f64, spec.max_width as f64) as u16;
-    settings.desktop.speech_bar.height_px =
-        height.round().clamp(spec.min_height as f64, spec.max_height as f64) as u16;
+    let (position, width_px, height_px) = persisted_geometry(edge.as_deref(), (x, y), (width, height));
+    settings.desktop.speech_bar.position = Some(position);
+    settings.desktop.speech_bar.width_px = width_px;
+    if let Some(height) = height_px {
+        settings.desktop.speech_bar.height_px = height;
+    }
     match state.replace_settings(settings) {
         Ok(_) => json!({ "schema_version": 1, "ok": true, "data": null }),
         Err(_) => geometry_fail("settings.write_failed"),
@@ -1088,8 +1296,7 @@ fn install_srt(host: &Host, srt: &str) -> Result<Value, ApiError> {
 }
 
 /// Map a parse failure to a classified error that keeps the 1-based entry
-/// index. The frozen `ApiError` has no detail field, so the index rides a
-/// stable, suffixed message key the surface can display and locate.
+/// index on a stable, suffixed message key the surface can display and locate.
 fn srt_parse_api_error(error: SrtParseError) -> ApiError {
     ApiError {
         code: ErrorCode::InvalidArgument,
@@ -1098,6 +1305,7 @@ fn srt_parse_api_error(error: SrtParseError) -> ApiError {
                 Label::try_from("speech_bar.srt_parse_failed".to_owned()).expect("static label")
             }),
         retryable: false,
+        detail: None,
     }
 }
 
@@ -1718,6 +1926,52 @@ mod tests {
     }
 
     #[test]
+    fn the_open_document_id_must_be_a_uuid_v7() {
+        // No document is a valid handoff.
+        assert_eq!(mount_document_id(None).expect("no id"), None);
+        let id = new_id();
+        assert_eq!(
+            mount_document_id(Some(id.to_string())).expect("v7 id"),
+            Some(id)
+        );
+        // A hand-written id, an uppercase id and a v4 id are all refused
+        // before the window is built.
+        for bad in [
+            "doc-123".to_owned(),
+            new_id().to_string().to_uppercase(),
+            "01890000-0000-4000-8000-000000000000".to_owned(),
+        ] {
+            let error = mount_document_id(Some(bad.clone())).expect_err(&format!("reject {bad}"));
+            assert_eq!(error.code, ErrorCode::InvalidArgument);
+            assert_eq!(error.message_key.as_str(), "command.invalid_arguments");
+        }
+    }
+
+    #[test]
+    fn a_bar_command_without_a_window_is_refused() {
+        let refused = window_presence_fail(false).expect("refuse");
+        assert_eq!(refused["ok"], false);
+        assert_eq!(refused["error"]["message_key"], "speech_bar.window_missing");
+        assert!(window_presence_fail(true).is_none());
+    }
+
+    #[test]
+    fn the_mount_handoff_is_taken_once_and_cleared_on_close() {
+        let state = BarState::default();
+        assert_eq!(state.take_mount(), None);
+        let id = new_id();
+        state.queue_mount(id.clone());
+        assert_eq!(state.take_mount(), Some(id.clone()));
+        assert_eq!(state.take_mount(), None, "a mount is handed over once");
+
+        // Closing the window drops an unconsumed handoff with the session, so
+        // the next open starts from the loader.
+        state.queue_mount(id);
+        state.clear();
+        assert_eq!(state.take_mount(), None);
+    }
+
+    #[test]
     fn read_srt_file_rejects_wrong_type_encoding_and_oversize() {
         let root = tempfile::tempdir().expect("data root");
         let text = root.path().join("movie.vtt");
@@ -1831,9 +2085,13 @@ mod tests {
     #[test]
     fn speech_bar_capability_grants_exactly_drag_and_listen() {
         // The bar drags its own window (`data-tauri-drag-region`) and listens
-        // for the `moved` event to persist its resting position. Without a
-        // matching capability those two IPC calls are denied at runtime, so a
-        // test pins the exact permission set and rejects an over-grant.
+        // for the `moved` event to persist its resting position. Resize is
+        // driven by the WebView through the app's own `speech_bar_resize_drag`
+        // command, which needs no core permission, so the native
+        // `start-resize-dragging` grant (NotSupported on macOS) is gone.
+        // Without a matching capability those two IPC calls are denied at
+        // runtime, so a test pins the exact permission set and rejects an
+        // over-grant.
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
         let text =
             std::fs::read_to_string(dir.join("speech-bar.json")).expect("speech-bar capability");
@@ -1850,13 +2108,110 @@ mod tests {
             "missing drag permission: {permissions:?}"
         );
         assert!(
-            permissions.contains(&"core:window:allow-start-resize-dragging"),
-            "missing resize permission: {permissions:?}"
-        );
-        assert!(
             permissions.contains(&"core:event:allow-listen"),
             "missing moved-listener permission: {permissions:?}"
         );
-        assert_eq!(permissions.len(), 3, "unexpected over-grant: {permissions:?}");
+        assert!(
+            !permissions.contains(&"core:window:allow-start-resize-dragging"),
+            "start-resize-dragging is NotSupported on macOS and must not be granted: {permissions:?}"
+        );
+        assert_eq!(permissions.len(), 2, "unexpected over-grant: {permissions:?}");
+    }
+
+    #[test]
+    fn the_bar_window_stays_capturable() {
+        // #78: the bar shows the user's subtitles, so a desktop screenshot or
+        // `PrintWindow` must include it. Content protection made both platforms
+        // paint a black rectangle instead, which is why a person could not
+        // report what the bar looked like. The floating ball keeps its own
+        // exclusion (`desktop_windows::floating_ball_spec`).
+        assert!(!speech_bar_spec().content_protected);
+    }
+
+    #[test]
+    fn the_bar_spec_keeps_the_section_22_bounds() {
+        // The builder and `speech_bar_resize` clamp against these, so a drift
+        // here would let one path size the window outside the documented range.
+        let spec = speech_bar_spec();
+        assert_eq!(spec.min_width, 360);
+        assert_eq!(spec.max_width, 1200);
+        assert_eq!(spec.min_height, 96);
+        assert_eq!(spec.max_height, 320);
+        assert_eq!(spec.default_height, 96);
+    }
+
+    #[test]
+    fn resize_drag_grows_from_the_gripped_edge_and_keeps_the_far_edge_anchored() {
+        let frame = (100.0, 200.0, 720.0, 96.0);
+
+        // Right and bottom edges grow away from the anchored left/top.
+        assert_eq!(resized_frame("e", frame, 30.0, 0.0), (100.0, 200.0, 750.0, 96.0));
+        assert_eq!(resized_frame("s", frame, 0.0, 40.0), (100.0, 200.0, 720.0, 136.0));
+        assert_eq!(resized_frame("se", frame, 50.0, 60.0), (100.0, 200.0, 770.0, 156.0));
+
+        // Left and top edges move the top-left so the right/bottom edge stays put.
+        assert_eq!(resized_frame("w", frame, -30.0, 0.0), (70.0, 200.0, 750.0, 96.0));
+        assert_eq!(resized_frame("n", frame, 0.0, -40.0), (100.0, 160.0, 720.0, 136.0));
+        assert_eq!(resized_frame("nw", frame, -50.0, -60.0), (50.0, 140.0, 770.0, 156.0));
+
+        // Corners combine both axes.
+        assert_eq!(resized_frame("ne", frame, 30.0, -40.0), (100.0, 160.0, 750.0, 136.0));
+        assert_eq!(resized_frame("sw", frame, -30.0, 40.0), (70.0, 200.0, 750.0, 136.0));
+
+        // An unknown edge is a no-op.
+        assert_eq!(resized_frame("?", frame, 5.0, 5.0), frame);
+    }
+
+    #[test]
+    fn resize_drag_clamps_to_the_section_22_bounds_with_the_far_edge_anchored() {
+        let spec = speech_bar_spec();
+        let frame = (100.0, 200.0, 720.0, 96.0);
+
+        // Right edge beyond 1200 clamps with the left edge anchored.
+        let (x, _y, w, h) = resized_frame("e", frame, 10_000.0, 0.0);
+        assert_eq!((w, x, h), (spec.max_width as f64, 100.0, 96.0));
+
+        // Left edge below 360 clamps with the right edge anchored.
+        let (x, _y, w, _h) = resized_frame("w", frame, 10_000.0, 0.0);
+        assert_eq!((w, x), (spec.min_width as f64, 100.0 + 720.0 - 360.0));
+
+        // Top edge above 320 clamps with the bottom edge anchored.
+        let (_x, y, _w, h) = resized_frame("n", frame, 0.0, -10_000.0);
+        assert_eq!((h, y), (spec.max_height as f64, 200.0 + 96.0 - 320.0));
+
+        // Bottom edge dragged above 96 clamps with the top edge anchored.
+        let (_x, y, _w, h) = resized_frame("s", frame, 0.0, -10_000.0);
+        assert_eq!((h, y), (spec.min_height as f64, 200.0));
+    }
+
+    #[test]
+    fn save_position_writes_height_only_for_a_vertical_resize() {
+        // A window drag (no marker) leaves the stored height alone while the
+        // normalized position and the live width still persist.
+        let (position, width, height) = persisted_geometry(None, (0.3, 0.4), (720.0, 210.0));
+        assert_eq!(position, BarPosition { x: 0.3, y: 0.4 });
+        assert_eq!(width, 720);
+        assert_eq!(height, None);
+
+        // A width-only resize carries a side edge: same contract, no height.
+        let (position, width, height) = persisted_geometry(Some("e"), (0.3, 0.4), (900.0, 210.0));
+        assert_eq!(position, BarPosition { x: 0.3, y: 0.4 });
+        assert_eq!(width, 900);
+        assert_eq!(height, None);
+        assert_eq!(persisted_geometry(Some("w"), (0.0, 0.0), (720.0, 210.0)).2, None);
+
+        // Every vertical edge (a north/south component) persists the live
+        // height, rounded, with the position and width still written.
+        for edge in ["n", "s", "ne", "nw", "se", "sw"] {
+            let (position, width, height) = persisted_geometry(Some(edge), (0.5, 0.5), (720.0, 210.6));
+            assert_eq!(position, BarPosition { x: 0.5, y: 0.5 });
+            assert_eq!(width, 720);
+            assert_eq!(height, Some(211), "edge {edge} must persist the height");
+        }
+
+        // Both size axes clamp to the §22 band.
+        assert_eq!(persisted_geometry(Some("s"), (0.5, 0.5), (5000.0, 40.0)).1, 1200);
+        assert_eq!(persisted_geometry(Some("s"), (0.5, 0.5), (720.0, 40.0)).2, Some(96));
+        assert_eq!(persisted_geometry(Some("s"), (0.5, 0.5), (720.0, 400.0)).2, Some(320));
     }
 }

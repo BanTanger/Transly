@@ -426,10 +426,11 @@ SubtitleCue.settings = {
 ```text
 transly.sqlite3                   # 数据库，WAL/SHM 跟随 SQLite
 assets/{asset_id}/{file_name}      # persistent 内容资产
-models/{catalog_id}/...            # #16 管理的模型文件，仍有 Asset 记录
 cache/jobs/{job_id}/{generation}/  # job_temp，可清理，不作为源内容唯一副本
 backups/schema-{version}/...       # 迁移前 SQLite backup
 ```
+
+模型文件位于 #16 §1 所述的安装位置模型根目录，模型 Asset 的 `relative_path` 仍为根相对标签 `models/installed/<asset_id>/manifest.json`。
 
 输入文件先复制到 persistent Asset，再创建可恢复 Job。网页原始 HTML、视频下载地址、cookie、浏览器 profile 路径、请求头不进入 Document.metadata。可保留的网页链接必须去掉凭据和查询参数。重新抓取若依赖原查询参数，在进程内使用临时请求上下文；重启后返回 `INPUT_REQUIRED`，不猜 URL。导入历史完全不带 source_ref。
 

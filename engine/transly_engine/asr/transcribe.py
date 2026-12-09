@@ -215,19 +215,13 @@ def run_transcribe(
         return _real_sensevoice(normalized, model_dir, chunks)
     try:
         turbo = model_assets.require_turbo()
-    except MissingModelError:
-        # SenseVoice is the model that ships with the launcher. When the turbo
-        # variant for this language is not installed, its multilingual sibling
-        # still decodes the languages on its model card; outside that set the
-        # pause stands instead of guessing.
-        if not sensevoice_capable(source_lang):
-            raise
-        model_dir = model_assets.require_sensevoice()
-        return _real_sensevoice(normalized, model_dir, chunks)
-    try:
         return _real_turbo(normalized, turbo, chunks)
-    except DependencyError:
-        # Release builds may lack faster-whisper; SenseVoice-capable langs fall back (#149).
+    except (MissingModelError, DependencyError):
+        # SenseVoice is the model that ships with the launcher. When the turbo
+        # variant for this language is not installed, or its runtime is not
+        # bundled (CT2 needs faster-whisper, the ggml variant needs
+        # whisper-cli), its multilingual sibling still decodes the languages on
+        # its model card; outside that set the pause stands instead of guessing.
         if not sensevoice_capable(source_lang):
             raise
         model_dir = model_assets.require_sensevoice()

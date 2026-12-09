@@ -46,7 +46,7 @@ use transly_core::{
 };
 use transly_runtime::catalog::{
     Arch, Backend, Catalog, CpuFeature, FileKind, HardwareSnapshot, LicenseDeclaration, Manifest,
-    ManifestError, OriginKind, Os,
+    ManifestError, OriginKind, Os, RuntimeKind,
 };
 use transly_runtime::model_install::check_license;
 use transly_runtime::model_install::error::ModelError;
@@ -507,6 +507,7 @@ fn model_error_to_api(error: ModelError) -> ApiError {
     // model failure so a raw code or source never leaks through the envelope.
     let code = match error.code() {
         "MODEL_IN_USE" => ErrorCode::ModelInUse,
+        "DEPENDENCY_MISSING" => ErrorCode::DependencyMissing,
         "PERMISSION_DENIED" | "PATH_DENIED" => ErrorCode::PermissionDenied,
         "INVALID_ARGUMENT" | "MANIFEST_INVALID" => ErrorCode::InvalidArgument,
         _ => ErrorCode::ModelUnavailable,
@@ -630,11 +631,30 @@ pub struct ModelEntryProjection {
 }
 
 /// Why this build cannot fetch an entry, or `None` when a download can run.
-/// Only a local built-in package has no remote source; a restricted license
-/// still downloads after its own acceptance gate.
+/// A local built-in package has no remote source, and a manifest whose runtime
+/// this build does not ship would install weights nothing can execute. A
+/// restricted license still downloads after its own acceptance gate.
 fn download_blocked(manifest: &Manifest) -> Option<&'static str> {
-    (manifest.origin.kind == OriginKind::Local).then_some("offline_package")
+    if manifest.origin.kind == OriginKind::Local {
+        return Some("offline_package");
+    }
+    if !PACKAGED_RUNTIMES.contains(&manifest.runtime) {
+        return Some("runtime_missing");
+    }
+    None
 }
+
+/// Runtime kinds this build ships. `llama.cpp` is the bundled `llama-server`
+/// sidecar under `runtime/llama/<backend>/` (enforced by
+/// `scripts/audit-package.py`); the engine package collects `sherpa_onnx` and
+/// `onnxruntime`. No package carries `faster-whisper`/CTranslate2,
+/// `whisper-cli` or `transformers`, so those weights would install a model that
+/// can never run.
+const PACKAGED_RUNTIMES: [RuntimeKind; 3] = [
+    RuntimeKind::LlamaCpp,
+    RuntimeKind::SherpaOnnx,
+    RuntimeKind::Onnxruntime,
+];
 
 /// The URL the row shows and `models_open_download` opens: the first source of
 /// the first weights member. Both callers must agree, so the lookup lives here.
@@ -1453,4 +1473,29 @@ fn map_import_error(error: ImportError) -> ModelError {
 fn current_time() -> Time {
     Time::try_from(Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
         .expect("current time is RFC3339")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blocked(catalog_id: &str) -> Option<&'static str> {
+        let catalog = Catalog::embedded().expect("catalog");
+        download_blocked(catalog.require(catalog_id).expect("published entry"))
+    }
+
+    #[test]
+    fn a_runtime_this_build_does_not_ship_blocks_the_download() {
+        // `whisper-turbo-ct2` needs CTranslate2/faster-whisper, which no package
+        // ships: installing its 1.6 GB would leave a model that can never run.
+        assert_eq!(blocked("whisper-turbo-ct2"), Some("runtime_missing"));
+        assert_eq!(blocked("whisper-turbo-ggml"), Some("runtime_missing"));
+        // The models the engine can actually run stay downloadable.
+        assert_eq!(blocked("silero-vad-onnx"), None);
+        assert_eq!(blocked("sensevoice-small-int8"), None);
+        // llama.cpp is the bundled `llama-server` sidecar.
+        assert_eq!(blocked("qwen3-4b-q4_k_m"), None);
+        // The local origin reason still wins over the runtime check.
+        assert_eq!(blocked("lama-onnx"), Some("offline_package"));
+    }
 }

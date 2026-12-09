@@ -10,9 +10,9 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.13"
+version = "0.1.21"
 edition = "2021"
-rust-version = "1.84"
+rust-version = "1.94"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

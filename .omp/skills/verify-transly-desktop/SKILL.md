@@ -195,3 +195,15 @@ Bind every artifact to `$BUILD_ID`. A rebuild invalidates older evidence.
   classified pause, not a pass.
 - Tray, hotkeys, floating ball and model-install six-state (T22 remainder).
 - Windows installer matrix (macOS host only here).
+
+## Publish evidence to GitHub
+
+When this skill's proof is for a PR or issue, publish the evidence directory with
+the canonical helper before claiming verified:
+
+```bash
+node .cursor/skills/verify-transly/scripts/post-evidence.mjs --run <evidence-dir> --pr <n>
+```
+
+Local Desktop/engine folders alone are not review proof for other agents.
+

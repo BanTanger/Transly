@@ -7,7 +7,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use transly_core::{ApiError, Id, JobState, JobSummary};
+use transly_core::{ApiError, ErrorCode, Id, JobState, JobSummary, Pipeline};
 
 use crate::jobs::edit;
 use crate::jobs::error::api_error;
@@ -94,7 +94,7 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
             })
             .and_then(to_value),
         _ => Err(api_error(
-            transly_core::ErrorCode::InvalidArgument,
+            ErrorCode::InvalidArgument,
             "command.unknown",
             false,
         )),
@@ -119,10 +119,15 @@ fn cancel_job(host: &Host, args: JobIdArgs) -> Result<JobSummary, crate::jobs::J
     job.updated_at = crate::jobs::util::now();
     job.event_seq = job.event_seq.saturating_add(1);
     let generation = job.generation;
+    let stage = job.stage;
     host.db
         .update_job(job, generation)
         .map_err(crate::jobs::JobFailure::from)?;
     host.cancel_token(&args.job_id);
+    let mut event = crate::logging::LogEvent::new("info", "jobs", "cancel_requested");
+    event.job_id = Some(args.job_id.as_str().to_owned());
+    event.stage = Some(stage.as_str());
+    crate::logging::log_event(event);
     host.db
         .get_job(&args.job_id)
         .map_err(crate::jobs::JobFailure::from)
@@ -159,6 +164,15 @@ fn resume_job(host: &Host, args: JobIdArgs) -> Result<JobSummary, crate::jobs::J
         JobState::Interrupted | JobState::Failed | JobState::Cancelled => {}
         _ => return Err(crate::jobs::JobFailure::conflict("job.not_resumable")),
     }
+    if matches!(job.pipeline, Pipeline::VideoLink | Pipeline::WebLink)
+        && host.video_ref(&job.id).is_none()
+    {
+        return Err(crate::jobs::JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "job.source_reacquire_required",
+            false,
+        ));
+    }
     job.state = JobState::Queued;
     job.stage = job.checkpoint.stage;
     job.error = None;
@@ -183,7 +197,7 @@ fn resume_job(host: &Host, args: JobIdArgs) -> Result<JobSummary, crate::jobs::J
 fn decode<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, ApiError> {
     serde_json::from_value(arguments).map_err(|_| {
         api_error(
-            transly_core::ErrorCode::InvalidArgument,
+            ErrorCode::InvalidArgument,
             "command.invalid_arguments",
             false,
         )
@@ -193,7 +207,7 @@ fn decode<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, ApiError>
 fn to_value<T: serde::Serialize>(value: T) -> Result<Value, ApiError> {
     serde_json::to_value(value).map_err(|_| {
         api_error(
-            transly_core::ErrorCode::InternalError,
+            ErrorCode::InternalError,
             "command.serialize",
             false,
         )

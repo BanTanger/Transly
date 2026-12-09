@@ -10,7 +10,7 @@ import pytest
 from transly_engine.asr.fixtures import configure_test_fixtures
 from transly_engine.pipelines.registry import PipelineRegistry, RegistryError, Route, load_builtin_registry
 from transly_engine.pipelines.dispatch import build_dispatcher
-from transly_engine.protocol.errors import CapabilityFailure, CapabilityUnavailable
+from transly_engine.protocol.errors import CapabilityUnavailable
 
 FIXTURE_ROOT = Path(__file__).resolve().parent / "fixtures"
 ZH = str(FIXTURE_ROOT / "zh.wav")
@@ -144,35 +144,6 @@ def test_dispatcher_routes_silence_to_zero_cues(monkeypatch, tmp_path):
     assert output == {"cues": []}
 
 
-def test_dispatcher_missing_model_is_capability_failure_with_rt_code(monkeypatch):
-    monkeypatch.setenv("TRANSLY_MODEL_ASSETS", "/nonexistent-models")
-    configure_test_fixtures(None)
-    dispatcher = build_dispatcher()
-    with pytest.raises(CapabilityFailure) as raised:
-        dispatcher.dispatch(asr_context("transcribe", media_path=ZH, source_lang="zh"))
-    assert raised.value.domain_code.startswith("RT_MISSING_")
-    assert raised.value.retryable is True
-    assert raised.value.detail
-
-
-def test_dispatcher_missing_ffmpeg_is_capability_failure_not_model_pause(monkeypatch, tmp_path):
-    from transly_engine.asr import errors as asr_errors
-    import transly_engine.pipelines.registrations.asr as asr_reg
-
-    def boom(*_args, **_kwargs):
-        raise asr_errors.DependencyError("ffprobe")
-
-    monkeypatch.setenv("TRANSLY_MODEL_ASSETS", str(tmp_path))
-    monkeypatch.setattr(asr_reg, "run_vad_stage", boom)
-    configure_test_fixtures(None)
-    dispatcher = build_dispatcher()
-    with pytest.raises(CapabilityFailure) as raised:
-        dispatcher.dispatch(asr_context("vad", media_path=ZH, source_lang="zh"))
-    assert raised.value.domain_code == "RT_MISSING_FFPROBE"
-    assert raised.value.detail == "ffprobe"
-    assert raised.value.retryable is False
-
-
 def test_dispatcher_ungranted_media_is_capability_unavailable(monkeypatch, tmp_path):
     monkeypatch.setenv("TRANSLY_MODEL_ASSETS", str(tmp_path))
     configure_test_fixtures(FIXTURE_ROOT)
@@ -186,8 +157,45 @@ def test_fixture_env_var_alone_does_not_enable_the_seam(monkeypatch, tmp_path):
     monkeypatch.setenv("TRANSLY_MODEL_ASSETS", "/nonexistent-models")
     configure_test_fixtures(None)
     dispatcher = build_dispatcher()
-    # Missing weights are now a classified CapabilityFailure (RT_*), not a bare
-    # CapabilityUnavailable — still never a fabricated success.
-    with pytest.raises(CapabilityFailure) as raised:
+    with pytest.raises(CapabilityUnavailable):
         dispatcher.dispatch(asr_context("transcribe", media_path=ZH, source_lang="zh"))
-    assert raised.value.domain_code.startswith("RT_MISSING_")
+
+
+def _raiser(error: Exception):
+    def _fail(*args, **kwargs):
+        raise error
+
+    return _fail
+
+
+def test_missing_media_binary_names_the_absent_component(monkeypatch, tmp_path):
+    # A bundle without ffprobe/ffmpeg is a deterministic packaging defect: the
+    # pause must name the binary so the UI offers the install, never the bare
+    # not-ready that invites a retry nothing can satisfy (issue #70).
+    from transly_engine.asr.errors import DependencyError
+    from transly_engine.pipelines.registrations import asr as registration
+
+    fail = _raiser(DependencyError("ffprobe"))
+    monkeypatch.setattr(registration, "run_vad_stage", fail)
+    monkeypatch.setattr(registration, "run_transcribe_stage", fail)
+    monkeypatch.setenv("TRANSLY_MODEL_ASSETS", str(tmp_path))
+    for handler, stage in ((registration.vad, "vad"), (registration.transcribe, "transcribe")):
+        with pytest.raises(CapabilityUnavailable) as raised:
+            handler(asr_context(stage, media_path=ZH, source_lang="zh"))
+        assert raised.value.component == "ffprobe"
+        assert isinstance(raised.value.__cause__, DependencyError)
+
+
+def test_missing_weight_names_the_model_id_and_keeps_the_chain(monkeypatch, tmp_path):
+    from transly_engine.asr.errors import MissingModelError
+    from transly_engine.pipelines.registrations import asr as registration
+
+    fail = _raiser(MissingModelError("silero-vad-onnx"))
+    monkeypatch.setattr(registration, "run_vad_stage", fail)
+    monkeypatch.setattr(registration, "run_transcribe_stage", fail)
+    monkeypatch.setenv("TRANSLY_MODEL_ASSETS", str(tmp_path))
+    for handler, stage in ((registration.vad, "vad"), (registration.transcribe, "transcribe")):
+        with pytest.raises(CapabilityUnavailable) as raised:
+            handler(asr_context(stage, media_path=ZH, source_lang="zh"))
+        assert raised.value.component == "silero-vad-onnx"
+        assert isinstance(raised.value.__cause__, MissingModelError)

@@ -63,7 +63,7 @@ def test_cancel_is_acknowledged_within_two_seconds_and_cancelled_result_is_never
         dispatcher.release.set()
         response = harness.read(2.0)
         assert response["kind"] == "error"
-        assert response["error"] == {"code": "CAPTURE_CANCELLED", "retryable": False, "domain_code": None}
+        assert response["error"] == {"code": "CAPTURE_CANCELLED", "retryable": False, "domain_code": None, "component": None}
         harness.send(shutdown_frame(generation=3))
         assert harness.read(2.0)["result"] == {"accepted": True}
         assert harness.join()
@@ -109,7 +109,7 @@ def test_run_after_release_is_not_ready() -> None:
         assert harness.read(2.0)["result"] == {"accepted": True}
         harness.send(run_frame(generation=3))
         error = harness.read(2.0)
-        assert error["error"] == {"code": "ENGINE_NOT_READY", "retryable": True, "domain_code": None}
+        assert error["error"] == {"code": "ENGINE_NOT_READY", "retryable": True, "domain_code": None, "component": None}
         harness.send(shutdown_frame(generation=3))
         assert harness.read(2.0)["result"] == {"accepted": True}
         assert harness.join()
@@ -124,7 +124,7 @@ def test_missing_pipeline_capability_is_classified_never_fabricated() -> None:
         harness.send(run_frame(generation=3))
         error = harness.read(2.0)
         assert error["kind"] == "error"
-        assert error["error"] == {"code": "ENGINE_NOT_READY", "retryable": True, "domain_code": None}
+        assert error["error"] == {"code": "ENGINE_NOT_READY", "retryable": True, "domain_code": None, "component": None}
         assert "result" not in error
         harness.send(shutdown_frame(generation=3))
         assert harness.read(2.0)["result"] == {"accepted": True}
@@ -140,7 +140,31 @@ def test_capability_unavailable_from_dispatcher_is_retryable() -> None:
         _handshake(harness)
         harness.send(run_frame(generation=3))
         error = harness.read(2.0)
-        assert error["error"] == {"code": "ENGINE_NOT_READY", "retryable": True, "domain_code": None}
+        assert error["error"] == {"code": "ENGINE_NOT_READY", "retryable": True, "domain_code": None, "component": None}
+        harness.send(shutdown_frame(generation=3))
+        assert harness.read(2.0)["result"] == {"accepted": True}
+        assert harness.join()
+    finally:
+        harness.close()
+
+
+def test_capability_unavailable_names_the_missing_component() -> None:
+    # A deterministic install problem carries the absent component across the
+    # boundary so the UI can name it instead of saying "engine not ready".
+    dispatcher = FixedDispatcher(
+        error=CapabilityUnavailable("missing onnxruntime", component="onnxruntime")
+    )
+    harness = Harness(dispatcher).start()
+    try:
+        _handshake(harness)
+        harness.send(run_frame(generation=3))
+        error = harness.read(2.0)
+        assert error["error"] == {
+            "code": "ENGINE_NOT_READY",
+            "retryable": True,
+            "domain_code": None,
+            "component": "onnxruntime",
+        }
         harness.send(shutdown_frame(generation=3))
         assert harness.read(2.0)["result"] == {"accepted": True}
         assert harness.join()
@@ -158,7 +182,7 @@ def test_dispatcher_with_foreign_segment_id_is_not_success() -> None:
         harness.send(run_frame(generation=3))
         error = harness.read(2.0)
         assert error["kind"] == "error"
-        assert error["error"] == {"code": "ENGINE_CRASHED", "retryable": True, "domain_code": None}
+        assert error["error"] == {"code": "ENGINE_CRASHED", "retryable": True, "domain_code": None, "component": None}
         assert "result" not in error
         assert "Traceback" not in harness.stderr.getvalue()
         harness.send(shutdown_frame(generation=3))
@@ -201,7 +225,7 @@ def test_same_request_id_with_different_body_is_rejected() -> None:
         harness.read(2.0)
         harness.send(run_frame(generation=3, request_id=id7(21), job_generation=8))
         error = harness.read(2.0)
-        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None}
+        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None, "component": None}
         assert harness.join()
         assert harness.exit_code == 2
     finally:
@@ -234,6 +258,7 @@ def test_duplicate_active_run_is_not_ready_without_executing_twice() -> None:
             "code": "ENGINE_NOT_READY",
             "retryable": True,
             "domain_code": None,
+            "component": None,
         }
         dispatcher.release.set()
         assert harness.read(2.0)["kind"] == "response"
@@ -284,7 +309,7 @@ def test_unknown_stage_is_rejected_before_dispatch() -> None:
         }
         harness.send(run_frame(generation=3, unit=unit))
         error = harness.read(2.0)
-        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None}
+        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None, "component": None}
         assert dispatcher.contexts == []
         assert harness.join()
         assert harness.exit_code == 2
@@ -328,6 +353,7 @@ def test_release_confirms_after_cooperative_cancel_drain() -> None:
             "code": "CAPTURE_CANCELLED",
             "retryable": False,
             "domain_code": None,
+            "component": None,
         }
         ack = harness.read(2.0)
         assert ack["request_id"] == id7(61)
@@ -348,7 +374,7 @@ def test_release_without_dispatcher_hook_is_never_acknowledged() -> None:
         response = harness.read(2.0)
         assert response["kind"] == "error"
         assert response["request_id"] == id7(61)
-        assert response["error"] == {"code": "ENGINE_CRASHED", "retryable": True, "domain_code": None}
+        assert response["error"] == {"code": "ENGINE_CRASHED", "retryable": True, "domain_code": None, "component": None}
         harness.send(ping_frame(generation=3))
         assert harness.read(2.0)["result"] == {"state": "ready"}
         harness.send(shutdown_frame(generation=3))
@@ -375,7 +401,7 @@ def test_blocked_release_is_bounded_and_never_acknowledged() -> None:
         error = harness.read(2.5)
         assert error["kind"] == "error"
         assert error["request_id"] == id7(61)
-        assert error["error"] == {"code": "ENGINE_CRASHED", "retryable": True, "domain_code": None}
+        assert error["error"] == {"code": "ENGINE_CRASHED", "retryable": True, "domain_code": None, "component": None}
         assert dispatcher.release_ids == []
         dispatcher.release.set()
         cancelled = harness.read(2.0)
@@ -383,6 +409,7 @@ def test_blocked_release_is_bounded_and_never_acknowledged() -> None:
             "code": "CAPTURE_CANCELLED",
             "retryable": False,
             "domain_code": None,
+            "component": None,
         }
         harness.send(shutdown_frame(generation=3))
         assert harness.read(2.0)["result"] == {"accepted": True}
@@ -407,7 +434,7 @@ def test_async_release_is_not_a_completed_synchronous_release() -> None:
         _handshake(harness)
         harness.send(release_frame(generation=3))
         response = harness.read(2.0)
-        assert response["error"] == {"code": "ENGINE_CRASHED", "retryable": True, "domain_code": None}
+        assert response["error"] == {"code": "ENGINE_CRASHED", "retryable": True, "domain_code": None, "component": None}
         assert not dispatcher.released
         harness.send(shutdown_frame(generation=3))
         assert harness.read(2.0)["result"] == {"accepted": True}

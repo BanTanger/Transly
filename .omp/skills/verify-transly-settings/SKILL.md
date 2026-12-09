@@ -23,7 +23,7 @@ Everything runs from the repository root (`$TRANSLY_REPO`), the checkout the
 launcher skill is bound to:
 
 ```bash
-cd /private/tmp/transly-t21
+cd "$(git rev-parse --show-toplevel)"
 ```
 
 The settings feature map lives in `features/` (index: `features/README.md`).
@@ -175,7 +175,23 @@ rerunning the journey is safe.
 | `.cursor/skills/verify-transly/scripts/ax-driver.swift` | compiled to `/tmp/transly-verify-ax-driver` by `verify.mjs` | AX driver; `TRANSLY_VERIFY_WINDOW` scopes reads and raises/clicks that window |
 | `.omp/skills/verify-transly-settings/scripts/journey.mjs` | `node .omp/skills/verify-transly-settings/scripts/journey.mjs` | the whole Preferences proof |
 
+
+
+### Publish to GitHub (mandatory for PR/issue proof)
+
+Settings journeys write git-ignored local runs. When this work is for a PR or
+issue, publish with the canonical helper before claiming verified:
+
+```bash
+node .cursor/skills/verify-transly/scripts/post-evidence.mjs --run <settings-run-path> --pr <n>
+```
+
+Point `--run` at `verification/verify-transly-settings/runs/<id>/` (or pass that
+directory path). Local paths alone are not review proof.
+
 ## Refusals and limits
+
+- Do not claim settings verified for a PR/issue without a `## verify-transly evidence` comment from `post-evidence.mjs`.
 
 - A control whose AX frame sits outside the window is refused (driver exit 5,
   `verify.mjs` exit 1): the click would land on whatever is behind the window.

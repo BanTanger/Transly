@@ -188,6 +188,7 @@ export const fixtures: readonly ContractFixture[] = [
         "engine_generation": 3,
         "error": {
           "code": "ENGINE_NOT_READY",
+          "component": null,
           "domain_code": null,
           "retryable": true
         },
@@ -1488,6 +1489,7 @@ export const fixtures: readonly ContractFixture[] = [
         "code": "LOCAL_INFERENCE_FAILED",
         "details": {
           "asset_id": null,
+          "component": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": null,
@@ -1505,6 +1507,7 @@ export const fixtures: readonly ContractFixture[] = [
         "code": "LOCAL_INFERENCE_FAILED",
         "details": {
           "asset_id": null,
+          "component": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "video_link",
@@ -1522,6 +1525,7 @@ export const fixtures: readonly ContractFixture[] = [
         "code": "ENGINE_CRASHED",
         "details": {
           "asset_id": null,
+          "component": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": null,
@@ -1539,6 +1543,7 @@ export const fixtures: readonly ContractFixture[] = [
         "code": "LOCAL_INFERENCE_FAILED",
         "details": {
           "asset_id": null,
+          "component": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "desktop",
@@ -1556,6 +1561,7 @@ export const fixtures: readonly ContractFixture[] = [
         "code": "LOCAL_INFERENCE_FAILED",
         "details": {
           "asset_id": null,
+          "component": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": null,
@@ -1573,6 +1579,7 @@ export const fixtures: readonly ContractFixture[] = [
         "code": "LOCAL_INFERENCE_FAILED",
         "details": {
           "asset_id": null,
+          "component": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "video_link",
@@ -1590,6 +1597,7 @@ export const fixtures: readonly ContractFixture[] = [
         "code": "LOCAL_INFERENCE_FAILED",
         "details": {
           "asset_id": null,
+          "component": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "web_link",
@@ -3564,6 +3572,7 @@ export const fixtures: readonly ContractFixture[] = [
         "code": "LOCAL_INFERENCE_FAILED",
         "details": {
           "asset_id": null,
+          "component": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": null,
@@ -3581,6 +3590,7 @@ export const fixtures: readonly ContractFixture[] = [
         "code": "INVALID_ARGUMENT",
         "details": {
           "asset_id": null,
+          "component": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "web_link",

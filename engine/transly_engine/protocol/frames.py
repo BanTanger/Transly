@@ -221,11 +221,15 @@ def error_frame(
     retryable: bool,
     *,
     domain_code: str | None = None,
+    component: str | None = None,
 ) -> dict[str, Any]:
     error: dict[str, Any] = {
         "code": code.value,
         "retryable": retryable,
         "domain_code": domain_code,
+        # Always present: the Rust contract requires the key and reads ``null``
+        # as "no single component", never as "field absent".
+        "component": component,
     }
     return {
         "v": 1,
