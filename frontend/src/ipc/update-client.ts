@@ -23,9 +23,94 @@ export interface UpdateReport {
   readonly current_version: string;
   readonly latest_version: string;
   readonly update_available: boolean;
+  /** False when this running copy cannot replace itself in place. */
+  readonly installable: boolean;
+  /** The message key explaining the block; null when installable. */
+  readonly install_block: string | null;
   readonly release_url: string;
   readonly published_at: string | null;
   readonly notes: string | null;
+}
+
+/** Where an in-flight install is, as Rust reports it. */
+export type UpdateStage = "manifest" | "download" | "verify" | "backup" | "install";
+
+export interface UpdateProgress {
+  readonly stage: UpdateStage;
+  readonly received: number;
+  readonly total: number;
+}
+
+/** The event Rust emits while an install runs. The literal is repeated in
+ * `src-tauri/src/update/install.rs`, which owns the sender. */
+export const UPDATE_PROGRESS_EVENT = "transly:update-progress";
+
+const STAGES: ReadonlySet<string> = new Set<UpdateStage>([
+  "manifest",
+  "download",
+  "verify",
+  "backup",
+  "install",
+]);
+
+function byteCount(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function sizeLabel(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.ceil(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(0)} MB`;
+}
+
+/** One line for the install status, so a slow download never looks hung. */
+export function progressText(progress: UpdateProgress): string {
+  switch (progress.stage) {
+    case "manifest":
+      return "正在读取更新清单…";
+    case "download": {
+      if (progress.total === 0) return "正在下载安装包…";
+      const percent = Math.min(100, Math.floor((progress.received / progress.total) * 100));
+      return `正在下载 ${percent}%（${sizeLabel(progress.received)} / ${sizeLabel(progress.total)}）`;
+    }
+    case "verify":
+      return "正在校验安装包…";
+    case "backup":
+      return "正在备份本地数据…";
+    case "install":
+      return "正在替换应用…";
+  }
+}
+
+/** Subscribe to install progress. Returns a disposer that also closes a
+ * listener that resolves after unmount. */
+export function watchUpdateProgress(onProgress: (progress: UpdateProgress) => void): () => void {
+  let closed = false;
+  let unlisten: (() => void) | null = null;
+  void import("@tauri-apps/api/event")
+    .then(({ listen }) =>
+      listen<UpdateProgress>(UPDATE_PROGRESS_EVENT, (event) => {
+        const payload = event.payload as Partial<UpdateProgress> | null | undefined;
+        if (payload === null || payload === undefined) return;
+        if (typeof payload.stage !== "string" || !STAGES.has(payload.stage)) return;
+        onProgress({
+          stage: payload.stage as UpdateStage,
+          received: byteCount(payload.received),
+          total: byteCount(payload.total),
+        });
+      }),
+    )
+    .then((stop) => {
+      if (closed) stop();
+      else unlisten = stop;
+    })
+    .catch(() => {
+      /* no event bridge outside Tauri */
+    });
+  return () => {
+    closed = true;
+    unlisten?.();
+    unlisten = null;
+  };
 }
 
 /** The result of a one-click install. The app exits right after this arrives. */
