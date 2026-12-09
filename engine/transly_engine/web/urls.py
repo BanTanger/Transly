@@ -6,7 +6,9 @@ The check runs in two layers:
 1. ``validate_public_url`` parses the URL and rejects userinfo, fragments and
    queries, then resolves the hostname and requires every address to be on the
    public internet (loopback, link-local, site-local, reserved and multicast
-   ranges are refused).
+   ranges are refused). A name answered only by a TUN proxy's fake-IP sentinel
+   is accepted, because the proxy owns that connection (see
+   :mod:`transly_engine.net_targets`).
 2. ``check_redirects`` re-runs the address check for every redirect hop so a
    public-looking URL that bounces to ``127.0.0.1`` is refused before any body
    is fetched.
@@ -30,6 +32,8 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from typing import Callable, Iterable
+
+from transly_engine.net_targets import is_fake_ip_answer
 
 from .errors import PrivateTargetError, UrlValidationError, WebLinkError
 
@@ -174,9 +178,12 @@ def _parse_public(
             f"host {host!r} does not resolve",
             WebLinkError.HOST_UNRESOLVED,
         )
-    for address in resolved:
-        if not is_public_ip(address):
-            raise PrivateTargetError(f"host {host!r} resolves to a non-public address")
+    if not is_fake_ip_answer(host, resolved):
+        for address in resolved:
+            if not is_public_ip(address):
+                raise PrivateTargetError(
+                    f"host {host!r} resolves to a non-public address"
+                )
     authority = f"{host}:{port}" if port is not None else host
     canonical = urllib.parse.urlunsplit((parts.scheme, authority, parts.path, "", ""))
     return (
@@ -360,7 +367,13 @@ def fetch_pinned(
     last_error: Exception | None = None
     for address in addresses:
         handler = _PinnedHTTPSHandler if parts.scheme == "https" else _PinnedHTTPHandler
-        opener = urllib.request.build_opener(handler(address), _NoRedirect())
+        # Dial the validated address itself. urllib would otherwise pick up an
+        # OS-configured proxy (the Windows registry on a Clash machine) and turn
+        # the dial into a CONNECT to that local proxy port, which is both a
+        # different peer than the one validated and broken for a fake-IP answer.
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), handler(address), _NoRedirect()
+        )
         request = urllib.request.Request(url, method=method)
         request.add_header("User-Agent", "transly-web/1.0")
         try:
