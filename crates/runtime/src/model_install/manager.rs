@@ -1936,18 +1936,18 @@ fn download_members(
     );
     let mirror = inner.network.mirror_base_url.as_deref();
     let mut sources: Vec<Vec<SourceCandidate>> = Vec::with_capacity(manifest.files.len());
-    for member in &manifest.files {
+    // A member counts as done only when its final file verifies. A `.part` that
+    // reached its full length while pausing is not installed: it still needs
+    // the rename, and skipping it would leave verification to hash a missing
+    // file.
+    let mut installed: Vec<bool> = Vec::with_capacity(manifest.files.len());
+    for (index, member) in manifest.files.iter().enumerate() {
         let candidates = source_candidates(member, job.source_id.as_deref(), mirror)?;
-        if workspace.member_is_verified(member)? {
-            shared.mark_complete_without_etag(
-                manifest
-                    .files
-                    .iter()
-                    .position(|candidate| candidate.path == member.path)
-                    .unwrap_or(0),
-                member,
-            )?;
+        let verified = workspace.member_is_verified(member)?;
+        if verified {
+            shared.mark_complete_without_etag(index, member)?;
         }
+        installed.push(verified);
         sources.push(candidates);
     }
     let next = AtomicUsize::new(0);
@@ -1971,7 +1971,7 @@ fn download_members(
                     return;
                 }
                 let member = &manifest.files[index];
-                if shared.member_received(index) == member.size_bytes {
+                if installed[index] {
                     continue;
                 }
                 let Some(_slot) = inner.slots.acquire(control.as_ref()) else {
@@ -2204,14 +2204,6 @@ impl SharedDownload {
             .files
             .get(index)
             .cloned()
-    }
-
-    fn member_received(&self, index: usize) -> u64 {
-        self.state
-            .lock()
-            .ok()
-            .and_then(|state| state.resume.files.get(index).map(|member| member.received_bytes))
-            .unwrap_or(0)
     }
 
     fn aborted(&self) -> bool {

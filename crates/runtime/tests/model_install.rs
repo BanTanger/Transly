@@ -33,7 +33,8 @@ use transly_runtime::model_install::{
     margin, project_ui, sha256_file, AssetReferences, CleanupScope, DownloadRequest, FilePosition,
     FreeSpaceProbe, HttpClient, LicenseAcceptanceRecord, ManagerConfig, MemberRequest, ModelError,
     ModelManager, ModelErrorView, NoStructureCheck, NoopObserver, OperationKind, OperationPhase,
-    OperationSnapshot, ProgressEvent, ProgressSink, ReferenceProbe, RetryPolicy, UiState, NeverStop,
+    OperationSnapshot, ProgressEvent, ProgressSink, ReferenceProbe, ResumeFile, ResumeIntent,
+    RetryPolicy, UiState, NeverStop,
     FetchResult, InstallWorkspace,
 };
 
@@ -1345,6 +1346,83 @@ fn pause_retains_the_partial_and_resume_finishes() {
         weights
     );
     assert!(!installed_dir.join("resume.json").exists());
+}
+
+/// A pause can land after a member's last byte reached its `.part` file but
+/// before the rename. That part is complete yet not installed, so a resume must
+/// promote it; skipping the member leaves verification hashing a missing file
+/// and fails with `CHECKSUM_MISMATCH`.
+#[test]
+fn a_full_part_left_by_a_pause_is_promoted_on_resume() {
+    let weights = body_of(64 * 1024, 97);
+    let license = b"Apache License 2.0".to_vec();
+    let manifest = manifest_for(&weights, &license, false, "Apache-2.0");
+    let server = Server::start(Action::serve(weights.clone()));
+    server.route(&weights_path(), Action::serve(weights.clone()));
+    server.route(&license_path(), Action::serve(license.clone()));
+    let root = TempDir::new().expect("root");
+
+    let operation_id = Uuid::now_v7();
+    let workspace =
+        InstallWorkspace::create(root.path(), operation_id, manifest.clone()).expect("workspace");
+    let mut resume = ResumeFile::new(
+        operation_id,
+        workspace.manifest_digest(),
+        &manifest,
+        ResumeIntent::Paused,
+    );
+    for member in &manifest.files {
+        let bytes = match member.kind {
+            FileKind::License => &license,
+            _ => &weights,
+        };
+        fs::write(workspace.part_path(member), bytes).expect("full part");
+        let entry = resume.member_mut(&member.path).expect("resume member");
+        entry.received_bytes = member.size_bytes;
+        entry.etag = Some("\"v1\"".to_string());
+    }
+    workspace.write_resume(&resume).expect("resume file");
+    drop(workspace);
+
+    let manager = manager(
+        root.path(),
+        &manifest,
+        &server,
+        Arc::new(CollectSink(Arc::new(Mutex::new(Vec::new())))),
+        u64::MAX / 2,
+    );
+    let scan = manager.startup_scan().expect("scan");
+    assert!(scan
+        .paused
+        .iter()
+        .any(|snapshot| snapshot.operation_id == operation_id));
+    manager.resume(operation_id, None).expect("resume");
+
+    let finished = wait_for(
+        &manager,
+        operation_id,
+        |snapshot| {
+            snapshot.phase == OperationPhase::Installed
+                || snapshot.phase == OperationPhase::Failed
+        },
+        Duration::from_secs(10),
+    );
+    assert_eq!(finished.phase, OperationPhase::Installed, "{:?}", finished.error);
+    let installed_dir = root.path().join("installed").join(
+        finished
+            .completed
+            .expect("completed")
+            .asset_id
+            .to_string(),
+    );
+    assert_eq!(
+        fs::read(installed_dir.join("files").join("model.gguf")).expect("weights"),
+        weights
+    );
+    assert_eq!(
+        fs::read(installed_dir.join("files").join("LICENSE")).expect("license"),
+        license
+    );
 }
 
 #[test]
