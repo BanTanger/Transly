@@ -11,6 +11,8 @@ import { createHistoryClient } from "../../src/ipc/history-client";
 import { createIpc } from "../../src/ipc/adapter";
 import { createSourceClient } from "../../src/ipc/source-client";
 import type { UpdateClient } from "../../src/ipc/update-client";
+import type { DiagnosticsClient, LogEntry, LogPage } from "../../src/ipc/diagnostics-client";
+import type { ActivityLog } from "../../src/app/activity";
 import { IpcCallError, ok } from "../../src/ipc/envelope";
 import { FakeTransport, settle } from "../ipc/fake-transport";
 import {
@@ -32,6 +34,8 @@ function context(
   sources?: MountContext["sources"],
   update?: UpdateClient,
   openPreferences?: () => Promise<void>,
+  diagnostics?: DiagnosticsClient,
+  activity?: ActivityLog,
 ): LauncherMountContext {
   const unused = async (): Promise<never> => {
     throw new Error("unused");
@@ -55,6 +59,8 @@ function context(
     ...(overlays === undefined ? {} : { overlays }),
     ...(sources === undefined ? {} : { sources }),
     ...(update === undefined ? {} : { update }),
+    ...(diagnostics === undefined ? {} : { diagnostics }),
+    ...(activity === undefined ? {} : { activity }),
   };
 }
 
@@ -71,6 +77,8 @@ function mount(
     readonly sources?: boolean;
     readonly update?: UpdateClient;
     readonly openPreferences?: () => Promise<void>;
+    readonly diagnostics?: DiagnosticsClient;
+    readonly activity?: ActivityLog;
   } = {},
 ): Harness {
   const transport = new FakeTransport();
@@ -84,7 +92,17 @@ function mount(
   };
   const sources = options.sources === true ? createSourceClient(transport) : undefined;
   const unmount = mountLauncher(
-    context(root, ipc, settings, undefined, sources, options.update, options.openPreferences),
+    context(
+      root,
+      ipc,
+      settings,
+      undefined,
+      sources,
+      options.update,
+      options.openPreferences,
+      options.diagnostics,
+      options.activity,
+    ),
   );
   return { transport, root, unmount };
 }
@@ -135,7 +153,11 @@ function failedJob(error: JobError): JobSummary {
 /** Mount with a Job that already failed, run it, and open the error detail. */
 async function mountFailedJobDetail(
   error: JobError,
-  options: { readonly openPreferences?: () => Promise<void> } = {},
+  options: {
+    readonly openPreferences?: () => Promise<void>;
+    readonly diagnostics?: DiagnosticsClient;
+    readonly activity?: ActivityLog;
+  } = {},
 ): Promise<Harness & { detail: HTMLElement }> {
   const harness = mount((t) => {
     t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
@@ -1259,6 +1281,143 @@ describe("launcher surface", () => {
     theme = "paper";
     window.dispatchEvent(new Event("focus"));
     await expect.poll(() => document.documentElement.dataset.theme).toBe("paper");
+
+    unmount();
+  });
+});
+
+function fakeActivity(activityId: string): ActivityLog {
+  return {
+    current: undefined,
+    begin: () => ({ id: activityId, action: "launcher.run" }),
+    recordClick: () => {},
+    recordCommand: () => {},
+    activityForJob: () => activityId,
+    bindClicks: () => () => {},
+  };
+}
+
+function logPage(entries: LogEntry[], truncated = false, logDir = "/tmp/logs"): LogPage {
+  return { entries, truncated, log_dir: logDir };
+}
+
+describe("failed job log viewer", () => {
+  it("shows the current Job tail and the action that produced it", async () => {
+    const read = vi.fn(async () =>
+      logPage([
+        {
+          timestamp: 2,
+          level: "info",
+          component: "ui",
+          code: "click",
+          action: "launcher.run",
+          activity_id: "019ba100-0000-7000-8000-0000000000ff",
+        },
+        {
+          timestamp: 3,
+          level: "info",
+          component: "jobs",
+          code: "stage_finished",
+          job_id: JOB_ID,
+          stage: "transcribe",
+          duration_ms: 12,
+        },
+        {
+          timestamp: 4,
+          level: "error",
+          component: "jobs",
+          code: "job_failed",
+          job_id: JOB_ID,
+          error_code: "INTERNAL_ERROR",
+        },
+      ]),
+    );
+    const diagnostics: DiagnosticsClient = { read, reveal: vi.fn(async () => {}) };
+    const { root, detail, unmount } = await mountFailedJobDetail(jobError({}), {
+      diagnostics,
+      activity: fakeActivity("019ba100-0000-7000-8000-0000000000ff"),
+    });
+
+    const toggle = detail.querySelector<HTMLButtonElement>('[data-testid="job-error-logs"]');
+    expect(toggle).not.toBeNull();
+    toggle?.click();
+    await expect.poll(() => read.mock.calls.length).toBe(1);
+    expect(read).toHaveBeenCalledWith(
+      expect.objectContaining({
+        jobId: JOB_ID,
+        activityId: "019ba100-0000-7000-8000-0000000000ff",
+      }),
+    );
+
+    const panel = query<HTMLElement>(root, '[data-testid="job-logs"]');
+    expect(panel.hidden).toBe(false);
+    expect(panel.querySelectorAll(".launcher-log-row")).toHaveLength(3);
+    expect(panel.textContent).toContain("job_failed");
+    expect(panel.textContent).toContain("INTERNAL_ERROR");
+    expect(panel.textContent).toContain("stage_finished");
+
+    unmount();
+  });
+
+  it("copies the tail and opens the log directory", async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const reveal = vi.fn(async () => {});
+    const diagnostics: DiagnosticsClient = {
+      read: async () =>
+        logPage([
+          {
+            timestamp: 1,
+            level: "error",
+            component: "jobs",
+            code: "job_failed",
+            error_code: "INTERNAL_ERROR",
+          },
+        ]),
+      reveal,
+    };
+    const { root, detail, unmount } = await mountFailedJobDetail(jobError({}), { diagnostics });
+
+    detail.querySelector<HTMLButtonElement>('[data-testid="job-error-logs"]')?.click();
+    const panel = query<HTMLElement>(root, '[data-testid="job-logs"]');
+    await expect.poll(() => panel.querySelectorAll(".launcher-log-row").length).toBe(1);
+
+    query<HTMLButtonElement>(root, '[data-testid="job-logs-copy"]').click();
+    await expect.poll(() => writeText.mock.calls.length).toBe(1);
+    expect(writeText.mock.calls[0]?.[0]).toContain("job_failed");
+
+    query<HTMLButtonElement>(root, '[data-testid="job-logs-reveal"]').click();
+    await expect.poll(() => reveal.mock.calls.length).toBe(1);
+    expect(panel.textContent).toContain("已打开日志目录");
+
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    unmount();
+  });
+
+  it("shows an empty state instead of inventing entries", async () => {
+    const diagnostics: DiagnosticsClient = {
+      read: async () => logPage([], false, ""),
+      reveal: async () => {},
+    };
+    const { root, detail, unmount } = await mountFailedJobDetail(jobError({}), { diagnostics });
+
+    detail.querySelector<HTMLButtonElement>('[data-testid="job-error-logs"]')?.click();
+    const empty = query<HTMLElement>(root, '[data-testid="job-logs-empty"]');
+    await expect.poll(() => empty.textContent).toContain("日志目录还没有创建");
+
+    unmount();
+  });
+
+  it("tells the user when this build has no diagnostics", async () => {
+    const { root, detail, unmount } = await mountFailedJobDetail(jobError({}));
+
+    detail.querySelector<HTMLButtonElement>('[data-testid="job-error-logs"]')?.click();
+    const panel = query<HTMLElement>(root, '[data-testid="job-logs"]');
+    expect(panel.textContent).toContain("此构建没有安装诊断日志");
+    expect(query<HTMLButtonElement>(root, '[data-testid="job-logs-copy"]').disabled).toBe(true);
 
     unmount();
   });
