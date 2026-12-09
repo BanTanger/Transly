@@ -12,7 +12,8 @@
 
 import type { Unmount } from "../../../app/mount-contract";
 import type { UpdateClient, UpdateReport } from "../../../ipc/update-client";
-import { errorText } from "../../../app/messages";
+import { progressText, watchUpdateProgress } from "../../../ipc/update-client";
+import { errorText, messageText } from "../../../app/messages";
 import { renderMarkdown } from "../../../app/markdown";
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -36,6 +37,10 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
   let disposed = false;
   let hasToken = false;
   let busy = false;
+  // False when Rust reports this copy cannot be replaced in place; the button
+  // stays visible as a disabled target with the reason beside it.
+  let installable = true;
+  let stopProgress: (() => void) | null = null;
 
   const section = element("section", "prefs-section prefs-update");
   const title = element("h2", "prefs-section-title", "版本更新");
@@ -101,7 +106,7 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
   function renderBusy(): void {
     saveButton.disabled = busy;
     checkButton.disabled = busy || !hasToken;
-    installButton.disabled = busy;
+    installButton.disabled = busy || !installable;
     clearButton.disabled = busy;
     openButton.disabled = busy;
   }
@@ -112,10 +117,15 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
   }
 
   function showReport(report: UpdateReport): void {
+    installable = report.installable;
     if (report.update_available) {
       installButton.hidden = false;
+      const block =
+        report.installable || report.install_block === null
+          ? ""
+          : ` ${messageText(report.install_block, "")}`;
       setStatus(
-        `有新版本 ${report.latest_version}（当前 ${report.current_version}）。`,
+        `有新版本 ${report.latest_version}（当前 ${report.current_version}）。${block}`,
         "done",
       );
       renderMarkdown(notes, report.notes ?? "");
@@ -125,6 +135,7 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
       setStatus(`当前已是最新版本 ${report.current_version}。`, "done");
       notes.hidden = true;
     }
+    renderBusy();
   }
 
   async function runCheck(): Promise<void> {
@@ -145,11 +156,14 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
   }
 
   async function runInstall(): Promise<void> {
-    if (busy || disposed) return;
+    if (busy || disposed || !installable) return;
     busy = true;
     renderBusy();
     installButton.hidden = true;
     setStatus("正在下载并校验安装包，完成后 Transly 会自动重启…", "busy");
+    stopProgress = watchUpdateProgress((progress) => {
+      if (!disposed && busy) setStatus(progressText(progress), "busy");
+    });
     try {
       const report = await update.install();
       if (disposed) return;
@@ -162,6 +176,8 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
       setStatus(errorText(reason, "更新失败，稍后重试。"), "error");
       installButton.hidden = false;
     } finally {
+      stopProgress?.();
+      stopProgress = null;
       busy = false;
       if (!disposed) renderBusy();
     }
@@ -262,6 +278,8 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
 
   return () => {
     disposed = true;
+    stopProgress?.();
+    stopProgress = null;
     for (const [node, type, listener] of listeners) node.removeEventListener(type, listener);
     root.textContent = "";
   };

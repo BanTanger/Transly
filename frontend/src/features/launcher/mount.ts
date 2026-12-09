@@ -33,6 +33,7 @@ import { newId } from "../../ipc/ids";
 import { IpcCallError, unwrap } from "../../ipc/envelope";
 import type { SourceClient, SourceFailure } from "../../ipc/source-client";
 import type { UpdateReport } from "../../ipc/update-client";
+import { progressText, watchUpdateProgress } from "../../ipc/update-client";
 import type { Subscription } from "../../ipc/subscription";
 import type {
   DocumentKind,
@@ -1035,6 +1036,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   let documentUnmount: Unmount | null = null;
   let disposed = false;
   let updateBusy = false;
+  let updateInstallable = true;
+  let stopUpdateProgress: (() => void) | null = null;
 
   function closeUpdatePrompt(): void {
     updateManualButton.hidden = true;
@@ -1050,20 +1053,24 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     const notesEmpty = notes.trim() === "";
     updateNotesLabel.hidden = notesEmpty;
     updateNotes.hidden = notesEmpty;
-    updateStatus.textContent = "";
-    updateStatus.dataset["state"] = "idle";
-    updateInstallButton.disabled = false;
-    updateInstallButton.textContent = "立即更新";
-    updateManualButton.hidden = true;
+    updateInstallable = report.installable;
+    const blocked = !report.installable && report.install_block !== null;
+    updateStatus.textContent = blocked
+      ? messageText(report.install_block ?? "", "")
+      : "";
+    updateStatus.dataset["state"] = blocked ? "error" : "idle";
+    updateInstallButton.disabled = !report.installable;
+    updateInstallButton.textContent = report.installable ? "立即更新" : "无法自动更新";
+    updateManualButton.hidden = !blocked;
     updateManualButton.disabled = false;
     updateLaterButton.disabled = false;
     updateScrim.hidden = false;
     updateDialog.hidden = false;
-    updateInstallButton.focus();
+    if (report.installable) updateInstallButton.focus();
   }
 
   async function installFromPrompt(): Promise<void> {
-    if (updateBusy || disposed) return;
+    if (updateBusy || disposed || !updateInstallable) return;
     const update = context.update;
     if (update === undefined) return;
     updateBusy = true;
@@ -1072,6 +1079,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     updateLaterButton.disabled = true;
     updateStatus.textContent = "正在下载并校验安装包…";
     updateStatus.dataset["state"] = "busy";
+    stopUpdateProgress = watchUpdateProgress((progress) => {
+      if (disposed || !updateBusy) return;
+      updateStatus.textContent = progressText(progress);
+      updateStatus.dataset["state"] = "busy";
+    });
     try {
       const report = await update.install();
       if (disposed) return;
@@ -1088,6 +1100,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       updateManualButton.disabled = false;
       updateLaterButton.disabled = false;
       updateBusy = false;
+    } finally {
+      stopUpdateProgress?.();
+      stopUpdateProgress = null;
     }
   }
   let videoPath: string | null = null;
@@ -3255,6 +3270,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   return () => {
     disposed = true;
     stopWatchdog();
+    stopUpdateProgress?.();
+    stopUpdateProgress = null;
     resetJob();
     cancelGesture(false);
     void resetBackVisual(false);

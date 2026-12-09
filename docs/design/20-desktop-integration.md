@@ -532,7 +532,7 @@ Windows cache只删除cache/，不对appCacheDir()根递归清空
 
 设置页“通用 → 版本更新”填入只读令牌后，启动时与手动点“检查更新”都会读取 GitHub Releases 的 `latest`。发现更高版本时启动器弹出更新提示，显示版本与发行说明，提供“立即更新”和“稍后”；“稍后”只关闭本次提示。检查失败静默，不在后台轮询。私有仓库未配置令牌时通道不运行，设置页里仍可手动检查，手动替换也仍然可用。
 
-1. 用户点“立即更新”。Rust 取该 release 中与本平台配对的两个资产：`*_aarch64.app.zip` / `*_x64-setup.exe` 与同名的 `*.manifest.json`。
+1. 用户点“立即更新”。Rust 先判定当前运行副本能否被就地替换：开发构建、只读安装目录，以及从“下载”打开时 macOS 给的 `AppTranslocation` 只读副本，都在联网前直接拒绝，并说明改走手动替换。「检查更新」的回复同时带 `installable` 与阻断原因，界面据此禁用“立即更新”并给出“手动下载安装包”。判定可替换后才取该 release 中与本平台配对的两个资产：`*_aarch64.app.zip` / `*_x64-setup.exe` 与同名的 `*.manifest.json`；下载进度按 MB 回传 WebView，`updates/<version>/` 里已有且 SHA-256 与清单一致的包体直接复用。
 2. 下载清单，按 SemVer、product、OS / 架构、协议、数据 schema 可读范围与包 SHA-256 比对运行中的包和活动数据库。只接受严格更高的版本；重建或降级不算更新。任一硬检查失败即停止，不下载包体。
 3. 包体写入 `<data_root>/updates/<version>/`，先写 `.part` 再改名，哈希必须与清单一致。
 4. 有非终态 Job 时拒绝更新。随后执行完整本地备份到 `<data_root>/backups/`，备份失败即停止。

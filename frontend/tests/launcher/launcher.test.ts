@@ -274,6 +274,8 @@ describe("launcher surface", () => {
       current_version: "0.1.2",
       latest_version: "0.1.3",
       update_available: true,
+      installable: true,
+      install_block: null,
       release_url: "https://github.com/BanTanger/Transly/releases/tag/v0.1.3",
       published_at: null,
       notes: "## What's Changed\n- launcher 底部提示",
@@ -384,6 +386,47 @@ describe("launcher surface", () => {
     expect(manual.hidden).toBe(false);
     manual.click();
     expect(openRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the manual download when this copy cannot replace itself", async () => {
+    const install = vi.fn(async () => ({
+      current_version: "0.1.2",
+      installed_version: "0.1.3",
+      backup: "backup-1",
+      restarting: true,
+    }));
+    const { root } = mount(
+      (t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      },
+      {
+        update: updateClient({
+          check: async () => ({
+            ...newerReport(),
+            installable: false,
+            install_block: "update.translocated",
+          }),
+          install,
+        }),
+      },
+    );
+
+    const dialog = query<HTMLElement>(root, '[data-testid="launcher-update-dialog"]');
+    await expect.poll(() => dialog.hidden).toBe(false);
+    const installButton = query<HTMLButtonElement>(
+      root,
+      '[data-testid="launcher-update-install"]',
+    );
+    expect(installButton.disabled).toBe(true);
+    expect(
+      query<HTMLElement>(root, '[data-testid="launcher-update-status"]').textContent,
+    ).toContain("只读副本");
+    expect(
+      query<HTMLButtonElement>(root, '[data-testid="launcher-update-manual"]').hidden,
+    ).toBe(false);
+
+    installButton.click();
+    expect(install).not.toHaveBeenCalled();
   });
 
   it("stays quiet while no read-only feed token is stored", async () => {
