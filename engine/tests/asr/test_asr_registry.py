@@ -167,3 +167,43 @@ def test_fixture_env_var_alone_does_not_enable_the_seam(monkeypatch, tmp_path):
     dispatcher = build_dispatcher()
     with pytest.raises(CapabilityUnavailable):
         dispatcher.dispatch(asr_context("transcribe", media_path=ZH, source_lang="zh"))
+
+
+def _raiser(error: Exception):
+    def _fail(*args, **kwargs):
+        raise error
+
+    return _fail
+
+
+def test_missing_media_binary_names_the_absent_component(monkeypatch, tmp_path):
+    # A bundle without ffprobe/ffmpeg is a deterministic packaging defect: the
+    # pause must name the binary so the UI offers the install, never the bare
+    # not-ready that invites a retry nothing can satisfy (issue #70).
+    from transly_engine.asr.errors import DependencyError
+    from transly_engine.pipelines.registrations import asr as registration
+
+    fail = _raiser(DependencyError("ffprobe"))
+    monkeypatch.setattr(registration, "run_vad_stage", fail)
+    monkeypatch.setattr(registration, "run_transcribe_stage", fail)
+    monkeypatch.setenv("TRANSLY_MODEL_ASSETS", str(tmp_path))
+    for handler, stage in ((registration.vad, "vad"), (registration.transcribe, "transcribe")):
+        with pytest.raises(CapabilityUnavailable) as raised:
+            handler(asr_context(stage, media_path=ZH, source_lang="zh"))
+        assert raised.value.component == "ffprobe"
+        assert isinstance(raised.value.__cause__, DependencyError)
+
+
+def test_missing_weight_names_the_model_id_and_keeps_the_chain(monkeypatch, tmp_path):
+    from transly_engine.asr.errors import MissingModelError
+    from transly_engine.pipelines.registrations import asr as registration
+
+    fail = _raiser(MissingModelError("silero-vad-onnx"))
+    monkeypatch.setattr(registration, "run_vad_stage", fail)
+    monkeypatch.setattr(registration, "run_transcribe_stage", fail)
+    monkeypatch.setenv("TRANSLY_MODEL_ASSETS", str(tmp_path))
+    for handler, stage in ((registration.vad, "vad"), (registration.transcribe, "transcribe")):
+        with pytest.raises(CapabilityUnavailable) as raised:
+            handler(asr_context(stage, media_path=ZH, source_lang="zh"))
+        assert raised.value.component == "silero-vad-onnx"
+        assert isinstance(raised.value.__cause__, MissingModelError)

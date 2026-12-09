@@ -92,7 +92,21 @@ def _write_result(context: Any, stage: str, payload: Mapping[str, Any]) -> None:
 
 
 def _asr_failure(error: Exception) -> None:
-    raise CapabilityUnavailable(str(error)) from error
+    """Re-raise a classified ASR fault, naming the absent install.
+
+    A missing inference runtime or weight is a deterministic install problem, so
+    the component travels across the engine boundary instead of a bare
+    ``ENGINE_NOT_READY`` that invites a retry nothing can satisfy. An
+    undecodable media file names no component: the file, not an install, is
+    wrong.
+    """
+
+    component: str | None = None
+    if isinstance(error, DependencyError):
+        component = error.dependency
+    elif isinstance(error, MissingModelError):
+        component = error.model_id
+    raise CapabilityUnavailable(str(error), component=component) from error
 
 
 def vad(context: Any) -> Mapping[str, Any]:

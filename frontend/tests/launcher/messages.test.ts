@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { errorText, messageText } from "../../src/app/messages";
+import { dependencyHint, errorText, messageText } from "../../src/app/messages";
 import { IpcCallError } from "../../src/ipc/envelope";
 
 describe("messageText", () => {
@@ -35,6 +35,21 @@ describe("messageText", () => {
     expect(messageText("error.srt_file_unreadable", "SOURCE_UNAVAILABLE")).toBe(
       "无法读取这个 SRT 文件",
     );
+  });
+});
+
+describe("dependencyHint", () => {
+  it("names both installers for the media binaries the bundle cannot ship", () => {
+    for (const component of ["ffmpeg", "ffprobe"]) {
+      const hint = dependencyHint(component);
+      expect(hint).toContain("brew install ffmpeg");
+      expect(hint).toContain("winget install Gyan.FFmpeg");
+    }
+  });
+
+  it("keeps every other component on the generic install line", () => {
+    expect(dependencyHint("sherpa-onnx")).toBe("安装缺失的组件后重新运行任务。");
+    expect(dependencyHint("")).toBe("安装缺失的组件后重新运行任务。");
   });
 });
 

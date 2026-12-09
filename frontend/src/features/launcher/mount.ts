@@ -52,7 +52,7 @@ import {
 } from "../../app/languages";
 
 import "./launcher.css";
-import { errorText as ipcErrorText, messageText } from "../../app/messages";
+import { dependencyHint, errorText as ipcErrorText, messageText } from "../../app/messages";
 
 /**
  * The launcher's widened mount context (T23). The frozen v1 `MountContext`
@@ -1485,30 +1485,41 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobErrorDetail.replaceChildren();
     if (error === null) return;
     const message = errorLabel(error);
+    const component = error.details.component;
+    // A missing dependency is a deterministic install problem: only an install
+    // fixes it, so the detail offers the install path and no stage retry.
+    const deterministic = error.code === "DEPENDENCY_MISSING";
     const meta = element("dl", "launcher-job-error-meta");
     const rows: Array<[string, string]> = [
       ["失败阶段", STAGE_LABELS[error.stage] ?? error.stage],
       ["错误码", error.code],
       ["错误说明", message],
-      ["可自动重试", error.retryable ? "是" : "否"],
     ];
+    if (component !== null) rows.push(["缺失组件", component]);
+    rows.push(["可自动重试", error.retryable ? "是" : "否"]);
     for (const [key, value] of rows) {
       meta.append(element("dt", undefined, key), element("dd", undefined, value));
     }
     const hint = element(
       "p",
       "launcher-job-error-hint",
-      "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
+      deterministic
+        ? dependencyHint(component ?? "")
+        : "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
     );
     const actions = element("div", "launcher-job-error-actions");
-    const resume = element("button", "launcher-primary", "从失败阶段重试");
-    resume.type = "button";
-    resume.dataset["action"] = "resume";
-    resume.setAttribute("data-testid", "job-error-resume");
     const close = element("button", "launcher-ghost", "收起");
     close.type = "button";
     close.dataset["action"] = "close";
-    actions.append(resume, close);
+    if (deterministic) {
+      actions.append(close);
+    } else {
+      const resume = element("button", "launcher-primary", "从失败阶段重试");
+      resume.type = "button";
+      resume.dataset["action"] = "resume";
+      resume.setAttribute("data-testid", "job-error-resume");
+      actions.append(resume, close);
+    }
     jobErrorDetail.append(meta, hint, actions);
   }
 

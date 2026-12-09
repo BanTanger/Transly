@@ -119,6 +119,22 @@ export function messageText(messageKey: string, code: string): string {
   return messageKey === "" ? code : messageKey;
 }
 
+/**
+ * Install guidance for a stage's missing dependency.
+ *
+ * The release bundle ships no media binary: the package audit rejects FFmpeg
+ * and GPL media libraries, so the absent `ffprobe`/`ffmpeg` is an install the
+ * user performs. The hint names both installers rather than assuming the host
+ * OS. Every other component shares one generic line; the caller shows the
+ * component name itself, so this never has to guess.
+ */
+export function dependencyHint(component: string): string {
+  if (component === "ffmpeg" || component === "ffprobe") {
+    return "缺少 FFmpeg（含 ffprobe）。macOS 可运行 brew install ffmpeg，Windows 可运行 winget install Gyan.FFmpeg，安装后重新运行任务。";
+  }
+  return "安装缺失的组件后重新运行任务。";
+}
+
 /** Display copy for a rejected IPC call, with a view-owned fallback. */
 export function errorText(reason: unknown, fallback: string): string {
   if (reason instanceof IpcCallError) {

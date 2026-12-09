@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mountLauncher, type LauncherMountContext } from "../../src/features/launcher/mount";
 import { launcherOverlays, type OverlaySpec } from "../../src/app/launcher-overlays";
 import type { MountContext, Unmount } from "../../src/app/mount-contract";
-import type { Settings, Theme } from "../../src/generated/types";
+import type { JobError, JobSummary, Settings, Theme } from "../../src/generated/types";
 import type { SettingsClient } from "../../src/ipc/settings-client";
 import type { ProviderClient } from "../../src/ipc/provider-client";
 import { createGlossaryClient } from "../../src/ipc/glossary-client";
@@ -115,6 +115,48 @@ function listJobsArgs(transport: FakeTransport): Readonly<Record<string, unknown
   const call = transport.calls.find((entry) => entry.command === "list_jobs");
   if (call === undefined) throw new Error("list_jobs was not called");
   return call.args;
+}
+
+function failedJob(error: JobError): JobSummary {
+  return makeJobSummary({
+    document_id: null,
+    error,
+    stage: error.stage,
+    state: "failed",
+  });
+}
+
+/** Mount with a Job that already failed, run it, and open the error detail. */
+async function mountFailedJobDetail(error: JobError): Promise<Harness & { detail: HTMLElement }> {
+  const harness = mount((t) => {
+    t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+    t.on("create_text_job", () => ok(failedJob(error)));
+    t.on("desktop_subscribe", () =>
+      ok({ subscription_id: "sub-1", snapshot: failedJob(error), event_seq: 0 }),
+    );
+    t.on("desktop_ack", () => ok(null));
+  });
+  query<HTMLTextAreaElement>(harness.root, '[data-testid="launcher-text"]').value = "文本";
+  query<HTMLButtonElement>(harness.root, '[data-testid="launcher-run"]').click();
+  const card = query<HTMLElement>(harness.root, '[data-testid="job-card"]');
+  await expect.poll(() => card.dataset["state"]).toBe("failed");
+  query<HTMLButtonElement>(harness.root, '[data-testid="job-error"]').click();
+  const detail = query<HTMLElement>(harness.root, '[data-testid="job-error-detail"]');
+  expect(detail.hidden).toBe(false);
+  return { ...harness, detail };
+}
+
+function jobError(patch: Partial<JobError>): JobError {
+  return {
+    code: "INTERNAL_ERROR",
+    details: { asset_id: null, component: null, segment_id: null },
+    domain: null,
+    domain_code: null,
+    message_key: "stage.engine_failed",
+    retryable: false,
+    stage: "transcribe",
+    ...patch,
+  };
 }
 
 afterEach(() => {
@@ -542,6 +584,41 @@ describe("launcher surface", () => {
     if (call === undefined) throw new Error("create_web_job was not called");
     expect(call.args["url"]).toBe("https://example.com/slow-mornings");
     expect(transport.calls.some((entry) => entry.command === "create_text_job")).toBe(false);
+    unmount();
+  });
+
+  it("names a missing dependency and offers its install instead of a retry", async () => {
+    const { detail, unmount } = await mountFailedJobDetail(
+      jobError({
+        code: "DEPENDENCY_MISSING",
+        details: { asset_id: null, component: "ffprobe", segment_id: null },
+        message_key: "stage.dependency_missing",
+      }),
+    );
+
+    expect(detail.textContent).toContain("缺失组件");
+    expect(detail.textContent).toContain("ffprobe");
+    expect(detail.textContent).toContain("brew install ffmpeg");
+    expect(detail.textContent).toContain("winget install Gyan.FFmpeg");
+    // A deterministic install problem never resolves by retrying the stage.
+    expect(detail.querySelector('[data-testid="job-error-resume"]')).toBeNull();
+
+    unmount();
+  });
+
+  it("keeps the stage retry for a retryable engine failure", async () => {
+    const { detail, unmount } = await mountFailedJobDetail(
+      jobError({
+        code: "MODEL_UNAVAILABLE",
+        message_key: "stage.engine_not_ready",
+        retryable: true,
+      }),
+    );
+
+    expect(detail.querySelector('[data-testid="job-error-resume"]')).not.toBeNull();
+    expect(detail.textContent).not.toContain("缺失组件");
+    expect(detail.textContent).toContain("重试会从失败阶段继续");
+
     unmount();
   });
 

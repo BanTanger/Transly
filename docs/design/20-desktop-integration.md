@@ -487,7 +487,7 @@ Windows cache只删除cache/，不对appCacheDir()根递归清空
 
 正常设置、热键、悬浮球开关和权限引导已读标记只由 canonical Settings 保存。系统权限的真实来源是 OS，数据库不能把旧 `granted` 视为永久授权。云端 BYOK 密钥不进通用备份、日志或 `ProviderProfile` 导出，使用系统凭据存储，引用数据文档中的 secret reference。
 
-日志字段限于 `timestamp, level, component, code, build_id, session_id, job_id, generation, duration_ms, byte_count, exit_code`。禁止标题、正文、选区、OCR / ASR 中间结果、提示词、cookie、Authorization、URL、文件路径、原始命令行与原始第三方异常文本。stderr 只在受限内存窗口内用于匹配已知错误分类，落盘只写分类码；yt-dlp cookie读取阶段不保留原始stdout/stderr窗口。不能先写全日志再用正则删敏感字段。
+日志字段限于 `timestamp, level, component, code, build_id, session_id, job_id, generation, duration_ms, byte_count, exit_code, stage, missing_component`。禁止标题、正文、选区、OCR / ASR 中间结果、提示词、cookie、Authorization、URL、文件路径、原始命令行与原始第三方异常文本。stderr 只在受限内存窗口内用于匹配已知错误分类，落盘只写分类码；yt-dlp cookie读取阶段不保留原始stdout/stderr窗口。不能先写全日志再用正则删敏感字段。
 
 日志每份上限 2MiB，最多 5 份，最长保留 7 天，触发任一条件就轮转 / 清理。默认不注册上传与遥测。用户导出诊断包前显示文件清单，包只含清单、脱敏结构化日志与 stack-only 崩溃记录，不含数据库、Asset、模型、cookie或凭据。
 

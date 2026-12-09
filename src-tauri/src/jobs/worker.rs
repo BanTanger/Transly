@@ -3131,6 +3131,9 @@ fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>
         _ => None,
     };
     job.error = error.as_ref().map(job_error);
+    if let Some(failure) = error.as_ref() {
+        log_missing_component(&job.id, failure);
+    }
     if let Err(error) = persist(host, job) {
     }
     host.forget_token(&job.id);
@@ -3138,6 +3141,26 @@ fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>
     // `retain_recording` already promoted the Asset to `persistent`, so it is
     // left untouched by this sweep.
     let _ = host.delete_job_temp_assets(&job.id);
+}
+
+/// The one diagnostic line a deterministic install problem writes: the Job, the
+/// stage and the absent component.
+///
+/// A dependency failure is the only Job failure that is diagnosable at all
+/// without the user opening the engine stderr: it names the missing install and
+/// never retries itself, so the log answers "why did this stop" directly. Every
+/// other failure stays out of the file because its classification text is
+/// already on stderr. No URL, path, cookie or secret can reach the entry: the
+/// component is a stable name and the log sink drops anything wider.
+fn log_missing_component(job_id: &Id, failure: &JobFailure) {
+    let Some(component) = failure.component.as_ref() else {
+        return;
+    };
+    let mut event = crate::logging::LogEvent::new("warn", "jobs", "dependency_missing");
+    event.job_id = Some(job_id.as_str().to_owned());
+    event.stage = failure.stage.map(Stage::as_str);
+    event.missing_component = Some(component.as_str().to_owned());
+    crate::logging::log_event(event);
 }
 
 /// Convert a dispatcher `StageFailure` into the job-layer failure, keeping any
@@ -3494,6 +3517,51 @@ mod tests {
         assert!(!error.retryable);
         assert_eq!(error.details.component, Some(component));
         error.validate().expect("the component detail is valid");
+    }
+
+    /// Every `dependency_missing` entry the log sink wrote under `root/logs`.
+    fn dependency_entries(root: &std::path::Path) -> Vec<serde_json::Value> {
+        let mut entries = Vec::new();
+        for entry in std::fs::read_dir(root.join("logs")).expect("read logs") {
+            let path = entry.expect("log entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("log") {
+                continue;
+            }
+            let raw = std::fs::read_to_string(&path).expect("read log file");
+            for line in raw.lines() {
+                let value: serde_json::Value = serde_json::from_str(line).expect("json log line");
+                if value["code"] == "dependency_missing" {
+                    entries.push(value);
+                }
+            }
+        }
+        entries
+    }
+
+    #[test]
+    fn a_missing_dependency_writes_one_named_diagnostic_entry() {
+        let root = tempfile::tempdir().expect("tempdir");
+        crate::logging::install(Some(root.path()), "test-build");
+        let job_id = Id::try_from("00000000-0000-7000-8000-000000000070".to_owned())
+            .expect("job id");
+        let dependency =
+            JobFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing", false)
+                .missing_component(label("ffprobe"))
+                .at_stage(Stage::Transcribe);
+        log_missing_component(&job_id, &dependency);
+        // A failure that names no component must not write the line.
+        let other = JobFailure::new(ErrorCode::InternalError, "stage.engine_failed", false)
+            .at_stage(Stage::Transcribe);
+        log_missing_component(&job_id, &other);
+
+        let entries = dependency_entries(root.path());
+        assert_eq!(entries.len(), 1, "expected exactly one entry: {entries:?}");
+        let entry = &entries[0];
+        assert_eq!(entry["level"], "warn");
+        assert_eq!(entry["component"], "jobs");
+        assert_eq!(entry["job_id"], "00000000-0000-7000-8000-000000000070");
+        assert_eq!(entry["stage"], "transcribe");
+        assert_eq!(entry["missing_component"], "ffprobe");
     }
 
     #[test]
