@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.server
 import threading
+import urllib.request
 
 import pytest
 
@@ -11,6 +12,7 @@ from transly_engine.web.errors import PrivateTargetError, UrlValidationError, We
 from transly_engine.web.urls import (
     _urllib_fetch,
     check_redirects,
+    fetch_pinned,
     fetch_public,
     is_public_ip,
     resolve_host,
@@ -68,6 +70,42 @@ def test_private_target_is_refused():
     with pytest.raises(PrivateTargetError) as error:
         validate_public_url("http://private.test/a", resolver=resolver)
     assert error.value.code is WebLinkError.PRIVATE_TARGET
+
+
+def test_fake_ip_proxy_answer_is_accepted():
+    # A TUN proxy in fake-IP mode answers every name from 198.18.0.0/15 and
+    # routes the connection itself; the name is not a local service.
+    def fake_ip(host: str, port: int):
+        return ["198.18.0.13"]
+
+    canonical = validate_public_url("https://public.test/article/1", resolver=fake_ip)
+    assert canonical.url == "https://public.test/article/1"
+
+
+def test_literal_fake_ip_stays_reserved():
+    with pytest.raises(PrivateTargetError):
+        validate_public_url(
+            "http://198.18.0.13/a",
+            resolver=lambda host, port: ["198.18.0.13"],
+        )
+
+
+def test_trailing_dot_fake_ip_literal_stays_reserved():
+    # urlsplit keeps the extra dots, and the literal test must still see an
+    # address rather than a name the proxy could answer.
+    with pytest.raises(PrivateTargetError):
+        validate_public_url(
+            "http://198.18.0.13../a",
+            resolver=lambda host, port: ["198.18.0.13"],
+        )
+
+
+def test_fake_ip_mixed_with_private_is_refused():
+    def mixed(host: str, port: int):
+        return ["198.18.0.13", "192.168.1.10"]
+
+    with pytest.raises(PrivateTargetError):
+        validate_public_url("https://public.test/a", resolver=mixed)
 
 
 def test_unresolvable_host_is_refused():
@@ -232,3 +270,25 @@ def test_redirect_is_reported_never_contacted():
     finally:
         redirector.shutdown()
         private.shutdown()
+
+
+def test_pinned_fetch_never_consults_the_system_proxy(monkeypatch):
+    # A configured OS proxy (the Windows registry on a Clash machine) must not
+    # turn the pinned dial into a CONNECT to the local proxy port: the validated
+    # address is the peer, and a fake-IP answer is only reachable by dialing it.
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _PrivateTarget)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def forbid_proxies():
+        raise AssertionError("fetch_pinned consulted the system proxy")
+
+    monkeypatch.setattr(urllib.request, "getproxies", forbid_proxies)
+    try:
+        _body, status, _headers = fetch_pinned(
+            f"http://127.0.0.1:{server.server_address[1]}/",
+            ["127.0.0.1"],
+            method="HEAD",
+        )
+        assert status == 200
+    finally:
+        server.shutdown()

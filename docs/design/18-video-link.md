@@ -157,7 +157,7 @@ Settings.video_link.declaration_version = uint32
 
 1. Rust 只接受一个长度不超过 8192 字节的 `https` 或 `http` URL。拒绝换行、多 URL、URL userinfo、`file:`、shell 参数和裸主机路径。后端重复验证 IPC 输入，不信任 WebView。
 2. 拒绝显式频道、播放列表、直播和直播回放尚未结束的链接。带单个 video ID 加 playlist query 的 URL 保留视频定位，删除 `list`、`index`、`start_radio` 后解析。没有明确视频 ID 的合集链接返回 `VL_NOT_SINGLE_MEDIA`。
-3. 网络层拒绝 loopback、link-local、私有网段与本机文件协议。所有跳转和媒体下载请求同样检查目标，包括 DNS 解析后的地址。目标为公网才继续，不允许借 extractor 访问本机服务。
+3. 网络层拒绝 loopback、link-local、私有网段与本机文件协议。所有跳转和媒体下载请求同样检查目标，包括 DNS 解析后的地址。目标为公网才继续；除下文由 fake-IP 代理接管的域名外，不允许借 extractor 访问本机服务。TUN 代理的 fake-IP 模式（Clash/mihomo 默认 `198.18.0.0/15`）对任何域名都返回该网段的哨兵地址并自行完成连接：当一个域名解析出的**全部**地址都是该哨兵时按代理放行，URL 字面量写该网段、或与私网地址混答时仍然拒绝（见 `engine/transly_engine/net_targets.py`）。fake-IP 应答不携带真实目标，域名最终指向哪里由本地代理的路由规则决定（可能是 DIRECT），Transly 无法在本地复核，也不保证代理拒绝内网目标。
 4. browser 使用固定枚举。Windows `chrome`、`edge`、`safari` 在 Rust 与 worker 两侧返回 `VL_BROWSER_UNSUPPORTED`。不接受 yt-dlp `+KEYRING`、`:PROFILE`、`::CONTAINER` 拼接语法。
 5. browser=`none` 表示匿名解析，不读取任何 cookie 库。选择浏览器并点击“读取本机会话并解析”才读取该浏览器。失败不自动切换身份来源。
 6. Rust 不运行系统 `yt-dlp`，不拼 shell 命令，不向前端授予任意 shell 或文件系统权限。Python 随包加载锁定的 `yt_dlp`，忽略用户 CLI 配置与插件目录。
@@ -470,7 +470,7 @@ audio_options = {
 | 双路合并 | 语言不同不合并文本；偏移超过 1 秒时以画面为基准对齐 ASR 并记警告；覆盖率诊断按 80% / 10% 判定同台词、互补或不同语言。同一句相似度 ≥0.6 合一条，<0.6 双行保留，0.6–0.9 标待核对。模型调用数为零，时间码不由模型生成 |
 | 润色 | 可选润色只改一条已定稿 cue 的译文，条数、行数、时间码不变；失败只重试该条或还原原译，不触发整片合并 |
 | 下载参数 | 集成测试捕获的 YoutubeDL options 与本票参数集一致。只选一个字幕语言，音频无 `best` 视频 fallback，限速 2 MiB/s，fragment 并发为 1。未知 kwargs、用户配置文件和外部插件不能覆盖它们 |
-| 网络限制 | DNS 指向 loopback、跳转到私网、媒体 URL 指向本机服务均被阻止。默认直连且不读取环境代理。429 中止并冷却，不轮换 IP、账号或 browser |
+| 网络限制 | DNS 指向 loopback、跳转到私网、媒体 URL 指向本机服务均被阻止；TUN fake-IP 哨兵（`198.18.0.0/15`）整组应答放行给本地代理，真实解析与内网目标的处理由代理路由决定（不保证拒绝）。默认直连且不读取环境代理。429 中止并冷却，不轮换 IP、账号或 browser |
 | 无字幕 ASR | 链接无候选字幕时产生 job_temp 音频 Asset 与 16 kHz 单声道 WAV；本地文件无文本/图形/画面 cue 时抽音轨生成同一 WAV。两者都等待 GPU 租约后本地转写。ASR 失败不发送任何云端请求 |
 | 空间和超时 | 预留空间不足不开始下载。中途 ENOSPC、20 秒 socket 超时、90 秒解析上限、音频停滞均显示对应错误，结束 worker 并清理目录，不把网络错误认定为无字幕 |
 | 取消与退出 | 下载、FFmpeg、等待 GPU、ASR 四阶段各取消一次。2 秒宽限后没有遗留 worker/FFmpeg，GPU 租约释放，临时 Asset 文件删除后才发 cancelled。清理失败显示 `VL_CLEANUP_FAILED` 而不是成功 |
