@@ -1,0 +1,58 @@
+{
+  "api_key_ref": null,
+  "auth_style": "bearer",
+  "base_url": "http://127.0.0.1:54340",
+  "capabilities": {
+    "effort_levels": [
+      "none",
+      "low"
+    ],
+    "json_object": true,
+    "json_schema": true,
+    "max_context": 128000,
+    "stream": true,
+    "thinking_toggle": false,
+    "vision": false
+  },
+  "created_at": "2026-12-04T00:00:00.000Z",
+  "defaults": {
+    "effort": "none",
+    "max_tokens": 4096,
+    "response_format": "none",
+    "temperature": 0.2,
+    "thinking": false
+  },
+  "enabled": true,
+  "headers": {},
+  "id": "019ba100-0000-7000-8000-000000000099",
+  "kind": "cloud",
+  "limits": {
+    "concurrency": 2,
+    "rpd": null,
+    "rpm": 60,
+    "tpm": null
+  },
+  "model_ref": null,
+  "models": {
+    "fast": null,
+    "structured": null,
+    "translate": "gpt",
+    "vision": null
+  },
+  "name": "VerifyMock",
+  "pricing": {
+    "cache_read": null,
+    "currency": "USD",
+    "input": 1,
+    "output": 2
+  },
+  "protocol": "anthropic-messages",
+  "revision": 1,
+  "runtime": null,
+  "transport": {
+    "max_retries": 2,
+    "proxy_ref": null,
+    "timeout_ms": 60000
+  },
+  "updated_at": "2026-12-04T00:00:01.000Z"
+}
