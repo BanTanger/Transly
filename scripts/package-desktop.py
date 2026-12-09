@@ -176,6 +176,12 @@ def build_sidecar(root: Path, python: Path) -> Path:
             # pauses on every transcription while the dev engine passes.
             "--collect-all",
             "sherpa_onnx",
+            # The OCR detector/recogniser import onnxruntime lazily too, so
+            # static analysis misses it; without its native inference libraries
+            # every image-URL OCR Job dies at detect_text in the package while
+            # the dev engine passes.
+            "--collect-all",
+            "onnxruntime",
             str(root / "engine" / "entry.py"),
         ],
         env=env,

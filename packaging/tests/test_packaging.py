@@ -344,6 +344,7 @@ class BuildLockTests(unittest.TestCase):
     RUNTIME_DEPENDENCIES = (
         "lxml",
         "numpy",
+        "onnxruntime",
         "pillow",
         "playwright",
         "sherpa-onnx",
@@ -397,6 +398,13 @@ class BuildLockTests(unittest.TestCase):
             for item in project["optional-dependencies"]["asr"]
             if Requirement(item).name == "sherpa-onnx"
         )
+        # It also ships the OCR inference runtime: the OCR extra's onnxruntime
+        # is a build dependency, not an optional install on the user's machine.
+        declared.extend(
+            item
+            for item in project["optional-dependencies"]["ocr"]
+            if Requirement(item).name == "onnxruntime"
+        )
         return {Requirement(item).name: item for item in declared}
 
     @staticmethod
@@ -429,6 +437,52 @@ class BuildLockTests(unittest.TestCase):
                     Requirement(declared[name]).specifier,
                     f"{name}=={version} is outside {declared[name]}",
                 )
+
+
+class BuildSidecarTests(unittest.TestCase):
+    """The packaged sidecar must collect every lazily imported native runtime.
+
+    PyInstaller's static analysis cannot see ``import onnxruntime`` inside the
+    OCR detector, so ``--collect-all`` is the only thing that ships its native
+    inference libraries; without it every image-URL OCR Job dies at
+    ``detect_text`` in the package while the dev engine passes (issue #77).
+    """
+
+    def test_the_sidecar_collects_the_ocr_runtime(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_run(argv, *args, **kwargs):
+            calls.append(list(argv))
+            # Materialise the onedir PyInstaller would have produced, so
+            # build_sidecar's own checks pass without invoking PyInstaller.
+            dist = Path(argv[argv.index("--distpath") + 1])
+            engine_dir = dist / "transly-engine"
+            executable = engine_dir / (
+                "transly-engine.exe" if sys.platform == "win32" else "transly-engine"
+            )
+            executable.parent.mkdir(parents=True, exist_ok=True)
+            executable.write_text("", encoding="utf-8")
+            internal = engine_dir / "_internal"
+            internal.mkdir(exist_ok=True)
+            (internal / "marker").write_text("", encoding="utf-8")
+            return ""
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "engine").mkdir()
+            (root / "engine" / "entry.py").write_text("", encoding="utf-8")
+            with (
+                mock.patch.object(packager, "run", fake_run),
+                mock.patch.object(packager, "stage_fonts"),
+                mock.patch.object(packager, "sign_engine"),
+                mock.patch.object(packager.build, "assert_native_arch"),
+            ):
+                packager.build_sidecar(root, Path(sys.executable))
+
+        argv = calls[0]
+        collected = [argv[index + 1] for index, arg in enumerate(argv) if arg == "--collect-all"]
+        self.assertIn("sherpa_onnx", collected)
+        self.assertIn("onnxruntime", collected)
 
 
 class ManifestTests(unittest.TestCase):
