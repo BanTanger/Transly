@@ -469,7 +469,6 @@ build-manifest.json：
 <appLocalDataDir(com.transly.app)>/
 	transly.sqlite3                # Document / Segment / Settings 等canonical数据
 	assets/                        # 持久Asset，细分与GC见15
-	models/                        # 已校验模型、下载.part与模型索引，见16
 	runtime/
 		app.lock
 		sessions/<session_nonce>/    # PID身份、短期运行清单，不是业务恢复事实源
@@ -485,6 +484,8 @@ macOS UDS：$TMPDIR/transly-<short_session>/，不放长数据根路径
 Windows cache只删除cache/，不对appCacheDir()根递归清空
 ```
 
+模型根目录按 `16-model-manager.md` §1 从安装位置解析，不属于上面的数据根目录树。
+
 正常设置、热键、悬浮球开关和权限引导已读标记只由 canonical Settings 保存。系统权限的真实来源是 OS，数据库不能把旧 `granted` 视为永久授权。云端 BYOK 密钥不进通用备份、日志或 `ProviderProfile` 导出，使用系统凭据存储，引用数据文档中的 secret reference。
 
 日志字段限于 `timestamp, level, component, code, build_id, session_id, job_id, generation, duration_ms, byte_count, exit_code, stage, missing_component`。禁止标题、正文、选区、OCR / ASR 中间结果、提示词、cookie、Authorization、URL、文件路径、原始命令行与原始第三方异常文本。stderr 只在受限内存窗口内用于匹配已知错误分类，落盘只写分类码；yt-dlp cookie读取阶段不保留原始stdout/stderr窗口。不能先写全日志再用正则删敏感字段。
@@ -498,7 +499,7 @@ Windows cache只删除cache/，不对appCacheDir()根递归清空
 1. 用户可按 `15-data-model.md` 导入导出 Settings / GlossaryTerm / HistoryEntry。导出不是云同步，不包含凭据、浏览器登录态或原始录音。
 2. 完整本地备份由 Rust 暂停新写入、停止提交者，用 SQLite backup API 产生一致性数据库，并复制该快照引用的持久 Asset。复制期间禁止对应Asset的GC。写入 `.partial` 目录，完成哈希清单后原子改名。恢复前停止 engine 与所有写入，校验 schema / hashes 后再切换。
 3. 完整备份默认排除模型、可再获取的 runtime、cache、logs、crashes与凭据。模型可由用户另行选择本地复制，不重复下载也不是恢复业务数据的前提。
-4. macOS `models/`、缓存与可再获取运行时标为 excluded-from-backup，不能把整个 Application Support 排除，避免丢失数据库与资产。
+4. macOS 缓存与可再获取运行时标为 excluded-from-backup，不能把整个 Application Support 排除，避免丢失数据库与资产。
 5. 磁盘不足则保留现有程序与数据，取消备份 / 替换，不继续执行数据库升级。未完成的备份目录不参与恢复候选。
 
 ## 流程
@@ -536,9 +537,9 @@ Windows cache只删除cache/，不对appCacheDir()根递归清空
 3. 包体写入 `<data_root>/updates/<version>/`，先写 `.part` 再改名，哈希必须与清单一致。
 4. 有非终态 Job 时拒绝更新。随后执行完整本地备份到 `<data_root>/backups/`，备份失败即停止。
 5. 交替换手：助手进程先等本进程退出，再执行替换，日志写在 `<data_root>/updates/install-<version>.log`。
-   - macOS：在暂存目录解压，核对 `codesign --verify --deep --strict` 与固定 DR（`identifier "com.transly.app"`），把旧 `Transly.app` 移到 `<data_root>/updates/previous/`，再用 `ditto` 放入新包并重启。替换失败时还原旧包并重启旧版。
-   - Windows：以静默方式运行同安装目录的 per-user NSIS 安装器，完成后重启原可执行文件。安装器只覆盖安装目录，绝不删除 `%LOCALAPPDATA%\com.transly.app`。
-6. 新版首次启动先备份待迁移数据库，事务执行版本迁移，再检查 engine 与模型。模型与 Asset 路径仍从数据根解析。
+   - macOS：在暂存目录解压，核对 `codesign --verify --deep --strict` 与固定 DR（`identifier "com.transly.app"`），把旧 `Transly.app` 移到 `<data_root>/updates/previous/`，再用 `ditto` 放入新包并重启。替换只触及 `Transly.app`，保留同级 `Transly-models/`。替换失败时还原旧包并重启旧版。
+   - Windows：以静默方式运行同安装目录的 per-user NSIS 安装器，完成后重启原可执行文件。安装器只覆盖程序文件，保留同级 `models/`，绝不删除 `%LOCALAPPDATA%\com.transly.app`。
+6. 新版首次启动先备份待迁移数据库，事务执行版本迁移，再检查 engine 与模型。模型路径按 #16 §1 解析，其他 Asset 路径仍从数据根解析。从 App Translocation 或其他只读位置运行时无法写入安装位置模型根目录，按 #16 §1 回退，且不能自替换。
 7. 回滚：旧包保留在 `<data_root>/updates/previous/`。旧版必须支持当前 schema 才可直接换回，否则先恢复更新前的完整备份。应用不做自动回滚。
 8. 手动替换仍可用于自建包：同一套清单字段，用户自行解压并覆盖安装路径。应用内更新不覆盖位于只读位置或开发构建的进程，遇到时明确提示走手动替换。
 
