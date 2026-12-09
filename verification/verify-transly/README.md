@@ -1,10 +1,25 @@
 # verify-transly run evidence
 
-Runtime proof for `.cursor/skills/verify-transly`. Nothing here is committed;
-each `verify.mjs launch` creates `runs/<id>/` and `verify.mjs stop` snapshots the
-isolated database into it.
+Runtime proof for `.cursor/skills/verify-transly`. Nothing under `runs/` or
+`cli/` is committed; each `verify.mjs launch` creates `runs/<id>/` and
+`verify.mjs stop` snapshots the isolated database into it. Headless
+`cli.mjs <scenario>` writes `cli/<run>/`.
 
-Layout of one run:
+**Local directories alone are not review proof.** When verifying a PR or issue,
+publish the run with:
+
+```bash
+node .cursor/skills/verify-transly/scripts/post-evidence.mjs --run <id|path> --pr <n>
+# or --issue <n>
+```
+
+That script pushes a short-lived evidence-only branch `evidence/<run-id>` and
+posts one GitHub comment headed `## verify-transly evidence` (screenshots
+embedded via raw.githubusercontent.com, video linked, journey/doctor JSON
+linked). `cli.mjs` / `verify.mjs journey` / `verify.mjs publish` accept
+`--pr` / `--issue` and call the same helper after the run (PASS and FAIL).
+
+Layout of one window run (`runs/<id>/`):
 
 | file | what it proves |
 |---|---|
@@ -20,6 +35,15 @@ Layout of one run:
 | `06-mock-requests.jsonl` | the model calls the app actually made to the loopback boundary |
 | `journey.json` | steps, verdicts, git head, sample text, evidence paths |
 | `stop.json`, `db/transly.sqlite3` | teardown record and the DB snapshot taken after the app stopped |
+| `*.mp4` / `*.webm` | optional screen recordings when the agent captured video |
+
+Layout of one CLI run (`cli/<run>/`):
+
+| file | what it proves |
+|---|---|
+| `summary.json` | scenario, exit code, PASS/FAIL verdict, git head (written by `cli.mjs`) |
+| `provider-profile.json` | the loopback profile passed to `transly-driver` |
+| `mock-requests.jsonl` | outbound model calls from the mock boundary |
 
 The app under test runs with `HOME=/tmp/transly-verify-home`, so the operator's
 own `~/Library/Application Support/com.transly.app/transly/transly.sqlite3` is
@@ -27,4 +51,6 @@ never written. `journey home-text-translation` asserts that too by comparing the
 real database's size and mtime before and after.
 
 The screenshots are window-only captures (`screencapture -l`), so they show the
-Transly window and not the rest of the desktop.
+Transly window and not the rest of the desktop. They only exist on a GUI host
+with Accessibility granted; headless Linux agents publish CLI evidence instead
+and must mark pixel/Windows-overlay claims `verified-unreachable`.

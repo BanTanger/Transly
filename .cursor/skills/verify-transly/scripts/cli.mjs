@@ -25,10 +25,14 @@
  *   --no-provider           skip the mock and the profile (scenarios that take
  *                           their own fixtures, such as video or pdf)
  *   --run <id>              run directory name (default: UTC timestamp)
+ *   --pr <n> / --issue <n>  after the run, publish evidence to GitHub (PASS and
+ *                           FAIL). Required when claiming verified for a PR/issue.
+ *   --repo <owner/name>     override repo for publishing (default: gh detection)
+ *   --dry-run               with --pr/--issue, print the comment body only
  *   --                      everything after it goes to the driver unchanged
  *
- * Exit code is the driver's. Evidence (mock requests) lands in
- * `verification/verify-transly/cli/<run>/`.
+ * Exit code is the driver's (or 1 if publishing fails). Evidence lands in
+ * `verification/verify-transly/cli/<run>/`. Local paths alone are not review proof.
  */
 
 import { spawn, spawnSync } from "node:child_process";
@@ -88,6 +92,10 @@ async function main() {
   let translate = "【验证】第{n}句译文";
   let provider = true;
   let runId = new Date().toISOString().replace(/[:.]/g, "-");
+  let pr = null;
+  let issue = null;
+  let repo = null;
+  let dryRun = false;
   const passthrough = [];
   let scenario = null;
 
@@ -96,6 +104,10 @@ async function main() {
     if (arg === "--translate") translate = argv[++index];
     else if (arg === "--no-provider") provider = false;
     else if (arg === "--run") runId = argv[++index];
+    else if (arg === "--pr") pr = argv[++index];
+    else if (arg === "--issue") issue = argv[++index];
+    else if (arg === "--repo") repo = argv[++index];
+    else if (arg === "--dry-run") dryRun = true;
     else if (arg === "--") {
       passthrough.push(...argv.slice(index + 1));
       break;
@@ -104,6 +116,9 @@ async function main() {
     else passthrough.push(arg);
   }
   if (scenario === null) usage();
+  if (pr != null && issue != null) {
+    throw new Error("pass exactly one of --pr or --issue, not both");
+  }
 
   const evidence = resolve(REPO, "verification", "verify-transly", "cli", runId);
   mkdirSync(evidence, { recursive: true });
@@ -152,6 +167,45 @@ async function main() {
       mock.kill("SIGTERM");
     }
   }
+
+  const summary = {
+    skill: "verify-transly",
+    path: "cli",
+    scenario,
+    command: `cargo ${driverArgs.join(" ")}`,
+    verdict: status === 0 ? "PASS" : "FAIL",
+    exitCode: status,
+    at: new Date().toISOString(),
+    head: (() => {
+      try {
+        return spawnSync("git", ["rev-parse", "HEAD"], { cwd: REPO, encoding: "utf8" }).stdout.trim();
+      } catch {
+        return "unknown";
+      }
+    })(),
+    lines: [
+      `scenario=${scenario}`,
+      `exit=${status}`,
+      `evidence=${evidence}`,
+    ],
+  };
+  writeFileSync(resolve(evidence, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
+
+  if (pr != null || issue != null) {
+    const post = resolve(SKILL, "scripts", "post-evidence.mjs");
+    const args = [post, "--run", evidence];
+    if (pr != null) args.push("--pr", String(pr));
+    if (issue != null) args.push("--issue", String(issue));
+    if (repo) args.push("--repo", repo);
+    if (dryRun) args.push("--dry-run");
+    console.log(`+ node ${args.join(" ")}`);
+    const published = spawnSync(process.execPath, args, { cwd: REPO, stdio: "inherit", env: process.env });
+    if (published.status !== 0) {
+      console.error("cli: post-evidence failed; cannot claim verified without the GitHub comment");
+      process.exit(1);
+    }
+  }
+
   process.exit(status);
 }
 
