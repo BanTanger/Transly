@@ -1,0 +1,347 @@
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+[1m[92m   Compiling[0m objc2-exception-helper v0.1.1
+[1m[92m   Compiling[0m ring v0.17.14
+[1m[92m   Compiling[0m libsqlite3-sys v0.30.1
+[1m[33mwarning[0m[1m: function `windows_permission_status` is never used[0m
+  [1m[94m--> [0mcrates/capture/src/permissions/mod.rs:46:15
+   [1m[94m|[0m
+[1m[94m46[0m [1m[94m|[0m pub(crate) fn windows_permission_status(capability: Capability) -> PermissionStatus {
+   [1m[94m|[0m               [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[94m|[0m
+   [1m[94m= [0m[1mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[33mwarning[0m: `transly-capture` (lib) generated 1 warning
+[1m[96m    Building[0m [=====================>   ] 418/462: ring(build), objc2-exceptio…[K[1m[92m   Compiling[0m objc2 v0.6.5
+[1m[96m    Building[0m [=====================>   ] 419/462: objc2-exception-helper, rin…[1m[96m    Building[0m [=====================>   ] 420/462: ring(build), objc2(build), …[1m[96m    Building[0m [=====================>   ] 421/462: ring(build), objc2, libsqli…[K[1m[92m   Compiling[0m objc2-core-foundation v0.3.2
+[1m[92m   Compiling[0m block2 v0.6.2
+[1m[96m    Building[0m [=====================>   ] 421/462: objc2-core-foundation, ring…[1m[96m    Building[0m [=====================>   ] 422/462: objc2-core-foundation, ring…[K[1m[92m   Compiling[0m dispatch2 v0.3.1
+[1m[96m    Building[0m [=====================>   ] 422/462: objc2-core-foundation, ring…[1m[96m    Building[0m [=====================>   ] 423/462: objc2-core-foundation, ring…[K[1m[92m   Compiling[0m rustls v0.23.48
+[1m[96m    Building[0m [=====================>   ] 424/462: ring, objc2-core-foundation…[1m[96m    Building[0m [=====================>   ] 425/462: ring, objc2-core-foundation…[1m[96m    Building[0m [======================>  ] 426/462: ring, objc2-core-foundation…[K[1m[92m   Compiling[0m objc2-foundation v0.3.2
+[1m[92m   Compiling[0m objc2-core-video v0.3.2
+[1m[92m   Compiling[0m objc2-core-graphics v0.3.2
+[1m[92m   Compiling[0m objc2-core-text v0.3.2
+[1m[96m    Building[0m [======================>  ] 426/462: ring, objc2-core-foundation…[1m[96m    Building[0m [======================>  ] 427/462: ring, objc2-core-text, objc…[1m[96m    Building[0m [======================>  ] 428/462: ring, objc2-core-text, objc…[1m[96m    Building[0m [======================>  ] 429/462: ring, objc2-foundation, obj…[1m[96m    Building[0m [======================>  ] 430/462: ring, libsqlite3-sys, objc2…[1m[96m    Building[0m [======================>  ] 431/462: ring, libsqlite3-sys, objc2…[K[1m[92m   Compiling[0m rusqlite v0.32.1
+[1m[96m    Building[0m [======================>  ] 431/462: ring, libsqlite3-sys, objc2…[1m[96m    Building[0m [======================>  ] 432/462: ring, objc2-foundation, rus…[K[1m[92m   Compiling[0m rustls-webpki v0.103.17
+[1m[96m    Building[0m [======================>  ] 432/462: ring, rustls-webpki, objc2-…[1m[96m    Building[0m [======================>  ] 433/462: rustls-webpki, objc2-founda…[K[1m[92m   Compiling[0m transly-store v0.1.17 (/Users/zz/AiProjects/Transly/crates/store)
+[1m[96m    Building[0m [======================>  ] 433/462: rustls-webpki, objc2-founda…[1m[96m    Building[0m [======================>  ] 434/462: objc2-foundation, rustls, r…[1m[96m    Building[0m [======================>  ] 435/462: objc2-foundation, rustls, t…[1m[96m    Building[0m [======================>  ] 436/462: objc2-foundation, rustls    [K[1m[92m   Compiling[0m tokio-rustls v0.26.6
+[1m[96m    Building[0m [======================>  ] 436/462: tokio-rustls, objc2-foundat…[K[1m[92m   Compiling[0m hyper-rustls v0.27.10
+[1m[96m    Building[0m [======================>  ] 436/462: hyper-rustls, tokio-rustls,…[1m[96m    Building[0m [======================>  ] 437/462: hyper-rustls, objc2-foundat…[K[1m[92m   Compiling[0m reqwest v0.12.28
+[1m[96m    Building[0m [======================>  ] 437/462: hyper-rustls, objc2-foundat…[1m[96m    Building[0m [======================>  ] 438/462: objc2-foundation, rustls, r…[1m[96m    Building[0m [======================>  ] 439/462: objc2-foundation, reqwest   [K[1m[92m   Compiling[0m transly-runtime v0.1.17 (/Users/zz/AiProjects/Transly/crates/runtime)
+[1m[96m    Building[0m [======================>  ] 439/462: objc2-foundation, transly-r…[K[1m[33mwarning[0m[1m: function `spawn_llama_stderr` is never used[0m
+   [1m[94m--> [0mcrates/runtime/src/llm/local/diagnostics.rs:108:15
+    [1m[94m|[0m
+[1m[94m108[0m [1m[94m|[0m pub(crate) fn spawn_llama_stderr<R: Read + Send + 'static>(
+    [1m[94m|[0m               [1m[33m^^^^^^^^^^^^^^^^^^[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[96m    Building[0m [======================>  ] 439/462: objc2-foundation, transly-r…[1m[96m    Building[0m [======================>  ] 440/462: objc2-foundation, transly-r…[K[1m[33mwarning[0m: `transly-runtime` (lib) generated 1 warning
+[1m[96m    Building[0m [======================>  ] 441/462: objc2-foundation            [K[1m[92m   Compiling[0m objc2-quartz-core v0.3.2
+[1m[92m   Compiling[0m objc2-uniform-type-identifiers v0.3.2
+[1m[92m   Compiling[0m objc2-core-data v0.3.2
+[1m[92m   Compiling[0m objc2-cloud-kit v0.3.2
+[1m[92m   Compiling[0m objc2-core-image v0.3.2
+[1m[96m    Building[0m [======================>  ] 441/462: objc2-quartz-core, objc2-fo…[1m[96m    Building[0m [======================>  ] 442/462: objc2-quartz-core, objc2-fo…[1m[96m    Building[0m [======================>  ] 443/462: objc2-quartz-core, objc2-fo…[1m[96m    Building[0m [=======================> ] 444/462: objc2-quartz-core, objc2-fo…[K[1m[92m   Compiling[0m objc2-app-kit v0.3.2
+[1m[96m    Building[0m [=======================> ] 444/462: objc2-quartz-core, objc2-fo…[1m[96m    Building[0m [=======================> ] 445/462: objc2-foundation, objc2-app…[1m[96m    Building[0m [=======================> ] 446/462: objc2-foundation, objc2-app…[1m[96m    Building[0m [=======================> ] 447/462: objc2-app-kit               [K[1m[92m   Compiling[0m objc2-web-kit v0.3.2
+[1m[92m   Compiling[0m tao v0.38.0
+[1m[92m   Compiling[0m muda v0.22.1
+[1m[92m   Compiling[0m window-vibrancy v0.8.1
+[1m[92m   Compiling[0m rfd v0.18.0
+[1m[96m    Building[0m [=======================> ] 447/462: window-vibrancy, tao, rfd, …[1m[96m    Building[0m [=======================> ] 448/462: tao, rfd, objc2-app-kit, ob…[1m[96m    Building[0m [=======================> ] 449/462: tao, objc2-app-kit, objc2-w…[K[1m[92m   Compiling[0m wry v0.58.2
+[1m[92m   Compiling[0m tauri-runtime v2.13.0
+[1m[96m    Building[0m [=======================> ] 449/462: tao, objc2-app-kit, objc2-w…[K[1m[92m   Compiling[0m tray-icon v0.27.0
+[1m[96m    Building[0m [=======================> ] 449/462: tray-icon, tao, objc2-app-k…[1m[96m    Building[0m [=======================> ] 450/462: tray-icon, tao, objc2-app-k…[1m[96m    Building[0m [=======================> ] 451/462: tray-icon, tao, objc2-app-k…[1m[96m    Building[0m [=======================> ] 452/462: tray-icon, tao, objc2-app-k…[1m[96m    Building[0m [=======================> ] 453/462: tao, objc2-app-kit, wry     [K[1m[92m   Compiling[0m tauri-runtime-wry v2.13.0
+[1m[96m    Building[0m [=======================> ] 453/462: tao, tauri-runtime-wry, obj…[1m[96m    Building[0m [=======================> ] 454/462: tauri-runtime-wry, objc2-ap…[1m[96m    Building[0m [=======================> ] 455/462: tauri-runtime-wry, objc2-ap…[K[1m[92m   Compiling[0m tauri v2.13.0
+[1m[96m    Building[0m [=======================> ] 455/462: tauri-runtime-wry, objc2-ap…[1m[96m    Building[0m [=======================> ] 456/462: objc2-app-kit, tauri        [1m[96m    Building[0m [=======================> ] 457/462: tauri                       [K[1m[92m   Compiling[0m tauri-plugin-fs v2.8.0
+[1m[96m    Building[0m [=======================> ] 457/462: tauri, tauri-plugin-fs      [K[1m[92m   Compiling[0m tauri-plugin-dialog v2.9.0
+[1m[96m    Building[0m [=======================> ] 457/462: tauri-plugin-dialog, tauri,…[1m[96m    Building[0m [=======================> ] 458/462: tauri-plugin-dialog, tauri  [1m[96m    Building[0m [=======================> ] 459/462: tauri-plugin-dialog         [K[1m[92m   Compiling[0m transly-app v0.1.17 (/Users/zz/AiProjects/Transly/src-tauri)
+[1m[96m    Building[0m [=======================> ] 459/462: tauri-plugin-dialog, transl…[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: unused import: `ErrorDomain`[0m
+  [1m[94m--> [0msrc-tauri/src/jobs/worker.rs:14:86
+   [1m[94m|[0m
+[1m[94m14[0m [1m[94m|[0m     AsrCheckpoint, AsrCue, AsrOutput, AsrUnit, ContextMode, EmptyPayload, ErrorCode, ErrorDomain,
+   [1m[94m|[0m                                                                                      [1m[33m^^^^^^^^^^^[0m
+   [1m[94m|[0m
+   [1m[94m= [0m[1mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/edit.rs:109:22
+    [1m[94m|[0m
+[1m[94m109[0m [1m[94m|[0m         .write(move |mut tx| {
+    [1m[94m|[0m                      [1m[94m----[0m[1m[33m^^[0m
+    [1m[94m|[0m                      [1m[94m|[0m
+    [1m[94m|[0m                      [1m[94mhelp: remove this `mut`[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mnote[0m: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/edit.rs:194:22
+    [1m[94m|[0m
+[1m[94m194[0m [1m[94m|[0m         .write(move |mut tx| {
+    [1m[94m|[0m                      [1m[94m----[0m[1m[33m^^[0m
+    [1m[94m|[0m                      [1m[94m|[0m
+    [1m[94m|[0m                      [1m[94mhelp: remove this `mut`[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/edit.rs:222:22
+    [1m[94m|[0m
+[1m[94m222[0m [1m[94m|[0m         .write(move |mut tx| tx.reorder_segments(&document_id, expected, &ids, &at))
+    [1m[94m|[0m                      [1m[94m----[0m[1m[33m^^[0m
+    [1m[94m|[0m                      [1m[94m|[0m
+    [1m[94m|[0m                      [1m[94mhelp: remove this `mut`[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: unused variable: `log_segment`[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/edit.rs:236:9
+    [1m[94m|[0m
+[1m[94m236[0m [1m[94m|[0m     let log_segment = segment_id.clone();
+    [1m[94m|[0m         [1m[33m^^^^^^^^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_log_segment`[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mnote[0m: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: unused variable: `log_translation`[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/edit.rs:237:9
+    [1m[94m|[0m
+[1m[94m237[0m [1m[94m|[0m     let log_translation = translation_id.clone();
+    [1m[94m|[0m         [1m[33m^^^^^^^^^^^^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_log_translation`[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: unused variable: `rows`[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/edit.rs:240:17
+    [1m[94m|[0m
+[1m[94m240[0m [1m[94m|[0m             let rows = store_ext::translations_for_segment(
+    [1m[94m|[0m                 [1m[33m^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_rows`[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: unused variable: `owner`[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/edit.rs:246:17
+    [1m[94m|[0m
+[1m[94m246[0m [1m[94m|[0m             let owner: Option<String> = host
+    [1m[94m|[0m                 [1m[33m^^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_owner`[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: unreachable pattern[0m
+  [1m[94m--> [0msrc-tauri/src/jobs/worker.rs:64:13
+   [1m[94m|[0m
+[1m[94m58[0m [1m[94m|[0m [1m[94m/[0m             Pipeline::Audio
+[1m[94m59[0m [1m[94m|[0m [1m[94m|[0m             | Pipeline::Capture
+[1m[94m60[0m [1m[94m|[0m [1m[94m|[0m             | Pipeline::Speech
+[1m[94m61[0m [1m[94m|[0m [1m[94m|[0m             | Pipeline::Subtitle
+[1m[94m62[0m [1m[94m|[0m [1m[94m|[0m             | Pipeline::WebLink
+[1m[94m63[0m [1m[94m|[0m [1m[94m|[0m             | Pipeline::VideoLink => {}
+   [1m[94m|[0m [1m[94m|_________________________________-[0m [1m[94mmatches all the relevant values[0m
+[1m[94m64[0m [1m[94m|[0m               _ => {
+   [1m[94m|[0m               [1m[33m^[0m [1m[33mno value can reach this[0m
+   [1m[94m|[0m
+   [1m[94m= [0m[1mnote[0m: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/worker.rs:679:22
+    [1m[94m|[0m
+[1m[94m679[0m [1m[94m|[0m         .write(move |mut tx| {
+    [1m[94m|[0m                      [1m[94m----[0m[1m[33m^^[0m
+    [1m[94m|[0m                      [1m[94m|[0m
+    [1m[94m|[0m                      [1m[94mhelp: remove this `mut`[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+    [1m[94m--> [0msrc-tauri/src/jobs/worker.rs:1169:22
+     [1m[94m|[0m
+[1m[94m1169[0m [1m[94m|[0m         .write(move |mut tx| {
+     [1m[94m|[0m                      [1m[94m----[0m[1m[33m^^[0m
+     [1m[94m|[0m                      [1m[94m|[0m
+     [1m[94m|[0m                      [1m[94mhelp: remove this `mut`[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+    [1m[94m--> [0msrc-tauri/src/jobs/worker.rs:2192:22
+     [1m[94m|[0m
+[1m[94m2192[0m [1m[94m|[0m         .write(move |mut tx| {
+     [1m[94m|[0m                      [1m[94m----[0m[1m[33m^^[0m
+     [1m[94m|[0m                      [1m[94m|[0m
+     [1m[94m|[0m                      [1m[94mhelp: remove this `mut`[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: unused variable: `error`[0m
+    [1m[94m--> [0msrc-tauri/src/jobs/worker.rs:3135:16
+     [1m[94m|[0m
+[1m[94m3135[0m [1m[94m|[0m     if let Err(error) = persist(host, job) {
+     [1m[94m|[0m                [1m[33m^^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_error`[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: type `host::Host` is more private than the item `model_operations::invoke`[0m
+   [1m[94m--> [0msrc-tauri/src/model_operations.rs:459:1
+    [1m[94m|[0m
+[1m[94m459[0m [1m[94m|[0m pub fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, ApiError> {
+    [1m[94m|[0m [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[33mfunction `model_operations::invoke` is reachable at visibility `pub`[0m
+    [1m[94m|[0m
+[1m[92mnote[0m: but type `host::Host` is only usable at visibility `pub(crate)`
+   [1m[94m--> [0msrc-tauri/src/jobs/host.rs:194:1
+    [1m[94m|[0m
+[1m[94m194[0m [1m[94m|[0m pub(crate) struct Host {
+    [1m[94m|[0m [1m[92m^^^^^^^^^^^^^^^^^^^^^^[0m
+    [1m[94m= [0m[1mnote[0m: `#[warn(private_interfaces)]` on by default
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: constant `SEGMENT_STAGE_DEADLINE` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/dispatch.rs:152:11
+    [1m[94m|[0m
+[1m[94m152[0m [1m[94m|[0m pub const SEGMENT_STAGE_DEADLINE: Duration = Duration::from_secs(300);
+    [1m[94m|[0m           [1m[33m^^^^^^^^^^^^^^^^^^^^^^[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: method `shutting_down` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/host.rs:352:19
+    [1m[94m|[0m
+[1m[94m236[0m [1m[94m|[0m impl Host {
+    [1m[94m|[0m [1m[94m---------[0m [1m[94mmethod in this implementation[0m
+[1m[94m...[0m
+[1m[94m352[0m [1m[94m|[0m     pub(crate) fn shutting_down(&self) -> bool {
+    [1m[94m|[0m                   [1m[33m^^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: field `execution_fingerprint` is never read[0m
+  [1m[94m--> [0msrc-tauri/src/jobs/store_ext.rs:23:9
+   [1m[94m|[0m
+[1m[94m17[0m [1m[94m|[0m pub(crate) struct VersionRow {
+   [1m[94m|[0m                   [1m[94m----------[0m [1m[94mfield in this struct[0m
+[1m[94m...[0m
+[1m[94m23[0m [1m[94m|[0m     pub execution_fingerprint: transly_core::Digest,
+   [1m[94m|[0m         [1m[33m^^^^^^^^^^^^^^^^^^^^^[0m
+   [1m[94m|[0m
+   [1m[94m= [0m[1mnote[0m: `VersionRow` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: function `max_version` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/store_ext.rs:115:15
+    [1m[94m|[0m
+[1m[94m115[0m [1m[94m|[0m pub(crate) fn max_version(
+    [1m[94m|[0m               [1m[33m^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: function `latest_job_id` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/store_ext.rs:210:15
+    [1m[94m|[0m
+[1m[94m210[0m [1m[94m|[0m pub(crate) fn latest_job_id(
+    [1m[94m|[0m               [1m[33m^^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: field `options` is never read[0m
+  [1m[94m--> [0msrc-tauri/src/jobs/types.rs:67:9
+   [1m[94m|[0m
+[1m[94m60[0m [1m[94m|[0m pub struct CreatePdfJobArgs {
+   [1m[94m|[0m            [1m[94m----------------[0m [1m[94mfield in this struct[0m
+[1m[94m...[0m
+[1m[94m67[0m [1m[94m|[0m     pub options: OptionsArgs,
+   [1m[94m|[0m         [1m[33m^^^^^^^[0m
+   [1m[94m|[0m
+   [1m[94m= [0m[1mnote[0m: `CreatePdfJobArgs` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: field `document_id` is never read[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/types.rs:126:9
+    [1m[94m|[0m
+[1m[94m123[0m [1m[94m|[0m pub struct CreateJobArgs {
+    [1m[94m|[0m            [1m[94m-------------[0m [1m[94mfield in this struct[0m
+[1m[94m...[0m
+[1m[94m126[0m [1m[94m|[0m     pub document_id: Option<Id>,
+    [1m[94m|[0m         [1m[33m^^^^^^^^^^^[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mnote[0m: `CreateJobArgs` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: field `expected_source_revision` is never read[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/types.rs:191:9
+    [1m[94m|[0m
+[1m[94m188[0m [1m[94m|[0m pub struct EditSourceArgs {
+    [1m[94m|[0m            [1m[94m--------------[0m [1m[94mfield in this struct[0m
+[1m[94m...[0m
+[1m[94m191[0m [1m[94m|[0m     pub expected_source_revision: u32,
+    [1m[94m|[0m         [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^[0m
+    [1m[94m|[0m
+    [1m[94m= [0m[1mnote[0m: `EditSourceArgs` has derived impls for the traits `Debug` and `Clone`, but these are intentionally ignored during dead code analysis
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: type alias `CreateTextJobResult` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/types.rs:264:10
+    [1m[94m|[0m
+[1m[94m264[0m [1m[94m|[0m pub type CreateTextJobResult = JobSummary;
+    [1m[94m|[0m          [1m[33m^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: type alias `GetJobResult` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/types.rs:265:10
+    [1m[94m|[0m
+[1m[94m265[0m [1m[94m|[0m pub type GetJobResult = JobSummary;
+    [1m[94m|[0m          [1m[33m^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: type alias `CancelJobResult` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/types.rs:266:10
+    [1m[94m|[0m
+[1m[94m266[0m [1m[94m|[0m pub type CancelJobResult = JobSummary;
+    [1m[94m|[0m          [1m[33m^^^^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: type alias `ResumeJobResult` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/types.rs:267:10
+    [1m[94m|[0m
+[1m[94m267[0m [1m[94m|[0m pub type ResumeJobResult = JobSummary;
+    [1m[94m|[0m          [1m[33m^^^^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: type alias `ListSegmentsResult` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/types.rs:268:10
+    [1m[94m|[0m
+[1m[94m268[0m [1m[94m|[0m pub type ListSegmentsResult = SegmentPage;
+    [1m[94m|[0m          [1m[33m^^^^^^^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: type alias `ReadTextRangeResult` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/types.rs:269:10
+    [1m[94m|[0m
+[1m[94m269[0m [1m[94m|[0m pub type ReadTextRangeResult = TextRange;
+    [1m[94m|[0m          [1m[33m^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: type alias `EditSourceResult` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/types.rs:270:10
+    [1m[94m|[0m
+[1m[94m270[0m [1m[94m|[0m pub type EditSourceResult = SegmentSummary;
+    [1m[94m|[0m          [1m[33m^^^^^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: type alias `SubmitManualResult` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/types.rs:271:10
+    [1m[94m|[0m
+[1m[94m271[0m [1m[94m|[0m pub type SubmitManualResult = SelectedTranslationSummary;
+    [1m[94m|[0m          [1m[33m^^^^^^^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: type alias `ReorderResult` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/types.rs:272:10
+    [1m[94m|[0m
+[1m[94m272[0m [1m[94m|[0m pub type ReorderResult = DocumentSummary;
+    [1m[94m|[0m          [1m[33m^^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: type alias `SelectTranslationResult` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/types.rs:273:10
+    [1m[94m|[0m
+[1m[94m273[0m [1m[94m|[0m pub type SelectTranslationResult = SelectedTranslationSummary;
+    [1m[94m|[0m          [1m[33m^^^^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: type alias `RetranslateResult` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/types.rs:274:11
+    [1m[94m|[0m
+[1m[94m274[0m [1m[94m|[0m  pub type RetranslateResult = JobSummary;
+    [1m[94m|[0m           [1m[33m^^^^^^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: type alias `ExportDocumentResult` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/jobs/types.rs:275:10
+    [1m[94m|[0m
+[1m[94m275[0m [1m[94m|[0m pub type ExportDocumentResult = JobSummary;
+    [1m[94m|[0m          [1m[33m^^^^^^^^^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: function `scalar_len` is never used[0m
+  [1m[94m--> [0msrc-tauri/src/jobs/util.rs:71:15
+   [1m[94m|[0m
+[1m[94m71[0m [1m[94m|[0m pub(crate) fn scalar_len(value: &str) -> usize {
+   [1m[94m|[0m               [1m[33m^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: function `record_crash` is never used[0m
+   [1m[94m--> [0msrc-tauri/src/logging.rs:120:8
+    [1m[94m|[0m
+[1m[94m120[0m [1m[94m|[0m pub fn record_crash(component: &str, code: &str, addresses: &[usize]) {
+    [1m[94m|[0m        [1m[33m^^^^^^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m[1m: field `surface` is never read[0m
+ [1m[94m--> [0msrc-tauri/src/ui_registry_generated.rs:8:9
+  [1m[94m|[0m
+[1m[94m6[0m [1m[94m|[0m pub(crate) struct CommandSpec {
+  [1m[94m|[0m                   [1m[94m-----------[0m [1m[94mfield in this struct[0m
+[1m[94m7[0m [1m[94m|[0m     pub name: &'static str,
+[1m[94m8[0m [1m[94m|[0m     pub surface: &'static str,
+  [1m[94m|[0m         [1m[33m^^^^^^^[0m
+
+[1m[96m    Building[0m [=======================> ] 460/462: transly-app                 [K[1m[33mwarning[0m: `transly-app` (lib) generated 37 warnings (run `cargo fix --lib -p transly-app` to apply 12 suggestions)
+[1m[96m    Building[0m [=======================> ] 461/462: transly-app(bin)            [K[1m[92m    Finished[0m ]8;;https://doc.rust-lang.org/cargo/reference/profiles.html#default-profiles\`dev` profile [unoptimized + debuginfo]]8;;\ target(s) in 20.04s
+[1m[92m     Running[0m `/Users/zz/AiProjects/Transly/target/debug/transly-app`
+transly-app info engine_ready generation=1
+transly-app info job_host_ready
+transly-app warn startup_hotkey_conflicts [Launcher, Selection]

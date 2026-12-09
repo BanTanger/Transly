@@ -1,0 +1,39 @@
+{
+  "runId": "20261209-120627",
+  "repo": "/Users/zz/AiProjects/Transly",
+  "branch": "main",
+  "head": "8c2c708bb18cb30fa0b0641a7293f2ef3357601d",
+  "appBin": "/Users/zz/AiProjects/Transly/target/debug/transly-app",
+  "targetDir": "/Users/zz/AiProjects/Transly/target",
+  "identifier": "com.transly.app",
+  "vitePort": 1420,
+  "home": "/tmp/transly-verify-home",
+  "dataRoot": "/tmp/transly-verify-home/Library/Application Support/com.transly.app/transly",
+  "dbPath": "/tmp/transly-verify-home/Library/Application Support/com.transly.app/transly/transly.sqlite3",
+  "realDataRoot": {
+    "path": "/Users/zz/Library/Application Support/com.transly.app/transly/transly.sqlite3",
+    "size": 2650112,
+    "mtimeMs": 1796804123165.9275
+  },
+  "startedAt": "2026-12-09T12:06:27.509Z",
+  "vite": {
+    "url": "http://localhost:1420/",
+    "pids": [
+      63275
+    ],
+    "started": true,
+    "pgid": 63275
+  },
+  "mock": {
+    "port": 51003,
+    "pid": 63300,
+    "baseUrl": "http://127.0.0.1:51003",
+    "log": "/Users/zz/AiProjects/Transly/verification/verify-transly/runs/20261209-120627/mock-requests.jsonl"
+  },
+  "providerProfile": "/Users/zz/AiProjects/Transly/verification/verify-transly/runs/20261209-120627/provider.json",
+  "cargoPid": 63328,
+  "groupPid": 63328,
+  "appLog": "/Users/zz/AiProjects/Transly/verification/verify-transly/runs/20261209-120627/app.log",
+  "pid": 63399,
+  "window": "7307 40 60 1180 709"
+}

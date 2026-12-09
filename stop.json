@@ -1,0 +1,26 @@
+{
+  "at": "2026-12-09T12:07:24.049Z",
+  "killed": [
+    {
+      "label": "app-group",
+      "pid": 63328,
+      "signal": "SIGTERM",
+      "gone": true
+    },
+    {
+      "label": "loopback-llm",
+      "pid": 63300,
+      "signal": "SIGTERM",
+      "gone": true
+    },
+    {
+      "label": "vite",
+      "pid": 63275,
+      "signal": "SIGTERM",
+      "gone": true
+    }
+  ],
+  "kept": [],
+  "dbSnapshot": "/Users/zz/AiProjects/Transly/verification/verify-transly/runs/20261209-120627/db/transly.sqlite3",
+  "survivors": []
+}

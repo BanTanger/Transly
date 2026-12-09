@@ -1,0 +1,58 @@
+{
+  "id": "019ba100-0000-7000-8000-0000000000aa",
+  "name": "验证用回环边界",
+  "kind": "cloud",
+  "revision": 1,
+  "enabled": true,
+  "protocol": "anthropic-messages",
+  "base_url": "http://127.0.0.1:51003",
+  "api_key_ref": "provider/019ba100-0000-7000-8000-0000000000aa",
+  "auth_style": "x-api-key",
+  "model_ref": null,
+  "models": {
+    "translate": "verify-mock",
+    "structured": null,
+    "fast": null,
+    "vision": null
+  },
+  "capabilities": {
+    "stream": true,
+    "json_object": true,
+    "json_schema": true,
+    "thinking_toggle": true,
+    "effort_levels": [],
+    "vision": false,
+    "max_context": null
+  },
+  "pricing": {
+    "input": 0,
+    "output": 0,
+    "cache_read": null,
+    "currency": "USD"
+  },
+  "limits": {
+    "rpm": null,
+    "tpm": null,
+    "concurrency": null,
+    "rpd": null
+  },
+  "defaults": {
+    "temperature": 0.2,
+    "max_tokens": 1024,
+    "thinking": false,
+    "effort": "none",
+    "response_format": "none"
+  },
+  "transport": {
+    "timeout_ms": 30000,
+    "max_retries": 0,
+    "proxy_ref": null
+  },
+  "headers": {
+    "HTTP-Referer": null,
+    "X-Title": null
+  },
+  "runtime": null,
+  "created_at": "2026-12-06T00:00:00.000Z",
+  "updated_at": "2026-12-06T00:00:00.000Z"
+}

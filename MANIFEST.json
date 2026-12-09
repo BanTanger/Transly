@@ -1,0 +1,47 @@
+{
+  "skill": "verify-transly",
+  "runId": "20261209-120627",
+  "verdict": "INCONCLUSIVE",
+  "sha": "8c2c708bb18cb30fa0b0641a7293f2ef3357601d",
+  "repo": "BanTanger/Transly",
+  "branch": "evidence/20261209-120627",
+  "at": "2026-12-09T12:07:30.784Z",
+  "localPath": "/Users/zz/AiProjects/Transly/verification/verify-transly/runs/20261209-120627",
+  "target": {
+    "type": "issue",
+    "number": 81
+  },
+  "files": [
+    {
+      "rel": "instance.json",
+      "size": 1425
+    },
+    {
+      "rel": "stop.json",
+      "size": 525
+    },
+    {
+      "rel": "provider.json",
+      "size": 1240
+    },
+    {
+      "rel": "app.log",
+      "size": 28447
+    },
+    {
+      "rel": "mock-requests.jsonl",
+      "size": 163
+    },
+    {
+      "rel": "01-bar-idle.png",
+      "size": 108287
+    },
+    {
+      "rel": "02-bar-resized.png",
+      "size": 105192
+    }
+  ],
+  "skipped": [
+    "vite.log"
+  ]
+}
