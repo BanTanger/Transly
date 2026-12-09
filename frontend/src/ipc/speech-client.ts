@@ -111,8 +111,11 @@ export interface SpeechClient {
   setCalibration(enabled: boolean, displayId?: number, rect?: BarRegion): Promise<BarState>;
   barSample(): Promise<BarState>;
   barState(): Promise<BarState>;
-  /** Transport primitives: create/destroy the bar window. */
-  barOpen(): Promise<void>;
+  /** Transport primitives: create/destroy the bar window. `documentId` is the
+   * result document the caller has open; a fresh bar mounts it on first paint. */
+  barOpen(documentId?: string): Promise<void>;
+  /** Take the document a fresh bar should mount, once; null when none is queued. */
+  barTakeMount(): Promise<string | null>;
   barClose(): Promise<void>;
   /** Open/close the full-screen region picker overlay. */
   barOpenRegion(): Promise<void>;
@@ -162,7 +165,12 @@ export function createSpeechClient(transport: IpcTransport): SpeechClient {
       }),
     barSample: () => read<BarState>(transport, "speech_bar_sample", {}),
     barState: () => read<BarState>(transport, "speech_bar_get_state", {}),
-    barOpen: () => read<void>(transport, "speech_bar_open", {}),
+    barOpen: (documentId) =>
+      read<void>(transport, "speech_bar_open", { document_id: documentId ?? null }),
+    barTakeMount: () =>
+      read<{ document_id: string | null }>(transport, "speech_bar_take_mount", {}).then(
+        (result) => result.document_id,
+      ),
     barClose: () => read<void>(transport, "speech_bar_close", {}),
     barOpenRegion: () => read<void>(transport, "speech_bar_open_region", {}),
     barCloseRegion: () => read<void>(transport, "speech_bar_close_region", {}),

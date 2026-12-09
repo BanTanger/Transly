@@ -37,6 +37,7 @@ from transly_engine.asr import (
 )
 from transly_engine.asr.fixtures import test_fixtures_dir
 from transly_engine.pipelines.registry import Route
+from transly_engine.protocol.components import component_of
 from transly_engine.protocol.errors import CapabilityUnavailable
 
 __all__ = ["ROUTES", "transcribe", "vad"]
@@ -92,7 +93,16 @@ def _write_result(context: Any, stage: str, payload: Mapping[str, Any]) -> None:
 
 
 def _asr_failure(error: Exception) -> None:
-    raise CapabilityUnavailable(str(error)) from error
+    """Re-raise a classified ASR fault, naming the absent install.
+
+    A missing inference runtime or weight is a deterministic install problem, so
+    the component travels across the engine boundary instead of a bare
+    ``ENGINE_NOT_READY`` that invites a retry nothing can satisfy. An
+    undecodable media file names no component: the file, not an install, is
+    wrong.
+    """
+
+    raise CapabilityUnavailable(str(error), component=component_of(error)) from error
 
 
 def vad(context: Any) -> Mapping[str, Any]:

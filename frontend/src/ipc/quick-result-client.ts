@@ -32,6 +32,8 @@ export interface QuickError {
   readonly code: string;
   readonly message_key: string;
   readonly retryable: boolean;
+  /** Missing dependency's component name, carried by the envelope's `detail`. */
+  readonly detail?: string;
 }
 
 /** `Snapshot` from `src-tauri/src/quick_result.rs`; absent fields are omitted. */

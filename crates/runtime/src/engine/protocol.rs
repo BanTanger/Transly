@@ -150,7 +150,9 @@ pub fn error_to_engine(error: &EngineErrorFrame) -> EngineError {
                 retryable: error.error.retryable,
                 domain_code: Some(domain_code),
             },
-            None => EngineError::NotReady,
+            None => EngineError::NotReady {
+                component: error.error.component.clone(),
+            },
         },
         TransportCode::CaptureCancelled => EngineError::Cancelled,
         TransportCode::IpcFrameTooLarge => EngineError::FrameTooLarge,
@@ -172,6 +174,15 @@ mod tests {
         retryable: bool,
         domain_code: Option<DomainCode>,
     ) -> EngineErrorFrame {
+        error_frame_with_component(code, retryable, domain_code, None)
+    }
+
+    fn error_frame_with_component(
+        code: TransportCode,
+        retryable: bool,
+        domain_code: Option<DomainCode>,
+        component: Option<&str>,
+    ) -> EngineErrorFrame {
         EngineErrorFrame {
             version: PROTOCOL_VERSION,
             kind: FrameError::Error,
@@ -181,6 +192,9 @@ mod tests {
                 code,
                 retryable,
                 domain_code,
+                component: component.map(|name| {
+                    transly_core::Label::try_from(name.to_owned()).expect("label")
+                }),
             },
         }
     }
@@ -212,7 +226,26 @@ mod tests {
     #[test]
     fn a_bare_not_ready_stays_the_plain_variant() {
         let error = error_to_engine(&error_frame(TransportCode::EngineNotReady, true, None));
-        assert!(matches!(error, EngineError::NotReady));
+        assert!(matches!(
+            error,
+            EngineError::NotReady { component: None }
+        ));
+    }
+
+    #[test]
+    fn a_component_survives_the_not_ready_mapping() {
+        let error = error_to_engine(&error_frame_with_component(
+            TransportCode::EngineNotReady,
+            false,
+            None,
+            Some("onnxruntime"),
+        ));
+        match error {
+            EngineError::NotReady { component } => {
+                assert_eq!(component.as_ref().map(|value| value.as_str()), Some("onnxruntime"));
+            }
+            other => panic!("expected the not-ready variant, got {other:?}"),
+        }
     }
 
     #[test]
@@ -225,7 +258,8 @@ mod tests {
             "error": {
                 "code": "ENGINE_NOT_READY",
                 "retryable": false,
-                "domain_code": "WEB_QUERY_NOT_DURABLE"
+                "domain_code": "WEB_QUERY_NOT_DURABLE",
+                "component": null
             }
         }))
         .expect("the web domain code is part of the frozen contract");

@@ -64,6 +64,15 @@ pub(crate) fn data_root<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<std::pa
         .map_err(|error| error.to_string())
 }
 
+/// Install the §6 diagnostics sinks for this process.
+///
+/// The desktop setup hook owns the call in product runs. A headless harness
+/// that drives `JobHost` directly repeats it so the `dependency_missing` line a
+/// failed Job writes lands in the same rotated log instead of being dropped.
+pub fn install_diagnostics(data_root: &std::path::Path, build_id: &str) {
+    logging::install(Some(data_root), build_id);
+}
+
 /// Run the desktop shell. The setup hook installs the packaged engine owner;
 /// both exit hooks stop it with a bounded deadline.
 pub fn run() {
@@ -93,6 +102,7 @@ pub fn run() {
             speech_window::speech_bar_open_region,
             speech_window::speech_bar_close_region,
             speech_window::speech_bar_resize,
+            speech_window::speech_bar_take_mount,
             speech_window::speech_bar_save_position,
             speech_window::speech_bar_pick_srt,
             dialogs::desktop_pick_source,
@@ -171,6 +181,16 @@ pub fn run() {
                 );
             } else if std::env::var_os("TRANSLY_SMOKE_OPEN_QUICK_RESULT").is_some() {
                 let _ = quick_result::open(&app.handle());
+            }
+            // Smoke hook for the subtitle bar (#78): the bar has no launcher
+            // entry outside an icon click, so the capture suite opens it here.
+            // The optional document id mounts a result document on first paint;
+            // both variables are inert unless set.
+            if std::env::var_os("TRANSLY_SMOKE_OPEN_SPEECH_BAR").is_some() {
+                let document = std::env::var("TRANSLY_SMOKE_SPEECH_BAR_DOCUMENT")
+                    .ok()
+                    .and_then(|raw| transly_core::Id::try_from(raw).ok());
+                let _ = speech_window::open(&app.handle(), document);
             }
             Ok(())
         })

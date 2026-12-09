@@ -22,7 +22,7 @@ import type { DocumentIpc, Subscription } from "../../ipc/subscription";
 import type { TextBlockPage } from "../../ipc/commands.generated";
 import type { DocumentEditClient } from "../../ipc/document-edit-client";
 import type { SaveExport } from "../../ipc/export-client";
-import { assetUrl } from "../../ipc/asset-url";
+import { assetUrl, mediaUrl } from "../../ipc/asset-url";
 import { IpcCallError, unwrap } from "../../ipc/envelope";
 import type { Unmount } from "../../app/mount-contract";
 
@@ -543,7 +543,7 @@ export function mountDocumentView(options: DocumentViewOptions): Unmount {
     overlayTarget.textContent = "";
     mediaFallback.hidden = true;
     mediaHint.textContent = "正在加载画面…";
-    video.src = `transly://media/${store.documentId}/original`;
+    video.src = mediaUrl(store.documentId);
     video.load();
   }
 

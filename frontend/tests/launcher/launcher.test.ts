@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mountLauncher, type LauncherMountContext } from "../../src/features/launcher/mount";
 import { launcherOverlays, type OverlaySpec } from "../../src/app/launcher-overlays";
 import type { MountContext, Unmount } from "../../src/app/mount-contract";
-import type { Settings, Theme } from "../../src/generated/types";
+import type { JobError, JobSummary, Settings, Theme } from "../../src/generated/types";
 import type { SettingsClient } from "../../src/ipc/settings-client";
 import type { ProviderClient } from "../../src/ipc/provider-client";
 import { createGlossaryClient } from "../../src/ipc/glossary-client";
@@ -12,8 +12,9 @@ import { createIpc } from "../../src/ipc/adapter";
 import { createSourceClient } from "../../src/ipc/source-client";
 import type { UpdateClient } from "../../src/ipc/update-client";
 import { ok } from "../../src/ipc/envelope";
-import { FakeTransport } from "../ipc/fake-transport";
+import { FakeTransport, settle } from "../ipc/fake-transport";
 import {
+  CREATED_AT,
   DOCUMENT_ID,
   JOB_ID,
   makeDocumentSummary,
@@ -30,6 +31,7 @@ function context(
   overlays?: readonly OverlaySpec[],
   sources?: MountContext["sources"],
   update?: UpdateClient,
+  openPreferences?: () => Promise<void>,
 ): LauncherMountContext {
   const unused = async (): Promise<never> => {
     throw new Error("unused");
@@ -47,7 +49,7 @@ function context(
     ipc,
     settings,
     providers,
-    openPreferences: async () => {},
+    openPreferences: openPreferences ?? (async () => {}),
     windowLabel: "launcher",
     title: "Transly",
     ...(overlays === undefined ? {} : { overlays }),
@@ -65,7 +67,11 @@ interface Harness {
 /** `setup` registers command handlers before the feature mounts and fetches the job list. */
 function mount(
   setup: (transport: FakeTransport) => void,
-  options: { readonly sources?: boolean; readonly update?: UpdateClient } = {},
+  options: {
+    readonly sources?: boolean;
+    readonly update?: UpdateClient;
+    readonly openPreferences?: () => Promise<void>;
+  } = {},
 ): Harness {
   const transport = new FakeTransport();
   setup(transport);
@@ -78,7 +84,7 @@ function mount(
   };
   const sources = options.sources === true ? createSourceClient(transport) : undefined;
   const unmount = mountLauncher(
-    context(root, ipc, settings, undefined, sources, options.update),
+    context(root, ipc, settings, undefined, sources, options.update, options.openPreferences),
   );
   return { transport, root, unmount };
 }
@@ -115,6 +121,51 @@ function listJobsArgs(transport: FakeTransport): Readonly<Record<string, unknown
   const call = transport.calls.find((entry) => entry.command === "list_jobs");
   if (call === undefined) throw new Error("list_jobs was not called");
   return call.args;
+}
+
+function failedJob(error: JobError): JobSummary {
+  return makeJobSummary({
+    document_id: null,
+    error,
+    stage: error.stage,
+    state: "failed",
+  });
+}
+
+/** Mount with a Job that already failed, run it, and open the error detail. */
+async function mountFailedJobDetail(
+  error: JobError,
+  options: { readonly openPreferences?: () => Promise<void> } = {},
+): Promise<Harness & { detail: HTMLElement }> {
+  const harness = mount((t) => {
+    t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+    t.on("create_text_job", () => ok(failedJob(error)));
+    t.on("desktop_subscribe", () =>
+      ok({ subscription_id: "sub-1", snapshot: failedJob(error), event_seq: 0 }),
+    );
+    t.on("desktop_ack", () => ok(null));
+  }, options);
+  query<HTMLTextAreaElement>(harness.root, '[data-testid="launcher-text"]').value = "文本";
+  query<HTMLButtonElement>(harness.root, '[data-testid="launcher-run"]').click();
+  const card = query<HTMLElement>(harness.root, '[data-testid="job-card"]');
+  await expect.poll(() => card.dataset["state"]).toBe("failed");
+  query<HTMLButtonElement>(harness.root, '[data-testid="job-error"]').click();
+  const detail = query<HTMLElement>(harness.root, '[data-testid="job-error-detail"]');
+  expect(detail.hidden).toBe(false);
+  return { ...harness, detail };
+}
+
+function jobError(patch: Partial<JobError>): JobError {
+  return {
+    code: "INTERNAL_ERROR",
+    details: { asset_id: null, component: null, segment_id: null },
+    domain: null,
+    domain_code: null,
+    message_key: "stage.engine_failed",
+    retryable: false,
+    stage: "transcribe",
+    ...patch,
+  };
 }
 
 afterEach(() => {
@@ -355,13 +406,13 @@ describe("launcher surface", () => {
 
     // The snapshot (0/1200) painted the progress row.
     const progress = query<HTMLElement>(root, '[data-testid="job-progress"]');
-    expect(progress.textContent).toBe("0/1200");
+    expect(progress.textContent).toBe("0/1200 段");
 
     // A progress event advances the projection and the card in one frame.
     transport.latestChannel.emit(
       makeJobEvent({ event_seq: 11, progress: { completed: 12, total: 1200, unit: "segment" } }),
     );
-    await expect.poll(() => progress.textContent).toBe("12/1200");
+    await expect.poll(() => progress.textContent).toBe("12/1200 段");
     await expect
       .poll(() => transport.calls.some((call) => call.command === "desktop_ack"))
       .toBe(true);
@@ -458,6 +509,80 @@ describe("launcher surface", () => {
     unmount();
   });
 
+  it("shows the pipeline step and the unit beside the stage", async () => {
+    const { transport, root, unmount } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () =>
+        ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+      );
+      scriptReadHandlers(t);
+    });
+
+    query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "こんにちは";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    await expect
+      .poll(() => query<HTMLElement>(root, '[data-testid="job-card"]').dataset["state"])
+      .toBe("running");
+
+    // subtitle: ingest, parse_subtitle, segment, screen_keywords, translate, ...
+    expect(query<HTMLElement>(root, '[data-testid="job-step"]').textContent).toBe("第 5/8 步");
+    expect(query<HTMLElement>(root, '[data-testid="job-stage"]').textContent).toBe("翻译中");
+    expect(query<HTMLElement>(root, '[data-testid="job-progress"]').textContent).toBe("0/1200 段");
+
+    // A progress event keeps the step and moves only the count.
+    transport.latestChannel.emit(makeJobEvent({ event_seq: 11 }));
+    await expect
+      .poll(() => query<HTMLElement>(root, '[data-testid="job-progress"]').textContent)
+      .toBe("1/1200 段");
+    expect(query<HTMLElement>(root, '[data-testid="job-step"]').textContent).toBe("第 5/8 步");
+    unmount();
+  });
+
+  it("advances the elapsed line on a local timer without re-rendering the card", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      vi.setSystemTime(new Date(CREATED_AT));
+      const { transport, root, unmount } = mount((t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+        t.on("create_text_job", () =>
+          ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+        );
+        scriptReadHandlers(t);
+      });
+      await settle();
+
+      query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "こんにちは";
+      query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+
+      const card = query<HTMLElement>(root, '[data-testid="job-card"]');
+      await expect.poll(() => card.dataset["state"]).toBe("running");
+      const elapsed = query<HTMLElement>(root, '[data-testid="job-elapsed"]');
+      const progress = query<HTMLElement>(root, '[data-testid="job-progress"]');
+      const head = query<HTMLElement>(root, ".launcher-job-head");
+      // A node no render creates; a full card redraw would drop it.
+      const sentinel = document.createElement("i");
+      card.append(sentinel);
+      expect(elapsed.textContent).toBe("已用 00:00");
+
+      // No event arrives: only the local tick moves the clock.
+      vi.advanceTimersByTime(3_000);
+      expect(elapsed.textContent).toBe("已用 00:03");
+      expect(card.contains(sentinel)).toBe(true);
+      expect(query<HTMLElement>(root, '[data-testid="job-progress"]')).toBe(progress);
+      expect(query<HTMLElement>(root, ".launcher-job-head")).toBe(head);
+
+      // A terminal state freezes the line at updated_at - created_at.
+      transport.latestChannel.emit(makeJobEvent({ event_seq: 11, state: "succeeded" }));
+      await expect.poll(() => card.dataset["state"]).toBe("succeeded");
+      const frozen = elapsed.textContent;
+      vi.advanceTimersByTime(5_000);
+      expect(elapsed.textContent).toBe(frozen);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows a video stage by its Chinese name, not the raw stage id", async () => {
     const { transport, root, unmount } = mount((t) => {
       t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
@@ -545,6 +670,115 @@ describe("launcher surface", () => {
     unmount();
   });
 
+  it("names a missing dependency and offers its install instead of a retry", async () => {
+    const { detail, unmount } = await mountFailedJobDetail(
+      jobError({
+        code: "DEPENDENCY_MISSING",
+        details: { asset_id: null, component: "ffprobe", segment_id: null },
+        message_key: "stage.dependency_missing",
+      }),
+    );
+
+    expect(detail.textContent).toContain("缺失组件");
+    expect(detail.textContent).toContain("ffprobe");
+    expect(detail.textContent).toContain("brew install ffmpeg");
+    expect(detail.textContent).toContain("winget install Gyan.FFmpeg");
+    // A deterministic install problem never resolves by retrying the stage.
+    expect(detail.querySelector('[data-testid="job-error-resume"]')).toBeNull();
+    // The media binary is installed outside the app, so no model manager.
+    expect(detail.querySelector('[data-testid="job-error-open-models"]')).toBeNull();
+
+    unmount();
+  });
+
+  it("names a missing inference runtime without offering the model manager", async () => {
+    const openPreferences = vi.fn(async () => {});
+    const { detail, unmount } = await mountFailedJobDetail(
+      jobError({
+        code: "DEPENDENCY_MISSING",
+        details: { asset_id: null, component: "onnxruntime", segment_id: null },
+        message_key: "stage.dependency_missing",
+      }),
+      { openPreferences },
+    );
+
+    // The runtime ships inside the app, so no install in the model manager can
+    // create it: the copy names a reinstall and the card offers no action that
+    // could not work.
+    expect(detail.textContent).toContain("缺少推理运行时 onnxruntime");
+    expect(detail.textContent).toContain("重新安装应用");
+    expect(detail.textContent).not.toContain("模型权重");
+    expect(detail.textContent).not.toContain("模型管理");
+    expect(detail.querySelector('[data-testid="job-error-open-models"]')).toBeNull();
+    expect(detail.querySelector('[data-testid="job-error-resume"]')).toBeNull();
+
+    unmount();
+  });
+
+  it("names an unshipped runtime without promising a reinstall", async () => {
+    const { detail, unmount } = await mountFailedJobDetail(
+      jobError({
+        code: "DEPENDENCY_MISSING",
+        details: { asset_id: null, component: "faster-whisper", segment_id: null },
+        message_key: "stage.dependency_missing",
+      }),
+    );
+
+    // The engine emits this component when the CT2 variant is attempted; this
+    // build cannot ship faster-whisper, so a reinstall would change nothing.
+    expect(detail.textContent).toContain("缺少推理运行时 faster-whisper");
+    expect(detail.textContent).toContain("重新安装也不会补上");
+    expect(detail.textContent).not.toContain("模型权重");
+    expect(detail.querySelector('[data-testid="job-error-open-models"]')).toBeNull();
+    expect(detail.querySelector('[data-testid="job-error-resume"]')).toBeNull();
+
+    unmount();
+  });
+
+  it("opens the model manager for a missing model component", async () => {
+    const openPreferences = vi.fn(async () => {});
+    const { detail, unmount } = await mountFailedJobDetail(
+      jobError({
+        code: "DEPENDENCY_MISSING",
+        details: { asset_id: null, component: "silero-vad-onnx", segment_id: null },
+        message_key: "stage.dependency_missing",
+      }),
+      { openPreferences },
+    );
+
+    expect(detail.textContent).toContain("silero-vad-onnx");
+    expect(detail.textContent).toContain("模型权重");
+    expect(detail.textContent).toContain("模型管理");
+    expect(detail.textContent).not.toContain("brew install ffmpeg");
+    // A stage retry can never install the weights; only the model manager can.
+    expect(detail.querySelector('[data-testid="job-error-resume"]')).toBeNull();
+
+    const button = detail.querySelector<HTMLButtonElement>(
+      '[data-testid="job-error-open-models"]',
+    );
+    expect(button).not.toBeNull();
+    button?.click();
+    expect(openPreferences).toHaveBeenCalledTimes(1);
+
+    unmount();
+  });
+
+  it("keeps the stage retry for a retryable engine failure", async () => {
+    const { detail, unmount } = await mountFailedJobDetail(
+      jobError({
+        code: "MODEL_UNAVAILABLE",
+        message_key: "stage.engine_not_ready",
+        retryable: true,
+      }),
+    );
+
+    expect(detail.querySelector('[data-testid="job-error-resume"]')).not.toBeNull();
+    expect(detail.textContent).not.toContain("缺失组件");
+    expect(detail.textContent).toContain("重试会从失败阶段继续");
+
+    unmount();
+  });
+
   it("never renders success after cancel, including a late succeeded event", async () => {
     const { transport, root, unmount } = mount((t) => {
       t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
@@ -574,7 +808,7 @@ describe("launcher surface", () => {
       }),
     );
     const progress = query<HTMLElement>(root, '[data-testid="job-progress"]');
-    await expect.poll(() => progress.textContent).toBe("1200/1200");
+    await expect.poll(() => progress.textContent).toBe("1200/1200 段");
     expect(card.dataset["state"]).toBe("cancelling");
     expect(root.querySelector('[data-testid="document-view"]')).toBeNull();
 

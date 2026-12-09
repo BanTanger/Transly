@@ -26,6 +26,8 @@ import { linkTargetOf } from "../../app/link-target";
 import type { OverlaySpec } from "../../app/launcher-overlays";
 import type { JobProjection } from "../../app/store/job-projection";
 import { applyJobEvent, projectJobSnapshot } from "../../app/store/job-projection";
+import type { JobClock } from "../../components/job-progress";
+import { elapsedLabel, formatProgress, stepLabel } from "../../components/job-progress";
 import { DocumentStore } from "../../app/store/document-store";
 import { newId } from "../../ipc/ids";
 import { IpcCallError, unwrap } from "../../ipc/envelope";
@@ -52,7 +54,12 @@ import {
 } from "../../app/languages";
 
 import "./launcher.css";
-import { errorText as ipcErrorText, messageText } from "../../app/messages";
+import {
+  dependencyHint,
+  errorText as ipcErrorText,
+  isModelComponent,
+  messageText,
+} from "../../app/messages";
 
 /**
  * The launcher's widened mount context (T23). The frozen v1 `MountContext`
@@ -312,11 +319,6 @@ function icon(name: IconName, size = 16): SVGSVGElement {
   const host = document.createElement("span");
   host.innerHTML = `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
   return host.firstElementChild as SVGSVGElement;
-}
-
-function formatProgress(progress: JobProjection["progress"]): string {
-  const total = progress.total;
-  return total === null ? String(progress.completed) : `${progress.completed}/${total}`;
 }
 
 function errorLabel(error: JobError): string {
@@ -688,11 +690,19 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const jobHead = element("div", "launcher-job-head");
   const jobStateLabel = element("span", "launcher-job-state");
   jobStateLabel.setAttribute("data-testid", "job-state");
+  const jobStep = element("span", "launcher-job-step");
+  jobStep.setAttribute("data-testid", "job-step");
   const jobStage = element("span", "launcher-job-stage");
   jobStage.setAttribute("data-testid", "job-stage");
   const jobProgress = element("span", "launcher-job-count");
   jobProgress.setAttribute("data-testid", "job-progress");
-  jobHead.append(jobStateLabel, jobStage, jobProgress);
+  jobHead.append(jobStateLabel, jobStep, jobStage, jobProgress);
+  // The one line that moves without an event: a local interval repaints this
+  // text node alone. `role="timer"` is a live region with `aria-live="off"`, so
+  // a per-second tick never interrupts a screen reader.
+  const jobElapsed = element("p", "launcher-job-elapsed");
+  jobElapsed.setAttribute("data-testid", "job-elapsed");
+  jobElapsed.setAttribute("role", "timer");
   const jobBar = element("div", "launcher-job-bar");
   jobBar.setAttribute("role", "progressbar");
   jobBar.setAttribute("aria-valuemin", "0");
@@ -709,7 +719,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const cancelButton = element("button", "launcher-ghost", "暂停");
   cancelButton.type = "button";
   cancelButton.setAttribute("data-testid", "job-cancel");
-  jobCard.append(jobHead, jobBar, jobError, jobErrorDetail, cancelButton);
+  jobCard.append(jobHead, jobElapsed, jobBar, jobError, jobErrorDetail, cancelButton);
 
   const documentRoot = element("div", "launcher-document");
   documentRoot.hidden = true;
@@ -1117,6 +1127,15 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     return state === "succeeded" || state === "failed" || state === "cancelled";
   }
 
+  /** A terminal Job freezes its elapsed line; a live one keeps counting. */
+  function clockOf(projection: JobProjection): JobClock {
+    return {
+      createdAt: projection.createdAt,
+      updatedAt: projection.updatedAt,
+      terminal: isTerminal(effectiveState(projection.state)),
+    };
+  }
+
   /** Any overlay above the home surface hides the composer behind it. */
   function overlayVisible(): boolean {
     return !featuresSection.hidden || overlays.some((overlay) => !overlay.section.hidden);
@@ -1485,30 +1504,51 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobErrorDetail.replaceChildren();
     if (error === null) return;
     const message = errorLabel(error);
+    const component = error.details.component;
+    // A missing dependency is a deterministic install problem: only an install
+    // fixes it, so the detail offers the install path and no stage retry.
+    const deterministic = error.code === "DEPENDENCY_MISSING";
     const meta = element("dl", "launcher-job-error-meta");
     const rows: Array<[string, string]> = [
       ["失败阶段", STAGE_LABELS[error.stage] ?? error.stage],
       ["错误码", error.code],
       ["错误说明", message],
-      ["可自动重试", error.retryable ? "是" : "否"],
     ];
+    if (component !== null) rows.push(["缺失组件", component]);
+    rows.push(["可自动重试", error.retryable ? "是" : "否"]);
     for (const [key, value] of rows) {
       meta.append(element("dt", undefined, key), element("dd", undefined, value));
     }
     const hint = element(
       "p",
       "launcher-job-error-hint",
-      "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
+      deterministic
+        ? dependencyHint(component ?? "")
+        : "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
     );
     const actions = element("div", "launcher-job-error-actions");
-    const resume = element("button", "launcher-primary", "从失败阶段重试");
-    resume.type = "button";
-    resume.dataset["action"] = "resume";
-    resume.setAttribute("data-testid", "job-error-resume");
     const close = element("button", "launcher-ghost", "收起");
     close.type = "button";
     close.dataset["action"] = "close";
-    actions.append(resume, close);
+    if (deterministic) {
+      // A catalog model id (never a media binary or a shipped inference
+      // runtime) is fixed by installing it, so the card opens the model
+      // manager instead of offering a stage retry that can never succeed.
+      if (component !== null && isModelComponent(component)) {
+        const openModels = element("button", "launcher-primary", "打开模型管理");
+        openModels.type = "button";
+        openModels.dataset["action"] = "open_models";
+        openModels.setAttribute("data-testid", "job-error-open-models");
+        actions.append(openModels);
+      }
+      actions.append(close);
+    } else {
+      const resume = element("button", "launcher-primary", "从失败阶段重试");
+      resume.type = "button";
+      resume.dataset["action"] = "resume";
+      resume.setAttribute("data-testid", "job-error-resume");
+      actions.append(resume, close);
+    }
     jobErrorDetail.append(meta, hint, actions);
   }
 
@@ -1517,8 +1557,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       const state = effectiveState(projection.state);
       jobCard.dataset["state"] = state;
       jobStateLabel.textContent = STATE_LABELS[state] ?? state;
+      jobStep.textContent = stepLabel(projection.pipeline, projection.stage);
       jobStage.textContent = STAGE_LABELS[projection.stage] ?? projection.stage;
       jobProgress.textContent = formatProgress(projection.progress);
+      jobElapsed.textContent = elapsedLabel(clockOf(projection), Date.now());
       cancelButton.hidden = isTerminal(state);
       if (state === "failed") {
         const error = projection.error;
@@ -1618,6 +1660,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobErrorOpen = false;
     jobErrorDetail.hidden = true;
     jobBar.hidden = true;
+    jobStep.textContent = "";
+    jobElapsed.textContent = "";
     cancelButton.disabled = false;
   }
 
@@ -1704,8 +1748,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     const message = errorText(error);
     jobCard.dataset["state"] = "failed";
     jobStateLabel.textContent = STATE_LABELS.failed;
+    jobStep.textContent = "";
     jobStage.textContent = "";
     jobProgress.textContent = "";
+    jobElapsed.textContent = "";
     jobBar.hidden = true;
     jobError.hidden = false;
     jobError.textContent = `失败：${message}`;
@@ -2502,7 +2548,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     void context.openPreferences();
   };
   const barListener = () => {
-    void context.speech?.barOpen().catch(() => {
+    // The bar mounts whatever result document the workspace has open; with
+    // none open it starts at the idle loader instead of an invented document.
+    const documentId = center === "document" ? jobStore?.documentId : undefined;
+    void context.speech?.barOpen(documentId).catch(() => {
       /* a failed open leaves the launcher view as it was */
     });
   };
@@ -2526,6 +2575,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (action === "resume") {
       const job = selectedJob();
       if (job !== null) void resumeJob(job);
+    } else if (action === "open_models") {
+      void context.openPreferences();
     } else if (action === "close") {
       jobErrorOpen = false;
       if (jobProjection !== null) renderJobCard(jobProjection);
@@ -3102,6 +3153,19 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (currentSettings !== null) currentSettings = { ...currentSettings, theme };
   });
   disposers.push(stopThemeWatch);
+
+  // The elapsed line is the one thing that advances without an event. One
+  // local interval repaints only that text node: it never re-renders the card,
+  // never reads the store, and stops at a terminal state (where the line is
+  // frozen at `updated_at - created_at`).
+  const elapsedTimer = window.setInterval(() => {
+    if (disposed || jobProjection === null || center !== "job") return;
+    const clock = clockOf(jobProjection);
+    if (clock.terminal) return;
+    const next = elapsedLabel(clock, Date.now());
+    if (next !== "" && jobElapsed.textContent !== next) jobElapsed.textContent = next;
+  }, 1000);
+  disposers.push(() => window.clearInterval(elapsedTimer));
 
   // The canonical list is polled in both views; it only repaints the lists and
   // never restarts the selected Job store. The active Job still repaints from

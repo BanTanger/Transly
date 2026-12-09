@@ -203,12 +203,13 @@ class WorkerExecutor:
                 failure.retryable,
                 domain_code=failure.domain_code,
             )
-        except CapabilityUnavailable:
+        except CapabilityUnavailable as unavailable:
             response = error_frame(
                 handle.context.request_id,
                 handle.context.engine_generation,
                 TransportCode.ENGINE_NOT_READY,
                 True,
+                component=unavailable.component,
             )
         except JobCancelled:
             response = self._cancelled(handle)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,7 @@ from transly_engine.asr import (
     run_transcribe_stage,
     run_vad_stage,
 )
-from transly_engine.asr.transcribe import run_transcribe
+from transly_engine.asr.transcribe import _real_turbo, run_transcribe
 from transly_engine.asr.fixtures import configure_test_fixtures
 from transly_engine.asr.model_assets import (
     SILERO_VAD,
@@ -301,7 +302,7 @@ def test_ggml_only_install_is_a_missing_runtime(tmp_path):
     assets = _granted_assets(tmp_path, {"silero-vad-ggml", "whisper-turbo-ggml"})
     normalized = normalize_media(FIXTURE_ROOT / "zh.wav")
     with pytest.raises(DependencyError, match="whisper-cli"):
-        run_transcribe(normalized, [], assets, FIXTURE_ROOT / "zh.wav", None, "en")
+        _real_turbo(normalized, assets.require_turbo(), [])
 
 
 def test_real_path_without_fixture_and_without_weights_is_a_pause():
@@ -343,4 +344,34 @@ def test_language_outside_sensevoice_still_pauses_without_turbo(monkeypatch, tmp
     assets = _granted_assets(tmp_path, {"silero-vad-onnx"})
     normalized = normalize_media(FIXTURE_ROOT / "ja.wav")
     with pytest.raises(MissingModelError):
+        run_transcribe(normalized, [], assets, FIXTURE_ROOT / "ja.wav", None, "ru")
+
+
+def test_missing_turbo_runtime_falls_back_to_the_shipped_sensevoice(monkeypatch, tmp_path):
+    # The CT2 weights are installed but the packaged engine ships no
+    # faster-whisper/ctranslate2, so resolving the weights succeeds and running
+    # them raises DependencyError. Source language `auto` must still transcribe
+    # with the multilingual SenseVoice instead of failing the run.
+    assets = _granted_assets(tmp_path, {"silero-vad-onnx", "whisper-turbo-ct2"})
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)
+    monkeypatch.setattr(ModelAssets, "require_sensevoice", lambda self: tmp_path)
+    seen: dict[str, object] = {}
+
+    def fake(normalized, model_dir, chunks):
+        seen["model_dir"] = model_dir
+        return []
+
+    monkeypatch.setattr("transly_engine.asr.transcribe._real_sensevoice", fake)
+    normalized = normalize_media(FIXTURE_ROOT / "zh.wav")
+    assert run_transcribe(normalized, [], assets, FIXTURE_ROOT / "zh.wav", None, "auto") == []
+    assert seen["model_dir"] == tmp_path
+
+
+def test_language_outside_sensevoice_keeps_the_missing_runtime(monkeypatch, tmp_path):
+    # `ru` is not on SenseVoice's model card, so a turbo runtime the package
+    # cannot load stays the error instead of decoding with the wrong model.
+    assets = _granted_assets(tmp_path, {"silero-vad-onnx", "whisper-turbo-ct2"})
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)
+    normalized = normalize_media(FIXTURE_ROOT / "ja.wav")
+    with pytest.raises(DependencyError, match="faster-whisper"):
         run_transcribe(normalized, [], assets, FIXTURE_ROOT / "ja.wav", None, "ru")

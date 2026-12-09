@@ -66,8 +66,16 @@ class CapabilityUnavailable(RuntimeError):
     """No delivered pipeline capability can serve the requested stage.
 
     Raised by a dispatcher; the worker turns it into ``ENGINE_NOT_READY`` with
-    ``retryable=true``. It must never be replaced by a fabricated unit result.
+    ``retryable=true``. ``component`` names the missing dependency (a Python
+    module, an external binary, or a model id) when the fault is a deterministic
+    install problem, so the UI can name what is absent; ``None`` is a bare
+    not-ready. It must never be replaced by a fabricated unit result.
     """
+
+    def __init__(self, reason: str, *, component: str | None = None) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.component = component
 
 
 class CapabilityFailure(RuntimeError):

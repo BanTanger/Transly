@@ -7,6 +7,7 @@
     {"name": "speech_bar_open_region", "implementation": "transly_app::speech_window::speech_bar_open_region"},
     {"name": "speech_bar_close_region", "implementation": "transly_app::speech_window::speech_bar_close_region"},
     {"name": "speech_bar_resize", "implementation": "transly_app::speech_window::speech_bar_resize"},
+    {"name": "speech_bar_take_mount", "implementation": "transly_app::speech_window::speech_bar_take_mount"},
     {"name": "speech_bar_save_position", "implementation": "transly_app::speech_window::speech_bar_save_position"},
     {"name": "speech_bar_pick_srt", "implementation": "transly_app::speech_window::speech_bar_pick_srt"},
     {"name": "speech_bar_import_srt", "implementation": "transly_app::speech_window::invoke"},

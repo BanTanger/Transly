@@ -95,7 +95,7 @@ def test_oversized_inbound_frame_is_rejected_and_control_continues() -> None:
         harness.send_raw(b'{"pad":"' + b"a" * (1 << 20) + b'"}')
         error = harness.read(3.0)
         assert error["kind"] == "error"
-        assert error["error"] == {"code": "IPC_FRAME_TOO_LARGE", "retryable": False, "domain_code": None}
+        assert error["error"] == {"code": "IPC_FRAME_TOO_LARGE", "retryable": False, "domain_code": None, "component": None}
         assert error["request_id"] == "00000000-0000-7000-8000-000000000000"
         harness.send(ping_frame(generation=3))
         assert harness.read(2.0)["result"] == {"state": "ready"}
@@ -155,7 +155,7 @@ def test_frame_truncated_by_eof_is_rejected_not_processed() -> None:
         error = harness.read(2.0)
         assert error["kind"] == "error"
         assert error["request_id"] == UNKNOWN_REQUEST_ID
-        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None}
+        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None, "component": None}
         assert harness.join(3.5)
         assert harness.exit_code == 0
     finally:

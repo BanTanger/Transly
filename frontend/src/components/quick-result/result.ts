@@ -8,7 +8,9 @@
  * original image for comparison.
  */
 
-import { messageText } from "../../app/messages";
+import { dependencyHint, isModelComponent, messageText } from "../../app/messages";
+import type { JobClock } from "../job-progress";
+import { elapsedLabel, formatProgress, stepLabel } from "../job-progress";
 
 export type QuickSurfacePhase =
   | "idle"
@@ -28,6 +30,8 @@ export interface QuickSurfaceError {
   readonly code: string;
   readonly message_key: string;
   readonly retryable: boolean;
+  /** The missing dependency's component name, when the failure named one. */
+  readonly component: string | null;
 }
 
 export interface QuickSurfaceProgress {
@@ -35,6 +39,11 @@ export interface QuickSurfaceProgress {
   readonly stage: string;
   readonly completed: number;
   readonly total: number | null;
+  readonly unit: string;
+  /** The Job's pipeline and start time; both come from a snapshot, never an event. */
+  readonly pipeline: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
 }
 
 export interface QuickSurfaceView {
@@ -134,6 +143,18 @@ export function remedyFor(error: QuickSurfaceError | null): Remedy | null {
   if (key === "error.provider_disabled") {
     return { label: "打开设置", message: "未选择可用的翻译服务", settings: true };
   }
+  if (error.code === "DEPENDENCY_MISSING") {
+    const component = error.component;
+    if (component === null || component === "") {
+      return { label: "打开设置", message: messageText(key, error.code), settings: true };
+    }
+    // The same three buckets the launcher card uses: a media binary the user
+    // installs, a runtime this build cannot supply, and a catalog model.
+    if (isModelComponent(component)) {
+      return { label: "打开设置安装模型", message: dependencyHint(component), settings: true };
+    }
+    return { label: "安装后重新运行", message: dependencyHint(component), settings: false };
+  }
   if (key === "quick_result.region_required") {
     return { label: "使用截图快捷键框选", message: "需要先框选截图区域", settings: false };
   }
@@ -145,15 +166,22 @@ export function remedyFor(error: QuickSurfaceError | null): Remedy | null {
     : null;
 }
 
+const TERMINAL_JOB_STATES: ReadonlySet<string> = new Set<string>(["succeeded", "failed", "cancelled"]);
+
+/**
+ * The same information set as the launcher card: state, pipeline step, stage
+ * and count. Elapsed time follows in its own node so the timer can advance it
+ * without repainting this line.
+ */
 function progressLabel(progress: QuickSurfaceProgress | null): string {
   if (progress === null) return "";
-  const stage = STAGE_LABELS[progress.stage] ?? progress.stage;
-  const state = STATE_LABELS[progress.state] ?? progress.state;
-  const count =
-    progress.total === null
-      ? String(progress.completed)
-      : `${progress.completed}/${progress.total}`;
-  return `${state} · ${stage} · ${count}`;
+  const parts = [
+    STATE_LABELS[progress.state] ?? progress.state,
+    stepLabel(progress.pipeline, progress.stage),
+    STAGE_LABELS[progress.stage] ?? progress.stage,
+    formatProgress(progress),
+  ];
+  return parts.filter((part) => part !== "").join(" · ");
 }
 
 export function mountQuickResult(options: {
@@ -190,6 +218,11 @@ export function mountQuickResult(options: {
   progressLine.className = "quick-result-progress";
   progressLine.setAttribute("data-testid", "quick-result-progress");
   progressLine.hidden = true;
+  const progressSummary = document.createElement("span");
+  const progressElapsed = document.createElement("span");
+  progressElapsed.setAttribute("data-testid", "quick-result-elapsed");
+  progressElapsed.setAttribute("role", "timer");
+  progressLine.append(progressSummary, progressElapsed);
 
   const errorBlock = document.createElement("section");
   errorBlock.className = "quick-result-error";
@@ -288,6 +321,18 @@ export function mountQuickResult(options: {
   const dispose = bindThemeSelector(surface);
   root.append(surface);
 
+  let summaryText = "";
+  let clock: JobClock | null = null;
+
+  /** The timer writes this one span; the rest of the surface is untouched. */
+  function paintElapsed(): void {
+    const elapsed = clock === null ? "" : elapsedLabel(clock, Date.now());
+    const next = elapsed === "" ? "" : summaryText === "" ? elapsed : ` · ${elapsed}`;
+    if (progressElapsed.textContent !== next) progressElapsed.textContent = next;
+  }
+
+  const elapsedTimer = window.setInterval(paintElapsed, 1000);
+
   function update(view: QuickSurfaceView): void {
     surface.dataset["phase"] = view.phase;
     surface.dataset["cancelled"] = String(view.cancelled);
@@ -295,8 +340,27 @@ export function mountQuickResult(options: {
     phaseLabel.dataset["phase"] = view.phase;
 
     const progress = progressLabel(view.progress);
-    progressLine.hidden = progress === "" || view.phase === "succeeded" || view.phase === "cancelled";
-    progressLine.textContent = progress;
+    // `succeeded` and `cancelled` drop the state text and the count, but the
+    // elapsed total stays: issue #74 keeps a finished Job's duration visible,
+    // frozen at `updated_at - created_at`.
+    const hideSummary =
+      progress === "" || view.phase === "succeeded" || view.phase === "cancelled";
+    summaryText = hideSummary ? "" : progress;
+    progressSummary.textContent = summaryText;
+    clock =
+      view.progress === null
+        ? null
+        : {
+            createdAt: view.progress.createdAt,
+            updatedAt: view.progress.updatedAt,
+            terminal:
+              TERMINAL_JOB_STATES.has(view.progress.state) ||
+              view.phase === "succeeded" ||
+              view.phase === "cancelled",
+          };
+    progressLine.hidden =
+      summaryText === "" && (clock === null || elapsedLabel(clock, Date.now()) === "");
+    paintElapsed();
 
     const remedy = remedyFor(view.error);
     errorBlock.hidden = view.error === null;
@@ -349,6 +413,7 @@ export function mountQuickResult(options: {
   }
 
   function destroy(): void {
+    window.clearInterval(elapsedTimer);
     dispose();
     root.textContent = "";
   }

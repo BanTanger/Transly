@@ -33,7 +33,8 @@ use transly_runtime::model_install::{
     margin, project_ui, sha256_file, AssetReferences, CleanupScope, DownloadRequest, FilePosition,
     FreeSpaceProbe, HttpClient, LicenseAcceptanceRecord, ManagerConfig, MemberRequest, ModelError,
     ModelManager, ModelErrorView, NoStructureCheck, NoopObserver, OperationKind, OperationPhase,
-    OperationSnapshot, ProgressEvent, ProgressSink, ReferenceProbe, RetryPolicy, UiState, NeverStop,
+    OperationSnapshot, ProgressEvent, ProgressSink, ReferenceProbe, ResumeFile, ResumeIntent,
+    RetryPolicy, UiState, NeverStop,
     FetchResult, InstallWorkspace,
 };
 
@@ -1347,6 +1348,83 @@ fn pause_retains_the_partial_and_resume_finishes() {
     assert!(!installed_dir.join("resume.json").exists());
 }
 
+/// A pause can land after a member's last byte reached its `.part` file but
+/// before the rename. That part is complete yet not installed, so a resume must
+/// promote it; skipping the member leaves verification hashing a missing file
+/// and fails with `CHECKSUM_MISMATCH`.
+#[test]
+fn a_full_part_left_by_a_pause_is_promoted_on_resume() {
+    let weights = body_of(64 * 1024, 97);
+    let license = b"Apache License 2.0".to_vec();
+    let manifest = manifest_for(&weights, &license, false, "Apache-2.0");
+    let server = Server::start(Action::serve(weights.clone()));
+    server.route(&weights_path(), Action::serve(weights.clone()));
+    server.route(&license_path(), Action::serve(license.clone()));
+    let root = TempDir::new().expect("root");
+
+    let operation_id = Uuid::now_v7();
+    let workspace =
+        InstallWorkspace::create(root.path(), operation_id, manifest.clone()).expect("workspace");
+    let mut resume = ResumeFile::new(
+        operation_id,
+        workspace.manifest_digest(),
+        &manifest,
+        ResumeIntent::Paused,
+    );
+    for member in &manifest.files {
+        let bytes = match member.kind {
+            FileKind::License => &license,
+            _ => &weights,
+        };
+        fs::write(workspace.part_path(member), bytes).expect("full part");
+        let entry = resume.member_mut(&member.path).expect("resume member");
+        entry.received_bytes = member.size_bytes;
+        entry.etag = Some("\"v1\"".to_string());
+    }
+    workspace.write_resume(&resume).expect("resume file");
+    drop(workspace);
+
+    let manager = manager(
+        root.path(),
+        &manifest,
+        &server,
+        Arc::new(CollectSink(Arc::new(Mutex::new(Vec::new())))),
+        u64::MAX / 2,
+    );
+    let scan = manager.startup_scan().expect("scan");
+    assert!(scan
+        .paused
+        .iter()
+        .any(|snapshot| snapshot.operation_id == operation_id));
+    manager.resume(operation_id, None).expect("resume");
+
+    let finished = wait_for(
+        &manager,
+        operation_id,
+        |snapshot| {
+            snapshot.phase == OperationPhase::Installed
+                || snapshot.phase == OperationPhase::Failed
+        },
+        Duration::from_secs(10),
+    );
+    assert_eq!(finished.phase, OperationPhase::Installed, "{:?}", finished.error);
+    let installed_dir = root.path().join("installed").join(
+        finished
+            .completed
+            .expect("completed")
+            .asset_id
+            .to_string(),
+    );
+    assert_eq!(
+        fs::read(installed_dir.join("files").join("model.gguf")).expect("weights"),
+        weights
+    );
+    assert_eq!(
+        fs::read(installed_dir.join("files").join("LICENSE")).expect("license"),
+        license
+    );
+}
+
 #[test]
 fn shutdown_pauses_and_the_next_launch_does_not_auto_resume() {
     let weights = body_of(2 * 1024 * 1024, 83);
@@ -1538,6 +1616,241 @@ fn reinstall_with_the_same_aggregate_returns_the_existing_asset() {
     assert_eq!(again.phase, OperationPhase::Installed);
     assert!(again.completed.is_some());
     assert_eq!(server.request_count(), requests, "no second download");
+}
+
+/// A synthetic catalog entry with its own id, weights member and dependencies.
+fn catalog_entry(
+    id: &str,
+    weights_path: &str,
+    weights: &[u8],
+    license: &[u8],
+    dependencies: &[&str],
+) -> Manifest {
+    let mut manifest = manifest_for(weights, license, false, "Apache-2.0");
+    manifest.id = id.to_string();
+    manifest.files = vec![
+        member(weights_path, FileKind::Weights, weights),
+        member("LICENSE", FileKind::License, license),
+    ];
+    manifest.size_bytes = manifest.files.iter().map(|item| item.size_bytes).sum();
+    manifest.aggregate_sha256 =
+        Digest::of_hex(&aggregate_hex(&manifest.files)).expect("aggregate");
+    manifest.entrypoint = weights_path.to_string();
+    manifest.license.text_path = "LICENSE".to_string();
+    manifest.license.text_sha256 = manifest.files[1].sha256.clone();
+    manifest.dependencies = dependencies.iter().map(|id| id.to_string()).collect();
+    manifest.validate().expect("synthetic manifest validates");
+    manifest
+}
+
+fn dependency_catalog(aggregate: &Manifest, dependency: &Manifest) -> Catalog {
+    Catalog::from_json(
+        &serde_json::to_string(&vec![dependency.clone(), aggregate.clone()]).expect("json"),
+    )
+    .expect("catalog")
+}
+
+fn manager_for_catalog(
+    root: &Path,
+    catalog: Catalog,
+    server: &Server,
+    space: u64,
+) -> ModelManager {
+    let config = ManagerConfig::new(client(server), Arc::new(NoStructureCheck))
+        .with_sink(Arc::new(CollectSink(Arc::new(Mutex::new(Vec::new())))))
+        .with_space(Arc::new(FixedSpace(space)))
+        .with_retry(short_retry());
+    ModelManager::new(root, Arc::new(catalog), config).expect("manager")
+}
+
+fn dependency_path(name: &str) -> String {
+    format!("/fixture/model/resolve/{PINNED}/{name}")
+}
+
+fn dependency_operations(manager: &ModelManager, catalog_id: &str) -> usize {
+    manager
+        .operations()
+        .into_iter()
+        .filter(|snapshot| snapshot.catalog_id.as_deref() == Some(catalog_id))
+        .count()
+}
+
+#[test]
+fn installing_a_model_installs_its_uninstalled_dependency_first() {
+    let asr = body_of(180_000, 131);
+    // 2 MiB in 8 KiB chunks with a 2 ms pause per chunk keeps the dependency
+    // transfer running for ~0.5 s, so the repeated download lands mid-flight.
+    let vad = body_of(2 * 1024 * 1024, 137);
+    let license = b"Apache License 2.0".to_vec();
+    let dependency = catalog_entry("test-vad", "vad.onnx", &vad, &license, &[]);
+    let aggregate = catalog_entry("test-asr", "asr.bin", &asr, &license, &["test-vad"]);
+    let server = Server::start(Action::serve(asr.clone()));
+    routes(
+        &server,
+        &[
+            (weights_path(), asr.clone()),
+            (license_path(), license.clone()),
+        ],
+    );
+    server.route(
+        &dependency_path("vad.onnx"),
+        Action::serve(vad.clone()).delay(Duration::from_millis(2)),
+    );
+    let root = TempDir::new().expect("root");
+    let manager = manager_for_catalog(
+        root.path(),
+        dependency_catalog(&aggregate, &dependency),
+        &server,
+        u64::MAX / 2,
+    );
+
+    let started = start(&manager, &aggregate, "asr-install");
+    assert_eq!(started.phase, OperationPhase::Downloading);
+    // A second `models_download` adopts the running dependency instead of
+    // starting another install of it.
+    let repeated = start(&manager, &aggregate, "asr-install-again");
+    assert_ne!(repeated.operation_id, started.operation_id);
+    assert_eq!(
+        dependency_operations(&manager, "test-vad"),
+        1,
+        "the running dependency is adopted by intent key"
+    );
+    let _ = manager.cancel(repeated.operation_id);
+
+    let finished = wait_for(
+        &manager,
+        started.operation_id,
+        |snapshot| {
+            snapshot.phase == OperationPhase::Installed || snapshot.phase == OperationPhase::Failed
+        },
+        Duration::from_secs(30),
+    );
+    assert_eq!(
+        finished.phase,
+        OperationPhase::Installed,
+        "aggregate install failed: {:?}",
+        finished.error
+    );
+    assert_eq!(
+        finished.completed.expect("aggregate install").catalog_id,
+        "test-asr"
+    );
+
+    let installed: Vec<String> = manager
+        .installed()
+        .into_iter()
+        .filter(|model| model.complete)
+        .map(|model| model.catalog_id)
+        .collect();
+    assert!(installed.contains(&"test-vad".to_string()), "{installed:?}");
+    assert!(installed.contains(&"test-asr".to_string()), "{installed:?}");
+
+    // The dependency's bytes arrived before the aggregate requested its own.
+    let paths: Vec<String> = server
+        .requests()
+        .into_iter()
+        .map(|request| request.path)
+        .collect();
+    let vad_at = paths
+        .iter()
+        .position(|path| path.ends_with("/vad.onnx"))
+        .expect("dependency fetch");
+    let asr_at = paths
+        .iter()
+        .position(|path| path.ends_with("/asr.bin"))
+        .expect("aggregate fetch");
+    assert!(
+        vad_at < asr_at,
+        "the aggregate waited for its dependency: {paths:?}"
+    );
+
+    // A model that is already installed starts no dependency operation.
+    let again = start(&manager, &aggregate, "asr-installed");
+    assert_eq!(again.phase, OperationPhase::Installed);
+    assert_eq!(
+        dependency_operations(&manager, "test-vad"),
+        1,
+        "an installed dependency is never reinstalled"
+    );
+}
+
+#[test]
+fn a_failed_dependency_fails_the_aggregate_with_its_id() {
+    let asr = body_of(60_000, 149);
+    let vad = body_of(30_000, 151);
+    let license = b"Apache License 2.0".to_vec();
+    let dependency = catalog_entry("test-vad", "vad.onnx", &vad, &license, &[]);
+    let aggregate = catalog_entry("test-asr", "asr.bin", &asr, &license, &["test-vad"]);
+    let server = Server::start(Action::serve(asr.clone()));
+    routes(
+        &server,
+        &[
+            (weights_path(), asr.clone()),
+            (license_path(), license.clone()),
+        ],
+    );
+    // The dependency is absent at every source.
+    server.route(&dependency_path("vad.onnx"), Action::serve(vad).status(404));
+    let root = TempDir::new().expect("root");
+    let manager = manager_for_catalog(
+        root.path(),
+        dependency_catalog(&aggregate, &dependency),
+        &server,
+        u64::MAX / 2,
+    );
+
+    let started = start(&manager, &aggregate, "asr-missing-dependency");
+    let failed = wait_for(
+        &manager,
+        started.operation_id,
+        |snapshot| snapshot.phase == OperationPhase::Failed,
+        Duration::from_secs(20),
+    );
+    let error = failed.error.expect("classified failure");
+    assert_eq!(error.code, "DEPENDENCY_MISSING");
+    assert_eq!(error.dependency.as_deref(), Some("test-vad"));
+    assert!(!error.retryable);
+    assert!(
+        !server
+            .requests()
+            .iter()
+            .any(|request| request.path.ends_with("/asr.bin")),
+        "the aggregate fetches no member while its dependency is missing"
+    );
+}
+
+#[test]
+fn a_gated_dependency_names_itself_before_the_aggregate_downloads() {
+    let asr = body_of(40_000, 157);
+    let vad = body_of(20_000, 161);
+    let license = b"Apache License 2.0".to_vec();
+    let mut dependency = catalog_entry("test-vad", "vad.onnx", &vad, &license, &[]);
+    // The parent's acceptance can never name the dependency, so the
+    // dependency's own gate is what refuses; the error still points at it.
+    dependency.license.requires_acceptance = true;
+    dependency.validate().expect("synthetic manifest validates");
+    let aggregate = catalog_entry("test-asr", "asr.bin", &asr, &license, &["test-vad"]);
+    let server = Server::start(Action::serve(asr.clone()));
+    let root = TempDir::new().expect("root");
+    let manager = manager_for_catalog(
+        root.path(),
+        dependency_catalog(&aggregate, &dependency),
+        &server,
+        u64::MAX / 2,
+    );
+
+    let error = manager
+        .start_download(DownloadRequest {
+            catalog_id: "test-asr".to_string(),
+            source_id: None,
+            intent_key: "gated-dependency".to_string(),
+            hardware: hardware(),
+            acceptance: None,
+        })
+        .expect_err("the dependency needs its own acceptance");
+    assert_eq!(error.code(), "DEPENDENCY_MISSING");
+    assert_eq!(error.dependency_catalog_id(), Some("test-vad"));
+    assert_eq!(server.request_count(), 0, "no bytes move before the gate");
 }
 
 #[test]

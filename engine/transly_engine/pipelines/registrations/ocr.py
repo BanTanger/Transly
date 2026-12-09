@@ -6,14 +6,15 @@ adapter resolves model assets from the models root the runtime grants through
 ``TRANSLY_MODEL_ASSETS`` and never downloads. A missing required weight raises
 ``CapabilityUnavailable`` so the protocol worker classifies the pause instead of
 fabricating a region or a translation. A missing inference runtime raises
-``DependencyError`` (distinct from a missing model) and propagates as a
-classified engine failure. A detector region that is not a valid normalized
-polygon raises ``InvalidGeometryError``; the handlers re-raise it as
-``DispatchContractError``, the worker's explicit "output violates the frozen
-unit contract" failure, so a bad mask is a classified failure and never a crash
-no one can name. Low confidence and empty recognition keep the
-original image and attach a warning that the stage result returns to the Job;
-they never become an empty success.
+``DependencyError`` (distinct from a missing model); both are re-raised as
+``CapabilityUnavailable`` carrying the missing component name, so a packaging
+defect never reaches the worker as an unclassified ``ENGINE_CRASHED``. A detector
+region that is not a valid normalized polygon raises ``InvalidGeometryError``;
+the handlers re-raise it as ``DispatchContractError``, the worker's explicit
+"output violates the frozen unit contract" failure, so a bad mask is a classified
+failure and never a crash no one can name. Low confidence and empty recognition
+keep the original image and attach a warning that the stage result returns to the
+Job; they never become an empty success.
 
 The synthetic fixture seam is enabled only by the explicit ``--test-fixtures``
 engine argument (see ``transly_engine.ocr.fixtures``); the inherited
@@ -30,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from transly_engine.ocr import (
+    DependencyError,
     DetectorOutput,
     InvalidGeometryError,
     OcrPageResult,
@@ -40,6 +42,7 @@ from transly_engine.ocr import (
 )
 from transly_engine.ocr.fixtures import test_fixtures_dir
 from transly_engine.pipelines.registry import Route
+from transly_engine.protocol.components import component_of
 from transly_engine.protocol.errors import CapabilityUnavailable, DispatchContractError
 
 __all__ = ["ROUTES", "detect_text", "ocr"]
@@ -114,8 +117,8 @@ def detect_text(context: Any) -> Mapping[str, Any]:
         output = run_detect_text(
             image, model_assets=_model_assets(), fixture_path=fixture
         )
-    except MissingModelError as error:
-        raise CapabilityUnavailable(str(error)) from error
+    except (MissingModelError, DependencyError) as error:
+        raise CapabilityUnavailable(str(error), component=component_of(error)) from error
     except InvalidGeometryError as error:
         raise DispatchContractError(str(error)) from error
     _write_result(context, "detect_text", _page_of_detection(output))
@@ -134,8 +137,8 @@ def ocr(context: Any) -> Mapping[str, Any]:
         result: OcrPageResult = run_ocr(
             image, model_assets=_model_assets(), fixture_path=fixture
         )
-    except MissingModelError as error:
-        raise CapabilityUnavailable(str(error)) from error
+    except (MissingModelError, DependencyError) as error:
+        raise CapabilityUnavailable(str(error), component=component_of(error)) from error
     except InvalidGeometryError as error:
         raise DispatchContractError(str(error)) from error
     _write_result(context, "ocr", result.as_dict())

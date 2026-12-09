@@ -5,9 +5,10 @@
 //! `<data_root>/crashes/`, rotating logs at 2 MiB with at most 5 files kept for
 //! 7 days, and retaining at most 10 stack-only crash records for 30 days. The
 //! allow-listed log fields are `timestamp, level, component, code, build_id,
-//! session_id, job_id, generation, duration_ms, byte_count, exit_code`; no
-//! title, body, selection, OCR/ASR intermediate text, prompt, cookie,
-//! Authorization, URL, path or raw third-party exception text is ever written.
+//! session_id, job_id, generation, duration_ms, byte_count, exit_code, stage,
+//! missing_component`; no title, body, selection, OCR/ASR intermediate text,
+//! prompt, cookie, Authorization, URL, path or raw third-party exception text is
+//! ever written.
 //!
 //! stderr (`eprintln!`) stays the developer/`tauri dev` surface. The file sink
 //! is additive: it never duplicates raw stderr text, and it is inert when the
@@ -61,6 +62,12 @@ pub struct LogEvent {
     pub duration_ms: Option<u64>,
     pub byte_count: Option<u64>,
     pub exit_code: Option<i32>,
+    /// The closed `Stage` the entry is about, when it has one.
+    pub stage: Option<&'static str>,
+    /// The absent dependency's stable name (a module, a binary or a model id).
+    /// A path, a URL or an exception sentence is never a component name, so the
+    /// sink drops anything wider than an identifier.
+    pub missing_component: Option<String>,
 }
 
 impl LogEvent {
@@ -170,6 +177,16 @@ impl Diagnostics {
         }
         if let Some(exit_code) = event.exit_code {
             entry.insert("exit_code".to_owned(), exit_code.into());
+        }
+        if let Some(stage) = event.stage {
+            entry.insert("stage".to_owned(), stage.into());
+        }
+        if let Some(component) = event.missing_component {
+            // A component is a module, a binary or a model id. Anything wider
+            // is not one, so it never reaches the file.
+            if is_component_name(&component) {
+                entry.insert("missing_component".to_owned(), component.into());
+            }
         }
         let line = serde_json::Value::Object(entry).to_string();
         self.logs.write_line(&line)
@@ -364,6 +381,18 @@ fn install_panic_hook() {
     }));
 }
 
+/// Whether a name is a dependency a user can install: a Python module, an
+/// external binary or a model id. Only ASCII letters, digits and `._+-`, at
+/// most 64 bytes. A path, a URL or an exception sentence fails this, so the log
+/// cannot carry one under `missing_component`.
+fn is_component_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'+' | b'-'))
+}
+
 fn now_nanos() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -556,6 +585,8 @@ mod tests {
                 duration_ms: Some(15),
                 byte_count: Some(8),
                 exit_code: Some(0),
+                stage: Some("transcribe"),
+                missing_component: Some("ffprobe".to_owned()),
             })
             .expect("log");
         let names = log_files(&root.path().join("logs"));
@@ -577,11 +608,41 @@ mod tests {
                         | "duration_ms"
                         | "byte_count"
                         | "exit_code"
+                        | "stage"
+                        | "missing_component"
                 ),
                 "unexpected log field: {key}"
             );
         }
         assert_eq!(line["code"], "JOB_CANCELLED");
         assert_eq!(line["job_id"], "job-1");
+        assert_eq!(line["stage"], "transcribe");
+        assert_eq!(line["missing_component"], "ffprobe");
+    }
+
+    #[test]
+    fn a_path_or_url_never_reaches_the_log_as_a_component() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut diagnostics = open_diagnostics(root.path(), LogLimits::default());
+        for (name, code) in [
+            ("/opt/homebrew/bin/ffmpeg", "PATH_COMPONENT"),
+            ("https://example.com/ffmpeg", "URL_COMPONENT"),
+        ] {
+            diagnostics
+                .log(LogEvent {
+                    missing_component: Some(name.to_owned()),
+                    ..LogEvent::new("warn", "jobs", code)
+                })
+                .expect("log");
+        }
+        let names = log_files(&root.path().join("logs"));
+        let raw = fs::read_to_string(root.path().join("logs").join(&names[0])).expect("read log");
+        for line in raw.lines() {
+            let entry: serde_json::Value = serde_json::from_str(line).expect("parse log line");
+            assert!(
+                entry.get("missing_component").is_none(),
+                "a non-component value reached the log: {entry}"
+            );
+        }
     }
 }

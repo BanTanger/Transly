@@ -31,6 +31,13 @@ export const contractsSchema: AnySchemaObject =   {
           "code": {
             "$ref": "#/$defs/ErrorCode"
           },
+          "detail": {
+            "description": "Failed-check detail from the boundary that raised the error (a schema fragment, or the missing dependency's component name). Omitted when the failure names nothing more specific than the code.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "message_key": {
             "$ref": "#/$defs/Label"
           },
@@ -1606,6 +1613,7 @@ export const contractsSchema: AnySchemaObject =   {
           "PERMISSION_DENIED",
           "SOURCE_UNAVAILABLE",
           "MODEL_UNAVAILABLE",
+          "DEPENDENCY_MISSING",
           "MODEL_IN_USE",
           "QUEUE_FULL",
           "PROVIDER_DISABLED",
@@ -2750,6 +2758,17 @@ export const contractsSchema: AnySchemaObject =   {
               }
             ]
           },
+          "component": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Label"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The missing component's stable name (a Python module, an external binary, or a model id); ``null`` when the failure names no single component."
+          },
           "segment_id": {
             "anyOf": [
               {
@@ -2763,6 +2782,7 @@ export const contractsSchema: AnySchemaObject =   {
         },
         "required": [
           "asset_id",
+          "component",
           "segment_id"
         ],
         "type": "object"
@@ -5771,6 +5791,17 @@ export const contractsSchema: AnySchemaObject =   {
           "code": {
             "$ref": "#/$defs/TransportCode"
           },
+          "component": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Label"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The missing component's stable name (a Python module, an external binary, or a model id); ``null`` for a pure transport fault."
+          },
           "domain_code": {
             "anyOf": [
               {
@@ -5788,6 +5819,7 @@ export const contractsSchema: AnySchemaObject =   {
         },
         "required": [
           "code",
+          "component",
           "domain_code",
           "retryable"
         ],

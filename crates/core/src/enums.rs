@@ -95,6 +95,7 @@ string_enum!(ErrorCode {
     PermissionDenied => "PERMISSION_DENIED",
     SourceUnavailable => "SOURCE_UNAVAILABLE",
     ModelUnavailable => "MODEL_UNAVAILABLE",
+    DependencyMissing => "DEPENDENCY_MISSING",
     ModelInUse => "MODEL_IN_USE",
     QueueFull => "QUEUE_FULL",
     ProviderDisabled => "PROVIDER_DISABLED",

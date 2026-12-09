@@ -42,6 +42,10 @@ const SAMPLE_MS = 500;
 /** The close handle's minimum hit area (the §22 contract, ≥28 px). */
 const EXIT_MIN_PX = 28;
 
+/** The bar card's height band (§22). The window follows the card inside it. */
+const MIN_HEIGHT_PX = 96;
+const MAX_HEIGHT_PX = 320;
+
 function parseEntry(messageKey: string): number | null {
   const match = /^speech_bar\.srt_parse_failed\.(\d+)$/.exec(messageKey);
   return match === null ? null : Number(match[1]);
@@ -92,6 +96,10 @@ export function mountBarView(context: SpeechMountContext): Unmount {
   const speech = context.speech;
   const settings = context.settings;
   root.textContent = "";
+  // The bar is its own transparent OS window; `speech.css` scopes the painter
+  // to `html[data-window="speech-bar"]` so only the card paints, the same way
+  // the floating ball scopes its window.
+  document.documentElement.dataset["window"] = "speech-bar";
 
   const bar = document.createElement("div");
   bar.className = "speech-bar";
@@ -105,7 +113,29 @@ export function mountBarView(context: SpeechMountContext): Unmount {
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let currentSettings: Settings | null = null;
   /** The last height applied to the window, so the poll never re-sends it. */
-  let applyingGeometry = false;
+  let lastHeight = 0;
+  /** In-flight programmatic geometry writes. The `resized` listener skips the
+   * persistence path while they run, so our own resize is never saved as a
+   * user drag. */
+  let applyingGeometry = 0;
+
+  /** One programmatic geometry write, counted so parallel writes cannot clear
+   * the guard early. */
+  const applyGeometry = (args: {
+    readonly width?: number;
+    readonly height?: number;
+    readonly position?: BarPosition;
+  }): void => {
+    applyingGeometry += 1;
+    void speech
+      .barApplyGeometry(args)
+      .catch(() => {
+        /* the window applies them on the next open if this fails */
+      })
+      .finally(() => {
+        applyingGeometry -= 1;
+      });
+  };
 
   // The drag handle sits above the header so an undecorated bar can still move;
   // Tauri treats `data-tauri-drag-region` as a native drag start.
@@ -366,6 +396,25 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     );
   };
 
+  /**
+   * The card's laid-out height. `scrollHeight` reflects the rendered cue and
+   * whether the loader is showing; jsdom never lays out, so it reports 0 and
+   * the tests model the content with `offsetHeight`.
+   */
+  const contentHeight = (): number => {
+    const scrolled = bar.scrollHeight;
+    return scrolled > 0 ? scrolled : bar.offsetHeight;
+  };
+
+  /** Mirror the measured card onto the window inside the §22 band, only when
+   * the value changed: the 100 ms poll must not re-send the same height. */
+  const syncHeight = (): void => {
+    const desired = Math.min(Math.max(contentHeight(), MIN_HEIGHT_PX), MAX_HEIGHT_PX);
+    if (desired === lastHeight) return;
+    lastHeight = desired;
+    applyGeometry({ height: desired });
+  };
+
   const applyStyle = (value: Settings): void => {
     currentSettings = value;
     const spec = value.desktop.speech_bar;
@@ -374,19 +423,9 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     bar.style.width = `${spec.width_px}px`;
     bar.style.setProperty("--speech-font-scale", String(spec.font_scale));
     bar.dataset.textColor = spec.text_color;
-    applyingGeometry = true;
-    void speech
-      .barApplyGeometry({
-        width: spec.width_px,
-        height: spec.height_px,
-        position: spec.position ?? undefined,
-      })
-      .finally(() => {
-        applyingGeometry = false;
-      })
-      .catch(() => {
-        /* the window applies them on the next open if this fails */
-      });
+    // Width and position are settings; height is the measured card.
+    applyGeometry({ width: spec.width_px, position: spec.position ?? undefined });
+    syncHeight();
   };
 
   const renderCue = (text: string | null): void => {
@@ -401,6 +440,7 @@ export function mountBarView(context: SpeechMountContext): Unmount {
         cueEl.appendChild(row);
       });
     }
+    syncHeight();
   };
 
   const renderStatus = (status: string): void => {
@@ -423,6 +463,7 @@ export function mountBarView(context: SpeechMountContext): Unmount {
       stylePopover.hidden = true;
       sub.textContent = "加载 SRT 文件，或从结果文档挂载";
     }
+    syncHeight();
   };
 
   const refresh = async (): Promise<void> => {
@@ -535,7 +576,29 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     }
   };
 
-  // Load settings, build the persistent style controls and start the poll.
+  /**
+   * Mount the result document the launcher handed to this window. The id is
+   * taken once, so a failed mount keeps the loader instead of retrying on the
+   * next paint; no id (or no read) also keeps the loader.
+   */
+  const mountPendingDocument = async (): Promise<void> => {
+    let documentId: string | null = null;
+    try {
+      documentId = await speech.barTakeMount();
+    } catch {
+      return;
+    }
+    if (disposed || documentId === null) return;
+    try {
+      await speech.importDocument(documentId);
+      await refresh();
+    } catch (error) {
+      report(error);
+    }
+  };
+
+  // Load settings, build the persistent style controls, mount the document the
+  // launcher handed over (if any) and start the poll.
   void (async () => {
     try {
       currentSettings = await settings.get();
@@ -544,6 +607,7 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     } catch {
       /* default style */
     }
+    await mountPendingDocument();
     void refresh();
     poll = setInterval(() => {
       void refresh();
@@ -580,7 +644,7 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     const current = getCurrentWindow();
     void current
       .onResized(() => {
-        if (applyingGeometry) return;
+        if (applyingGeometry > 0) return;
         if (saveTimer !== null) clearTimeout(saveTimer);
         saveTimer = setTimeout(() => {
           void speech.barSavePosition().catch(() => {
@@ -645,5 +709,8 @@ export function mountBarView(context: SpeechMountContext): Unmount {
     dragEl.removeEventListener("pointerdown", startMove);
     head.removeEventListener("pointerdown", startMove);
     root.textContent = "";
+    if (document.documentElement.dataset["window"] === "speech-bar") {
+      delete document.documentElement.dataset["window"];
+    }
   };
 }

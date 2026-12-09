@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { errorText, messageText } from "../../src/app/messages";
+import { dependencyHint, errorText, isModelComponent, messageText } from "../../src/app/messages";
 import { IpcCallError } from "../../src/ipc/envelope";
 
 describe("messageText", () => {
@@ -35,6 +35,58 @@ describe("messageText", () => {
     expect(messageText("error.srt_file_unreadable", "SOURCE_UNAVAILABLE")).toBe(
       "无法读取这个 SRT 文件",
     );
+  });
+});
+
+describe("dependencyHint", () => {
+  it("names both installers for the media binaries the bundle cannot ship", () => {
+    for (const component of ["ffmpeg", "ffprobe"]) {
+      const hint = dependencyHint(component);
+      expect(hint).toContain("brew install ffmpeg");
+      expect(hint).toContain("winget install Gyan.FFmpeg");
+      expect(isModelComponent(component)).toBe(false);
+    }
+  });
+
+  it("says a shipped inference runtime means a broken install that a reinstall repairs", () => {
+    for (const component of ["onnxruntime", "sherpa-onnx", "sherpa_onnx"]) {
+      expect(dependencyHint(component)).toBe(
+        `缺少推理运行时 ${component}。本版本随包提供该运行时，缺失说明安装已损坏，请重新安装应用。`,
+      );
+      expect(isModelComponent(component)).toBe(false);
+    }
+  });
+
+  it("says a runtime this build cannot ship stays unavailable after a reinstall", () => {
+    for (const component of ["ctranslate2", "torch", "transformers"]) {
+      expect(dependencyHint(component)).toBe(
+        `缺少推理运行时 ${component}。本版本未随包提供，重新安装也不会补上；请改用可用的模型或云端服务。`,
+      );
+      expect(isModelComponent(component)).toBe(false);
+    }
+  });
+
+  it("does not promise a reinstall fixes the faster-whisper name the engine emits", () => {
+    expect(dependencyHint("faster-whisper")).toBe(
+      "缺少推理运行时 faster-whisper。本版本未随包提供，重新安装也不会补上；请改用可用的模型或云端服务。",
+    );
+    expect(dependencyHint("faster-whisper")).not.toContain("请重新安装应用");
+    expect(isModelComponent("faster-whisper")).toBe(false);
+  });
+
+  it("does not promise a reinstall fixes the whisper-cli name the engine emits", () => {
+    expect(dependencyHint("whisper-cli")).toBe(
+      "缺少推理运行时 whisper-cli。本版本未随包提供，重新安装也不会补上；请改用可用的模型或云端服务。",
+    );
+    expect(dependencyHint("whisper-cli")).not.toContain("请重新安装应用");
+    expect(isModelComponent("whisper-cli")).toBe(false);
+  });
+
+  it("points a catalog model id at the model manager by name", () => {
+    expect(dependencyHint("silero-vad-onnx")).toBe(
+      "缺少模型权重 silero-vad-onnx。请先在「模型管理」中安装，再重新运行任务。",
+    );
+    expect(isModelComponent("silero-vad-onnx")).toBe(true);
   });
 });
 

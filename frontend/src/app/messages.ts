@@ -14,6 +14,7 @@ const MESSAGE_TEXT: Readonly<Record<string, string>> = {
   "stage.engine_timeout": "引擎响应超时",
   "stage.engine_failed": "引擎执行失败",
   "stage.engine_not_ready": "引擎尚未就绪",
+  "stage.dependency_missing": "缺少运行依赖",
   "stage.translation_failed": "翻译失败",
   "stage.translation_missing": "翻译结果缺失",
   "stage.invalid_output": "引擎返回了无效结果",
@@ -116,6 +117,63 @@ export function messageText(messageKey: string, code: string): string {
   // engine key does not tell the user what to do.
   if (code === "MODEL_UNAVAILABLE") return "模型不可用，请在设置中安装模型";
   return messageKey === "" ? code : messageKey;
+}
+
+/** Media binaries the package audit forbids: the user installs them. */
+const EXTERNAL_BINARIES: ReadonlySet<string> = new Set(["ffmpeg", "ffprobe"]);
+
+/**
+ * Inference runtimes the bundle ships. Their absence means the install is
+ * damaged, so a reinstall is the correct repair.
+ */
+const SHIPPED_RUNTIMES: ReadonlySet<string> = new Set([
+  "onnxruntime",
+  "sherpa-onnx",
+  "sherpa_onnx",
+]);
+
+/**
+ * Runtime packages and binaries this build cannot ship (#71): the model
+ * variants that need them are not offered, and no reinstall adds them.
+ */
+const UNSHIPPED_RUNTIMES: ReadonlySet<string> = new Set([
+  "ctranslate2",
+  "torch",
+  "transformers",
+  "faster-whisper",
+  "whisper-cli",
+]);
+
+/**
+ * Install guidance for a stage's missing dependency.
+ *
+ * The release bundle ships no media binary: the package audit rejects FFmpeg
+ * and GPL media libraries, so the absent `ffprobe`/`ffmpeg` is an install the
+ * user performs. The hint names both installers rather than assuming the host
+ * OS. A runtime the bundle ships is a broken install and a reinstall repairs
+ * it; a runtime it cannot ship is unavailable in this build and a reinstall
+ * cannot add it. Only a model id gets the model-manager path.
+ */
+export function dependencyHint(component: string): string {
+  if (EXTERNAL_BINARIES.has(component)) {
+    return "缺少 FFmpeg（含 ffprobe）。macOS 可运行 brew install ffmpeg，Windows 可运行 winget install Gyan.FFmpeg，安装后重新运行任务。";
+  }
+  if (SHIPPED_RUNTIMES.has(component)) {
+    return `缺少推理运行时 ${component}。本版本随包提供该运行时，缺失说明安装已损坏，请重新安装应用。`;
+  }
+  if (UNSHIPPED_RUNTIMES.has(component)) {
+    return `缺少推理运行时 ${component}。本版本未随包提供，重新安装也不会补上；请改用可用的模型或云端服务。`;
+  }
+  return `缺少模型权重 ${component}。请先在「模型管理」中安装，再重新运行任务。`;
+}
+
+/** Whether a dependency component names a model the model manager installs. */
+export function isModelComponent(component: string): boolean {
+  return (
+    !EXTERNAL_BINARIES.has(component) &&
+    !SHIPPED_RUNTIMES.has(component) &&
+    !UNSHIPPED_RUNTIMES.has(component)
+  );
 }
 
 /** Display copy for a rejected IPC call, with a view-owned fallback. */

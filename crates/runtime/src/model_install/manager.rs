@@ -208,6 +208,10 @@ struct DownloadJob {
     manifest: Manifest,
     source_id: Option<String>,
     acceptance: Option<LicenseAcceptanceRecord>,
+    /// Dependency operations that must reach `Installed` before this job
+    /// fetches any member. A dependency that was already completely installed
+    /// contributes no id.
+    prerequisites: Vec<Uuid>,
 }
 
 enum WorkerOutcome {
@@ -379,6 +383,89 @@ impl ModelManager {
             }
         }
 
+        let prerequisites = self.start_prerequisites(&manifest, Some(&request.hardware))?;
+        self.begin_download(
+            manifest,
+            request.source_id,
+            request.intent_key,
+            request.acceptance,
+            prerequisites,
+        )
+    }
+
+    /// Starts one operation per dependency that is not completely installed and
+    /// returns the ids this job waits on: its direct dependencies' operations.
+    ///
+    /// The intent key is `dependency:<catalog id>`, so a repeated
+    /// `models_download` adopts a running dependency instead of restarting it.
+    /// Dependencies install with no license acceptance of their own; a gate
+    /// that still refuses is reported against the dependency's id.
+    fn start_prerequisites(
+        &self,
+        manifest: &Manifest,
+        hardware: Option<&HardwareSnapshot>,
+    ) -> Result<Vec<Uuid>, ModelError> {
+        let mut started: BTreeMap<String, Uuid> = BTreeMap::new();
+        for dependency in self.inner.catalog.resolve_dependencies(&manifest.id)? {
+            if self.installed_complete(&dependency.aggregate_sha256)? {
+                continue;
+            }
+            let intent_key = format!("dependency:{}", dependency.id);
+            let operation_id = match self.inner.registry.find_active_intent(&intent_key) {
+                Some(snapshot) => snapshot.operation_id,
+                None => {
+                    if let Some(hardware) = hardware {
+                        admit(dependency, &self.inner.catalog, hardware, None).map_err(
+                            |error| ModelError::DependencyMissing {
+                                catalog_id: dependency.id.clone(),
+                                reason: error.to_string(),
+                            },
+                        )?;
+                    }
+                    let prerequisites = dependency
+                        .dependencies
+                        .iter()
+                        .filter_map(|id| started.get(id).copied())
+                        .collect();
+                    self.begin_download(
+                        dependency.clone(),
+                        None,
+                        intent_key,
+                        None,
+                        prerequisites,
+                    )
+                    .map_err(|error| ModelError::DependencyMissing {
+                        catalog_id: dependency.id.clone(),
+                        reason: error.to_string(),
+                    })?
+                    .operation_id
+                }
+            };
+            started.insert(dependency.id.clone(), operation_id);
+        }
+        Ok(manifest
+            .dependencies
+            .iter()
+            .filter_map(|id| started.get(id).copied())
+            .collect())
+    }
+
+    /// Registers, reserves and starts one download operation. Admission belongs
+    /// to the caller: the aggregate runs it in `start_download`, and a resumed
+    /// operation was already admitted when it started.
+    fn begin_download(
+        &self,
+        manifest: Manifest,
+        source_id: Option<String>,
+        intent_key: String,
+        acceptance: Option<LicenseAcceptanceRecord>,
+        prerequisites: Vec<Uuid>,
+    ) -> Result<OperationSnapshot, ModelError> {
+        let detail = if prerequisites.is_empty() {
+            "downloading"
+        } else {
+            "prerequisites"
+        };
         let operation_id = Uuid::now_v7();
         self.inner.space.reserve(operation_id, manifest.size_bytes, 0)?;
         let lock = match self.inner.acquire_lock(&format!("operation-{operation_id}")) {
@@ -402,7 +489,7 @@ impl ModelManager {
             catalog_id: Some(manifest.id.clone()),
             manifest_id: Some(manifest.id.clone()),
             model_asset_id: None,
-            intent_key: Some(request.intent_key.clone()),
+            intent_key: Some(intent_key.clone()),
             phase: OperationPhase::Queued,
             ui_state: UiState::Downloading,
             seq: 0,
@@ -419,7 +506,7 @@ impl ModelManager {
             updated_at: now,
         };
         self.inner.registry.register(snapshot, control);
-        if let Some(acceptance) = request.acceptance.clone() {
+        if let Some(acceptance) = acceptance.clone() {
             if let Ok(mut acceptances) = self.inner.acceptances.lock() {
                 acceptances.insert(operation_id, acceptance.clone());
             }
@@ -429,8 +516,9 @@ impl ModelManager {
                 operation_id,
                 DownloadJob {
                     manifest,
-                    source_id: request.source_id,
-                    acceptance: request.acceptance,
+                    source_id,
+                    acceptance,
+                    prerequisites,
                 },
             );
         }
@@ -446,7 +534,7 @@ impl ModelManager {
             operation_id,
             OperationPhase::Downloading,
             false,
-            Some("downloading"),
+            Some(detail),
         );
         self.inner
             .registry
@@ -720,10 +808,15 @@ impl ModelManager {
                 acceptances.insert(operation_id, acceptance);
             }
         }
+        // A resumed aggregate still owes its dependencies: adopt whatever is
+        // already running or installed, and start what is missing. No
+        // admission runs here, exactly as for the resumed operation itself.
+        let prerequisites = self.start_prerequisites(&manifest, None)?;
         Ok(DownloadJob {
             manifest,
             source_id: None,
             acceptance,
+            prerequisites,
         })
     }
 
@@ -766,6 +859,13 @@ impl ModelManager {
             }
         }
         Ok(None)
+    }
+
+    /// Whether this exact aggregate already has a complete receipt on disk.
+    fn installed_complete(&self, aggregate: &Digest) -> Result<bool, ModelError> {
+        Ok(self
+            .find_installed(aggregate)?
+            .is_some_and(|model| model.complete))
     }
 
     fn completed_existing(
@@ -1556,6 +1656,53 @@ fn run_download(inner: Arc<ManagerInner>, operation_id: Uuid) {
     }
 }
 
+/// Holds the aggregate until every prerequisite operation reaches `Installed`.
+///
+/// There is no wall-clock cap: a paused dependency is a state the user resumes,
+/// and cancelling the aggregate leaves this loop. A prerequisite that fails or
+/// is cancelled fails the aggregate, naming the catalog id.
+fn wait_for_prerequisites(
+    inner: &ManagerInner,
+    operation_id: Uuid,
+    job: &DownloadJob,
+    workspace: &InstallWorkspace,
+    control: &Arc<OperationControl>,
+) -> Result<Option<WorkerOutcome>, ModelError> {
+    for &prerequisite in &job.prerequisites {
+        loop {
+            if control.is_cancelled() || control.is_paused() {
+                return stop_verification(inner, workspace, operation_id, control).map(Some);
+            }
+            match inner.registry.phase(prerequisite) {
+                Some(OperationPhase::Installed) => break,
+                Some(OperationPhase::Failed) | Some(OperationPhase::Cancelled) => {
+                    return Err(ModelError::DependencyMissing {
+                        catalog_id: dependency_name(inner, prerequisite),
+                        reason: "the dependency install did not complete".to_string(),
+                    });
+                }
+                Some(_) => {}
+                None => {
+                    return Err(ModelError::DependencyMissing {
+                        catalog_id: dependency_name(inner, prerequisite),
+                        reason: "the dependency operation is no longer known".to_string(),
+                    });
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    Ok(None)
+}
+
+fn dependency_name(inner: &ManagerInner, operation_id: Uuid) -> String {
+    inner
+        .registry
+        .snapshot(operation_id)
+        .and_then(|snapshot| snapshot.catalog_id)
+        .unwrap_or_else(|| operation_id.to_string())
+}
+
 fn download_worker(
     inner: &ManagerInner,
     operation_id: Uuid,
@@ -1567,6 +1714,11 @@ fn download_worker(
         .ok_or(ModelError::OperationNotFound(operation_id))?;
     let workspace = open_workspace(inner, operation_id, job)?;
     let resume = workspace.reconcile_resume()?;
+    if let Some(outcome) =
+        wait_for_prerequisites(inner, operation_id, job, &workspace, &control)?
+    {
+        return Ok(outcome);
+    }
     inner.registry.set_phase(
         operation_id,
         OperationPhase::Downloading,
@@ -1784,18 +1936,18 @@ fn download_members(
     );
     let mirror = inner.network.mirror_base_url.as_deref();
     let mut sources: Vec<Vec<SourceCandidate>> = Vec::with_capacity(manifest.files.len());
-    for member in &manifest.files {
+    // A member counts as done only when its final file verifies. A `.part` that
+    // reached its full length while pausing is not installed: it still needs
+    // the rename, and skipping it would leave verification to hash a missing
+    // file.
+    let mut installed: Vec<bool> = Vec::with_capacity(manifest.files.len());
+    for (index, member) in manifest.files.iter().enumerate() {
         let candidates = source_candidates(member, job.source_id.as_deref(), mirror)?;
-        if workspace.member_is_verified(member)? {
-            shared.mark_complete_without_etag(
-                manifest
-                    .files
-                    .iter()
-                    .position(|candidate| candidate.path == member.path)
-                    .unwrap_or(0),
-                member,
-            )?;
+        let verified = workspace.member_is_verified(member)?;
+        if verified {
+            shared.mark_complete_without_etag(index, member)?;
         }
+        installed.push(verified);
         sources.push(candidates);
     }
     let next = AtomicUsize::new(0);
@@ -1819,7 +1971,7 @@ fn download_members(
                     return;
                 }
                 let member = &manifest.files[index];
-                if shared.member_received(index) == member.size_bytes {
+                if installed[index] {
                     continue;
                 }
                 let Some(_slot) = inner.slots.acquire(control.as_ref()) else {
@@ -2052,14 +2204,6 @@ impl SharedDownload {
             .files
             .get(index)
             .cloned()
-    }
-
-    fn member_received(&self, index: usize) -> u64 {
-        self.state
-            .lock()
-            .ok()
-            .and_then(|state| state.resume.files.get(index).map(|member| member.received_bytes))
-            .unwrap_or(0)
     }
 
     fn aborted(&self) -> bool {

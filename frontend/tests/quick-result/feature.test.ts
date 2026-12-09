@@ -168,6 +168,48 @@ describe("quick-result feature", () => {
     unmount();
   });
 
+  it("keeps the frozen terminal duration after the document hydrates", async () => {
+    const createdAt = "2026-12-04T00:00:00.000Z";
+    const updatedAt = "2026-12-04T00:01:30.000Z";
+    const { transport, root, unmount } = mount((t) => {
+      t.on("desktop_quick_result_status", () => ok(snapshot()));
+      t.on("desktop_subscribe", () =>
+        ok({ subscription_id: "sub-1", snapshot: runningJob, event_seq: runningJob.event_seq }),
+      );
+      t.on("desktop_ack", () => ok(null));
+      t.on("get_job", () =>
+        ok(
+          makeJobSummary({
+            id: JOB_ID,
+            state: "succeeded",
+            document_id: DOCUMENT_ID,
+            stage: "cleanup",
+            created_at: createdAt,
+            updated_at: updatedAt,
+            progress: { completed: 1, total: 1, unit: "segment" },
+          }),
+        ),
+      );
+      scriptReadHandlers(t);
+    });
+
+    await settle();
+    transport.latestChannel.emit(
+      makeJobEvent({ state: "succeeded", stage: "cleanup", event_seq: 12 }),
+    );
+
+    // Hydration finishes when the canonical translation is on screen; the
+    // snapshot's terminal timestamps must still drive a frozen 00:90 total.
+    await expect
+      .poll(() => query<HTMLElement>(root, '[data-testid="quick-result-translation"]').textContent)
+      .toContain("今天天气晴朗。");
+    expect(query<HTMLElement>(root, '[data-testid="quick-result-progress"]').hidden).toBe(false);
+    expect(query<HTMLElement>(root, '[data-testid="quick-result-elapsed"]').textContent).toBe(
+      "已用 01:30",
+    );
+    unmount();
+  });
+
   it("hydrates a keyword-blocked document with the rendered count and original text", async () => {
     const { transport, root, unmount } = mount((t) => {
       t.on("desktop_quick_result_status", () => ok(snapshot()));
@@ -339,6 +381,39 @@ describe("quick-result feature", () => {
     expect(query<HTMLElement>(root, '[data-testid="quick-result"]').dataset["phase"]).toBe(
       "failed",
     );
+    unmount();
+  });
+
+  it("renders the missing-component remedy for a direct OCR dependency failure", async () => {
+    const { root, unmount } = mount((t) => {
+      t.on("desktop_quick_result_status", () =>
+        ok(
+          snapshot({
+            phase: "failed",
+            trigger: "screenshot",
+            text: undefined,
+            asset_id: ASSET_ID,
+            job_id: undefined,
+            error: {
+              code: "DEPENDENCY_MISSING",
+              message_key: "stage.dependency_missing",
+              retryable: false,
+              detail: "onnxruntime",
+            },
+          }),
+        ),
+      );
+    });
+
+    await settle();
+    const error = query<HTMLElement>(root, '[data-testid="quick-result-error"]');
+    expect(error.textContent).toContain("缺少推理运行时 onnxruntime");
+    expect(error.textContent).toContain("安装已损坏");
+    expect(error.textContent).not.toContain("stage.dependency_missing");
+    const remedy = query<HTMLElement>(root, '[data-testid="quick-result-remedy"]');
+    expect(remedy.textContent).toBe("安装后重新运行");
+    expect(remedy.dataset["settings"]).toBe("false");
+    expect(query<HTMLImageElement>(root, '[data-testid="quick-result-image"]').hidden).toBe(false);
     unmount();
   });
 

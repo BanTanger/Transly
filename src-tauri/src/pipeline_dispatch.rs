@@ -279,6 +279,7 @@ fn dispatch_translate(
                     message_key: "stage.local_runtime_missing",
                     retryable: false,
                     domain_code: None,
+                    component: None,
                 })
             }
         },
@@ -502,30 +503,35 @@ fn failure(error: PipelineDispatchError) -> StageFailure {
             message_key: "pipeline.registry_invalid",
             retryable: false,
             domain_code: None,
+            component: None,
         },
         PipelineDispatchError::NotImplemented(_) => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "pipeline.not_implemented",
             retryable: false,
             domain_code: None,
+            component: None,
         },
         PipelineDispatchError::RegistryInvalid => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "pipeline.registry_invalid",
             retryable: false,
             domain_code: None,
+            component: None,
         },
         PipelineDispatchError::Busy => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "pipeline.busy",
             retryable: true,
             domain_code: None,
+            component: None,
         },
         PipelineDispatchError::Closed => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "pipeline.closed",
             retryable: false,
             domain_code: None,
+            component: None,
         },
         PipelineDispatchError::Engine(error) => engine_failure(error),
         PipelineDispatchError::Llm(error) => translation_failure(error),
@@ -534,24 +540,28 @@ fn failure(error: PipelineDispatchError) -> StageFailure {
             message_key: "stage.invalid_output",
             retryable: false,
             domain_code: None,
+            component: None,
         },
         PipelineDispatchError::PageManifest(_) => StageFailure {
             code: ErrorCode::SourceUnavailable,
             message_key: "stage.page_manifest_unavailable",
             retryable: false,
             domain_code: None,
+            component: None,
         },
         PipelineDispatchError::WebManifest(_) => StageFailure {
             code: ErrorCode::SourceUnavailable,
             message_key: "stage.web_manifest_unavailable",
             retryable: false,
             domain_code: None,
+            component: None,
         },
         PipelineDispatchError::PdfManifest(_) => StageFailure {
             code: ErrorCode::SourceUnavailable,
             message_key: "stage.pdf_manifest_unavailable",
             retryable: false,
             domain_code: None,
+            component: None,
         },
     }
 }
@@ -559,7 +569,7 @@ fn failure(error: PipelineDispatchError) -> StageFailure {
 /// The coarse `ErrorCode` a closed domain rejection maps to. `domain_code`
 /// already names the precise reason; this only stops every domain failure from
 /// collapsing into `MODEL_UNAVAILABLE`. Genuine model absence stays the
-/// `EngineNotReady` transport case (no domain code).
+/// component-less `EngineError::NotReady` case (no domain code).
 fn domain_error_code(code: DomainCode) -> ErrorCode {
     match code {
         DomainCode::VideoLink(code) => video_link_error_code(code),
@@ -618,11 +628,23 @@ fn web_link_message_key(code: WebLinkError) -> &'static str {
 fn engine_failure(error: EngineError) -> StageFailure {
     match error {
         EngineError::Cancelled => cancelled(),
-        EngineError::NotReady => StageFailure {
+        EngineError::NotReady {
+            component: Some(component),
+        } => StageFailure {
+            // A named missing dependency is deterministic: reinstalling fixes
+            // it, so the UI must offer the install action, never a stage retry.
+            code: ErrorCode::DependencyMissing,
+            message_key: "stage.dependency_missing",
+            retryable: false,
+            domain_code: None,
+            component: Some(component),
+        },
+        EngineError::NotReady { component: None } => StageFailure {
             code: ErrorCode::ModelUnavailable,
             message_key: "stage.engine_not_ready",
             retryable: true,
             domain_code: None,
+            component: None,
         },
         EngineError::InvalidRequest(_) | EngineError::InvalidFrame(_) => {
             invalid_argument("stage.invalid_request")
@@ -637,12 +659,14 @@ fn engine_failure(error: EngineError) -> StageFailure {
                 message_key: domain_message_key(domain),
                 retryable,
                 domain_code: Some(domain),
+                component: None,
             },
             None => StageFailure {
                 code: transport_job_error(code).unwrap_or(ErrorCode::InternalError),
                 message_key: "stage.engine_transport",
                 retryable,
                 domain_code: None,
+                component: None,
             },
         },
         EngineError::StaleGeneration => cancelled(),
@@ -651,12 +675,14 @@ fn engine_failure(error: EngineError) -> StageFailure {
             message_key: "stage.engine_timeout",
             retryable: false,
             domain_code: None,
+            component: None,
         },
         _ => StageFailure {
             code: ErrorCode::InternalError,
             message_key: "stage.engine_failed",
             retryable: false,
             domain_code: None,
+            component: None,
         },
     }
 }
@@ -670,6 +696,7 @@ fn translation_failure(error: LlmError) -> StageFailure {
         message_key: "stage.translation_failed",
         retryable: !matches!(error.failure_class(), FailureClass::Deterministic),
         domain_code: None,
+        component: None,
     }
 }
 
@@ -679,6 +706,7 @@ fn cancelled() -> StageFailure {
         message_key: "stage.cancelled",
         retryable: false,
         domain_code: None,
+        component: None,
     }
 }
 
@@ -688,6 +716,7 @@ fn invalid_argument(message_key: &'static str) -> StageFailure {
         message_key,
         retryable: false,
         domain_code: None,
+        component: None,
     }
 }
 
@@ -749,10 +778,26 @@ mod web_domain_tests {
     fn a_bare_engine_not_ready_still_reads_as_model_unavailable() {
         // The protocol layer collapses a domain-less ENGINE_NOT_READY to this
         // variant; only a classified code takes the transport branch.
-        let failure = engine_failure(EngineError::NotReady);
+        let failure = engine_failure(EngineError::NotReady { component: None });
         assert_eq!(failure.code, ErrorCode::ModelUnavailable);
         assert_eq!(failure.message_key, "stage.engine_not_ready");
         assert!(failure.retryable);
         assert_eq!(failure.domain_code, None);
+        assert_eq!(failure.component, None);
+    }
+
+    #[test]
+    fn a_named_missing_dependency_is_deterministic_and_not_retryable() {
+        // A missing install is not transient: resetting the stage can never
+        // fix it, so the UI must not offer 「从失败阶段重试」.
+        let component = transly_core::Label::try_from("onnxruntime".to_owned()).expect("label");
+        let failure = engine_failure(EngineError::NotReady {
+            component: Some(component.clone()),
+        });
+        assert_eq!(failure.code, ErrorCode::DependencyMissing);
+        assert_eq!(failure.message_key, "stage.dependency_missing");
+        assert!(!failure.retryable);
+        assert_eq!(failure.domain_code, None);
+        assert_eq!(failure.component, Some(component));
     }
 }
