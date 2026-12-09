@@ -243,6 +243,56 @@ describe("quick-result component", () => {
     }
   });
 
+  it("keeps the frozen elapsed total for a succeeded and a cancelled Job", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      vi.setSystemTime(new Date(CREATED_AT));
+      const { handle, query } = harness();
+      const running = emptyView().progress;
+      if (running === null) throw new Error("fixture progress is missing");
+      const line = query<HTMLElement>('[data-testid="quick-result-progress"]');
+      const summary = line.firstElementChild;
+      const elapsed = query<HTMLElement>('[data-testid="quick-result-elapsed"]');
+
+      handle.update(
+        emptyView({
+          phase: "succeeded",
+          canCancel: false,
+          progress: {
+            ...running,
+            state: "succeeded",
+            updatedAt: new Date(Date.parse(CREATED_AT) + 90_000).toISOString(),
+          },
+        }),
+      );
+      // The state text and count leave, the total stays at updated - created.
+      expect(line.hidden).toBe(false);
+      expect(summary?.textContent).toBe("");
+      expect(elapsed.textContent).toBe("已用 01:30");
+      vi.advanceTimersByTime(30_000);
+      expect(elapsed.textContent).toBe("已用 01:30");
+
+      handle.update(
+        emptyView({
+          phase: "cancelled",
+          cancelled: true,
+          canCancel: false,
+          progress: {
+            ...running,
+            state: "cancelled",
+            updatedAt: new Date(Date.parse(CREATED_AT) + 7_000).toISOString(),
+          },
+        }),
+      );
+      expect(elapsed.textContent).toBe("已用 00:07");
+      vi.advanceTimersByTime(10_000);
+      expect(elapsed.textContent).toBe("已用 00:07");
+      handle.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("maps permission and engine failures to a settings remedy", () => {
     expect(
       remedyFor({

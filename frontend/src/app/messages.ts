@@ -119,36 +119,44 @@ export function messageText(messageKey: string, code: string): string {
   return messageKey === "" ? code : messageKey;
 }
 
+/** Media binaries the package audit forbids: the user installs them. */
+const EXTERNAL_BINARIES: ReadonlySet<string> = new Set(["ffmpeg", "ffprobe"]);
+
+/** Inference runtimes shipped with the engine: not model weights, not installable. */
+const RUNTIME_COMPONENTS: ReadonlySet<string> = new Set([
+  "onnxruntime",
+  "sherpa-onnx",
+  "sherpa_onnx",
+  "ctranslate2",
+  "torch",
+  "transformers",
+  "faster-whisper",
+  "whisper-cli",
+]);
+
 /**
  * Install guidance for a stage's missing dependency.
  *
  * The release bundle ships no media binary: the package audit rejects FFmpeg
  * and GPL media libraries, so the absent `ffprobe`/`ffmpeg` is an install the
  * user performs. The hint names both installers rather than assuming the host
- * OS. A component that names a model id is installed from the launcher's model
- * manager; the engine's inference runtimes are not installable at all.
+ * OS. An inference runtime ships inside the app, so its absence means a broken
+ * install, and `torch`/`transformers`/`sherpa-onnx` are not model weights the
+ * model manager can install. Only a model id gets the model-manager path.
  */
 export function dependencyHint(component: string): string {
-  if (component === "ffmpeg" || component === "ffprobe") {
+  if (EXTERNAL_BINARIES.has(component)) {
     return "缺少 FFmpeg（含 ffprobe）。macOS 可运行 brew install ffmpeg，Windows 可运行 winget install Gyan.FFmpeg，安装后重新运行任务。";
   }
-  if (!isModelComponent(component)) {
-    return `缺少运行组件 ${component}。本版本没有随包提供，这一阶段暂时无法运行。`;
+  if (RUNTIME_COMPONENTS.has(component)) {
+    return `缺少推理运行时 ${component}。本版本未随包提供，请重新安装应用。`;
   }
   return `缺少模型权重 ${component}。请先在「模型管理」中安装，再重新运行任务。`;
 }
 
-/** Binaries and inference runtimes the release bundle does not ship. */
-const UNSHIPPED_COMPONENTS: ReadonlySet<string> = new Set([
-  "ffmpeg",
-  "ffprobe",
-  "whisper-cli",
-  "faster-whisper",
-]);
-
 /** Whether a dependency component names a model the model manager installs. */
 export function isModelComponent(component: string): boolean {
-  return !UNSHIPPED_COMPONENTS.has(component);
+  return !EXTERNAL_BINARIES.has(component) && !RUNTIME_COMPONENTS.has(component);
 }
 
 /** Display copy for a rejected IPC call, with a view-owned fallback. */

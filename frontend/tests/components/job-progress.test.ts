@@ -6,7 +6,7 @@ import {
   formatProgress,
   pipelineStep,
   stepLabel,
-} from "../../src/app/job-progress";
+} from "../../src/components/job-progress";
 
 const CREATED_AT = "2026-12-04T00:00:00.000Z";
 

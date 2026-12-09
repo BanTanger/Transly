@@ -691,6 +691,30 @@ describe("launcher surface", () => {
     unmount();
   });
 
+  it("names a missing inference runtime without offering the model manager", async () => {
+    const openPreferences = vi.fn(async () => {});
+    const { detail, unmount } = await mountFailedJobDetail(
+      jobError({
+        code: "DEPENDENCY_MISSING",
+        details: { asset_id: null, component: "onnxruntime", segment_id: null },
+        message_key: "stage.dependency_missing",
+      }),
+      { openPreferences },
+    );
+
+    // The runtime ships inside the app, so no install in the model manager can
+    // create it: the copy names a reinstall and the card offers no action that
+    // could not work.
+    expect(detail.textContent).toContain("缺少推理运行时 onnxruntime");
+    expect(detail.textContent).toContain("重新安装应用");
+    expect(detail.textContent).not.toContain("模型权重");
+    expect(detail.textContent).not.toContain("模型管理");
+    expect(detail.querySelector('[data-testid="job-error-open-models"]')).toBeNull();
+    expect(detail.querySelector('[data-testid="job-error-resume"]')).toBeNull();
+
+    unmount();
+  });
+
   it("opens the model manager for a missing model component", async () => {
     const openPreferences = vi.fn(async () => {});
     const { detail, unmount } = await mountFailedJobDetail(

@@ -482,7 +482,7 @@ fn run_video_asr_stage(
         Ok(UnitOutput::Asr(output)) => Ok(output),
         Ok(_) => Err(JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
             .at_stage(stage)),
-        Err(failure) => Err(job_failure_from_stage(failure).at_stage(stage)),
+        Err(failure) => Err(job_failure_from_stage(failure, stage)),
     }
 }
 
@@ -750,7 +750,7 @@ fn run_video_stage(
     };
     match host.dispatcher.dispatch(call) {
         Ok(_) => Ok(()),
-        Err(failure) => Err(job_failure_from_stage(failure).at_stage(stage)),
+        Err(failure) => Err(job_failure_from_stage(failure, stage)),
     }
 }
 
@@ -978,8 +978,7 @@ fn dispatch_speech_asr(
             false,
         )
         .at_stage(stage)),
-        Err(failure) => Err(JobFailure::new(failure.code, failure.message_key, failure.retryable)
-            .at_stage(stage)),
+        Err(failure) => Err(job_failure_from_stage(failure, stage)),
     }
 }
 
@@ -1115,7 +1114,7 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
             .at_stage(Stage::Segment))
         }
         Err(failure) => {
-            return Err(job_failure_from_stage(failure).at_stage(Stage::Segment))
+            return Err(job_failure_from_stage(failure, Stage::Segment))
         }
     };
 
@@ -1306,7 +1305,7 @@ fn run_web_stage(
             false,
         )
         .at_stage(stage)),
-        Err(failure) => Err(job_failure_from_stage(failure).at_stage(stage)),
+        Err(failure) => Err(job_failure_from_stage(failure, stage)),
     }
 }
 
@@ -1532,7 +1531,7 @@ fn run_page_ocr(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
                 .at_stage(stage))
             }
             Err(failure) => {
-                return Err(job_failure_from_stage(failure).at_stage(stage));
+                return Err(job_failure_from_stage(failure, stage));
             }
         }
         job.stage = stage;
@@ -2304,8 +2303,7 @@ fn run_render_pages(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
             .at_stage(Stage::RenderPages))
         }
         Err(failure) => {
-            return Err(JobFailure::new(failure.code, failure.message_key, failure.retryable)
-                .at_stage(Stage::RenderPages))
+            return Err(job_failure_from_stage(failure, Stage::RenderPages))
         }
     }
 
@@ -2655,7 +2653,7 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
                 .at_stage(Stage::Translate))
             }
             Err(failure) => {
-                return Err(job_failure_from_stage(failure).at_stage(Stage::Translate))
+                return Err(job_failure_from_stage(failure, Stage::Translate))
             }
         };
         persist_translations(host, job, &profile, &document, chunk, output)?;
@@ -3163,11 +3161,15 @@ fn log_missing_component(job_id: &Id, failure: &JobFailure) {
     crate::logging::log_event(event);
 }
 
-/// Convert a dispatcher `StageFailure` into the job-layer failure, keeping any
-/// video-link domain code and missing-dependency component so `Job.error` names
-/// the exact rule and the absent install.
-fn job_failure_from_stage(failure: crate::jobs::dispatch::StageFailure) -> JobFailure {
-    let mut job = JobFailure::new(failure.code, failure.message_key, failure.retryable);
+/// Convert a dispatcher `StageFailure` into the job-layer failure on the stage it
+/// failed, keeping any video-link domain code and missing-dependency component so
+/// `Job.error` names the exact rule and the absent install.
+fn job_failure_from_stage(
+    failure: crate::jobs::dispatch::StageFailure,
+    stage: Stage,
+) -> JobFailure {
+    let mut job =
+        JobFailure::new(failure.code, failure.message_key, failure.retryable).at_stage(stage);
     if let Some(code) = failure.domain_code {
         job = job.domain_code(code);
     }
@@ -3466,7 +3468,7 @@ mod tests {
             "error.local_inference_failed",
         )
         .domain_code(VideoLinkError::RegionRestricted);
-        let job = job_failure_from_stage(failure).at_stage(Stage::ProbeMedia);
+        let job = job_failure_from_stage(failure, Stage::ProbeMedia);
         let error = job_error(&job);
         assert_eq!(error.domain, Some(ErrorDomain::VideoLink));
         assert_eq!(
@@ -3483,7 +3485,7 @@ mod tests {
     fn a_web_url_rejection_keeps_its_web_domain_code_in_job_error() {
         let failure = StageFailure::new(ErrorCode::InvalidArgument, "stage.web_query_not_durable")
             .domain_code(transly_core::WebLinkError::QueryNotDurable);
-        let job = job_failure_from_stage(failure).at_stage(Stage::ResolveLink);
+        let job = job_failure_from_stage(failure, Stage::ResolveLink);
         let error = job_error(&job);
         assert_eq!(error.domain, Some(ErrorDomain::WebLink));
         assert_eq!(
@@ -3498,7 +3500,7 @@ mod tests {
     #[test]
     fn a_stage_failure_without_a_domain_code_stays_unqualified() {
         let failure = StageFailure::new(ErrorCode::InternalError, "stage.engine_failed");
-        let job = job_failure_from_stage(failure);
+        let job = job_failure_from_stage(failure, Stage::Segment);
         let error = job_error(&job);
         assert_eq!(error.domain, None);
         assert_eq!(error.domain_code, None);
@@ -3510,7 +3512,7 @@ mod tests {
         let component = label("onnxruntime");
         let failure = StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
             .missing_component(component.clone());
-        let job = job_failure_from_stage(failure).at_stage(Stage::Segment);
+        let job = job_failure_from_stage(failure, Stage::Segment);
         let error = job_error(&job);
         assert_eq!(error.code, ErrorCode::DependencyMissing);
         assert_eq!(error.message_key.as_str(), "stage.dependency_missing");
@@ -3539,15 +3541,20 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_dependency_writes_one_named_diagnostic_entry() {
+    fn an_asr_stage_failure_keeps_its_missing_component_and_writes_one_log_entry() {
         let root = tempfile::tempdir().expect("tempdir");
         crate::logging::install(Some(root.path()), "test-build");
         let job_id = Id::try_from("00000000-0000-7000-8000-000000000070".to_owned())
             .expect("job id");
-        let dependency =
-            JobFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing", false)
-                .missing_component(label("ffprobe"))
-                .at_stage(Stage::Transcribe);
+        // The exact mapping `dispatch_speech_asr` performs on a real audio Job.
+        let failure = StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
+            .missing_component(label("ffprobe"));
+        let dependency = job_failure_from_stage(failure, Stage::Transcribe);
+        let error = job_error(&dependency);
+        assert_eq!(error.code, ErrorCode::DependencyMissing);
+        assert_eq!(error.stage, Stage::Transcribe);
+        assert!(!error.retryable);
+        assert_eq!(error.details.component, Some(label("ffprobe")));
         log_missing_component(&job_id, &dependency);
         // A failure that names no component must not write the line.
         let other = JobFailure::new(ErrorCode::InternalError, "stage.engine_failed", false)

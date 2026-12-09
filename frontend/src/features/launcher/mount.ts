@@ -26,8 +26,8 @@ import { linkTargetOf } from "../../app/link-target";
 import type { OverlaySpec } from "../../app/launcher-overlays";
 import type { JobProjection } from "../../app/store/job-projection";
 import { applyJobEvent, projectJobSnapshot } from "../../app/store/job-projection";
-import type { JobClock } from "../../app/job-progress";
-import { elapsedLabel, formatProgress, stepLabel } from "../../app/job-progress";
+import type { JobClock } from "../../components/job-progress";
+import { elapsedLabel, formatProgress, stepLabel } from "../../components/job-progress";
 import { DocumentStore } from "../../app/store/document-store";
 import { newId } from "../../ipc/ids";
 import { IpcCallError, unwrap } from "../../ipc/envelope";
@@ -1531,9 +1531,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     close.type = "button";
     close.dataset["action"] = "close";
     if (deterministic) {
-      // A named model component (anything but the media binaries) is fixed by
-      // installing it, so the card opens the model manager instead of offering
-      // a stage retry that can never succeed.
+      // A catalog model id (never a media binary or a shipped inference
+      // runtime) is fixed by installing it, so the card opens the model
+      // manager instead of offering a stage retry that can never succeed.
       if (component !== null && isModelComponent(component)) {
         const openModels = element("button", "launcher-primary", "打开模型管理");
         openModels.type = "button";

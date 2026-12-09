@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { dependencyHint, errorText, messageText } from "../../src/app/messages";
+import { dependencyHint, errorText, isModelComponent, messageText } from "../../src/app/messages";
 import { IpcCallError } from "../../src/ipc/envelope";
 
 describe("messageText", () => {
@@ -44,19 +44,31 @@ describe("dependencyHint", () => {
       const hint = dependencyHint(component);
       expect(hint).toContain("brew install ffmpeg");
       expect(hint).toContain("winget install Gyan.FFmpeg");
+      expect(isModelComponent(component)).toBe(false);
     }
   });
 
-  it("points every other component at the model manager by name", () => {
-    expect(dependencyHint("sherpa-onnx")).toBe(
-      "缺少模型权重 sherpa-onnx。请先在「模型管理」中安装，再重新运行任务。",
-    );
+  it("says a shipped inference runtime means a broken install, not a missing model", () => {
+    for (const component of [
+      "onnxruntime",
+      "sherpa-onnx",
+      "sherpa_onnx",
+      "ctranslate2",
+      "torch",
+      "transformers",
+    ]) {
+      expect(dependencyHint(component)).toBe(
+        `缺少推理运行时 ${component}。本版本未随包提供，请重新安装应用。`,
+      );
+      expect(isModelComponent(component)).toBe(false);
+    }
   });
 
-  it("says an unshipped inference runtime is not installable", () => {
-    expect(dependencyHint("faster-whisper")).toBe(
-      "缺少运行组件 faster-whisper。本版本没有随包提供，这一阶段暂时无法运行。",
+  it("points a catalog model id at the model manager by name", () => {
+    expect(dependencyHint("silero-vad-onnx")).toBe(
+      "缺少模型权重 silero-vad-onnx。请先在「模型管理」中安装，再重新运行任务。",
     );
+    expect(isModelComponent("silero-vad-onnx")).toBe(true);
   });
 });
 

@@ -9,8 +9,8 @@
  */
 
 import { messageText } from "../../app/messages";
-import type { JobClock } from "../../app/job-progress";
-import { elapsedLabel, formatProgress, stepLabel } from "../../app/job-progress";
+import type { JobClock } from "../job-progress";
+import { elapsedLabel, formatProgress, stepLabel } from "../job-progress";
 
 export type QuickSurfacePhase =
   | "idle"
@@ -326,19 +326,26 @@ export function mountQuickResult(options: {
     phaseLabel.dataset["phase"] = view.phase;
 
     const progress = progressLabel(view.progress);
-    const hideProgress =
+    // `succeeded` and `cancelled` drop the state text and the count, but the
+    // elapsed total stays: issue #74 keeps a finished Job's duration visible,
+    // frozen at `updated_at - created_at`.
+    const hideSummary =
       progress === "" || view.phase === "succeeded" || view.phase === "cancelled";
-    progressLine.hidden = hideProgress;
-    summaryText = hideProgress ? "" : progress;
+    summaryText = hideSummary ? "" : progress;
     progressSummary.textContent = summaryText;
     clock =
-      hideProgress || view.progress === null
+      view.progress === null
         ? null
         : {
             createdAt: view.progress.createdAt,
             updatedAt: view.progress.updatedAt,
-            terminal: TERMINAL_JOB_STATES.has(view.progress.state),
+            terminal:
+              TERMINAL_JOB_STATES.has(view.progress.state) ||
+              view.phase === "succeeded" ||
+              view.phase === "cancelled",
           };
+    progressLine.hidden =
+      summaryText === "" && (clock === null || elapsedLabel(clock, Date.now()) === "");
     paintElapsed();
 
     const remedy = remedyFor(view.error);

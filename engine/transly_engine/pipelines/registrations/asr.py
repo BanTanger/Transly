@@ -37,6 +37,7 @@ from transly_engine.asr import (
 )
 from transly_engine.asr.fixtures import test_fixtures_dir
 from transly_engine.pipelines.registry import Route
+from transly_engine.protocol.components import component_of
 from transly_engine.protocol.errors import CapabilityUnavailable
 
 __all__ = ["ROUTES", "transcribe", "vad"]
@@ -101,12 +102,7 @@ def _asr_failure(error: Exception) -> None:
     wrong.
     """
 
-    component: str | None = None
-    if isinstance(error, DependencyError):
-        component = error.dependency
-    elif isinstance(error, MissingModelError):
-        component = error.model_id
-    raise CapabilityUnavailable(str(error), component=component) from error
+    raise CapabilityUnavailable(str(error), component=component_of(error)) from error
 
 
 def vad(context: Any) -> Mapping[str, Any]:

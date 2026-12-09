@@ -64,6 +64,15 @@ pub(crate) fn data_root<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<std::pa
         .map_err(|error| error.to_string())
 }
 
+/// Install the §6 diagnostics sinks for this process.
+///
+/// The desktop setup hook owns the call in product runs. A headless harness
+/// that drives `JobHost` directly repeats it so the `dependency_missing` line a
+/// failed Job writes lands in the same rotated log instead of being dropped.
+pub fn install_diagnostics(data_root: &std::path::Path, build_id: &str) {
+    logging::install(Some(data_root), build_id);
+}
+
 /// Run the desktop shell. The setup hook installs the packaged engine owner;
 /// both exit hooks stop it with a bounded deadline.
 pub fn run() {

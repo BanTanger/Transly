@@ -42,6 +42,7 @@ from transly_engine.ocr import (
 )
 from transly_engine.ocr.fixtures import test_fixtures_dir
 from transly_engine.pipelines.registry import Route
+from transly_engine.protocol.components import component_of
 from transly_engine.protocol.errors import CapabilityUnavailable, DispatchContractError
 
 __all__ = ["ROUTES", "detect_text", "ocr"]
@@ -116,10 +117,8 @@ def detect_text(context: Any) -> Mapping[str, Any]:
         output = run_detect_text(
             image, model_assets=_model_assets(), fixture_path=fixture
         )
-    except MissingModelError as error:
-        raise CapabilityUnavailable(str(error), component=error.model_id) from error
-    except DependencyError as error:
-        raise CapabilityUnavailable(str(error), component=error.dependency) from error
+    except (MissingModelError, DependencyError) as error:
+        raise CapabilityUnavailable(str(error), component=component_of(error)) from error
     except InvalidGeometryError as error:
         raise DispatchContractError(str(error)) from error
     _write_result(context, "detect_text", _page_of_detection(output))
@@ -138,10 +137,8 @@ def ocr(context: Any) -> Mapping[str, Any]:
         result: OcrPageResult = run_ocr(
             image, model_assets=_model_assets(), fixture_path=fixture
         )
-    except MissingModelError as error:
-        raise CapabilityUnavailable(str(error), component=error.model_id) from error
-    except DependencyError as error:
-        raise CapabilityUnavailable(str(error), component=error.dependency) from error
+    except (MissingModelError, DependencyError) as error:
+        raise CapabilityUnavailable(str(error), component=component_of(error)) from error
     except InvalidGeometryError as error:
         raise DispatchContractError(str(error)) from error
     _write_result(context, "ocr", result.as_dict())
