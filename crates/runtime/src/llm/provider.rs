@@ -93,13 +93,19 @@ pub fn ensure_route(profile: &ProviderProfile, gate: &ProviderGate) -> Result<()
             if !gate.cloud_enabled {
                 return Err(LlmError::ProviderDisabled);
             }
+            // Every protocol the settings surface can save must have a real
+            // adapter. `openai-chat`, `openai-responses` and `gemini-native`
+            // are the BYOK presets, not future work.
             match profile.protocol {
-                Protocol::AnthropicMessages
+                Protocol::OpenaiChat
+                | Protocol::OpenaiResponses
+                | Protocol::AnthropicMessages
+                | Protocol::GeminiNative
                 | Protocol::GoogleTranslate
                 | Protocol::AzureTranslator
                 | Protocol::GoogleWeb
                 | Protocol::MicrosoftEdge => Ok(()),
-                _ => Err(LlmError::UnsupportedProtocol),
+                Protocol::LlamaServer => Err(LlmError::UnsupportedProtocol),
             }
         }
     }
@@ -150,10 +156,14 @@ pub(crate) fn auth_headers(
             headers.push(("x-api-key", credential.secret().to_owned()));
         }
         AuthStyle::QueryKey => {
-            return Err(LlmError::UnsupportedCapability("query-key auth"));
+            // The adapter that owns a query-key protocol puts the secret in its
+            // URL; a header-only caller has no way to carry it.
+            credential.ok_or(LlmError::MissingCredential)?;
         }
     }
-    headers.push(("anthropic-version", "2023-06-01".to_owned()));
+    if profile.protocol == Protocol::AnthropicMessages {
+        headers.push(("anthropic-version", "2023-06-01".to_owned()));
+    }
     headers.push(("content-type", "application/json".to_owned()));
     if let Some(referer) = &profile.headers.http_referer {
         push_header(&mut headers, "http-referer", referer)?;
