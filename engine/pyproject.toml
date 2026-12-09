@@ -1,6 +1,6 @@
 [project]
 name = "transly-engine"
-version = "0.1.25"
+version = "0.1.26"
 description = "Transly Python engine: protocol loop, pipeline dispatch and capability packages"
 requires-python = ">=3.12"
 dependencies = [
