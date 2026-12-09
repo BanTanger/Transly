@@ -60,6 +60,7 @@ const MESSAGE_TEXT: Readonly<Record<string, string>> = {
   "error.ocr_empty": "未识别到文字",
   "error.web_empty": "未提取到正文",
   "error.host_unavailable": "本机服务未就绪，重启 Transly 后再试。",
+  "error.logs_unavailable": "日志暂不可用，请重启 Transly 后重试。",
   "error.window_open": "无法打开窗口",
   "error.window_missing": "窗口不存在，请重新打开",
   "error.window_position": "无法保存窗口位置",

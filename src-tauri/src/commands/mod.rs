@@ -10,6 +10,7 @@ use crate::jobs::host::Host;
 
 pub(crate) mod backup;
 pub(crate) mod capture;
+pub(crate) mod diagnostics;
 pub(crate) mod jobs;
 pub(crate) mod portable;
 pub(crate) mod providers;
