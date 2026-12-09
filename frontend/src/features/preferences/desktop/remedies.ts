@@ -33,6 +33,11 @@ export const EMPTY_LIST = "EMPTY_LIST";
 const REFRESH: RemedyAction = { kind: "refresh", label: "重新检测" };
 
 const TABLE: Readonly<Record<string, Remedy>> = {
+  DEPENDENCY_MISSING: {
+    title: "依赖模型未安装",
+    detail: "这一项要等它依赖的模型安装完成。先安装列表里点名的依赖，再回到这一项。",
+    actions: [REFRESH],
+  },
   MODEL_MISSING: {
     title: "模型文件缺失",
     detail: "安装记录还在，但权重文件已不在。重新下载即可继续。",

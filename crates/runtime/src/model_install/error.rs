@@ -16,6 +16,8 @@ pub const MANIFEST_INVALID: &str = "MANIFEST_INVALID";
 pub const UNSUPPORTED_MODEL: &str = "UNSUPPORTED_MODEL";
 pub const LICENSE_REQUIRED: &str = "LICENSE_REQUIRED";
 pub const LICENSE_RESTRICTED: &str = "LICENSE_RESTRICTED";
+/// A prerequisite catalog entry must install before this one can run.
+pub const DEPENDENCY_MISSING: &str = "DEPENDENCY_MISSING";
 pub const NETWORK_OFFLINE: &str = "NETWORK_OFFLINE";
 pub const NETWORK_RETRY_EXHAUSTED: &str = "NETWORK_RETRY_EXHAUSTED";
 pub const SOURCE_UNAUTHORIZED: &str = "SOURCE_UNAUTHORIZED";
@@ -54,6 +56,11 @@ pub enum ModelError {
 
     #[error("the license does not allow this use")]
     LicenseRestricted,
+
+    /// A prerequisite catalog entry is not installed and its operation will not
+    /// complete. `catalog_id` names the model the user must install first.
+    #[error("dependency {catalog_id:?} is not installed: {reason}")]
+    DependencyMissing { catalog_id: String, reason: String },
 
     #[error("network unreachable: {0}")]
     NetworkOffline(String),
@@ -156,6 +163,7 @@ impl ModelError {
             ModelError::UnsupportedModel(_) => UNSUPPORTED_MODEL,
             ModelError::LicenseRequired(_) | ModelError::LicenseTextChanged(_) => LICENSE_REQUIRED,
             ModelError::LicenseRestricted => LICENSE_RESTRICTED,
+            ModelError::DependencyMissing { .. } => DEPENDENCY_MISSING,
             ModelError::NetworkOffline(_) | ModelError::TransportPolicy(_) => NETWORK_OFFLINE,
             ModelError::NetworkRetryExhausted { .. } => NETWORK_RETRY_EXHAUSTED,
             ModelError::SourceUnauthorized { .. } => SOURCE_UNAUTHORIZED,
@@ -198,6 +206,14 @@ impl ModelError {
     /// Localised message key. The UI resolves the display text.
     pub fn message_key(&self) -> String {
         format!("model.error.{}", self.code().to_ascii_lowercase())
+    }
+
+    /// The prerequisite catalog id this failure is about, when it is about one.
+    pub fn dependency_catalog_id(&self) -> Option<&str> {
+        match self {
+            ModelError::DependencyMissing { catalog_id, .. } => Some(catalog_id),
+            _ => None,
+        }
     }
 
     /// Buttons the UI may offer for this failure. Empty means "show only the

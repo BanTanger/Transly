@@ -146,7 +146,7 @@ Schema 之外的安装入口必须执行以下交叉校验，失败为 `MANIFEST
 4. 远程 catalog 必须固定不可变 revision，HF 使用完整 commit SHA，不接受 `main`、`latest`；镜像与原站使用同一 file SHA-256。远程成员的 `sources` 至少一个且仅 HTTPS；local 导入为空。local revision 为导入内容 aggregate_sha256。离线 manifest 不含用户原路径。
 5. `role=translate` 只接受 `llama.cpp + gguf`，模板必须为 bundled 或 embedded_verified，有非空 ID、摘要和 ctx 上限；摘要必须等于 `catalog/templates/<template_id>.jinja` 已审核模板字节的 SHA-256，bundled 表示随包发送这些字节，embedded_verified 表示模型内嵌的模板与已审核字节一致；Qwen 关闭 thinking。其他角色模板 mode=none、ID/hash=null、thinking=not_applicable、ctx=0。
 6. runtime、format、architecture、quant 组合必须出现在随包兼容表。无 Python `trust_remote_code`，不加载下载来的 `.py`，不接受手动 pickle checkpoint。catalog 中需转换的模型在受控构建中转换并固定摘要，用户机器不做转换。
-7. `minimum_hardware` 至少有一个当前平台可满足条目；CPU 的 device_budget_bytes=0。物理最低值与当前可用预算都要满足。dependencies 是其他 manifest.id，构建时检查存在且无环，包含 VAD 等辅助权重，不能在运行时偷下载。
+7. `minimum_hardware` 至少有一个当前平台可满足条目；CPU 的 device_budget_bytes=0。物理最低值与当前可用预算都要满足。dependencies 是其他 manifest.id，构建时检查存在且无环，包含 VAD 等辅助权重；下载该条目时安装器为每个尚未完整安装的依赖先建一个独立 operation（intent 为 `dependency:<id>`，重复点击不重启已运行的依赖），全部 `Completed` 后才开始下载本条目，依赖失败则以 `DEPENDENCY_MISSING` 点名该依赖；运行时不会自行发起下载。
 
 ### 3. 内置清单与硬件最低值
 
@@ -376,6 +376,7 @@ UI state 是安装/运行两个状态机的投影，不能用六个互相独立 
 | code | 确定动作 | 用户可执行补救 |
 |---|---|---|
 | `MANIFEST_INVALID` / `UNSUPPORTED_MODEL` | 拒绝写入与启动，不重试 | 选内置模型、导入支持架构的GGUF、升级应用后重试 |
+| `DEPENDENCY_MISSING` | 依赖未安装完成前不下载本条目，不重试 | 先在模型管理里安装并完成点名的依赖条目，再回到本条目 |
 | `LICENSE_REQUIRED` / `LICENSE_RESTRICTED` | 未同意或地域不适用则禁止启用 | 阅读并声明适用，或改用Qwen3；受限地域不提供强行继续 |
 | `NETWORK_OFFLINE` / `NETWORK_RETRY_EXHAUSTED` | 保留partial，不转镜像或云端暗中重试 | 联网后继续、配置代理、显式切镜像、离线导入 |
 | `SOURCE_UNAUTHORIZED` / `SOURCE_NOT_FOUND` | 停止当前来源，不循环401/403/404 | 选另一允许来源，核查代理或清单版本；不索取浏览器cookie |

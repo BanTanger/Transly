@@ -125,14 +125,30 @@ export function messageText(messageKey: string, code: string): string {
  * The release bundle ships no media binary: the package audit rejects FFmpeg
  * and GPL media libraries, so the absent `ffprobe`/`ffmpeg` is an install the
  * user performs. The hint names both installers rather than assuming the host
- * OS. Every other component shares one generic line; the caller shows the
- * component name itself, so this never has to guess.
+ * OS. A component that names a model id is installed from the launcher's model
+ * manager; the engine's inference runtimes are not installable at all.
  */
 export function dependencyHint(component: string): string {
   if (component === "ffmpeg" || component === "ffprobe") {
     return "缺少 FFmpeg（含 ffprobe）。macOS 可运行 brew install ffmpeg，Windows 可运行 winget install Gyan.FFmpeg，安装后重新运行任务。";
   }
-  return "安装缺失的组件后重新运行任务。";
+  if (!isModelComponent(component)) {
+    return `缺少运行组件 ${component}。本版本没有随包提供，这一阶段暂时无法运行。`;
+  }
+  return `缺少模型权重 ${component}。请先在「模型管理」中安装，再重新运行任务。`;
+}
+
+/** Binaries and inference runtimes the release bundle does not ship. */
+const UNSHIPPED_COMPONENTS: ReadonlySet<string> = new Set([
+  "ffmpeg",
+  "ffprobe",
+  "whisper-cli",
+  "faster-whisper",
+]);
+
+/** Whether a dependency component names a model the model manager installs. */
+export function isModelComponent(component: string): boolean {
+  return !UNSHIPPED_COMPONENTS.has(component);
 }
 
 /** Display copy for a rejected IPC call, with a view-owned fallback. */

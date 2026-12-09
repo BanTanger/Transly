@@ -52,7 +52,12 @@ import {
 } from "../../app/languages";
 
 import "./launcher.css";
-import { dependencyHint, errorText as ipcErrorText, messageText } from "../../app/messages";
+import {
+  dependencyHint,
+  errorText as ipcErrorText,
+  isModelComponent,
+  messageText,
+} from "../../app/messages";
 
 /**
  * The launcher's widened mount context (T23). The frozen v1 `MountContext`
@@ -1512,6 +1517,16 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     close.type = "button";
     close.dataset["action"] = "close";
     if (deterministic) {
+      // A named model component (anything but the media binaries) is fixed by
+      // installing it, so the card opens the model manager instead of offering
+      // a stage retry that can never succeed.
+      if (component !== null && isModelComponent(component)) {
+        const openModels = element("button", "launcher-primary", "打开模型管理");
+        openModels.type = "button";
+        openModels.dataset["action"] = "open_models";
+        openModels.setAttribute("data-testid", "job-error-open-models");
+        actions.append(openModels);
+      }
       actions.append(close);
     } else {
       const resume = element("button", "launcher-primary", "从失败阶段重试");
@@ -2537,6 +2552,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (action === "resume") {
       const job = selectedJob();
       if (job !== null) void resumeJob(job);
+    } else if (action === "open_models") {
+      void context.openPreferences();
     } else if (action === "close") {
       jobErrorOpen = false;
       if (jobProjection !== null) renderJobCard(jobProjection);

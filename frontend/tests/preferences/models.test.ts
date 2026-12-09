@@ -450,6 +450,30 @@ describe("model section", () => {
     unmount();
   });
 
+  it("states why a model whose runtime is not shipped cannot be downloaded", async () => {
+    const client = fakeClient({
+      list: vi.fn(async () =>
+        list([
+          entry({
+            catalog_id: "whisper-turbo-ct2",
+            name: "Whisper Large-v3 Turbo (CTranslate2)",
+            download_url: "https://huggingface.co/deepdml/faster-whisper-large-v3-turbo-ct2/resolve/4df90f75321148c3a29a9e2351b7ddf8f5b115a8/model.bin",
+            download_blocked: "runtime_missing",
+          }),
+        ]),
+      ),
+    });
+    const { container, unmount } = mount(client);
+    await settled(container);
+
+    const row = container.querySelector<HTMLElement>('[data-testid="model-row"]')!;
+    expect(row.textContent).toContain(
+      "该模型需要的运行组件未随本版本发布，下载后也无法运行",
+    );
+    expect(row.querySelector('[data-action="download"]')).toBeNull();
+    unmount();
+  });
+
   it("offers accept-and-download for a restricted license the user has not accepted", async () => {
     const client = fakeClient({
       list: vi.fn(async () =>

@@ -30,6 +30,7 @@ function context(
   overlays?: readonly OverlaySpec[],
   sources?: MountContext["sources"],
   update?: UpdateClient,
+  openPreferences?: () => Promise<void>,
 ): LauncherMountContext {
   const unused = async (): Promise<never> => {
     throw new Error("unused");
@@ -47,7 +48,7 @@ function context(
     ipc,
     settings,
     providers,
-    openPreferences: async () => {},
+    openPreferences: openPreferences ?? (async () => {}),
     windowLabel: "launcher",
     title: "Transly",
     ...(overlays === undefined ? {} : { overlays }),
@@ -65,7 +66,11 @@ interface Harness {
 /** `setup` registers command handlers before the feature mounts and fetches the job list. */
 function mount(
   setup: (transport: FakeTransport) => void,
-  options: { readonly sources?: boolean; readonly update?: UpdateClient } = {},
+  options: {
+    readonly sources?: boolean;
+    readonly update?: UpdateClient;
+    readonly openPreferences?: () => Promise<void>;
+  } = {},
 ): Harness {
   const transport = new FakeTransport();
   setup(transport);
@@ -78,7 +83,7 @@ function mount(
   };
   const sources = options.sources === true ? createSourceClient(transport) : undefined;
   const unmount = mountLauncher(
-    context(root, ipc, settings, undefined, sources, options.update),
+    context(root, ipc, settings, undefined, sources, options.update, options.openPreferences),
   );
   return { transport, root, unmount };
 }
@@ -127,7 +132,10 @@ function failedJob(error: JobError): JobSummary {
 }
 
 /** Mount with a Job that already failed, run it, and open the error detail. */
-async function mountFailedJobDetail(error: JobError): Promise<Harness & { detail: HTMLElement }> {
+async function mountFailedJobDetail(
+  error: JobError,
+  options: { readonly openPreferences?: () => Promise<void> } = {},
+): Promise<Harness & { detail: HTMLElement }> {
   const harness = mount((t) => {
     t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
     t.on("create_text_job", () => ok(failedJob(error)));
@@ -135,7 +143,7 @@ async function mountFailedJobDetail(error: JobError): Promise<Harness & { detail
       ok({ subscription_id: "sub-1", snapshot: failedJob(error), event_seq: 0 }),
     );
     t.on("desktop_ack", () => ok(null));
-  });
+  }, options);
   query<HTMLTextAreaElement>(harness.root, '[data-testid="launcher-text"]').value = "文本";
   query<HTMLButtonElement>(harness.root, '[data-testid="launcher-run"]').click();
   const card = query<HTMLElement>(harness.root, '[data-testid="job-card"]');
@@ -602,6 +610,36 @@ describe("launcher surface", () => {
     expect(detail.textContent).toContain("winget install Gyan.FFmpeg");
     // A deterministic install problem never resolves by retrying the stage.
     expect(detail.querySelector('[data-testid="job-error-resume"]')).toBeNull();
+    // The media binary is installed outside the app, so no model manager.
+    expect(detail.querySelector('[data-testid="job-error-open-models"]')).toBeNull();
+
+    unmount();
+  });
+
+  it("opens the model manager for a missing model component", async () => {
+    const openPreferences = vi.fn(async () => {});
+    const { detail, unmount } = await mountFailedJobDetail(
+      jobError({
+        code: "DEPENDENCY_MISSING",
+        details: { asset_id: null, component: "silero-vad-onnx", segment_id: null },
+        message_key: "stage.dependency_missing",
+      }),
+      { openPreferences },
+    );
+
+    expect(detail.textContent).toContain("silero-vad-onnx");
+    expect(detail.textContent).toContain("模型权重");
+    expect(detail.textContent).toContain("模型管理");
+    expect(detail.textContent).not.toContain("brew install ffmpeg");
+    // A stage retry can never install the weights; only the model manager can.
+    expect(detail.querySelector('[data-testid="job-error-resume"]')).toBeNull();
+
+    const button = detail.querySelector<HTMLButtonElement>(
+      '[data-testid="job-error-open-models"]',
+    );
+    expect(button).not.toBeNull();
+    button?.click();
+    expect(openPreferences).toHaveBeenCalledTimes(1);
 
     unmount();
   });

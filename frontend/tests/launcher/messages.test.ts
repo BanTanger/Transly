@@ -47,9 +47,16 @@ describe("dependencyHint", () => {
     }
   });
 
-  it("keeps every other component on the generic install line", () => {
-    expect(dependencyHint("sherpa-onnx")).toBe("安装缺失的组件后重新运行任务。");
-    expect(dependencyHint("")).toBe("安装缺失的组件后重新运行任务。");
+  it("points every other component at the model manager by name", () => {
+    expect(dependencyHint("sherpa-onnx")).toBe(
+      "缺少模型权重 sherpa-onnx。请先在「模型管理」中安装，再重新运行任务。",
+    );
+  });
+
+  it("says an unshipped inference runtime is not installable", () => {
+    expect(dependencyHint("faster-whisper")).toBe(
+      "缺少运行组件 faster-whisper。本版本没有随包提供，这一阶段暂时无法运行。",
+    );
   });
 });
 
