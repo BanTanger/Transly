@@ -38,14 +38,14 @@ use windows::Win32::System::Com::{
 use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::{
-    ReleaseStgMedium, CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE, IDropTarget,
-    IDropTarget_Impl, RegisterDragDrop,
+    ReleaseStgMedium, CF_HDROP, CF_UNICODETEXT, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE,
+    IDropTarget, IDropTarget_Impl, RegisterDragDrop,
 };
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::{
     DragFinish, DragQueryFileW, FILEGROUPDESCRIPTORW, HDROP, IShellItemArray,
     SHCreateShellItemArrayFromDataObject, SIGDN_FILESYSPATH, CFSTR_FILECONTENTS,
-    CFSTR_FILEDESCRIPTORW,
+    CFSTR_FILEDESCRIPTORW, CFSTR_INETURLW,
 };
 use windows::Win32::UI::WindowsAndMessaging::EnumChildWindows;
 
@@ -73,21 +73,19 @@ pub(crate) fn install(window: &WebviewWindow) -> tauri::Result<()> {
         // The page never sees a path it can read; it gets the same payload the
         // built-in event carries, and runs the same Job creators.
         let deliver: Rc<dyn Fn(DropEvent)> = Rc::new(move |event| {
-            let (kind, paths) = match event {
-                DropEvent::Enter => ("enter", Vec::new()),
-                DropEvent::Over => ("over", Vec::new()),
-                DropEvent::Leave => ("leave", Vec::new()),
-                DropEvent::Drop(paths) => ("drop", paths),
+            let payload = match event {
+                DropEvent::Enter => json!({ "type": "enter", "paths": [] }),
+                DropEvent::Over => json!({ "type": "over", "paths": [] }),
+                DropEvent::Leave => json!({ "type": "leave", "paths": [] }),
+                DropEvent::Drop { paths, url, text } => {
+                    let paths: Vec<String> = paths
+                        .iter()
+                        .map(|path| path.to_string_lossy().into_owned())
+                        .collect();
+                    json!({ "type": "drop", "paths": paths, "url": url, "text": text })
+                }
             };
-            let paths: Vec<String> = paths
-                .iter()
-                .map(|path| path.to_string_lossy().into_owned())
-                .collect();
-            let _ = app.emit_to(
-                label.as_str(),
-                DROP_EVENT,
-                json!({ "type": kind, "paths": paths }),
-            );
+            let _ = app.emit_to(label.as_str(), DROP_EVENT, payload);
         });
         // SAFETY: the closure runs on the main thread with the webview live. It
         // reads the WebView2 controller and registers a COM target on that
@@ -127,6 +125,10 @@ enum DropData {
         name: Option<String>,
         bytes: Vec<u8>,
     },
+    /// A dragged link, published through the shell URL format.
+    Url(String),
+    /// A dragged selection, published as plain Unicode text.
+    Text(String),
 }
 
 /// One drag state change, as the window reports it to the page.
@@ -134,7 +136,11 @@ pub(crate) enum DropEvent {
     Enter,
     Over,
     Leave,
-    Drop(Vec<PathBuf>),
+    Drop {
+        paths: Vec<PathBuf>,
+        url: Option<String>,
+        text: Option<String>,
+    },
 }
 
 /// Everything the target needs from the shell: where a promise is staged, the
@@ -211,22 +217,35 @@ impl WinDropTarget {
         (self.deliver)(event);
     }
 
-    /// Turn one dropped promise into a path the image Job can read.
+    /// Turn one drop into the page payload: stage a promise into a path the
+    /// image Job can read, and carry a link or selection as text.
     ///
-    /// `None` when the bytes cannot be staged (too large, or no cache
-    /// directory); the drop then reaches the page with no paths and the page
-    /// answers it as unreadable.
-    fn stage(&self, data: DropData) -> Option<Vec<PathBuf>> {
+    /// A promise that cannot be staged (too large, or no cache directory) keeps
+    /// no path; the page then answers the drop as unreadable.
+    fn stage(&self, data: Option<DropData>) -> DropEvent {
+        let mut paths = Vec::new();
+        let mut url = None;
+        let mut text = None;
         match data {
-            DropData::Paths(paths) => Some(paths),
-            DropData::Image { name, bytes } => {
+            Some(DropData::Paths(dropped)) => paths = dropped,
+            Some(DropData::Image { name, bytes }) => {
                 let stem = name.as_deref().and_then(drop_stage::safe_stem);
                 let extension = drop_stage::stage_extension(name.as_deref());
-                let path =
-                    drop_stage::stage_at(&self.drops_dir, stem, extension, &bytes, self.max_bytes)?;
-                Some(vec![path])
+                if let Some(path) = drop_stage::stage_at(
+                    &self.drops_dir,
+                    stem,
+                    extension,
+                    &bytes,
+                    self.max_bytes,
+                ) {
+                    paths.push(path);
+                }
             }
+            Some(DropData::Url(value)) => url = Some(value),
+            Some(DropData::Text(value)) => text = Some(value),
+            None => {}
         }
+        DropEvent::Drop { paths, url, text }
     }
 }
 
@@ -289,10 +308,8 @@ impl IDropTarget_Impl for WinDropTarget_Impl {
             return Ok(());
         }
         unsafe { *self.enter_is_valid.get() = false };
-        let paths = unsafe { read_drop(pDataObj.as_ref(), self.max_bytes) }
-            .and_then(|data| self.stage(data))
-            .unwrap_or_default();
-        self.emit(DropEvent::Drop(paths));
+        let event = self.stage(unsafe { read_drop(pDataObj.as_ref(), self.max_bytes) });
+        self.emit(event);
         Ok(())
     }
 }
@@ -310,22 +327,49 @@ unsafe fn classify(data: Option<&IDataObject>) -> bool {
     if unsafe { data.QueryGetData(&hdrop_format()) }.is_ok() {
         return true;
     }
-    if unsafe { data.QueryGetData(&contents_format()) }.is_err() {
-        return false;
+    if unsafe { data.QueryGetData(&contents_format()) }.is_ok() {
+        // A file-contents promise is the drag's payload. A non-image promise
+        // (a virtual PDF, an attachment) is refused even when the source also
+        // publishes its name as plain text; translating that name is not the
+        // file the user dragged.
+        return unsafe { promise_is_image(data) };
     }
+    let has_url = unsafe { data.QueryGetData(&url_format()).is_ok() };
+    let has_text = unsafe { data.QueryGetData(&text_format()).is_ok() };
+    has_url || has_text
+}
+
+/// Whether a file-contents promise names an image the job can read.
+///
+/// An unnamed promise is how a browser drags a page picture. A named promise is
+/// accepted only for an image extension, so a virtual PDF never becomes a
+/// staged `.png`.
+unsafe fn promise_is_image(data: &IDataObject) -> bool {
     match unsafe { read_promised_name(data) } {
         Some(name) => drop_stage::image_extension(&name).is_some(),
         None => true,
     }
 }
 
-/// Read one drop: file-system paths first, then the file-contents promise.
+/// Read one drop: file-system paths first, then a picture promise, a link and a
+/// plain-text selection.
 unsafe fn read_drop(data: Option<&IDataObject>, max_bytes: u64) -> Option<DropData> {
     let data = data?;
     if let Some(paths) = unsafe { read_paths(data) } {
         return Some(DropData::Paths(paths));
     }
-    unsafe { read_file_contents(data, max_bytes) }
+    if unsafe { data.QueryGetData(&contents_format()) }.is_ok() {
+        if !unsafe { promise_is_image(data) } {
+            return None;
+        }
+        if let Some(image) = unsafe { read_file_contents(data, max_bytes) } {
+            return Some(image);
+        }
+    }
+    if let Some(url) = unsafe { read_url(data) } {
+        return Some(DropData::Url(url));
+    }
+    unsafe { read_text(data) }.map(DropData::Text)
 }
 
 /// Every file-system path, from `CF_HDROP` or the shell item fallback.
@@ -389,6 +433,54 @@ unsafe fn read_file_contents(data: &IDataObject, max_bytes: u64) -> Option<DropD
     // the bytes are copied out, so the reference is released here.
     unsafe { ReleaseStgMedium(&mut medium) };
     Some(DropData::Image { name, bytes: bytes? })
+}
+
+/// One plain drag string, at most `max_bytes` of UTF-16.
+const MAX_DRAG_TEXT_BYTES: usize = 256 * 1024;
+
+/// The shell URL a browser publishes for a dragged link.
+unsafe fn read_url(data: &IDataObject) -> Option<String> {
+    let value = unsafe { read_global_string(data, &url_format(), MAX_DRAG_TEXT_BYTES) }?;
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// Plain Unicode text a drag carries (a link's title or a selection).
+unsafe fn read_text(data: &IDataObject) -> Option<String> {
+    let value = unsafe { read_global_string(data, &text_format(), MAX_DRAG_TEXT_BYTES) }?;
+    (!value.trim().is_empty()).then_some(value)
+}
+
+/// Read one NUL-terminated UTF-16 block from a `TYMED_HGLOBAL` format.
+unsafe fn read_global_string(
+    data: &IDataObject,
+    format: &FORMATETC,
+    max_bytes: usize,
+) -> Option<String> {
+    let mut medium = unsafe { data.GetData(format) }.ok()?;
+    if medium.tymed != TYMED_HGLOBAL.0 as u32 {
+        unsafe { ReleaseStgMedium(&mut medium) };
+        return None;
+    }
+    let global = medium.u.hGlobal;
+    let size = unsafe { GlobalSize(global) };
+    if size == 0 || size > max_bytes {
+        unsafe { ReleaseStgMedium(&mut medium) };
+        return None;
+    }
+    let locked = unsafe { GlobalLock(global) };
+    if locked.is_null() {
+        unsafe { ReleaseStgMedium(&mut medium) };
+        return None;
+    }
+    // SAFETY: `GlobalSize` is the byte length of the locked block; the string is
+    // copied out before the block is unlocked and released.
+    let units = unsafe { std::slice::from_raw_parts(locked.cast::<u16>(), size / 2) };
+    let end = units.iter().position(|unit| *unit == 0).unwrap_or(units.len());
+    let value = String::from_utf16(&units[..end]).ok();
+    let _ = unsafe { GlobalUnlock(global) };
+    unsafe { ReleaseStgMedium(&mut medium) };
+    value
 }
 
 unsafe fn read_promised_name(data: &IDataObject) -> Option<String> {
@@ -480,6 +572,22 @@ fn contents_format() -> FORMATETC {
     registered(CFSTR_FILECONTENTS, TYMED_ISTREAM.0 as u32)
 }
 
+/// `CF_UNICODETEXT`, the plain text a selection and most links publish.
+fn text_format() -> FORMATETC {
+    FORMATETC {
+        cfFormat: CF_UNICODETEXT.0,
+        ptd: ptr::null_mut(),
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+    }
+}
+
+/// `UniformResourceLocatorW`, the URL a browser publishes for a dragged link.
+fn url_format() -> FORMATETC {
+    registered(CFSTR_INETURLW, TYMED_HGLOBAL.0 as u32)
+}
+
 /// One registered clipboard format.
 fn registered(name: windows::core::PCWSTR, tymed: u32) -> FORMATETC {
     FORMATETC {
@@ -512,6 +620,10 @@ mod tests {
         Name(&'static str),
         /// `FileContents`: the bytes a browser promises.
         Bytes(&'static [u8]),
+        /// `UniformResourceLocatorW`: a dragged link.
+        Url(&'static str),
+        /// `CF_UNICODETEXT`: a dragged selection or a link's title.
+        Text(&'static str),
     }
 
     #[implement(IDataObject)]
@@ -525,6 +637,8 @@ mod tests {
                 Published::Paths(_) => CF_HDROP.0,
                 Published::Name(_) => descriptor_format().cfFormat,
                 Published::Bytes(_) => contents_format().cfFormat,
+                Published::Url(_) => url_format().cfFormat,
+                Published::Text(_) => CF_UNICODETEXT.0,
             }
         }
 
@@ -536,6 +650,8 @@ mod tests {
                 Published::Name(name) => unsafe {
                     global_medium(descriptor_bytes(name))
                 },
+                Published::Url(url) => unsafe { global_medium(utf16_bytes(url)) },
+                Published::Text(text) => unsafe { global_medium(utf16_bytes(text)) },
                 Published::Bytes(bytes) => {
                     let stream = unsafe { SHCreateMemStream(Some(bytes)) }
                         .expect("memory stream");
@@ -671,6 +787,16 @@ mod tests {
         bytes
     }
 
+    /// A NUL-terminated UTF-16 block, the shape `CF_UNICODETEXT` and the shell
+    /// URL format carry.
+    fn utf16_bytes(value: &str) -> Vec<u8> {
+        value
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    }
+
     unsafe fn global_medium(bytes: Vec<u8>) -> STGMEDIUM {
         let global: HGLOBAL = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) }
             .expect("global block");
@@ -732,6 +858,59 @@ mod tests {
     fn a_promise_larger_than_the_image_limit_is_refused() {
         let object = drag(vec![Published::Bytes(b"0123456789")]);
         assert!(unsafe { read_drop(Some(&object), 4) }.is_none());
+    }
+
+    #[test]
+    fn a_dragged_link_is_read_back_as_a_url() {
+        let object = drag(vec![Published::Url(
+            "https://hitomi.la/reader/4349321.html#2",
+        )]);
+        assert!(unsafe { classify(Some(&object)) });
+        let data = unsafe { read_drop(Some(&object), 1024) }.expect("url");
+        let DropData::Url(url) = data else {
+            panic!("a shell URL drop must read as a url");
+        };
+        assert_eq!(url, "https://hitomi.la/reader/4349321.html#2");
+    }
+
+    #[test]
+    fn a_dragged_selection_is_read_back_as_text() {
+        let object = drag(vec![Published::Text("要翻什么？")]);
+        assert!(unsafe { classify(Some(&object)) });
+        let data = unsafe { read_drop(Some(&object), 1024) }.expect("text");
+        let DropData::Text(text) = data else {
+            panic!("a plain-text drop must read as text");
+        };
+        assert_eq!(text, "要翻什么？");
+    }
+
+    #[test]
+    fn a_link_title_beside_the_url_does_not_win() {
+        // A browser publishes the link and its visible title together; the URL
+        // format is the link, and the title must not be submitted instead.
+        let object = drag(vec![
+            Published::Url("https://example.com/article"),
+            Published::Text("Example article"),
+        ]);
+        let data = unsafe { read_drop(Some(&object), 1024) }.expect("url");
+        let DropData::Url(url) = data else {
+            panic!("the shell URL format must win over plain text");
+        };
+        assert_eq!(url, "https://example.com/article");
+    }
+
+    #[test]
+    fn a_pdf_promise_is_not_turned_into_its_name_as_text() {
+        // A browser drags a virtual PDF as a promise and may also publish the
+        // file name as text. The promise is the payload; treating the name as a
+        // text job would translate "attach.pdf" instead of the file.
+        let object = drag(vec![
+            Published::Name("attach.pdf"),
+            Published::Bytes(b"%PDF-1.7"),
+            Published::Text("attach.pdf"),
+        ]);
+        assert!(!unsafe { classify(Some(&object)) });
+        assert!(unsafe { read_drop(Some(&object), 1024) }.is_none());
     }
 
     #[test]

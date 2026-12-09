@@ -353,6 +353,48 @@ describe("launcher rail and view gestures", () => {
     unmount();
   });
 
+  it("submits a Windows dropped link through the same composer", async () => {
+    drag.handler = null;
+    bus.listeners.clear();
+    const transport = new FakeTransport();
+    script(transport, () => []);
+    transport.on("create_web_job", () =>
+      ok(makeJobSummary({ id: "windows-link-job", state: "queued" })),
+    );
+    const root = document.createElement("div");
+    const sources = createSourceClient(transport, async () => null);
+    const unmount = mountLauncher(
+      context(
+        root,
+        createIpc(transport),
+        createSettingsClient(transport),
+        edits(() => {}),
+        sources,
+      ),
+    );
+
+    await expect.poll(() => bus.listeners.has("transly:drop")).toBe(true);
+    // The mock bus stores handlers under an erased signature; this cast names
+    // the only payload shape this test fires.
+    const fire = bus.listeners.get("transly:drop") as unknown as (event: {
+      payload: { type: string; paths: string[]; url?: string };
+    }) => void;
+    // The fragment selects page 2 of a reader; the page URL itself is still the
+    // link the user dragged, so the composer receives it unchanged.
+    fire({
+      payload: {
+        type: "drop",
+        paths: [],
+        url: "https://hitomi.la/reader/4349321.html#2",
+      },
+    });
+
+    await expect.poll(() => transport.commands().includes("create_web_job")).toBe(true);
+    const call = transport.calls.find((entry) => entry.command === "create_web_job");
+    expect(call?.args["url"]).toBe("https://hitomi.la/reader/4349321.html#2");
+    unmount();
+  });
+
   it("accepts a promised browser image once Rust stages it", async () => {
     drag.handler = null;
     const transport = new FakeTransport();

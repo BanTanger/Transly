@@ -3436,7 +3436,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   // built-in `onDragDropEvent` on macOS, and `transly:drop` from the Windows drop
   // target, which reads the OLE data object itself because wry only accepts
   // drops that carry file paths. Both run the same creator.
-  type DragPayload = { type?: string; paths?: string[] };
+  type DragPayload = { type?: string; paths?: string[]; url?: string; text?: string };
   const applyNativeDrag = (payload: DragPayload): void => {
     if (payload.type === "drop") {
       setDragging(false);
@@ -3451,7 +3451,23 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
           /* Browser/test mounts have no native window. */
         });
       }, 120);
-      void onDroppedPaths(payload.paths ?? []);
+      const paths = payload.paths ?? [];
+      if (paths.length > 0) {
+        void onDroppedPaths(paths);
+        return;
+      }
+      // A dragged link or a selection is what a paste would be: put it in the
+      // composer and run the same submit. Windows has no pathless pasteboard
+      // route, so the drop target carries the text itself.
+      const dropped = payload.url ?? payload.text;
+      if (dropped !== undefined && dropped.trim() !== "") {
+        inputError.hidden = true;
+        textarea.value = dropped;
+        growInput();
+        void onRun();
+        return;
+      }
+      void onDroppedPaths([]);
       return;
     }
     setDragging(payload.type !== "leave");
