@@ -41,8 +41,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use transly_core::{
-    ApiError, Asset, AssetKind, AssetMetadata, Digest, ErrorCode, Id, Label, ModelFile, ModelFormat,
-    ModelMetadata, ModelRole, Retention, Time,
+    ApiError, Asset, AssetKind, AssetMetadata, AuthStyle, Digest, EffortLevel, ErrorCode, Id,
+    KvCacheType, Label, ModelFile, ModelFormat, ModelMetadata, ModelRole, Protocol,
+    ProviderCapabilities, ProviderDefaults, ProviderHeaders, ProviderKind, ProviderLimits,
+    ProviderModels, ProviderPricing, ProviderProfile, ProviderRuntime, ProviderTransport,
+    ResponseFormat, Retention, RuntimeBackend, Time,
 };
 use transly_runtime::catalog::{
     Arch, Backend, Catalog, CpuFeature, FileKind, HardwareSnapshot, LicenseDeclaration, Manifest,
@@ -56,7 +59,7 @@ use transly_runtime::model_install::import::{
 };
 use transly_runtime::model_install::manager::ModelManager;
 use transly_runtime::model_install::offline;
-use transly_runtime::model_install::receipt::CompletedInstall;
+use transly_runtime::model_install::receipt::{CompletedInstall, InstalledModel};
 use transly_runtime::model_install::{
     AssetReferences, CleanupOutcome, CleanupPlan, CleanupScope, DownloadRequest, HttpClient,
     LicenseAcceptanceRecord, ManagerConfig, NetworkConfig, NoStructureCheck, OperationSnapshot,
@@ -68,6 +71,7 @@ use transly_runtime::hardware::{
 use transly_store::assets::{AuthorizedFile, FileGrants, GrantError, GrantId};
 
 use crate::jobs::error::api_error;
+use crate::jobs::JobFailure;
 use crate::jobs::host::Host;
 use transly_store::model_license::ModelLicenseAcceptance;
 use transly_store::{Database, LicenseDeclaration as StoredDeclaration};
@@ -260,6 +264,27 @@ impl ModelOperations {
 
     pub fn manager(&self) -> &ModelManager {
         &self.manager
+    }
+
+    /// Whether this package ships a runnable `llama-server`. A dev tree without
+    /// `resources/runtime/llama/<backend>/llama-server` reports `false`, and the
+    /// row never offers a load that cannot start.
+    pub fn runtime_available(&self) -> bool {
+        let Some(resources) = self.resources.as_ref() else {
+            return false;
+        };
+        let executable = if cfg!(windows) {
+            "llama-server.exe"
+        } else {
+            "llama-server"
+        };
+        std::fs::read_dir(resources.join("runtime").join("llama"))
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .any(|entry| entry.path().join(executable).is_file())
+            })
+            .unwrap_or(false)
     }
 
     /// The measured hardware facts `models_download` hands to the catalog
@@ -478,7 +503,33 @@ pub fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, Api
         }};
     }
     match command {
-        "models_list" => to_json(models_list(&operations, host.db.as_ref()).map_err(model_error_to_api)?),
+        "models_list" => {
+            let default_profile = host
+                .db
+                .get_settings()
+                .ok()
+                .flatten()
+                .and_then(|record| record.default_provider_profile_id);
+            let local_asset = default_profile
+                .and_then(|id| host.db.get_provider_profile(&id).ok())
+                .filter(|profile| profile.kind == ProviderKind::Local)
+                .and_then(|profile| profile.model_ref);
+            let loaded = host.local_loaded_asset();
+            let runtime = RuntimeView {
+                available: operations.runtime_available(),
+                local_asset: local_asset.as_ref(),
+                loaded_asset: loaded.as_ref(),
+            };
+            to_json(models_list(&operations, host.db.as_ref(), runtime).map_err(model_error_to_api)?)
+        }
+        "models_load" => {
+            let args = serde_json::from_value::<AssetArgs>(arguments).map_err(|_| invalid())?;
+            to_json(models_load(&operations, host.db.as_ref(), host, args)?)
+        }
+        "models_unload" => {
+            let args = serde_json::from_value::<AssetArgs>(arguments).map_err(|_| invalid())?;
+            to_json(models_unload(host.db.as_ref(), host, args)?)
+        }
         "models_get_operation" => {
             let args = serde_json::from_value::<OperationArgs>(arguments).map_err(|_| invalid())?;
             to_json(models_get_operation(&operations, args).map_err(model_error_to_api)?)
@@ -515,19 +566,68 @@ fn model_error_to_api(error: ModelError) -> ApiError {
     api_error(code, "error.model_operation", error.retryable())
 }
 
-/// `models_list`. Project the bundled catalog onto the WebView row shape. The
-/// runtime machine is not delivered by this ticket, so `runtime` is always
-/// `null` and `capabilities.runtime` is `false`; a row is never invented for a
-/// catalog entry that fails to project.
+/// The runtime facts `models_list` needs for one row. `local_asset` is the
+/// model the default local profile selects; `loaded_asset` is the one the host
+/// currently has running.
+#[derive(Clone, Copy)]
+pub struct RuntimeView<'a> {
+    pub available: bool,
+    pub local_asset: Option<&'a Id>,
+    pub loaded_asset: Option<&'a Id>,
+}
+
+impl RuntimeView<'_> {
+    fn projection(&self, asset_id: Option<&Id>) -> Option<RuntimeProjection> {
+        let asset_id = asset_id?;
+        if self.local_asset != Some(asset_id) {
+            return None;
+        }
+        let state = if self.loaded_asset == Some(asset_id) {
+            "ready"
+        } else {
+            "stopped"
+        };
+        Some(RuntimeProjection {
+            state: state.to_owned(),
+            detail: None,
+            error_code: None,
+        })
+    }
+}
+
+/// `models_list`. Project the bundled catalog onto the WebView row shape.
+///
+/// An install whose `Asset(kind=model)` row is missing is reconciled here: the
+/// receipt is the source of truth for the files, and a crash between the rename
+/// and the insert must not leave a ready model with no asset id. The write is
+/// idempotent and only runs when the row is absent.
 pub fn models_list(
     operations: &ModelOperations,
     database: &Database,
+    runtime: RuntimeView<'_>,
 ) -> Result<ModelListResult, ModelError> {
-    let installed: BTreeMap<String, u64> = operations
+    let root = operations.manager().models_root();
+    let installed_models: Vec<InstalledModel> = operations
         .manager()
         .installed()
         .into_iter()
         .filter(|model| model.complete)
+        .collect();
+    let mut asset_by_catalog: BTreeMap<String, Id> = BTreeMap::new();
+    for model in &installed_models {
+        let Ok(asset_id) = Id::try_from(model.asset_id.to_string()) else {
+            continue;
+        };
+        let present = database.get_asset(&asset_id).is_ok();
+        if !present
+            && register_installed_asset(database, &root, model, crate::jobs::util::now()).is_err()
+        {
+            continue;
+        }
+        asset_by_catalog.insert(model.catalog_id.clone(), asset_id);
+    }
+    let installed: BTreeMap<String, u64> = installed_models
+        .iter()
         .map(|model| (model.catalog_id.clone(), model.size_bytes))
         .collect();
     let operations_by_catalog: BTreeMap<String, OperationSnapshot> = operations
@@ -543,9 +643,10 @@ pub fn models_list(
             .get(&manifest.id)
             .map(project_install)
             .or_else(|| (installed_bytes > 0).then(project_installed_snapshot));
+        let asset_id = asset_by_catalog.get(&manifest.id).cloned();
         items.push(ModelEntryProjection {
             catalog_id: manifest.id.clone(),
-            asset_id: None,
+            asset_id: asset_id.as_ref().map(|id| id.as_str().to_owned()),
             name: manifest.family.clone(),
             role: manifest.role.as_str(),
             dependencies: manifest.dependencies.clone(),
@@ -554,21 +655,321 @@ pub fn models_list(
             downloadable: is_downloadable(manifest),
             license: project_license(manifest, database),
             install,
-            runtime: None,
+            runtime: runtime.projection(asset_id.as_ref()),
             download_url: if manifest.origin.kind == OriginKind::Local {
                 None
             } else {
                 first_weights_source(manifest).ok().map(str::to_owned)
             },
             download_blocked: download_blocked(manifest),
+            loadable: manifest.role == transly_runtime::catalog::Role::Translate
+                && manifest.format == transly_runtime::catalog::Format::Gguf,
         });
     }
     Ok(ModelListResult {
         items,
         capabilities: ModelCapabilities {
-            runtime: false,
+            runtime: runtime.available,
             import: true,
         },
+    })
+}
+
+/// `models_load`: make one installed GGUF the selected local provider and start
+/// its llama-server. The profile is created once per asset and reused after
+/// that, so a second click never grows a duplicate preset.
+///
+/// The default selection is written only after the process starts. A missing
+/// runtime or a busy session leaves the previously selected profile in place.
+pub fn models_load(
+    operations: &ModelOperations,
+    database: &Database,
+    host: &Host,
+    args: AssetArgs,
+) -> Result<ModelActivation, ApiError> {
+    let uuid = parse_asset_id(&args.asset_id).map_err(model_error_to_api)?;
+    let installed = operations
+        .manager()
+        .installed()
+        .into_iter()
+        .find(|model| model.asset_id == uuid && model.complete)
+        .ok_or_else(|| {
+            api_error(
+                ErrorCode::ModelUnavailable,
+                "error.model_unavailable",
+                false,
+            )
+        })?;
+    let asset_id = register_installed_asset(
+        database,
+        &operations.manager().models_root(),
+        &installed,
+        crate::jobs::util::now(),
+    )
+    .map_err(model_error_to_api)?;
+    let asset = database.get_asset(&asset_id).map_err(|_| {
+        api_error(
+            ErrorCode::ModelUnavailable,
+            "error.model_unavailable",
+            false,
+        )
+    })?;
+    let (profile, changed) = resolve_local_profile(database, &asset).map_err(model_error_to_api)?;
+    host.load_local_runtime(&profile, &asset)
+        .map_err(|error| JobFailure::from(error).to_api())?;
+    let already_selected = local_default_id(database)
+        .map_err(model_error_to_api)?
+        .as_ref()
+        == Some(&profile.id);
+    if changed || !already_selected {
+        if let Err(error) = persist_local_profile(database, &profile) {
+            // Never leave a running process that the settings do not name.
+            let _ = host.unload_local_runtime();
+            return Err(model_error_to_api(error));
+        }
+    }
+    Ok(ModelActivation {
+        asset_id: Some(asset_id.as_str().to_owned()),
+        profile_id: Some(profile.id.as_str().to_owned()),
+        state: "ready".to_owned(),
+    })
+}
+
+/// `models_unload`: stop and reap the loaded model, then remove the generated
+/// local profile and clear its selection. A Job that still holds the runtime
+/// gets a typed busy failure instead of a process killed under a live request.
+/// Removing the generated profile is what lets the model be deleted afterward.
+pub fn models_unload(
+    database: &Database,
+    host: &Host,
+    args: AssetArgs,
+) -> Result<ModelActivation, ApiError> {
+    let uuid = parse_asset_id(&args.asset_id).map_err(model_error_to_api)?;
+    host.unload_local_runtime()
+        .map_err(|error| JobFailure::from(error).to_api())?;
+    unbind_local_profile(database, &uuid).map_err(model_error_to_api)?;
+    Ok(ModelActivation {
+        asset_id: Some(args.asset_id),
+        profile_id: None,
+        state: "stopped".to_owned(),
+    })
+}
+
+#[derive(Serialize)]
+pub struct ModelActivation {
+    pub asset_id: Option<String>,
+    pub profile_id: Option<String>,
+    pub state: String,
+}
+
+fn provider_profiles(database: &Database) -> Result<Vec<ProviderProfile>, ModelError> {
+    database
+        .read(|connection| {
+            let mut statement =
+                connection.prepare("SELECT id FROM provider_profile ORDER BY id")?;
+            let mut rows = statement.query([])?;
+            let mut profiles = Vec::new();
+            while let Some(row) = rows.next()? {
+                let raw: String = row.get(0)?;
+                if let Ok(id) = Id::try_from(raw) {
+                    if let Some(profile) = transly_store::fetch::provider_profile(connection, &id)?
+                    {
+                        profiles.push(profile);
+                    }
+                }
+            }
+            Ok(profiles)
+        })
+        .map_err(|error| ModelError::Worker(format!("provider profiles: {error}")))
+}
+
+fn local_default_id(database: &Database) -> Result<Option<Id>, ModelError> {
+    Ok(database
+        .get_settings()
+        .map_err(|error| ModelError::Worker(format!("settings: {error}")))?
+        .and_then(|record| record.default_provider_profile_id))
+}
+
+/// Find or build the local provider for one verified GGUF asset. `changed` is
+/// true when the profile is new or was disabled, so the caller knows a write is
+/// still required after a successful start.
+fn resolve_local_profile(
+    database: &Database,
+    asset: &Asset,
+) -> Result<(ProviderProfile, bool), ModelError> {
+    let existing = provider_profiles(database)?.into_iter().find(|profile| {
+        profile.kind == ProviderKind::Local && profile.model_ref.as_ref() == Some(&asset.id)
+    });
+    let now = crate::jobs::util::now();
+    match existing {
+        Some(mut profile) => {
+            let changed = !profile.enabled;
+            profile.enabled = true;
+            profile.updated_at = now;
+            Ok((profile, changed))
+        }
+        None => Ok((
+            local_profile(asset, crate::jobs::util::new_id(), now)?,
+            true,
+        )),
+    }
+}
+
+fn persist_local_profile(database: &Database, profile: &ProviderProfile) -> Result<(), ModelError> {
+    let select = profile.clone();
+    let now = crate::jobs::util::now();
+    database
+        .write(move |tx| {
+            // Re-loading an enabled profile must not delete and re-insert it:
+            // Job history points at this id. Only a disabled row needs the
+            // replace, and a missing one needs the insert.
+            match tx.provider_profile(&select.id)? {
+                Some(previous) if previous.enabled => {}
+                Some(_) => {
+                    tx.connection().execute(
+                        "DELETE FROM provider_profile WHERE id = ?1",
+                        [select.id.as_str()],
+                    )?;
+                    tx.insert_provider_profile(&select)?;
+                }
+                None => tx.insert_provider_profile(&select)?,
+            }
+            let current = transly_store::fetch::settings(tx.connection())?;
+            let (revision, value) = match current {
+                Some(record) => (record.revision + 1, record.value),
+                None => (1, transly_core::Settings::default()),
+            };
+            tx.write_settings(revision, Some(&select.id), &value, &now)?;
+            Ok(())
+        })
+        .map_err(|error| ModelError::Worker(format!("local profile write: {error}")))
+}
+
+/// Delete the generated local profile for one asset and clear every settings
+/// slot that named it, so `models_remove` no longer reports `MODEL_IN_USE`.
+fn unbind_local_profile(database: &Database, asset_id: &Uuid) -> Result<(), ModelError> {
+    let asset_id = Id::try_from(asset_id.to_string())
+        .map_err(|_| ModelError::Worker("asset id is not UUIDv7".to_owned()))?;
+    let Some(profile) = provider_profiles(database)?.into_iter().find(|profile| {
+        profile.kind == ProviderKind::Local && profile.model_ref.as_ref() == Some(&asset_id)
+    }) else {
+        return Ok(());
+    };
+    let removed = profile.id.clone();
+    let now = crate::jobs::util::now();
+    database
+        .write(move |tx| {
+            tx.connection()
+                .execute("DELETE FROM provider_profile WHERE id = ?1", [removed.as_str()])?;
+            let current = transly_store::fetch::settings(tx.connection())?;
+            let (revision, mut value) = match current {
+                Some(record) => (record.revision + 1, record.value),
+                None => return Ok(()),
+            };
+            if value.quality_overrides.fast.as_ref() == Some(&removed) {
+                value.quality_overrides.fast = None;
+            }
+            if value.quality_overrides.standard.as_ref() == Some(&removed) {
+                value.quality_overrides.standard = None;
+            }
+            if value.quality_overrides.refined.as_ref() == Some(&removed) {
+                value.quality_overrides.refined = None;
+            }
+            let default = tx
+                .connection()
+                .query_row(
+                    "SELECT default_provider_profile_id FROM settings WHERE id = 1",
+                    [],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .ok()
+                .flatten();
+            let keep = default
+                .as_deref()
+                .filter(|id| *id != removed.as_str())
+                .and_then(|id| Id::try_from(id.to_owned()).ok());
+            tx.write_settings(revision, keep.as_ref(), &value, &now)?;
+            Ok(())
+        })
+        .map_err(|error| ModelError::Worker(format!("local profile unbind: {error}")))
+}
+
+fn local_profile(asset: &Asset, id: Id, now: Time) -> Result<ProviderProfile, ModelError> {
+    let model = asset
+        .metadata
+        .model
+        .as_ref()
+        .ok_or_else(|| ModelError::Worker("model asset has no metadata".to_owned()))?;
+    Ok(ProviderProfile {
+        id,
+        name: Label::try_from(format!("本地翻译 · {}", model.catalog_id.as_str()))
+            .map_err(|_| ModelError::Worker("local profile name".to_owned()))?,
+        kind: ProviderKind::Local,
+        revision: 1,
+        enabled: true,
+        protocol: Protocol::LlamaServer,
+        base_url: None,
+        api_key_ref: None,
+        auth_style: AuthStyle::None,
+        model_ref: Some(asset.id.clone()),
+        models: ProviderModels {
+            translate: Some(model.catalog_id.clone()),
+            structured: None,
+            fast: None,
+            vision: None,
+        },
+        capabilities: ProviderCapabilities {
+            stream: true,
+            json_object: true,
+            json_schema: false,
+            thinking_toggle: true,
+            effort_levels: Vec::new(),
+            vision: false,
+            max_context: None,
+        },
+        pricing: ProviderPricing {
+            input: None,
+            output: None,
+            cache_read: None,
+            currency: Label::try_from("USD".to_owned()).expect("currency label"),
+        },
+        limits: ProviderLimits {
+            rpm: None,
+            tpm: None,
+            concurrency: None,
+            rpd: None,
+        },
+        defaults: ProviderDefaults {
+            temperature: 0.2,
+            max_tokens: 2048,
+            thinking: false,
+            effort: EffortLevel::None,
+            response_format: ResponseFormat::None,
+        },
+        transport: ProviderTransport {
+            // A cold model load is bounded by the runtime's own 90 s startup
+            // deadline; the request budget covers the first token after that.
+            timeout_ms: 300_000,
+            max_retries: 0,
+            proxy_ref: None,
+        },
+        headers: ProviderHeaders {
+            http_referer: None,
+            x_title: None,
+            subscription_region: None,
+        },
+        runtime: Some(ProviderRuntime {
+            backend: RuntimeBackend::Auto,
+            ctx_size: 16_384,
+            kv_type_k: KvCacheType::Q8_0,
+            kv_type_v: KvCacheType::Q8_0,
+            gpu_layers: -1,
+            parallel: 1,
+            runtime_version: Label::try_from("bundled".to_owned())
+                .map_err(|_| ModelError::Worker("runtime version".to_owned()))?,
+        }),
+        created_at: now.clone(),
+        updated_at: now,
     })
 }
 
@@ -628,6 +1029,8 @@ pub struct ModelEntryProjection {
     pub download_url: Option<String>,
     /// `offline_package`; `null` when a download can run.
     pub download_blocked: Option<&'static str>,
+    /// A translate-role GGUF the local llama-server can load.
+    pub loadable: bool,
 }
 
 /// Why this build cannot fetch an entry, or `None` when a download can run.
@@ -953,11 +1356,42 @@ pub fn register_model_asset(
     completed: &CompletedInstall,
     created_at: Time,
 ) -> Result<Id, ModelError> {
-    let asset_id = Id::try_from(completed.asset_id.to_string())
+    register_at(
+        database,
+        models_root,
+        completed.asset_id,
+        &completed.relative_path,
+        created_at,
+    )
+}
+
+/// The reconcile path: a complete receipt found by scanning, with no asset row.
+pub fn register_installed_asset(
+    database: &Database,
+    models_root: &Path,
+    installed: &InstalledModel,
+    created_at: Time,
+) -> Result<Id, ModelError> {
+    register_at(
+        database,
+        models_root,
+        installed.asset_id,
+        &installed.relative_path,
+        created_at,
+    )
+}
+
+/// One idempotent `Asset(kind=model)` insert from a managed install directory.
+fn register_at(
+    database: &Database,
+    models_root: &Path,
+    uuid: Uuid,
+    relative_path: &str,
+    created_at: Time,
+) -> Result<Id, ModelError> {
+    let asset_id = Id::try_from(uuid.to_string())
         .map_err(|_| ModelError::Worker("asset id is not UUIDv7".to_owned()))?;
-    let manifest_path = models_root
-        .join(&completed.relative_path)
-        .join("manifest.json");
+    let manifest_path = models_root.join(relative_path).join("manifest.json");
     let manifest_json = std::fs::read_to_string(&manifest_path).map_err(|source| {
         ModelError::PathDenied {
             path: manifest_path.display().to_string(),
@@ -1545,6 +1979,85 @@ mod tests {
         std::fs::create_dir_all(&data_root).expect("data root");
         let db = Database::open(&data_root).expect("store");
         (dir, operations, db)
+    }
+
+    fn local_asset() -> Asset {
+        let id = Id::try_from("01a259d4-bff4-7050-be4f-f3bf06ba8683".to_owned()).expect("id");
+        Asset {
+            id: id.clone(),
+            document_id: None,
+            job_id: None,
+            parent_asset_id: None,
+            kind: AssetKind::Model,
+            retention: Retention::Persistent,
+            relative_path: format!("models/installed/{id}/manifest.json"),
+            sha256: Some(Digest::of_hex(&"0".repeat(64)).expect("digest")),
+            mime_type: "application/octet-stream".to_owned(),
+            byte_size: 1,
+            page_index: None,
+            width_px: None,
+            height_px: None,
+            duration_ms: None,
+            metadata: AssetMetadata {
+                coordinate_space: None,
+                derivation: None,
+                translation_ids: Vec::new(),
+                model: Some(ModelMetadata {
+                    catalog_id: Label::try_from("qwen3-4b-q4_k_m".to_owned()).expect("catalog"),
+                    format: ModelFormat::Gguf,
+                    role: ModelRole::Translate,
+                    verified: true,
+                    manifest_hash: Digest::of_hex(&"0".repeat(64)).expect("digest"),
+                    files: vec![ModelFile {
+                        path: "model.gguf".to_owned(),
+                        sha256: Digest::of_hex(&"0".repeat(64)).expect("digest"),
+                        byte_size: 1,
+                    }],
+                }),
+            },
+            created_at: Time::try_from("2026-12-09T00:00:00.000Z".to_owned()).expect("time"),
+        }
+    }
+
+    #[test]
+    fn a_local_profile_is_selected_once_and_its_unbind_clears_every_slot() {
+        let (_dir, _operations, db) = operations_and_db();
+        let asset = local_asset();
+        let stored = asset.clone();
+        db.write(move |tx| tx.insert_asset(&stored))
+            .expect("asset row");
+        let (profile, changed) = resolve_local_profile(&db, &asset).expect("resolve");
+        assert!(changed);
+        assert_eq!(profile.kind, ProviderKind::Local);
+        assert_eq!(profile.protocol, Protocol::LlamaServer);
+        assert_eq!(profile.runtime.as_ref().expect("runtime").ctx_size, 16_384);
+        persist_local_profile(&db, &profile).expect("persist");
+        let settings = db.get_settings().expect("settings").expect("record");
+        assert_eq!(settings.default_provider_profile_id, Some(profile.id.clone()));
+
+        let (again, changed) = resolve_local_profile(&db, &asset).expect("resolve again");
+        assert!(!changed);
+        assert_eq!(again.id, profile.id);
+
+        let mut value = settings.value;
+        value.quality_overrides.standard = Some(profile.id.clone());
+        db.write_settings(
+            settings.revision + 1,
+            Some(profile.id.clone()),
+            value,
+            crate::jobs::util::now(),
+        )
+        .expect("quality override");
+
+        unbind_local_profile(&db, &Uuid::parse_str(asset.id.as_str()).expect("uuid"))
+            .expect("unbind");
+        assert!(!provider_profiles(&db)
+            .expect("profiles")
+            .iter()
+            .any(|profile| profile.kind == ProviderKind::Local));
+        let settings = db.get_settings().expect("settings").expect("record");
+        assert_eq!(settings.default_provider_profile_id, None);
+        assert_eq!(settings.value.quality_overrides.standard, None);
     }
 
     #[test]

@@ -10,6 +10,7 @@ mod dialogs;
 pub mod file_grants;
 pub mod jobs;
 mod logging;
+pub mod local_runtime;
 pub mod model_operations;
 pub mod package_check;
 mod pipeline_dispatch;
@@ -376,7 +377,15 @@ fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>, env_key: Option<Strin
         // Carbon). On an OS without one it is the Unsupported platform, which
         // classifies every capability instead of fabricating a frame.
         .with_capture(transly_capture::product_platform())
-        .with_models_root(models_root);
+        .with_models_root(models_root.clone())
+        // The packaged llama-server and the verified weights under the resolved
+        // models root. Without this a local profile fails as MODEL_UNAVAILABLE
+        // before any process starts.
+        .with_local_runtime(crate::local_runtime::factory(
+            models_root,
+            data_root.clone(),
+            resources.clone(),
+        ));
     // The engine's OCR workspace: the delivered registration writes
     // `ocr-<job_id>.json` there and the quick-result flow reads it back.
     if let Ok(workspace) = app.path().app_local_data_dir() {

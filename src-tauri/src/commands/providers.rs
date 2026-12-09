@@ -13,6 +13,7 @@ use transly_core::{
     ProviderHeaders, ProviderKind, ProviderLimits, ProviderModels, ProviderPricing, ProviderProfile,
     ProviderTransport, ResponseFormat,
 };
+use transly_runtime::llm::{ensure_route, ProviderGate};
 use transly_runtime::providers::{ensure_capabilities, ProtocolPlan, StructuredOutput};
 use transly_runtime::secrets::{SecretRef, SecretStore};
 use transly_store::{Database, StoreError};
@@ -158,6 +159,13 @@ fn test_route(
             false,
         ));
     }
+    // The same gate the Job uses. A protocol with no adapter must fail here
+    // too, so "测试通过" can never promise a route the Job refuses.
+    let gate = ProviderGate {
+        cloud_enabled: settings.cloud_enabled,
+        selected_profile_id: profile.id.clone(),
+    };
+    ensure_route(profile, &gate).map_err(|error| JobFailure::from(error).to_api())?;
     let plan = ensure_capabilities(profile).map_err(|_| {
         api_error(
             ErrorCode::InvalidArgument,

@@ -20,7 +20,7 @@ use transly_core::{
 };
 use url::Url;
 
-use crate::llm::cloud_mt;
+use crate::llm::{cloud_chat, cloud_mt};
 use crate::llm::error::{InvalidOutput, LlmError, Origin};
 use crate::llm::provider::{auth_headers, ProviderCredential};
 use crate::llm::request::{
@@ -76,12 +76,84 @@ pub(crate) fn translate(
         Protocol::AnthropicMessages => {
             anthropic_translate(profile, credential, request, cancel, observer)
         }
+        Protocol::OpenaiChat | Protocol::OpenaiResponses | Protocol::GeminiNative => {
+            cloud_chat::translate(profile, credential, request, cancel)
+        }
         Protocol::GoogleTranslate
         | Protocol::AzureTranslator
         | Protocol::GoogleWeb
         | Protocol::MicrosoftEdge => cloud_mt::translate(profile, credential, request, cancel),
-        _ => Err(LlmError::UnsupportedProtocol),
+        Protocol::LlamaServer => Err(LlmError::UnsupportedProtocol),
     }
+}
+
+/// One bounded, cancellable JSON POST. The interpreter thread exists so a
+/// cancelled request stops waiting immediately even while the socket blocks.
+pub(crate) fn post_json(
+    profile: &ProviderProfile,
+    url: Url,
+    headers: Vec<(&'static str, String)>,
+    body: serde_json::Value,
+    cancel: &CancelToken,
+) -> Result<Vec<u8>, LlmError> {
+    let encoded =
+        serde_json::to_vec(&body).map_err(|_| LlmError::Runtime("cloud request encoding"))?;
+    if cancel.is_cancelled() {
+        return Err(LlmError::Cancelled);
+    }
+    let timeout = Duration::from_millis(u64::from(profile.transport.timeout_ms.max(1)))
+        .min(MAX_REQUEST_TIMEOUT);
+    let deadline = Instant::now() + timeout;
+    let client = build_client(timeout)?;
+    let (sender, receiver) = mpsc::channel();
+    let worker_cancel = cancel.clone();
+    let worker = thread::Builder::new()
+        .name("transly-cloud-request".to_owned())
+        .spawn(move || {
+            let outcome = perform(
+                &client,
+                reqwest::Method::POST,
+                url,
+                &headers,
+                &encoded,
+                deadline,
+                &worker_cancel,
+            );
+            let _ = sender.send(outcome);
+        })
+        .map_err(|_| LlmError::Runtime("cloud worker"))?;
+    let reply = match await_reply(&receiver, cancel, deadline) {
+        Ok(reply) => reply?,
+        Err(error) => {
+            drop(worker);
+            return Err(error);
+        }
+    };
+    drop(worker);
+    if reply.status == 401 || reply.status == 403 {
+        return Err(LlmError::CredentialRejected);
+    }
+    if !(200..300).contains(&reply.status) {
+        return Err(LlmError::CloudStatus(reply.status));
+    }
+    Ok(reply.body)
+}
+
+/// HTTPS, except on loopback where a fault-injection or local model listener
+/// is legitimate.
+pub(crate) fn validated_url(full: String) -> Result<Url, LlmError> {
+    let url = Url::parse(&full).map_err(|_| LlmError::InvalidBaseUrl)?;
+    match url.scheme() {
+        "https" => {}
+        "http" => {
+            let host = url.host_str().unwrap_or_default();
+            if host != "127.0.0.1" && host != "::1" && host != "localhost" {
+                return Err(LlmError::InvalidBaseUrl);
+            }
+        }
+        _ => return Err(LlmError::InvalidBaseUrl),
+    }
+    Ok(url)
 }
 
 fn anthropic_translate(
@@ -128,50 +200,9 @@ fn anthropic_translate(
             "content": [{ "type": "text", "text": rendered.user }],
         }],
     });
-    let encoded =
-        serde_json::to_vec(&body).map_err(|_| LlmError::Runtime("cloud request encoding"))?;
-    if cancel.is_cancelled() {
-        return Err(LlmError::Cancelled);
-    }
-
-    let timeout = Duration::from_millis(u64::from(profile.transport.timeout_ms.max(1)))
-        .min(MAX_REQUEST_TIMEOUT);
-    let deadline = Instant::now() + timeout;
-    let client = build_client(timeout)?;
-    let (sender, receiver) = mpsc::channel();
-    let worker_cancel = cancel.clone();
     let remote_endpoint = remote_host(&url);
-    let worker = thread::Builder::new()
-        .name("transly-cloud-request".to_owned())
-        .spawn(move || {
-            let outcome = perform(
-                &client,
-                reqwest::Method::POST,
-                url,
-                &headers,
-                &encoded,
-                deadline,
-                &worker_cancel,
-            );
-            let _ = sender.send(outcome);
-        })
-        .map_err(|_| LlmError::Runtime("cloud worker"))?;
-    let reply = match await_reply(&receiver, cancel, deadline) {
-        Ok(reply) => reply?,
-        Err(error) => {
-            drop(worker);
-            return Err(error);
-        }
-    };
-    drop(worker);
-
-    if reply.status == 401 || reply.status == 403 {
-        return Err(LlmError::CredentialRejected);
-    }
-    if !(200..300).contains(&reply.status) {
-        return Err(LlmError::CloudStatus(reply.status));
-    }
-    let message: MessageResponse = serde_json::from_slice(&reply.body).map_err(|_| {
+    let body = post_json(profile, url, headers, body, cancel)?;
+    let message: MessageResponse = serde_json::from_slice(&body).map_err(|_| {
         LlmError::InvalidOutput {
             origin: Origin::Cloud,
             invalid: InvalidOutput::NotJson,
@@ -345,7 +376,7 @@ fn map_read(error: std::io::Error) -> LlmError {
 /// than the 1024 default, and a truncated JSON reply is a deterministic failure.
 /// The estimate scales with the source text and the segment count, bounded by
 /// the same 8192 cap the vision OCR path uses.
-fn translation_budget(configured: u32, request: &TranslationRequest) -> u32 {
+pub(crate) fn translation_budget(configured: u32, request: &TranslationRequest) -> u32 {
     let chars: usize = request
         .segments
         .iter()
@@ -376,18 +407,7 @@ fn messages_url(base: &str) -> Result<Url, LlmError> {
     } else {
         format!("{base}/v1/messages")
     };
-    let url = Url::parse(&full).map_err(|_| LlmError::InvalidBaseUrl)?;
-    match url.scheme() {
-        "https" => {}
-        "http" => {
-            let host = url.host_str().unwrap_or_default();
-            if host != "127.0.0.1" && host != "::1" && host != "localhost" {
-                return Err(LlmError::InvalidBaseUrl);
-            }
-        }
-        _ => return Err(LlmError::InvalidBaseUrl),
-    }
-    Ok(url)
+    validated_url(full)
 }
 
 pub(crate) fn remote_host(url: &Url) -> String {

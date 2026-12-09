@@ -8,6 +8,11 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: transly-driver list\n       transly-driver scenario <id> [args...]";
 
 fn main() -> ExitCode {
+    // The driver is the supervisor for a local-runtime scenario, exactly like
+    // the app binary in production.
+    if transly_runtime::llm::is_guard_invocation(std::env::args_os().skip(1)) {
+        transly_runtime::llm::run();
+    }
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments.split_first() {
         Some((command, rest)) if command == "list" && rest.is_empty() => list(),

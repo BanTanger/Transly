@@ -21,6 +21,7 @@
 //! template is a deterministic failure.
 
 mod cloud;
+mod cloud_chat;
 mod cloud_mt;
 mod error;
 pub mod guard;

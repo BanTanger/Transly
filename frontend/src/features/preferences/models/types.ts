@@ -83,6 +83,12 @@ export interface ModelEntry {
   readonly download_url: string | null;
   /** Why this build cannot fetch the entry, or `null` when it can. */
   readonly download_blocked: "offline_package" | "runtime_missing" | null;
+  /**
+   * Whether the local runtime can execute this entry: a translate-role GGUF.
+   * An OCR, ASR or ONNX model is installed for another stage and must never
+   * offer a load button llama-server cannot honour.
+   */
+  readonly loadable: boolean;
 }
 
 export interface ModelCapabilities {
@@ -123,7 +129,9 @@ export type ModelAction =
   | "remove"
   | "accept_license"
   | "open_system_settings"
-  | "refresh";
+  | "refresh"
+  | "load"
+  | "unload";
 
 export const ACTION_LABEL: Readonly<Record<ModelAction, string>> = {
   download: "下载",
@@ -135,4 +143,6 @@ export const ACTION_LABEL: Readonly<Record<ModelAction, string>> = {
   accept_license: "阅读并接受许可",
   open_system_settings: "打开系统设置",
   refresh: "重新检测",
+  load: "加载",
+  unload: "卸载",
 };
