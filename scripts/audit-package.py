@@ -301,6 +301,72 @@ def check_forbidden(bundle_root: Path, resources: Path, report: Report) -> None:
             report.fail(f"forbidden directory in package: {directory.relative_to(bundle_root)}")
 
 
+# The shipped weight is a gate, not a style preference. 0.1.17 packaged 345 MB
+# of sidecar: a 154 MB browser-automation driver and 59 MiB of libraries that
+# Tauri had dereferenced out of PyInstaller's symlinks. The ceiling sits just
+# above the measured 162 MB, so growth is a decision someone makes; the driver
+# and duplicate checks name the two causes directly, because a total alone says
+# nothing about what to delete.
+RESOURCE_BUDGET_BYTES = 200 * 1024 * 1024
+# Under a megabyte, byte-identical files are ordinary (licenses, `__init__`,
+# small fixtures) and hashing them all would cost more than it finds.
+DUPLICATE_LIBRARY_MIN_BYTES = 1024 * 1024
+BROWSER_AUTOMATION_DIRS = frozenset({"playwright"})
+
+
+def _digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(4 * 1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def check_bundle_weight(
+    resources: Path,
+    report: Report,
+    *,
+    budget: int = RESOURCE_BUDGET_BYTES,
+) -> int:
+    """Measure what ships, and name a bundled driver or a duplicated library.
+
+    Symlinks are skipped on both sides: a link is one copy on disk and is what
+    the loader follows, so counting its target would report a duplicate that
+    does not exist.
+    """
+
+    total = 0
+    by_digest: dict[str, list[Path]] = {}
+    for directory in resources.rglob("*"):
+        if directory.is_dir() and directory.name in BROWSER_AUTOMATION_DIRS:
+            report.fail(
+                "a browser-automation driver is bundled at "
+                f"{directory.relative_to(resources)}; the renderer drives the "
+                "installed Chrome/Edge instead"
+            )
+    for path in resources.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        size = path.stat().st_size
+        total += size
+        if size >= DUPLICATE_LIBRARY_MIN_BYTES:
+            by_digest.setdefault(_digest(path), []).append(path)
+    for paths in by_digest.values():
+        if len(paths) < 2:
+            continue
+        names = ", ".join(str(path.relative_to(resources)) for path in sorted(paths))
+        report.fail(f"the same file is packaged {len(paths)} times: {names}")
+    if total > budget:
+        report.fail(
+            f"packaged resources are {total / (1024 * 1024):.0f} MiB, above the "
+            f"{budget / (1024 * 1024):.0f} MiB ceiling; remove weight or raise the "
+            "ceiling in the same change with the reason"
+        )
+    else:
+        report.note(f"packaged resources are {total / (1024 * 1024):.0f} MiB, within budget")
+    return total
+
+
 def check_manifest(
     resources: Path,
     repo_root: Path,
@@ -598,6 +664,7 @@ def check_resources(
             )
     verify_bundle_signature(package, report)
     check_forbidden(resolve_bundle_root(package, resources), resources, report)
+    check_bundle_weight(resources, report)
     check_config(repo_root, report)
     return resources
 

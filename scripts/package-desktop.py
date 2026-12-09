@@ -119,6 +119,57 @@ def install_build_lock(root: Path, python: Path) -> None:
             str(lock),
         ]
     )
+    sync_build_venv(lock, python)
+
+
+def locked_names(lock: Path) -> set[str]:
+    """Every distribution the lock pins, normalized the way pip reports it."""
+
+    names: set[str] = set()
+    for line in lock.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith("--"):
+            continue
+        if "==" in stripped:
+            names.add(_distribution_key(stripped.split("==", 1)[0]))
+    return names
+
+
+def _distribution_key(name: str) -> str:
+    return name.strip().lower().replace("_", "-").replace(".", "-")
+
+
+# pip's own tooling is not in the lock and uninstalling it would break the next
+# install. Everything else in `.venv-build` must come from the lock.
+BUILD_VENV_KEEP = frozenset({"pip", "setuptools", "wheel"})
+
+
+def stale_distributions(installed: list[str], locked: set[str]) -> list[str]:
+    """Installed distributions the lock no longer pins, normalized and sorted."""
+
+    return sorted(
+        {_distribution_key(name) for name in installed} - locked - BUILD_VENV_KEEP
+    )
+
+
+def sync_build_venv(lock: Path, python: Path) -> list[str]:
+    """Remove distributions the lock no longer pins.
+
+    `.venv-build` outlives the lock. After the Playwright dependency left the
+    lock, the installed copy stayed in the venv and PyInstaller collected it
+    again: a 154 MB browser driver came back into the sidecar that the lock no
+    longer declares. Converging the venv to the lock keeps a removed dependency
+    removed.
+    """
+
+    listing = json.loads(
+        run([str(python), "-m", "pip", "list", "--disable-pip-version-check", "--format", "json"])
+    )
+    installed = [entry["name"] for entry in listing if isinstance(entry, dict) and "name" in entry]
+    stale = stale_distributions(installed, locked_names(lock))
+    if stale:
+        run([str(python), "-m", "pip", "uninstall", "--disable-pip-version-check", "-y", *stale])
+    return stale
 
 
 def engine_hidden_imports(root: Path) -> list[str]:
@@ -174,7 +225,16 @@ def build_sidecar(root: Path, python: Path) -> Path:
             # The ASR adapter imports sherpa-onnx lazily, so static analysis
             # cannot see it. Without its native libraries the packaged engine
             # pauses on every transcription while the dev engine passes.
-            "--collect-all",
+            # Collect the modules, libraries and data separately rather than
+            # with ``--collect-all``: that flag defaults to
+            # ``include_py_files=True`` and copies every ``sherpa_onnx/*.py``
+            # beside the copy already frozen into the PYZ archive, which the
+            # audit rejects (``check_forbidden``: any ``.py`` under ``sidecar/``).
+            "--collect-submodules",
+            "sherpa_onnx",
+            "--collect-binaries",
+            "sherpa_onnx",
+            "--collect-data",
             "sherpa_onnx",
             # ``engine/transly_engine/ocr/detect.py`` imports onnxruntime lazily
             # (``_import("onnxruntime")``), so static analysis misses it; without
@@ -347,6 +407,37 @@ def find_package(root: Path, platform_name: str, version: str) -> Path:
     )
 
 
+def restore_resource_symlinks(staged: Path, app_resources: Path) -> int:
+    """Re-create the dylib symlinks Tauri's resource copy dereferenced.
+
+    PyInstaller keeps one copy of each collected dylib: it places the real file
+    where the loading code looks and links it at the onedir root. Tauri copies
+    every resource by content, so each of those links becomes a second full copy
+    in the finished app. In the 0.1.17 macOS package that was ~45 MB per build,
+    including a second 29 MB `libonnxruntime.dylib`.
+
+    This restores the link, which is what the loader follows at runtime. It must
+    run before signing: the signature covers every resource entry.
+    """
+
+    restored = 0
+    if not app_resources.is_dir():
+        return restored
+    for link in sorted(staged.rglob("*")):
+        if not link.is_symlink():
+            continue
+        copied = app_resources / link.relative_to(staged)
+        if not copied.exists():
+            continue
+        target = os.readlink(link)
+        if copied.is_symlink() and os.readlink(copied) == target:
+            continue
+        copied.unlink()
+        copied.symlink_to(target)
+        restored += 1
+    return restored
+
+
 def ad_hoc_sign(app: Path) -> None:
     run(["xattr", "-cr", str(app)])
     resources = app / "Contents" / "Resources"
@@ -488,6 +579,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         tauri_build(ROOT, platform_name)
         package = find_package(ROOT, platform_name, document["version"])
+        restore_resource_symlinks(resources, package / "Contents" / "Resources")
         if platform_name == "darwin":
             align_app_minimum_os(package, document)
             if not args.no_sign:

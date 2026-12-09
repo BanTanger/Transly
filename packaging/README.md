@@ -111,6 +111,18 @@ resource root, so the packaged paths are:
 <App>/Contents/Resources/build-manifest.json
 ```
 
+Tauri copies each resource by content, so it turns PyInstaller's dylib symlinks
+into full copies: the same `libonnxruntime.dylib` (29 MB) shipped twice in the
+0.1.17 macOS package, ~45 MB per build. `restore_resource_symlinks` re-links the
+copied entries before signing. Weigh the package on the built `.app`, never on
+`build/desktop-resources/`: the staged tree keeps the links, so it understates
+what the copy adds.
+
+`audit-package.py --checks resources` then holds the result to
+`check_bundle_weight`: resources under 200 MiB, no browser-automation driver, and
+no file packaged twice. Raising the ceiling is a code change with a reason, not
+a silent drift.
+
 ## Signing and profiles
 
 `--profile smoke` and `--profile release` on macOS both perform ad-hoc signing

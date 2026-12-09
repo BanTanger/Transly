@@ -45,6 +45,7 @@ Single-context: `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
 |Rust 能返回的每个 `message_key` 必须在 `frontend/src/app/messages.ts` 有展示文案；feature 不得自建第二份目录|`scripts/check-message-keys.py`（`messages` 门）；例外写进脚本 `ALLOWED`，需原因、到期日、审批人|
 |封闭失败词表（`VL_*`/`WEB_*`）的每个变体都必须映射到自己的展示文案，不得退回通用的 `stage.engine_transport`；映射不能有通配臂|`src-tauri/src/pipeline_dispatch.rs` 的穷尽 `match` + 迭代 `VideoLinkError::ALL`/`WebLinkError::ALL` 的测试（新增变体即失败）+ `scripts/check-message-keys.py` 要求文案存在|
 |声明的 Rust 最低版本必须覆盖 `Cargo.lock` 里每个依赖的 `rust-version`；依赖抬高下限时在同一提交里显式改 `[workspace.package] rust-version`|`scripts/check-msrv.py`（`msrv` 门）|
+|安装包体积是红线：`bundle.resources` 不得超过 200 MiB；不得随包任何浏览器自动化驱动（如 Playwright 的 `driver/node`）；同一文件不得以两份实体副本出现（要么用符号链接，要么只留一份）；提高上限必须在同一提交里写明原因|`scripts/audit-package.py` 的 `check_bundle_weight`（每次打包后跑 `--checks resources`）+ `packaging` 门：`test_the_bundled_automation_driver_stays_out`、`test_a_library_shipped_twice_fails`、`test_a_link_is_not_a_duplicate`|
 
 新增规则时，先找“让错误写法编译不过”或“让 CI 失败”的执行者；找不到才写成上表之外的文档说明。
 
