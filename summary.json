@@ -1,0 +1,15 @@
+{
+  "skill": "verify-transly",
+  "path": "cli",
+  "scenario": "text-roundtrip",
+  "command": "cargo run -q -p transly-driver -- scenario text-roundtrip --provider-profile /Users/zz/AiProjects/Transly-model-root/verification/verify-transly/cli/pr86-text-roundtrip/provider-profile.json --python /Users/zz/AiProjects/Transly-model-root/engine/.venv/bin/python",
+  "verdict": "PASS",
+  "exitCode": 0,
+  "at": "2026-12-09T09:33:43.167Z",
+  "head": "9537d28d72b99b68feb570a68507ac1c471c4733",
+  "lines": [
+    "scenario=text-roundtrip",
+    "exit=0",
+    "evidence=/Users/zz/AiProjects/Transly-model-root/verification/verify-transly/cli/pr86-text-roundtrip"
+  ]
+}

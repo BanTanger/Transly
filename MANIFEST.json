@@ -1,0 +1,29 @@
+{
+  "skill": "verify-transly",
+  "runId": "pr86-text-roundtrip",
+  "verdict": "PASS",
+  "sha": "9537d28d72b99b68feb570a68507ac1c471c4733",
+  "repo": "BanTanger/Transly",
+  "branch": "evidence/pr86-text-roundtrip",
+  "at": "2026-12-09T09:34:37.691Z",
+  "localPath": "/Users/zz/AiProjects/Transly-model-root/verification/verify-transly/cli/pr86-text-roundtrip",
+  "target": {
+    "type": "pr",
+    "number": 86
+  },
+  "files": [
+    {
+      "rel": "summary.json",
+      "size": 659
+    },
+    {
+      "rel": "provider-profile.json",
+      "size": 1155
+    },
+    {
+      "rel": "mock-requests.jsonl",
+      "size": 976
+    }
+  ],
+  "skipped": []
+}
