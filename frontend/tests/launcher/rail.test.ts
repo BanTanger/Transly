@@ -24,6 +24,19 @@ const drag = vi.hoisted(() => ({
   handler: null as ((event: any) => void) | null,
 }));
 
+const bus = vi.hoisted(() => ({
+  listeners: new Map<string, (event: any) => void>(),
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (name: string, handler: (event: any) => void) => {
+    bus.listeners.set(name, handler);
+    return () => {
+      bus.listeners.delete(name);
+    };
+  },
+}));
+
 const windowDrag = vi.hoisted(() => ({
   startDragging: vi.fn(async () => {}),
   setFocus: vi.fn(async () => {}),
@@ -302,6 +315,41 @@ describe("launcher rail and view gestures", () => {
     expect(call?.args["image_path"]).toBe("/tmp/page.png");
     expect(call?.args["source_lang"]).toBe("auto");
     expect(call?.args["options"]).toEqual({ target_lang: "zh-Hans" });
+    unmount();
+  });
+
+  it("routes a Windows dropped image from the transly:drop event", async () => {
+    drag.handler = null;
+    bus.listeners.clear();
+    const transport = new FakeTransport();
+    script(transport, () => []);
+    transport.on("create_image_job", () =>
+      ok(makeJobSummary({ id: "windows-image-job", state: "queued" })),
+    );
+    const root = document.createElement("div");
+    const sources = createSourceClient(transport, async () => null);
+    const unmount = mountLauncher(
+      context(
+        root,
+        createIpc(transport),
+        createSettingsClient(transport),
+        edits(() => {}),
+        sources,
+      ),
+    );
+
+    // Windows has no built-in drag-drop event: the OLE target stages the bytes
+    // and emits the same payload shape under `transly:drop`.
+    await expect.poll(() => bus.listeners.has("transly:drop")).toBe(true);
+    const fire = bus.listeners.get("transly:drop") as (event: any) => void;
+    fire({ payload: { type: "enter", paths: [] } });
+    expect(query<HTMLElement>(root, ".launcher").classList.contains("is-dragging")).toBe(true);
+    fire({ payload: { type: "drop", paths: ["C:\\Users\\zz\\drops\\photo.png"] } });
+    expect(query<HTMLElement>(root, ".launcher").classList.contains("is-dragging")).toBe(false);
+
+    await expect.poll(() => transport.commands().includes("create_image_job")).toBe(true);
+    const call = transport.calls.find((entry) => entry.command === "create_image_job");
+    expect(call?.args["image_path"]).toBe("C:\\Users\\zz\\drops\\photo.png");
     unmount();
   });
 

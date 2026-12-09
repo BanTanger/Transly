@@ -34,6 +34,27 @@ objc2-app-kit = { version = "0.3", features = ["NSEvent", "NSPasteboard", "NSBit
 objc2-foundation = { version = "0.3", features = ["NSData", "NSDictionary"] }
 block2 = "0.6"
 
+# The launcher's own OLE drop target. Wry only accepts a drop it can read as
+# `CF_HDROP` paths, so a browser's file-contents promise never reaches the page;
+# `drop_target_win` reads that promise instead and stages it as an image file.
+[target.'cfg(target_os = "windows")'.dependencies]
+webview2-com = "0.39"
+# `#[implement(IDropTarget)]` expands to `windows_core::` paths, so the app crate
+# needs the ABI crate itself, the same way wry does.
+windows-core = "0.62"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [dev-dependencies]
 tempfile.workspace = true
 # The app is the shipped binary; its tests still drive the scriptable capture

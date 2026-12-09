@@ -1262,7 +1262,9 @@ pub(crate) fn create_image_job(
     host.db.get_job(&job.id).map_err(JobFailure::from)
 }
 
-const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
+/// One cap for a dropped or picked image: the Job rejects a larger file, and the
+/// drop staging refuses to write one.
+pub(crate) const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// A resolved-profile copy that does not borrow the host. Needed because the
 /// writer closure must be `'static`.

@@ -6,6 +6,9 @@ mod commands;
 pub mod config_env;
 pub mod desktop_windows;
 mod dialogs;
+mod drop_stage;
+#[cfg(target_os = "windows")]
+mod drop_target_win;
 pub mod file_grants;
 pub mod jobs;
 mod logging;
@@ -157,13 +160,26 @@ pub fn run() {
             .center()
             .resizable(true)
             .on_navigation(|url| url.scheme() != "file");
+            // Wry's Windows target accepts only `CF_HDROP` paths, so a browser
+            // picture promise never reaches the page. `drop_target_win`
+            // registers its own target that reads the promise too.
+            #[cfg(target_os = "windows")]
+            {
+                launcher = launcher.disable_drag_drop_handler();
+            }
             #[cfg(target_os = "macos")]
             {
                 launcher = launcher
                     .title_bar_style(TitleBarStyle::Overlay)
                     .hidden_title(true);
             }
-            launcher.build()?;
+            let launcher = launcher.build()?;
+            #[cfg(target_os = "windows")]
+            if let Err(error) = drop_target_win::install(&launcher) {
+                eprintln!("transly-app warn drop_target_failed {error}");
+            }
+            #[cfg(not(target_os = "windows"))]
+            let _ = &launcher;
             install_resident_entry(&app.handle());
             // Smoke hook: open the preferences window on launch so the host
             // suite can capture it without a launcher entry (T21).
