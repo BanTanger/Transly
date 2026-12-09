@@ -338,10 +338,10 @@ impl DesktopRuntime {
             }
         };
         let local_data = app.path().app_local_data_dir().ok();
-        // The installed-model root must be the one `JobHost` installs into
-        // (`<data root>/models`); a separate `appLocalDataDir/models` would
-        // install nothing the engine can see.
-        let model_root = crate::data_root(app).ok().map(|root| root.join("models"));
+        // The engine's granted model root is the install-location root (with
+        // the data root as a read-only fallback); `JobHost` installs into the
+        // same root, so a downloaded model is always visible to the engine.
+        let model_root = crate::models_root(app).ok();
         Self::bootstrap_with_paths(
             resources.as_path(),
             model_root.as_deref(),

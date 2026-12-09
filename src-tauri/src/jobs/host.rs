@@ -73,6 +73,10 @@ pub struct JobHostConfig {
     /// `llama-server` for its hardware probe. `None` in tests keeps the probe
     /// on host facts only.
     pub resources: Option<PathBuf>,
+    /// The models root the model service installs into and reads from. `None`
+    /// falls back to `<data_root>/models`; the desktop shell always sets the
+    /// resolved install-location root.
+    pub models_root: Option<PathBuf>,
 }
 
 impl JobHostConfig {
@@ -91,7 +95,14 @@ impl JobHostConfig {
             workspace: None,
             worker: true,
             resources: None,
+            models_root: None,
         }
+    }
+
+    /// Pin the models root instead of the `<data_root>/models` default.
+    pub fn with_models_root(mut self, root: impl Into<PathBuf>) -> Self {
+        self.models_root = Some(root.into());
+        self
     }
 
     pub fn with_resources(mut self, resources: impl Into<PathBuf>) -> Self {
@@ -476,7 +487,10 @@ impl JobHost {
         // a classified unavailable instead of blocking the Job host. The start
         // is retried by the next command, so a transient failure at open is not
         // a permanent one.
-        let models_root = config.data_root.join("models");
+        let models_root = config
+            .models_root
+            .clone()
+            .unwrap_or_else(|| config.data_root.join("models"));
         let models_resources = config.resources.clone();
         let models = crate::model_operations::build(&models_root, models_resources.as_deref());
 

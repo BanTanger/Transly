@@ -22,16 +22,29 @@
 本文件服从 `15-data-model.md`。`Asset.id`、`Job.id`、`ProviderProfile.id` 是 UUIDv7 字符串。模型安装包登记为一个 `Asset(kind=model, document_id=null)`，多个分片仍属于同一个 Asset。`manifest.id` 是目录条目键，不是业务实体 ID。`ProviderProfile(kind=local).model_ref` 引用已校验 Asset.id。Settings 通过 ProviderProfile 选择模型，不直接引用目录条目。
 
 ```text
+macOS：<含 Transly.app 的目录>/Transly-models/
+  installed/<asset_id>/manifest.json
+  installed/<asset_id>/files/<清单内相对路径>
+  installed/<asset_id>/receipt.json
+  staging/<operation_id>/manifest.json
+  staging/<operation_id>/files/<file_key>.part
+  staging/<operation_id>/resume.json
+  quarantine/<operation_id>/<file_key>.bad
+  trash/<operation_id>/
+  locks/
+
+Windows：<安装目录>/models/             # transly-app.exe 所在目录
+  installed/<asset_id>/manifest.json
+  installed/<asset_id>/files/<清单内相对路径>
+  installed/<asset_id>/receipt.json
+  staging/<operation_id>/manifest.json
+  staging/<operation_id>/files/<file_key>.part
+  staging/<operation_id>/resume.json
+  quarantine/<operation_id>/<file_key>.bad
+  trash/<operation_id>/
+  locks/
+
 appLocalDataDir(com.transly.app)/
-  models/
-    installed/<asset_id>/manifest.json
-    installed/<asset_id>/files/<清单内相对路径>
-    installed/<asset_id>/receipt.json
-    staging/<operation_id>/manifest.json
-    staging/<operation_id>/files/<file_key>.part
-    staging/<operation_id>/resume.json
-    quarantine/<operation_id>/<file_key>.bad
-    trash/<operation_id>/
   runtime/<runtime_build>/<backend>/     # 仅可选、已校验运行时包
 
 resource_dir()/catalog/models.json       # 随应用只读、无远程热更新
@@ -41,7 +54,9 @@ resource_dir()/runtime/whisper/<backend>/
 resource_dir()/sidecar/transly-engine/   # PyInstaller onedir
 ```
 
-PID、socket、port、GPU 租约不存数据库。进程注册只写用户私有临时目录，内容包含 PID、启动时间、可执行文件摘要、父会话 token，不能仅凭 PID 杀进程。Windows 使用 Kill-on-close Job Object。macOS 由同一 Rust 可执行文件的无 WebView guard 持有父生命管道，EOF 后 TERM 模型进程组，2秒未退出则KILL；进程组本身不保证父进程被SIGKILL后的清理。具体 containment 遵循 `20-desktop-integration.md`。模型根目录默认不在安装目录，不随卸载应用主动删除。
+PID、socket、port、GPU 租约不存数据库。进程注册只写用户私有临时目录，内容包含 PID、启动时间、可执行文件摘要、父会话 token，不能仅凭 PID 杀进程。Windows 使用 Kill-on-close Job Object。macOS 由同一 Rust 可执行文件的无 WebView guard 持有父生命管道，EOF 后 TERM 模型进程组，2秒未退出则KILL；进程组本身不保证父进程被SIGKILL后的清理。具体 containment 遵循 `20-desktop-integration.md`。
+
+模型根目录跟随用户选择的安装位置。模型不放进 macOS App bundle，应用内更新替换 bundle 时保留同级模型目录。安装位置不可写时（App Translocation、root 所有的 `/Applications`、只读磁盘），以及未打包或开发运行时，回退到 `<data_root>/models`。变更后首次启动时，若安装位置根目录的 `installed/` 中没有模型，而旧 `<data_root>/models` 中有已安装模型，则将旧目录树 rename 到安装位置根目录。若 rename 被拒绝（跨卷、ENOTDIR 等），本次会话继续使用旧根目录，不隐藏已有模型。用户把应用移到另一个位置后，模型根随之改到新位置，旧目录及其中的权重不自动搬迁，需要用户手动移动或重新下载。
 
 ### 2. Manifest schema
 
@@ -325,6 +340,8 @@ models_cleanup(confirmation_token) -> operation_id
 models_migrate_root(authorized_directory_handle, intent_key) -> operation_id
 models_get_operation(operation_id) -> operation_snapshot
 ```
+
+默认模型根目录为 §1 的安装位置根目录；`models_migrate_root` 仅在当前会话覆盖该默认值。
 
 load 必须通过 ProviderProfile，不能绕过有效参数快照。当前有用户请求时 unload 返回 MODEL_IN_USE。清理和删除 token 绑定文件集、引用修订与空间摘要，10分钟过期；提交时引用变了就拒绝并重新展示。API没有“运行任意导入路径”。模型下载不创建虚假翻译 Job，模型 operation 是技术操作记录，不加入HistoryEntry。
 

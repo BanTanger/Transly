@@ -281,6 +281,7 @@ impl Host {
             workspace: None,
             worker: true,
             resources: None,
+            models_root: None,
         };
         let inner = JobHost::open(config).map_err(|error| format!("open job host: {error:?}"))?;
         let events = inner.subscribe();

@@ -1,5 +1,6 @@
 #![deny(unsafe_code)]
 
+pub mod app_paths;
 mod asset_scheme;
 mod bootstrap;
 mod commands;
@@ -53,15 +54,54 @@ use crate::ui_dispatch::UiHost;
 
 /// The one data root the design fixes (`20-desktop-integration.md` §6):
 /// `appLocalDataDir(com.transly.app)/transly`. Never `app_data_dir()`: on
-/// Windows that is `%APPDATA%` (Roaming), which would put the database, assets
-/// and installed models on a synced profile while the engine's granted model
-/// root and the logs stay under `%LOCALAPPDATA%`, so a downloaded model would
-/// never be visible to the engine.
+/// Windows that is `%APPDATA%` (Roaming), which would put the database and
+/// assets on a synced profile while the logs stay under `%LOCALAPPDATA%`.
+/// Installed models live at the install location, not under this root.
 pub(crate) fn data_root<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<std::path::PathBuf, String> {
     app.path()
         .app_local_data_dir()
         .map(|root| root.join("transly"))
         .map_err(|error| error.to_string())
+}
+
+/// Resolve the models root the engine and `JobHost` share: the install location
+/// when it can be written, the data root as the read-only fallback.
+pub(crate) fn models_root<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<std::path::PathBuf, String> {
+    let data_root = data_root(app)?;
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let resolution = app_paths::resolve_models_root(
+        app_paths::current_platform(),
+        &executable,
+        &data_root,
+    );
+    let root = match resolution.location {
+        app_paths::Location::Install => {
+            let legacy = data_root.join("models");
+            match app_paths::adopt_legacy_root(&resolution.root, &legacy) {
+                app_paths::Adoption::Adopted => {
+                    eprintln!("transly-app info models_root_adopted");
+                    logging::log_event(logging::LogEvent::new("info", "models", "root_adopted"));
+                    resolution.root
+                }
+                app_paths::Adoption::Refused(error) => {
+                    eprintln!("transly-app warn models_root_adopt_refused {error}");
+                    logging::log_event(logging::LogEvent::new(
+                        "warn",
+                        "models",
+                        "root_adopt_refused",
+                    ));
+                    legacy
+                }
+                app_paths::Adoption::NotNeeded => resolution.root,
+            }
+        }
+        app_paths::Location::DataRootFallback => {
+            eprintln!("transly-app warn models_root_fallback");
+            logging::log_event(logging::LogEvent::new("warn", "models", "root_fallback"));
+            resolution.root
+        }
+    };
+    Ok(root)
 }
 
 /// Install the §6 diagnostics sinks for this process.
@@ -312,6 +352,10 @@ fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>, env_key: Option<Strin
             return;
         }
     };
+    let models_root = crate::models_root(app).unwrap_or_else(|error| {
+        eprintln!("transly-app warn models_root fallback={error}");
+        data_root.join("models")
+    });
     let mut config = crate::jobs::JobHostConfig::new(data_root.clone(), layout.engine_launch())
         // The operator's config file answers where this build has no OS
         // credential backend (every target outside macOS) and for a re-signed
@@ -327,7 +371,8 @@ fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>, env_key: Option<Strin
         // The real host-OS capture platform (macOS CoreGraphics/AX/NSPasteboard/
         // Carbon). On an OS without one it is the Unsupported platform, which
         // classifies every capability instead of fabricating a frame.
-        .with_capture(transly_capture::product_platform());
+        .with_capture(transly_capture::product_platform())
+        .with_models_root(models_root);
     // The engine's OCR workspace: the delivered registration writes
     // `ocr-<job_id>.json` there and the quick-result flow reads it back.
     if let Ok(workspace) = app.path().app_local_data_dir() {
