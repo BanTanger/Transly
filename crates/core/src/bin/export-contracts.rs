@@ -245,7 +245,10 @@ fn require_nullable_properties(defs: &mut Value) -> Result<(), String> {
         .as_object_mut()
         .ok_or("definitions are not an object")?;
     for (name, definition) in map.iter_mut() {
-        if name == "ProviderHeaders" {
+        // Provider headers predate the required-nullable rule and may be
+        // absent. `ApiError.detail` is the envelope's documented optional
+        // `detail:string?`, so it stays absent when the failure names nothing.
+        if name == "ProviderHeaders" || name == "ApiError" {
             continue;
         }
         close_nullable_properties(definition);
@@ -1802,6 +1805,7 @@ impl Sample {
             code: ErrorCode::InvalidArgument,
             message_key: self.label("error.invalid_argument"),
             retryable: false,
+            detail: None,
         }
     }
 

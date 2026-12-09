@@ -122,11 +122,21 @@ export function messageText(messageKey: string, code: string): string {
 /** Media binaries the package audit forbids: the user installs them. */
 const EXTERNAL_BINARIES: ReadonlySet<string> = new Set(["ffmpeg", "ffprobe"]);
 
-/** Inference runtimes shipped with the engine: not model weights, not installable. */
-const RUNTIME_COMPONENTS: ReadonlySet<string> = new Set([
+/**
+ * Inference runtimes the bundle ships. Their absence means the install is
+ * damaged, so a reinstall is the correct repair.
+ */
+const SHIPPED_RUNTIMES: ReadonlySet<string> = new Set([
   "onnxruntime",
   "sherpa-onnx",
   "sherpa_onnx",
+]);
+
+/**
+ * Runtime packages and binaries this build cannot ship (#71): the model
+ * variants that need them are not offered, and no reinstall adds them.
+ */
+const UNSHIPPED_RUNTIMES: ReadonlySet<string> = new Set([
   "ctranslate2",
   "torch",
   "transformers",
@@ -140,23 +150,30 @@ const RUNTIME_COMPONENTS: ReadonlySet<string> = new Set([
  * The release bundle ships no media binary: the package audit rejects FFmpeg
  * and GPL media libraries, so the absent `ffprobe`/`ffmpeg` is an install the
  * user performs. The hint names both installers rather than assuming the host
- * OS. An inference runtime ships inside the app, so its absence means a broken
- * install, and `torch`/`transformers`/`sherpa-onnx` are not model weights the
- * model manager can install. Only a model id gets the model-manager path.
+ * OS. A runtime the bundle ships is a broken install and a reinstall repairs
+ * it; a runtime it cannot ship is unavailable in this build and a reinstall
+ * cannot add it. Only a model id gets the model-manager path.
  */
 export function dependencyHint(component: string): string {
   if (EXTERNAL_BINARIES.has(component)) {
     return "缺少 FFmpeg（含 ffprobe）。macOS 可运行 brew install ffmpeg，Windows 可运行 winget install Gyan.FFmpeg，安装后重新运行任务。";
   }
-  if (RUNTIME_COMPONENTS.has(component)) {
-    return `缺少推理运行时 ${component}。本版本未随包提供，请重新安装应用。`;
+  if (SHIPPED_RUNTIMES.has(component)) {
+    return `缺少推理运行时 ${component}。本版本随包提供该运行时，缺失说明安装已损坏，请重新安装应用。`;
+  }
+  if (UNSHIPPED_RUNTIMES.has(component)) {
+    return `缺少推理运行时 ${component}。本版本未随包提供，重新安装也不会补上；请改用可用的模型或云端服务。`;
   }
   return `缺少模型权重 ${component}。请先在「模型管理」中安装，再重新运行任务。`;
 }
 
 /** Whether a dependency component names a model the model manager installs. */
 export function isModelComponent(component: string): boolean {
-  return !EXTERNAL_BINARIES.has(component) && !RUNTIME_COMPONENTS.has(component);
+  return (
+    !EXTERNAL_BINARIES.has(component) &&
+    !SHIPPED_RUNTIMES.has(component) &&
+    !UNSHIPPED_RUNTIMES.has(component)
+  );
 }
 
 /** Display copy for a rejected IPC call, with a view-owned fallback. */

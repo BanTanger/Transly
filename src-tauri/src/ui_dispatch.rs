@@ -336,15 +336,21 @@ pub fn invoke_checked(host: &UiHost, command: &str, args: Option<Value>) -> Resu
 pub fn invoke_envelope(host: &UiHost, command: &str, args: Option<Value>) -> Value {
     match invoke_checked(host, command, args) {
         Ok(data) => json!({ "schema_version": 1, "ok": true, "data": data }),
-        Err(error) => json!({
-            "schema_version": 1,
-            "ok": false,
-            "error": {
+        Err(error) => {
+            let mut body = json!({
                 "code": error.code,
                 "message_key": error.message_key,
                 "retryable": error.retryable,
-            },
-        }),
+            });
+            if let Some(detail) = &error.detail {
+                body["detail"] = json!(detail);
+            }
+            json!({
+                "schema_version": 1,
+                "ok": false,
+                "error": body,
+            })
+        }
     }
 }
 

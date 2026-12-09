@@ -715,6 +715,26 @@ describe("launcher surface", () => {
     unmount();
   });
 
+  it("names an unshipped runtime without promising a reinstall", async () => {
+    const { detail, unmount } = await mountFailedJobDetail(
+      jobError({
+        code: "DEPENDENCY_MISSING",
+        details: { asset_id: null, component: "faster-whisper", segment_id: null },
+        message_key: "stage.dependency_missing",
+      }),
+    );
+
+    // The engine emits this component when the CT2 variant is attempted; this
+    // build cannot ship faster-whisper, so a reinstall would change nothing.
+    expect(detail.textContent).toContain("缺少推理运行时 faster-whisper");
+    expect(detail.textContent).toContain("重新安装也不会补上");
+    expect(detail.textContent).not.toContain("模型权重");
+    expect(detail.querySelector('[data-testid="job-error-open-models"]')).toBeNull();
+    expect(detail.querySelector('[data-testid="job-error-resume"]')).toBeNull();
+
+    unmount();
+  });
+
   it("opens the model manager for a missing model component", async () => {
     const openPreferences = vi.fn(async () => {});
     const { detail, unmount } = await mountFailedJobDetail(

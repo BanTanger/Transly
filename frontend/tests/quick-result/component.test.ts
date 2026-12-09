@@ -133,6 +133,7 @@ describe("quick-result component", () => {
           code: "MODEL_UNAVAILABLE",
           message_key: "error.model_unavailable",
           retryable: false,
+          component: null,
         },
       }),
     );
@@ -158,6 +159,7 @@ describe("quick-result component", () => {
           code: "MODEL_UNAVAILABLE",
           message_key: "error.model_unavailable",
           retryable: false,
+          component: null,
         },
       }),
     );
@@ -176,6 +178,7 @@ describe("quick-result component", () => {
           code: "INPUT_REQUIRED",
           message_key: "capture.selection_unavailable",
           retryable: false,
+          component: null,
         },
       }),
     );
@@ -293,12 +296,34 @@ describe("quick-result component", () => {
     }
   });
 
+  it("classifies a dependency failure into binary, runtime and model remedies", () => {
+    const dependency = {
+      code: "DEPENDENCY_MISSING",
+      message_key: "stage.dependency_missing",
+      retryable: false,
+    };
+    const binary = remedyFor({ ...dependency, component: "ffprobe" });
+    expect(binary?.message).toContain("brew install ffmpeg");
+    expect(binary?.label).toBe("安装后重新运行");
+    expect(binary?.settings).toBe(false);
+
+    const runtime = remedyFor({ ...dependency, component: "sherpa-onnx" });
+    expect(runtime?.message).toContain("安装已损坏");
+    expect(runtime?.settings).toBe(false);
+
+    const model = remedyFor({ ...dependency, component: "silero-vad-onnx" });
+    expect(model?.message).toContain("模型权重 silero-vad-onnx");
+    expect(model?.label).toBe("打开设置安装模型");
+    expect(model?.settings).toBe(true);
+  });
+
   it("maps permission and engine failures to a settings remedy", () => {
     expect(
       remedyFor({
         code: "PERMISSION_DENIED",
         message_key: "capture.permission_denied",
         retryable: false,
+        component: null,
       })?.settings,
     ).toBe(true);
     expect(
@@ -306,6 +331,7 @@ describe("quick-result component", () => {
         code: "MODEL_UNAVAILABLE",
         message_key: "error.engine_unavailable",
         retryable: false,
+        component: null,
       })?.label,
     ).toBe("打开设置");
   });

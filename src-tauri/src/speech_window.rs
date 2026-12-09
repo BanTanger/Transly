@@ -1185,8 +1185,7 @@ fn install_srt(host: &Host, srt: &str) -> Result<Value, ApiError> {
 }
 
 /// Map a parse failure to a classified error that keeps the 1-based entry
-/// index. The frozen `ApiError` has no detail field, so the index rides a
-/// stable, suffixed message key the surface can display and locate.
+/// index on a stable, suffixed message key the surface can display and locate.
 fn srt_parse_api_error(error: SrtParseError) -> ApiError {
     ApiError {
         code: ErrorCode::InvalidArgument,
@@ -1195,6 +1194,7 @@ fn srt_parse_api_error(error: SrtParseError) -> ApiError {
                 Label::try_from("speech_bar.srt_parse_failed".to_owned()).expect("static label")
             }),
         retryable: false,
+        detail: None,
     }
 }
 

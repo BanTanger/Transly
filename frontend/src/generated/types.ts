@@ -2,7 +2,7 @@
 
 export type Accelerator = string;
 export type AcceptedResult = { accepted: boolean };
-export type ApiError = { code: ErrorCode; message_key: Label; retryable: boolean };
+export type ApiError = { code: ErrorCode; detail?: string | null; message_key: Label; retryable: boolean };
 export type AsrCheckpoint = { asset_id: Id; committed_until_ms: number; overlap_ms: number };
 export type AsrCue = { adapter: string; end_ms: number; locator: string; start_ms: number; text: string };
 export type AsrOutput = { cues?: AsrCue[] };

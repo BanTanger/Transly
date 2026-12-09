@@ -31,6 +31,13 @@ export const contractsSchema: AnySchemaObject =   {
           "code": {
             "$ref": "#/$defs/ErrorCode"
           },
+          "detail": {
+            "description": "Failed-check detail from the boundary that raised the error (a schema fragment, or the missing dependency's component name). Omitted when the failure names nothing more specific than the code.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "message_key": {
             "$ref": "#/$defs/Label"
           },

@@ -67,6 +67,7 @@ impl JobFailure {
             message_key: Label::try_from(self.message_key.to_owned())
                 .unwrap_or_else(|_| Label::try_from("error.internal".to_owned()).expect("static")),
             retryable: self.retryable,
+            detail: None,
         }
     }
 }

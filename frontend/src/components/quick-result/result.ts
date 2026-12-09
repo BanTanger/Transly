@@ -8,7 +8,7 @@
  * original image for comparison.
  */
 
-import { messageText } from "../../app/messages";
+import { dependencyHint, isModelComponent, messageText } from "../../app/messages";
 import type { JobClock } from "../job-progress";
 import { elapsedLabel, formatProgress, stepLabel } from "../job-progress";
 
@@ -30,6 +30,8 @@ export interface QuickSurfaceError {
   readonly code: string;
   readonly message_key: string;
   readonly retryable: boolean;
+  /** The missing dependency's component name, when the failure named one. */
+  readonly component: string | null;
 }
 
 export interface QuickSurfaceProgress {
@@ -140,6 +142,18 @@ export function remedyFor(error: QuickSurfaceError | null): Remedy | null {
   }
   if (key === "error.provider_disabled") {
     return { label: "打开设置", message: "未选择可用的翻译服务", settings: true };
+  }
+  if (error.code === "DEPENDENCY_MISSING") {
+    const component = error.component;
+    if (component === null || component === "") {
+      return { label: "打开设置", message: messageText(key, error.code), settings: true };
+    }
+    // The same three buckets the launcher card uses: a media binary the user
+    // installs, a runtime this build cannot supply, and a catalog model.
+    if (isModelComponent(component)) {
+      return { label: "打开设置安装模型", message: dependencyHint(component), settings: true };
+    }
+    return { label: "安装后重新运行", message: dependencyHint(component), settings: false };
   }
   if (key === "quick_result.region_required") {
     return { label: "使用截图快捷键框选", message: "需要先框选截图区域", settings: false };

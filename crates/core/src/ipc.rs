@@ -297,6 +297,11 @@ pub struct ApiError {
     pub code: ErrorCode,
     pub message_key: Label,
     pub retryable: bool,
+    /// Failed-check detail from the boundary that raised the error (a schema
+    /// fragment, or the missing dependency's component name). Omitted when the
+    /// failure names nothing more specific than the code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 impl Validate for ApiError {
