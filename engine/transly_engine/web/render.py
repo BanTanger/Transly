@@ -1,14 +1,16 @@
-"""Isolated-context SPA rendering.
+"""Isolated-context SPA rendering with the system browser.
 
 A static extraction that comes back empty or near-empty is the SPA signal: the
 content is populated by JavaScript, so the page must be rendered first. The
-renderer launches a *new* browser context through Playwright, reusing an
-installed supported system browser (Chrome or Edge) and never attaching
-a user profile, storage state or cookie jar. The rendered DOM is then handed
-back to the extractor; no original script runs outside that throwaway context.
+renderer launches the *installed* Chrome or Edge in a throwaway profile, waits
+for the document and its late content, and returns the rendered DOM. No user
+profile, storage state or cookie jar is ever attached, and no browser or driver
+is shipped with the package.
 
-Playwright is imported lazily; an engine without it (or without a supported
-browser) classifies instead of failing with a bare ``ImportError``.
+Chromium's built-in headless capture is driven through the DevTools Protocol
+(:mod:`transly_engine.web.cdp`); ``--dump-dom`` is deliberately not used
+because its ``--virtual-time-budget`` never returns on pages with a pending
+network request (observed on react.dev, 60 s, no output).
 """
 
 from __future__ import annotations
@@ -16,20 +18,31 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+from dataclasses import dataclass
 from pathlib import PureWindowsPath
 from typing import Callable, Mapping
 
-from .errors import BrowserNotFoundError, DependencyError
+from . import cdp
+from .errors import BrowserNotFoundError
 
-__all__ = ["detect_supported_browser", "render_spa"]
+__all__ = ["Browser", "detect_supported_browser", "locate_browser", "render_spa"]
 
-# Only Chromium channels are driven: Playwright launches Chrome/Edge over CDP,
-# which is the real system browser. Safari has no supported CDP channel, so it
-# is deliberately absent rather than silently launching Playwright's bundled
-# WebKit (a different engine from the user's Safari).
+# Only Chromium channels are driven, because the DevTools Protocol is what the
+# renderer speaks. Safari has no such endpoint, so it is deliberately absent
+# rather than silently rendering with a different engine than the user's.
 _BROWSER_CANDIDATES = (
-    ("chrome", ("google-chrome", "google-chrome-stable", "chrome"), "Google Chrome"),
-    ("edge", ("microsoft-edge", "microsoft-edge-stable", "msedge"), "Microsoft Edge"),
+    (
+        "chrome",
+        ("google-chrome", "google-chrome-stable", "chrome"),
+        "Google Chrome",
+        r"Google\Chrome\Application\chrome.exe",
+    ),
+    (
+        "edge",
+        ("microsoft-edge", "microsoft-edge-stable", "msedge"),
+        "Microsoft Edge",
+        r"Microsoft\Edge\Application\msedge.exe",
+    ),
 )
 
 # Windows installers do not add chrome.exe / msedge.exe to PATH, so the
@@ -38,27 +51,22 @@ _BROWSER_CANDIDATES = (
 # environment names are, while ``os.environ`` preserves the spelling it was set
 # with (``ProgramFiles`` vs ``PROGRAMFILES``).
 _WINDOWS_INSTALLS = {
-    "chrome": (
-        ("PROGRAMFILES", r"Google\Chrome\Application\chrome.exe"),
-        ("PROGRAMFILES(X86)", r"Google\Chrome\Application\chrome.exe"),
-        ("LOCALAPPDATA", r"Google\Chrome\Application\chrome.exe"),
-    ),
-    "edge": (
-        ("PROGRAMFILES(X86)", r"Microsoft\Edge\Application\msedge.exe"),
-        ("PROGRAMFILES", r"Microsoft\Edge\Application\msedge.exe"),
-        ("LOCALAPPDATA", r"Microsoft\Edge\Application\msedge.exe"),
-    ),
+    "chrome": ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"),
+    "edge": ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"),
 }
 
-_SUPPORTED_CHANNELS = frozenset({"chrome", "edge"})
-
-# The rest of the engine speaks "chrome"/"edge", but Playwright's chromium
-# channel for Edge is "msedge" and rejects the shorter name with
-# ``Unsupported chromium channel "edge"``. Chrome keeps its own name.
-_PLAYWRIGHT_CHANNELS = {"chrome": "chrome", "edge": "msedge"}
+_SUPPORTED_CHANNELS = frozenset(candidate[0] for candidate in _BROWSER_CANDIDATES)
 
 Which = Callable[[str], "str | None"]
 Exists = Callable[[str], bool]
+
+
+@dataclass(frozen=True, slots=True)
+class Browser:
+    """An installed system browser the renderer can drive."""
+
+    channel: str
+    executable: str
 
 
 def _windows_environ(environ: Mapping[str, str], name: str) -> str | None:
@@ -71,6 +79,48 @@ def _windows_environ(environ: Mapping[str, str], name: str) -> str | None:
     return None
 
 
+def locate_browser(
+    channel: str | None = None,
+    *,
+    system: str | None = None,
+    which: Which | None = None,
+    exists: Exists | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Browser | None:
+    """Return the installed browser for ``channel`` (default: the first found).
+
+    Detection checks ``PATH`` everywhere, the macOS application bundle on macOS
+    and the standard installer locations on Windows, where the executables are
+    not on ``PATH``. The seams default to the real system and exist so the
+    resolution is testable on a fake filesystem.
+    """
+
+    system = sys.platform if system is None else system
+    which = shutil.which if which is None else which
+    exists = os.path.exists if exists is None else exists
+    environ = os.environ if environ is None else environ
+    for name, commands, app, windows_relative in _BROWSER_CANDIDATES:
+        if channel is not None and name != channel:
+            continue
+        for command in commands:
+            found = which(command)
+            if found:
+                return Browser(channel=name, executable=found)
+        if system == "darwin":
+            mac_binary = f"/Applications/{app}.app/Contents/MacOS/{app}"
+            if exists(mac_binary):
+                return Browser(channel=name, executable=mac_binary)
+        if system.startswith("win"):
+            for variable in _WINDOWS_INSTALLS[name]:
+                folder = _windows_environ(environ, variable)
+                if not folder:
+                    continue
+                candidate = str(PureWindowsPath(folder, *windows_relative.split("\\")))
+                if exists(candidate):
+                    return Browser(channel=name, executable=candidate)
+    return None
+
+
 def detect_supported_browser(
     *,
     system: str | None = None,
@@ -78,65 +128,31 @@ def detect_supported_browser(
     exists: Exists | None = None,
     environ: Mapping[str, str] | None = None,
 ) -> str | None:
-    """Return the channel name of a supported system browser, or ``None``.
+    """Return the channel name of a supported system browser, or ``None``."""
 
-    Chromium channels (Chrome, Edge) are supported because Playwright drives
-    them headless over CDP; a system with neither returns ``None``. Detection
-    checks ``PATH`` everywhere, the macOS application bundle on macOS and the
-    standard installer locations on Windows, where the executables are not on
-    ``PATH``. The seams default to the real system and exist so the resolution
-    is testable on a fake filesystem.
-    """
-
-    system = sys.platform if system is None else system
-    which = shutil.which if which is None else which
-    exists = os.path.exists if exists is None else exists
-    environ = os.environ if environ is None else environ
-    for channel, commands, app in _BROWSER_CANDIDATES:
-        if any(which(command) for command in commands):
-            return channel
-        if system == "darwin" and exists(f"/Applications/{app}.app"):
-            return channel
-        if system.startswith("win"):
-            for variable, relative in _WINDOWS_INSTALLS[channel]:
-                folder = _windows_environ(environ, variable)
-                if not folder:
-                    continue
-                candidate = PureWindowsPath(folder, *relative.split("\\"))
-                if exists(str(candidate)):
-                    return channel
-    return None
+    browser = locate_browser(system=system, which=which, exists=exists, environ=environ)
+    return browser.channel if browser is not None else None
 
 
 def render_spa(url: str, *, channel: str | None = None) -> str:
-    """Render one URL in a fresh isolated context and return the DOM HTML.
+    """Render one URL in a fresh isolated profile and return the DOM HTML.
 
-    ``channel`` defaults to the detected system browser and names the engine's
-    browser ("chrome" or "edge"); it is mapped to Playwright's chromium channel
-    name before launch. No user profile, storage state or cookie is attached;
-    the context is closed before the DOM string is returned.
+    ``channel`` names the engine's browser ("chrome" or "edge") and defaults to
+    the detected one. The profile is removed before returning, whatever the
+    outcome, so a rendered page never outlives the call.
     """
 
-    browser = channel or detect_supported_browser()
-    if browser is None or browser not in _SUPPORTED_CHANNELS:
-        raise BrowserNotFoundError("no supported system browser is installed")
+    if channel is not None and channel not in _SUPPORTED_CHANNELS:
+        raise BrowserNotFoundError(f"{channel} is not a supported system browser")
+    browser = locate_browser(channel)
+    if browser is None:
+        raise BrowserNotFoundError(
+            f"{channel} is not installed" if channel else "no supported system browser is installed"
+        )
+    profile = cdp.temporary_profile()
     try:
-        from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
-    except ImportError as error:
-        raise DependencyError("playwright is not installed") from error
-    try:
-        with sync_playwright() as playwright:
-            context = playwright.chromium.launch(
-                channel=_PLAYWRIGHT_CHANNELS[browser], headless=True
-            ).new_context()
-            try:
-                page = context.new_page()
-                page.goto(url, wait_until="networkidle", timeout=30_000)
-                html = page.content()
-            finally:
-                context.close()
-        return html
-    except BrowserNotFoundError:
-        raise
-    except Exception as error:  # noqa: BLE001 - a launch failure is one outcome
+        return cdp.capture(browser.executable, url, profile_dir=profile)
+    except cdp.DevToolsError as error:
         raise BrowserNotFoundError(f"browser rendering failed: {error}") from error
+    finally:
+        shutil.rmtree(profile, ignore_errors=True)

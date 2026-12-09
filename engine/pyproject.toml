@@ -9,15 +9,17 @@ dependencies = [
     # §发布与更新). The cookie adapters reuse its bundled AES and CookieJar;
     # the version must never be bumped without re-running the cookie audit.
     "yt-dlp==2026.3.17",
-    # The web link pipeline's real extractor and SPA renderer. Trafilatura
-    # >= 1.8 is Apache-2.0 (earlier releases are GPLv3+); Playwright drives a
-    # system Chrome/Edge over CDP and never bundles a browser itself. Both are
-    # imported lazily so a stripped engine still classifies a missing runtime.
+    # The web link pipeline's real extractor. Trafilatura >= 1.8 is
+    # Apache-2.0 (earlier releases are GPLv3+). The SPA renderer drives the
+    # user's installed Chrome/Edge over the DevTools Protocol, so no browser
+    # and no automation driver are shipped: Playwright's Python client alone
+    # adds a ~150 MB Node driver to the sidecar even with `channel="chrome"`.
+    # Trafilatura is imported lazily so a stripped engine classifies a missing
+    # runtime instead of failing at startup.
     "trafilatura>=1.8,<3",
     # Trafilatura returns its body as an lxml element; the extractor serializes
     # it directly, so lxml is declared rather than left as a transitive dep.
     "lxml>=5,<7",
-    "playwright>=1.40,<2",
 ]
 
 [project.optional-dependencies]

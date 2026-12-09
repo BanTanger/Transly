@@ -33,3 +33,14 @@ url = "2"
 base64 = "0.22"
 unicode-normalization = "0.1"
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_Storage_FileSystem"] }
+
+# The shipped launcher carries its own symbols unless the profile says
+# otherwise: an unstripped 0.1.17 build measured 23.2 MB, 18.9 MB of it after
+# `strip -u -r`. Thin LTO and one codegen unit remove the duplicated generic
+# instantiations across units, which is the other half of the same weight.
+# `panic = "abort"` is deliberately absent: `model_install::manager` relies on
+# `catch_unwind` to turn a panicking installer into a failed install.
+[profile.release]
+strip = "symbols"
+lto = "thin"
+codegen-units = 1

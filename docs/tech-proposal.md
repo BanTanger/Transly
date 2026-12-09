@@ -123,7 +123,7 @@ T10 冻结 Rust/Python Stage 注册发现协议，T11/T13/T14/T15/T16/T17/T19 �
 | PDF | pypdfium2 渲染、pdfplumber 提取、pypdf 装配；不用 PyMuPDF | pypdfium2 绑定 Apache-2.0，PDFium BSD-3-Clause；pdfplumber MIT；pypdf BSD-3-Clause | `research/05-pdf.md` §3、§5、§7、§9 |
 | 图像修复与排版 | 纯色取色优先，否则原版 LaMa；CJK 排版独立实现 | LaMa Apache-2.0；不用许可未核清的漫画微调权重，不用 AOT-GAN，不复制 GPL 项目排版代码；字体逐文件保留许可 | `research/04-image-pipeline.md` §3.3、§4、§7；`16-model-manager.md` §3 |
 | ASR / VAD | zh/yue 用 SenseVoice CPU；其余优先 turbo，macOS / Vulkan / CPU 用 whisper.cpp，Windows NVIDIA 可选 CT2（batch=1） | SenseVoice、Whisper、whisper.cpp、faster-whisper、CT2、Silero VAD 按 MIT 管理；转换权重及平台库单独入清单 | `research/06-asr-subtitles.md` §0.1、§1、§4；`16-model-manager.md` §3 |
-| 网页提取 | Trafilatura 静态优先，SPA 用 Playwright 的隔离新上下文与已安装受支持浏览器 | Trafilatura 1.8+、Playwright 为 Apache-2.0；浏览器本体不随包，不附着用户 profile | `research/09-web-extraction.md` §0、§1、§3 |
+| 网页提取 | Trafilatura 静态优先，SPA 用系统已安装的 Chrome/Edge 渲染 | Trafilatura 1.8+ 为 Apache-2.0；渲染走 DevTools Protocol，浏览器与自动化驱动都不随包，不附着用户 profile | `research/09-web-extraction.md` §0、§1、§3 |
 | 视频解析 | 锁定 yt-dlp Python API，带本项目内存快照适配；FFmpeg 只做规范化 | yt-dlp 主项目 Unlicense，完整依赖独立审计；FFmpeg 取 LGPL 配置，禁入未声明 GPL/nonfree 构建。此二项固定产物许可 [待测] | `research/06-asr-subtitles.md` §6；`research/10-browser-cookies.md` §四、§五；`18-video-link.md` §yt-dlp参数集 |
 | 本地打包 | macOS `.app` 后处理签名后 `ditto` zip；Windows per-user NSIS | 保留 Tauri、NSIS、Python 和全部动态库的 notices；无证书服务或 updater | `research/14-packaging.md` §0–§3；`20-desktop-integration.md` §5 |
 
