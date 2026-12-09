@@ -53,6 +53,7 @@ const TEXT_CANDIDATES = [
   "stop.json",
   "provider.json",
   "provider-profile.json",
+  "app.log",
   "05-db.json",
   "06-mock-requests.jsonl",
   "mock-requests.jsonl",
@@ -261,14 +262,7 @@ function pushEvidenceBranch({ repo, branch, runDir, selected, meta, dryRun }) {
     git(["add", "-A"]);
     git(["commit", "-m", `verify-transly evidence ${meta.runId}`]);
 
-    // Prefer gh to push so auth matches the logged-in BanTanger session.
-    const push = spawnSync(
-      "gh",
-      ["repo", "sync", "--help"],
-      { encoding: "utf8" },
-    );
-    void push; // probe only; real push below via git+gh credential helper
-
+    // Push through the ambient git credential helper (`gh auth setup-git`).
     const remote = `https://github.com/${repo}.git`;
     git(["remote", "add", "origin", remote]);
     const pushed = spawnSync(

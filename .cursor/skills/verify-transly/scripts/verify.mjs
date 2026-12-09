@@ -909,10 +909,12 @@ function parseOptions(argv) {
 }
 
 function postEvidenceArgs(runId, options) {
+  if ((options.pr == null) === (options.issue == null)) {
+    throw new Error("pass exactly one of --pr <n> or --issue <n>");
+  }
   const args = [join(SKILL_DIR, "scripts", "post-evidence.mjs"), "--run", runId];
   if (options.pr != null) args.push("--pr", String(options.pr));
-  else if (options.issue != null) args.push("--issue", String(options.issue));
-  else throw new Error("publish requires exactly one of --pr <n> or --issue <n>");
+  else args.push("--issue", String(options.issue));
   if (options.repo) args.push("--repo", options.repo);
   if (options.dryRun) args.push("--dry-run");
   return args;
@@ -931,6 +933,9 @@ function publishEvidence(runId, options) {
 function cmdPublish(options) {
   const runId = options.run ?? currentRunId();
   if (runId === null) throw new Error("publish needs --run <id> (or a current run)");
+  if (options.pr == null && options.issue == null) {
+    throw new Error("publish requires exactly one of --pr <n> or --issue <n>");
+  }
   publishEvidence(runId, options);
 }
 
