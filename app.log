@@ -1,0 +1,9 @@
+video-local: start url=https://www.bilibili.com/video/BV1piCwzBEgh/ models=/private/tmp/transly-video-verify/full-data/models target_lang=zh-Hans fixtures=false cloud_enabled=false
+video-local: hardware resources=/Applications/Transly.app/Contents/Resources available_ram_bytes=5269782528 physical_ram_bytes=17179869184 devices=[{"backend":"metal","effective_budget_bytes":3122298880,"name":"Apple M5","probe_result":"Available"}]
+video-local: local model asset=01a25bc1-2e09-7410-b710-93bc8aba1b35 installed=qwen3-4b-q4_k_m,sensevoice-small-int8,silero-vad-onnx
+video-local: provider_select_local profile=01a25bc7-b69d-70b3-86e3-314850b0431d asset=01a25bc1-2e09-7410-b710-93bc8aba1b35
+video-local: job created id=01a25c2b-9a73-755c-a82d-8bd82c0aa0b9
+video-local: job state=queued stage=probe_media
+video-local: job state=running stage=translate
+video-local: job state=succeeded stage=cleanup
+video-local: verdict="PASS" state="succeeded" translations=277 evidence=verification/verify-transly/video-local/full10-2026-12-09T18-58-04Z

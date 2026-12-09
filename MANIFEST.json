@@ -1,0 +1,29 @@
+{
+  "skill": "verify-transly",
+  "runId": "full10-2026-12-09T18-58-04Z",
+  "verdict": "PASS",
+  "sha": "8c2c708bb18cb30fa0b0641a7293f2ef3357601d",
+  "repo": "BanTanger/Transly",
+  "branch": "evidence/full10-2026-12-09T18-58-04Z",
+  "at": "2026-12-09T19:06:42.195Z",
+  "localPath": "/Users/zz/AiProjects/Transly/verification/verify-transly/video-local/full10-2026-12-09T18-58-04Z",
+  "target": {
+    "type": "issue",
+    "number": 99
+  },
+  "files": [
+    {
+      "rel": "summary.json",
+      "size": 108415
+    },
+    {
+      "rel": "app.log",
+      "size": 1033
+    },
+    {
+      "rel": "05-db.json",
+      "size": 107281
+    }
+  ],
+  "skipped": []
+}
