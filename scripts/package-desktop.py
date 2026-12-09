@@ -408,34 +408,77 @@ def find_package(root: Path, platform_name: str, version: str) -> Path:
 
 
 def restore_resource_symlinks(staged: Path, app_resources: Path) -> int:
-    """Re-create the dylib symlinks Tauri's resource copy dereferenced.
+    """Re-create the resource symlinks Tauri's copy turned into content or dropped.
 
-    PyInstaller keeps one copy of each collected dylib: it places the real file
-    where the loading code looks and links it at the onedir root. Tauri copies
-    every resource by content, so each of those links becomes a second full copy
-    in the finished app. In the 0.1.17 macOS package that was ~45 MB per build,
-    including a second 29 MB `libonnxruntime.dylib`.
+    Tauri walks the staged tree and copies each entry by content, which splits
+    two ways for a link:
 
-    This restores the link, which is what the loader follows at runtime. It must
-    run before signing: the signature covers every resource entry.
+    - A link whose target is a file is copied as the target's bytes, so each
+      collected dylib ships twice. In the 0.1.17 macOS package that was ~45 MB
+      per build, including a second 29 MB `libonnxruntime.dylib`.
+    - A link whose target is a directory is skipped outright, because the walk
+      reports it as a directory and never descends. That is how
+      `Python.framework/Versions/Current` vanished from the 0.1.27 macOS package
+      while the top-level `Python` link still pointed through it: the restored
+      link dangled, and `xattr -cr` aborted the build on it.
+
+    A link is therefore only restored when the path it resolves to also exists
+    in the copy, and directory links are restored too, deepest first, so the
+    link a nested link resolves through is already there. Anything else keeps
+    the copy's content, never a link that cannot resolve. It must run before
+    signing: the signature covers every resource entry.
     """
 
-    restored = 0
     if not app_resources.is_dir():
-        return restored
-    for link in sorted(staged.rglob("*")):
-        if not link.is_symlink():
+        return 0
+    staged_root = staged.resolve()
+    links = [path for path in staged_root.rglob("*") if path.is_symlink()]
+    restored = 0
+    for link in sorted(links, key=lambda path: len(path.parts), reverse=True):
+        resolved = link.resolve()
+        if not resolved.exists():
             continue
-        copied = app_resources / link.relative_to(staged)
-        if not copied.exists():
+        try:
+            relative = resolved.relative_to(staged_root)
+        except ValueError:
+            # Points outside the staged tree: the copy holds the content, and a
+            # link to a path the package does not carry would not resolve.
             continue
+        if not (app_resources / relative).exists():
+            continue
+        copied = app_resources / link.relative_to(staged_root)
         target = os.readlink(link)
+        if os.path.isabs(target):
+            # An absolute link would point into the staging directory the
+            # package is built from; keep it inside the copy.
+            target = os.path.relpath(resolved, copied.parent)
         if copied.is_symlink() and os.readlink(copied) == target:
             continue
-        copied.unlink()
+        if copied.is_dir() and not copied.is_symlink():
+            shutil.rmtree(copied)
+        elif copied.is_symlink() or copied.exists():
+            copied.unlink()
+        copied.parent.mkdir(parents=True, exist_ok=True)
         copied.symlink_to(target)
         restored += 1
+    verify_resource_links(app_resources)
     return restored
+
+
+def verify_resource_links(app_resources: Path) -> None:
+    """Refuse a package whose resource link points at nothing.
+
+    A dangling link survives `codesign` and surfaces at `xattr -cr` or at the
+    first load, far from the copy that caused it. The packager is the only
+    place that can say which link and what it expected.
+    """
+
+    for path in sorted(app_resources.rglob("*")):
+        if path.is_symlink() and not path.exists():
+            raise build.BuildError(
+                f"resource link {path.relative_to(app_resources)} points at "
+                f"{os.readlink(path)}, which the package does not contain"
+            )
 
 
 def ad_hoc_sign(app: Path) -> None:

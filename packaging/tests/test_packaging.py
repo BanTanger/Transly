@@ -608,12 +608,38 @@ class BuildVenvSyncTests(unittest.TestCase):
                 self.assertIn(name, names)
 
 
+def tauri_copy(staged: Path, resources: Path) -> None:
+    """Reproduce `tauri-bundler`'s resource copy over a staged tree.
+
+    Its walk copies each regular file and each link-to-file by content, and
+    skips a link-to-directory outright because it reports the entry as a
+    directory and never descends into it. Every restore test starts from this
+    copy instead of a hand-built tree, so the case Tauri actually produces is
+    the case under test.
+    """
+
+    for root, directories, files in os.walk(staged, followlinks=False):
+        source_root = Path(root)
+        target_root = resources / source_root.relative_to(staged)
+        target_root.mkdir(parents=True, exist_ok=True)
+        for name in directories + files:
+            source = source_root / name
+            if source.is_symlink():
+                if source.is_dir():
+                    continue
+                (target_root / name).write_bytes(source.read_bytes())
+            elif source.is_file():
+                shutil.copyfile(source, target_root / name)
+
+
 class ResourceSymlinkTests(unittest.TestCase):
     """Tauri copies a resource by content, so a dylib link ships as a second copy.
 
     PyInstaller keeps one copy of each collected dylib and links it at the
     onedir root; the packaged app carried both the file and its dereferenced
-    duplicate. Restoring the link is what removes the duplicate.
+    duplicate. Restoring the link is what removes the duplicate. The same copy
+    drops a link-to-directory, which left the framework's top-level link
+    dangling in the 0.1.27 macOS package.
     """
 
     def test_a_dereferenced_link_is_restored(self) -> None:
@@ -648,6 +674,63 @@ class ResourceSymlinkTests(unittest.TestCase):
 
             self.assertEqual(packager.restore_resource_symlinks(staged, resources), 0)
             self.assertFalse((resources / "libx.dll").is_symlink())
+
+
+    def test_a_link_the_copy_cannot_resolve_keeps_its_content(self) -> None:
+        # An absolute link into the build venv: the staged tree has the target,
+        # the package does not carry it, so the copied bytes are the only copy
+        # and a link would dangle.
+        with tempfile.TemporaryDirectory() as directory:
+            staged = Path(directory) / "staged"
+            staged.mkdir()
+            outside = Path(directory) / "outside"
+            outside.write_bytes(b"outside-bytes")
+            (staged / "libx.dylib").symlink_to(outside)
+
+            resources = Path(directory) / "app"
+            resources.mkdir()
+            (resources / "libx.dylib").write_bytes(b"outside-bytes")
+
+            self.assertEqual(packager.restore_resource_symlinks(staged, resources), 0)
+            self.assertFalse((resources / "libx.dylib").is_symlink())
+            self.assertEqual((resources / "libx.dylib").read_bytes(), b"outside-bytes")
+
+    def test_a_directory_link_the_copy_skipped_is_restored(self) -> None:
+        # PyInstaller's framework layout links `Versions/Current` at the version
+        # directory and the top-level `Python` link at `Versions/Current/Python`.
+        # Tauri's walk drops the directory link, so restoring the top-level link
+        # alone produced a dangling `Python.framework/Python` that aborted
+        # `xattr -cr` in the 0.1.27 macOS release build.
+        with tempfile.TemporaryDirectory() as directory:
+            staged = Path(directory) / "staged"
+            framework = staged / "_internal" / "Python.framework"
+            (framework / "Versions" / "3.12").mkdir(parents=True)
+            (framework / "Versions" / "3.12" / "Python").write_bytes(b"framework-bytes")
+            (framework / "Versions" / "Current").symlink_to("3.12")
+            (framework / "Python").symlink_to("Versions/Current/Python")
+
+            resources = Path(directory) / "app"
+            tauri_copy(staged, resources)
+            copied = resources / "_internal" / "Python.framework"
+            self.assertFalse((copied / "Versions" / "Current").exists())
+            self.assertFalse((copied / "Python").is_symlink())
+
+            restored = packager.restore_resource_symlinks(staged, resources)
+
+            self.assertEqual(restored, 2)
+            self.assertTrue((copied / "Versions" / "Current").is_symlink())
+            self.assertTrue((copied / "Python").is_symlink())
+            self.assertEqual((copied / "Python").read_bytes(), b"framework-bytes")
+            packager.verify_resource_links(resources)
+
+    def test_a_package_whose_link_dangles_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            resources = Path(directory) / "app"
+            resources.mkdir()
+            (resources / "Python").symlink_to("Versions/Current/Python")
+
+            with self.assertRaises(build.BuildError):
+                packager.verify_resource_links(resources)
 
 
 class ManifestTests(unittest.TestCase):
