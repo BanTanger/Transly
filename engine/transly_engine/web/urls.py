@@ -3,12 +3,12 @@
 A pasted link is refused unless every hop is a well-formed public http(s) URL.
 The check runs in two layers:
 
-1. ``validate_public_url`` parses the URL and rejects userinfo, fragments and
-   queries, then resolves the hostname and requires every address to be on the
-   public internet (loopback, link-local, site-local, reserved and multicast
-   ranges are refused). A name answered only by a TUN proxy's fake-IP sentinel
-   is accepted, because the proxy owns that connection (see
-   :mod:`transly_engine.net_targets`).
+1. ``validate_public_url`` parses the URL and rejects userinfo and queries,
+   drops a client-side fragment, then resolves the hostname and requires every
+   address to be on the public internet (loopback, link-local, site-local,
+   reserved and multicast ranges are refused). A name answered only by a TUN
+   proxy's fake-IP sentinel is accepted, because the proxy owns that connection
+   (see :mod:`transly_engine.net_targets`).
 2. ``check_redirects`` re-runs the address check for every redirect hop so a
    public-looking URL that bounces to ``127.0.0.1`` is refused before any body
    is fetched.
@@ -157,10 +157,11 @@ def _parse_public(
     if parts.username or parts.password:
         raise UrlValidationError("credentials in the URL are not accepted")
     if parts.fragment:
-        raise UrlValidationError(
-            "a fragment is not a durable link",
-            WebLinkError.FRAGMENT_NOT_DURABLE,
-        )
+        # A fragment is resolved by the browser, never sent to the server: the
+        # same page is fetched with or without it. Drop it so an anchor link
+        # (`…/article#sec`, a reader's `#2`) is usable, and keep the query rule
+        # below because a query can change what the server returns.
+        parts = parts._replace(fragment="")
     if parts.query:
         raise UrlValidationError(
             "a query is not a durable link",
@@ -205,9 +206,10 @@ def validate_public_url(
 ) -> CanonicalUrl:
     """Parse, canonicalize and public-check one URL.
 
-    Refuses a missing scheme, userinfo, a fragment, a query, an empty host or a
-    hostname that resolves to a non-public address. Returns the canonical URL
-    with any port normalized into the authority.
+    Refuses a missing scheme, userinfo, a query, an empty host or a hostname
+    that resolves to a non-public address. A fragment is dropped because the
+    browser, not the server, resolves it. Returns the canonical URL with any
+    port normalized into the authority.
     """
 
     canonical, _addresses = _parse_public(url, resolver)
