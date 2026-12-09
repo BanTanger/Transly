@@ -395,6 +395,51 @@ def _subtitle_tracks(raw: Mapping | None, source: str) -> tuple[SubtitleTrack, .
     return tuple(tracks)
 
 
+_VIDEO_CONTAINERS = frozenset(
+    {"mp4", "m4v", "mov", "webm", "mkv", "avi", "flv", "wmv", "mpg", "mpeg", "3gp", "ts"}
+)
+
+
+def _names_a_video(value: str) -> bool:
+    lower = value.lower()
+    return any(lower.endswith(f".{extension}") for extension in _VIDEO_CONTAINERS)
+
+
+def _url_names_a_video(url: str) -> bool:
+    """Whether a URL's path or a query value ends in a video container.
+
+    A direct-media link is usually the path (`/clips/a.mp4`), but a CDN can
+    front it with a script and put the file name in a parameter
+    (`/remote_control.php?file=a.mp4&acctoken=…`).
+    """
+
+    parts = urllib.parse.urlsplit(url)
+    if _names_a_video(parts.path):
+        return True
+    return any(_names_a_video(value) for _, value in urllib.parse.parse_qsl(parts.query))
+
+
+def _generic_video(fmt: Mapping) -> bool:
+    """Whether a format yt-dlp left codec-less is a direct media picture.
+
+    The generic extractor answers a direct body with `format_id: "fmp4"`,
+    `audio_ext: "none"` and no dimensions or codecs, even when the file carries
+    both a picture and audio. Without this promotion the worker classifies the
+    file as audio-only: the result player has no picture, and the ASR stage
+    downloads the same bytes again.
+    """
+
+    if fmt.get("vcodec") not in (None, "none"):
+        return False
+    if fmt.get("audio_ext") not in (None, "none", ""):
+        return False
+    if fmt.get("format_id") == "fmp4":
+        return True
+    if str(fmt.get("ext") or "").lower() in _VIDEO_CONTAINERS:
+        return True
+    return _url_names_a_video(str(fmt.get("url") or ""))
+
+
 def _info_from_dict(info: Mapping) -> MediaInfo:
     """Project a closed subset of one extractor ``info_dict`` into a MediaInfo."""
 
@@ -422,13 +467,17 @@ def _info_from_dict(info: Mapping) -> MediaInfo:
             height=int(fmt["height"]) if fmt.get("height") is not None else None,
             filesize=int(fmt["filesize"]) if fmt.get("filesize") is not None else None,
             vcodec=str(fmt.get("vcodec") or ""),
-            acodec=str(fmt.get("acodec") or ""),
+            # A generic direct-media body carries its audio too, but yt-dlp
+            # leaves every codec field empty. Mark it unknown so the playback
+            # download muxes the one file instead of fetching it again as a
+            # separate audio track.
+            acodec="unknown" if _generic_video(fmt) else str(fmt.get("acodec") or ""),
             ext=str(fmt.get("ext") or ""),
             tbr=float(fmt["tbr"]) if fmt.get("tbr") is not None else None,
             http_headers=_http_headers(fmt),
         )
         for fmt in formats
-        if fmt.get("vcodec") not in (None, "none")
+        if fmt.get("vcodec") not in (None, "none") or _generic_video(fmt)
     )
     duration_ms = None
     if info.get("duration") is not None:

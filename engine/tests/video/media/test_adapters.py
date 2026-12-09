@@ -111,7 +111,9 @@ def test_real_extractor_resolves_the_file_named_by_a_query_parameter(monkeypatch
 
     assert info.kind == "link"
     urls = [fmt.url for fmt in info.audio_formats] + [fmt.url for fmt in info.video_formats]
-    assert urls == [url]
+    # A generic direct body is both the picture and the audio source, so the
+    # one resolved URL appears in both projections.
+    assert set(urls) == {url}
 
 
 def test_real_extractor_classifies_a_media_shaped_link_that_returns_html(monkeypatch):
@@ -239,6 +241,51 @@ def test_info_from_dict_projects_the_real_subtitle_shape():
     assert len(media.audio_formats) == 1
     assert media.audio_formats[0].url == "https://cdn/audio.m4a"
     assert media.has_audio_track is True
+
+
+def test_generic_direct_media_is_a_combined_picture():
+    # yt-dlp's generic extractor answers a direct `/remote_control.php?file=….mp4`
+    # with `format_id: fmp4`, no codecs and `audio_ext: none`. The file is a
+    # picture with audio, not an audio-only track: keep it playable and let the
+    # ASR stage reuse those bytes.
+    info = adapters._info_from_dict(
+        {
+            "title": "remote_control",
+            "formats": [
+                {
+                    "format_id": "fmp4",
+                    "url": "https://cdn.test/remote_control.php?file=a.mp4&acctoken=x",
+                    "ext": "php",
+                    "vcodec": None,
+                    "acodec": None,
+                    "audio_ext": "none",
+                    "video_ext": "php",
+                }
+            ],
+        }
+    )
+    assert len(info.video_formats) == 1
+    assert info.video_formats[0].acodec == "unknown"
+    assert info.has_audio_track is True
+
+
+def test_a_direct_audio_only_link_is_not_a_picture():
+    info = adapters._info_from_dict(
+        {
+            "title": "audio",
+            "formats": [
+                {
+                    "format_id": "mp3",
+                    "url": "https://cdn.test/interview.mp3",
+                    "ext": "mp3",
+                    "vcodec": None,
+                    "acodec": None,
+                    "audio_ext": "mp3",
+                }
+            ],
+        }
+    )
+    assert info.video_formats == ()
 
 
 def test_extractor_headers_ride_on_the_audio_format():
