@@ -141,12 +141,50 @@
   font-size: var(--text-small);
 }
 
+.launcher-update-notes-label {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-small);
+  color: var(--ink);
+}
+
 .launcher-update-notes {
   max-height: 38vh;
   overflow-y: auto;
   color: var(--muted);
   font-size: var(--text-small);
-  white-space: pre-wrap;
+}
+
+.launcher-update-notes h4,
+.launcher-update-notes h5 {
+  margin: var(--space-2) 0 var(--space-1);
+  font-size: var(--text-small);
+  color: var(--ink);
+}
+
+.launcher-update-notes ul,
+.launcher-update-notes ol {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+}
+
+.launcher-update-notes li {
+  margin: 0;
+}
+
+.launcher-update-notes li + li {
+  margin-top: var(--space-1);
+}
+
+.launcher-update-notes strong {
+  color: var(--ink);
+}
+
+.launcher-update-notes code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  background: var(--chip);
+  border-radius: var(--radius-control);
+  padding: 0 var(--space-1);
 }
 
 .launcher-update-status {

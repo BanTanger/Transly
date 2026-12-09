@@ -13,6 +13,7 @@
 import type { Unmount } from "../../../app/mount-contract";
 import type { UpdateClient, UpdateReport } from "../../../ipc/update-client";
 import { errorText } from "../../../app/messages";
+import { renderMarkdown } from "../../../app/markdown";
 
 function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -48,7 +49,7 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
   const note = element(
     "p",
     "prefs-note",
-    "发现新版本后可一键更新：下载并校验安装包，先做一次完整本地备份，再退出替换并自动重启。只读令牌写入系统凭据；系统凭据不可用时写入本地配置文件（TRANSLY_UPDATE_TOKEN）。",
+    "一键更新会下载并校验当前平台的安装包，先备份本地数据，再替换应用并重启。只读令牌只用于读取 Releases，不会回显。",
   );
 
   const tokenRow = element("div", "prefs-row");
@@ -91,7 +92,7 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
   const status = element("p", "prefs-update-status");
   status.setAttribute("role", "status");
   status.dataset["testid"] = "update-status";
-  const notes = element("p", "prefs-update-notes");
+  const notes = element("div", "prefs-update-notes");
   notes.hidden = true;
 
   section.append(title, currentRow, note, tokenRow, actionRow, status, notes);
@@ -117,11 +118,11 @@ export function mountUpdateSection(root: HTMLElement, client: UpdateClient | und
         `有新版本 ${report.latest_version}（当前 ${report.current_version}）。`,
         "done",
       );
-      notes.textContent = report.notes ?? "";
+      renderMarkdown(notes, report.notes ?? "");
       notes.hidden = report.notes === null || report.notes.trim() === "";
     } else {
       installButton.hidden = true;
-      setStatus(`已是最新版本 ${report.current_version}。`, "done");
+      setStatus(`当前已是最新版本 ${report.current_version}。`, "done");
       notes.hidden = true;
     }
   }

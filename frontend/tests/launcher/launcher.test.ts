@@ -11,7 +11,7 @@ import { createHistoryClient } from "../../src/ipc/history-client";
 import { createIpc } from "../../src/ipc/adapter";
 import { createSourceClient } from "../../src/ipc/source-client";
 import type { UpdateClient } from "../../src/ipc/update-client";
-import { ok } from "../../src/ipc/envelope";
+import { IpcCallError, ok } from "../../src/ipc/envelope";
 import { FakeTransport, settle } from "../ipc/fake-transport";
 import {
   CREATED_AT,
@@ -276,7 +276,7 @@ describe("launcher surface", () => {
       update_available: true,
       release_url: "https://github.com/BanTanger/Transly/releases/tag/v0.1.3",
       published_at: null,
-      notes: "- launcher 底部提示",
+      notes: "## What's Changed\n- launcher 底部提示",
     };
   }
 
@@ -316,6 +316,13 @@ describe("launcher surface", () => {
     expect(dialog.textContent).toContain("发现新版本 0.1.3");
     expect(dialog.textContent).toContain("launcher 底部提示");
 
+    const notes = query(root, ".launcher-update-notes");
+    expect(notes.querySelector("h4") ?? notes.querySelector("h5")).not.toBeNull();
+    expect(notes.querySelector("ul li")?.textContent).toBe("launcher 底部提示");
+    expect(notes.textContent).not.toContain("##");
+    expect(notes.textContent).not.toContain("* ");
+    expect(notes.textContent).not.toContain("- launcher 底部提示");
+
     query<HTMLButtonElement>(root, '[data-testid="launcher-update-install"]').click();
     await vi.waitFor(() => expect(install).toHaveBeenCalledTimes(1));
     await vi.waitFor(() =>
@@ -344,6 +351,39 @@ describe("launcher surface", () => {
     query<HTMLButtonElement>(root, '[data-testid="launcher-update-later"]').click();
     expect(dialog.hidden).toBe(true);
     expect(install).not.toHaveBeenCalled();
+  });
+
+  it("offers a manual download when the install command is unknown", async () => {
+    const openRelease = vi.fn(async () => {});
+    const install = vi.fn(async () => {
+      throw new IpcCallError({
+        code: "INVALID_ARGUMENT",
+        message_key: "command.unknown",
+        retryable: false,
+      });
+    });
+    const { root } = mount(
+      (t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      },
+      { update: updateClient({ install, openRelease }) },
+    );
+
+    const dialog = query<HTMLElement>(root, '[data-testid="launcher-update-dialog"]');
+    await expect.poll(() => dialog.hidden).toBe(false);
+    const manual = query<HTMLButtonElement>(root, '[data-testid="launcher-update-manual"]');
+    expect(manual.hidden).toBe(true);
+
+    query<HTMLButtonElement>(root, '[data-testid="launcher-update-install"]').click();
+    await vi.waitFor(() =>
+      expect(query(root, '[data-testid="launcher-update-status"]').textContent).toContain(
+        "无法识别的命令",
+      ),
+    );
+
+    expect(manual.hidden).toBe(false);
+    manual.click();
+    expect(openRelease).toHaveBeenCalledTimes(1);
   });
 
   it("stays quiet while no read-only feed token is stored", async () => {
