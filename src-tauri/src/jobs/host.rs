@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use transly_core::{
-    ApiError, Asset, ErrorCode, Id, InputRef, JobEvent, ProviderProfile, Stage,
+    ApiError, Asset, ErrorCode, Id, InputRef, JobEvent, Label, ProviderProfile, Stage,
 };
 use transly_runtime::engine::{
     EngineLaunch, EnginePhase, EngineSettings, EngineSupervisor, PROTOCOL_VERSION,
@@ -32,6 +33,13 @@ use crate::jobs::{recover, store_ext, worker};
 /// profile fails as `MODEL_UNAVAILABLE` and never falls through to the cloud.
 pub type LocalRuntimeFactory =
     Arc<dyn Fn(&ProviderProfile, &Asset) -> Result<LocalLlmRuntime, LlmError> + Send + Sync>;
+
+/// The Job-layer seam that installs a missing catalog model so a failed stage
+/// can retry. Tests override it with a recorder; production drives the real
+/// model service through [`Host::install_catalog_model`]. Arguments are the
+/// catalog id, the derived intent key and the Job's cancel token.
+pub type ModelAutoInstaller =
+    Arc<dyn Fn(&str, &str, &CancelToken) -> Result<(), JobFailure> + Send + Sync>;
 
 pub struct JobHostConfig {
     /// Fresh or existing data root. The application owns the single-instance
@@ -77,6 +85,9 @@ pub struct JobHostConfig {
     /// falls back to `<data_root>/models`; the desktop shell always sets the
     /// resolved install-location root.
     pub models_root: Option<PathBuf>,
+    /// Test seam for the Job-initiated model install. `None` uses the real
+    /// model service through [`Host::install_catalog_model`].
+    pub model_installer: Option<ModelAutoInstaller>,
 }
 
 impl JobHostConfig {
@@ -96,12 +107,20 @@ impl JobHostConfig {
             worker: true,
             resources: None,
             models_root: None,
+            model_installer: None,
         }
     }
 
     /// Pin the models root instead of the `<data_root>/models` default.
     pub fn with_models_root(mut self, root: impl Into<PathBuf>) -> Self {
         self.models_root = Some(root.into());
+        self
+    }
+
+    /// Install the test seam a failed Job stage calls instead of the real
+    /// model service.
+    pub fn with_model_installer(mut self, installer: ModelAutoInstaller) -> Self {
+        self.model_installer = Some(installer);
         self
     }
 
@@ -242,6 +261,8 @@ pub(crate) struct Host {
     /// host open did not succeed.
     models_root: PathBuf,
     models_resources: Option<PathBuf>,
+    /// The Job-initiated model-install seam; `None` uses the real service.
+    model_installer: Option<ModelAutoInstaller>,
 }
 
 impl Host {
@@ -300,6 +321,89 @@ impl Host {
             .map(Arc::new);
         }
         slot.clone()
+    }
+
+    /// The catalog id a failed stage may auto-install, or `None` when the
+    /// failure names no component or that component must not be auto-installed
+    /// (an unknown id, an offline package, an unshipped runtime or a gated
+    /// license without a persisted acceptance).
+    pub(crate) fn missing_model_catalog_id(&self, failure: &JobFailure) -> Option<String> {
+        let component = failure.component.as_ref()?.as_str().to_owned();
+        let operations = self.model_operations()?;
+        if crate::model_operations::auto_install_blocked(&operations, self.db.as_ref(), &component)
+            .is_some()
+        {
+            return None;
+        }
+        Some(component)
+    }
+
+    /// Install a missing catalog model and wait for it to reach `Installed`.
+    /// The seam runs when a test supplied one; production asks the model
+    /// service to download the exact entry and polls the operation. Download
+    /// ownership stays in `ModelManager`.
+    pub(crate) fn install_catalog_model(
+        &self,
+        job_id: &Id,
+        generation: u32,
+        catalog_id: &str,
+        cancel: &CancelToken,
+    ) -> Result<(), JobFailure> {
+        let intent_key = format!("job:{}:{}:{}", job_id.as_str(), generation, catalog_id);
+        if let Some(installer) = &self.model_installer {
+            return installer(catalog_id, &intent_key, cancel);
+        }
+        let operations = self.model_operations().ok_or_else(|| {
+            JobFailure::new(ErrorCode::ModelUnavailable, "error.model_unavailable", false)
+                .missing_component(component_label(catalog_id))
+        })?;
+        let snapshot = crate::model_operations::models_auto_install(
+            &operations,
+            self.db.as_ref(),
+            catalog_id,
+            &intent_key,
+        )
+        .map_err(|_| {
+            JobFailure::new(ErrorCode::ModelUnavailable, "error.model_unavailable", false)
+                .missing_component(component_label(catalog_id))
+        })?;
+        let operation_id = snapshot.operation_id;
+        loop {
+            if cancel.is_cancelled() {
+                let _ = crate::model_operations::models_cancel(
+                    &operations,
+                    crate::model_operations::OperationArgs {
+                        operation_id: operation_id.to_string(),
+                    },
+                );
+                return Err(JobFailure::new(ErrorCode::Cancelled, "error.cancelled", false));
+            }
+            if self.shutting_down() {
+                return Err(JobFailure::new(ErrorCode::Cancelled, "error.cancelled", false));
+            }
+            match operations.manager().operation(operation_id) {
+                Some(snapshot) if snapshot.phase == transly_runtime::model_install::OperationPhase::Installed => {
+                    return Ok(());
+                }
+                Some(snapshot)
+                    if matches!(
+                        snapshot.phase,
+                        transly_runtime::model_install::OperationPhase::Failed
+                            | transly_runtime::model_install::OperationPhase::Cancelled
+                            | transly_runtime::model_install::OperationPhase::Paused
+                    ) =>
+                {
+                    return Err(JobFailure::new(
+                        ErrorCode::ModelUnavailable,
+                        "error.model_unavailable",
+                        false,
+                    )
+                    .missing_component(component_label(catalog_id)));
+                }
+                _ => {}
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
     }
 
     pub(crate) fn record_observation(&self, observation: ModelCallObservation) {
@@ -520,6 +624,7 @@ impl JobHost {
             models: Mutex::new(models.map(Arc::new)),
             models_root,
             models_resources,
+            model_installer: config.model_installer,
         });
 
         recover::interrupt_stale(&host)?;
@@ -649,6 +754,14 @@ impl JobHost {
         // Dropping `self.inner` releases the last `Arc<Database>`; `Database::drop`
         // stops and joins the writer thread so the caller may reopen the file.
     }
+}
+
+/// A `Label` for a missing catalog model's stable id. The catalog validates
+/// ids, so a `TryFrom` failure here is a programming error and falls back to a
+/// static label rather than panicking the worker.
+fn component_label(catalog_id: &str) -> Label {
+    Label::try_from(catalog_id.to_owned())
+        .unwrap_or_else(|_| Label::try_from("model".to_owned()).expect("static label"))
 }
 
 fn ensure_profile_present(db: &Database, profile: &ProviderProfile) -> Result<(), ApiError> {
