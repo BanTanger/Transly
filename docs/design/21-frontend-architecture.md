@@ -141,9 +141,9 @@ interface FeatureMount {
 
 ## 5. 资源显示
 
-- Rust 注册 `transly://` scheme，URL 形如 `transly://asset/<asset_id>/<variant>`，只对当前 Job 已提交的 Asset 放行；响应带 `Cache-Control: immutable` 与正确的 `Content-Type`。
-- PNG/JPEG/WebP 与 PDF 页都用该 scheme；不使用 `convertFileSrc`，不把绝对路径交给 WebView，不走 base64 IPC。
-- CSP：`default-src 'self'; img-src 'self' transly:; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'`。样式放行 `'unsafe-inline'` 仅因为动态 token 覆盖需要写元素 style（[推断]，待 T31 用真实 WebView 验证；若可去掉则去掉）。
+- Rust 注册 `transly://` scheme，URL 形如 `transly://asset/<asset_id>/<variant>`（媒体为 `transly://media/<document_id>/original`），只对当前 Job 已提交的 Asset 放行；响应带 `Cache-Control: immutable` 与正确的 `Content-Type`。
+- URL 由 `frontend/src/ipc/asset-url.ts` 的单一 builder 产出平台正确的 origin（Windows/Android 为 `http://transly.localhost`，其余为 `transly://`）；PNG/JPEG/WebP 与 PDF 页都用该 builder，不使用 `convertFileSrc`，不把绝对路径交给 WebView，不走 base64 IPC。
+- CSP：`default-src 'self'; img-src 'self' transly: http://transly.localhost; media-src 'self' transly: http://transly.localhost; connect-src 'self' transly: http://transly.localhost; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'`。样式放行 `'unsafe-inline'` 仅因为动态 token 覆盖需要写元素 style（[推断]，待 T31 用真实 WebView 验证；若可去掉则去掉）。
 
 ## 6. 实现语言与框架
 
