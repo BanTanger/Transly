@@ -4134,7 +4134,7 @@ dependencies = [
 
 [[package]]
 name = "transly-app"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "backtrace",
  "block2",
@@ -4161,7 +4161,7 @@ dependencies = [
 
 [[package]]
 name = "transly-capture"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "serde",
  "serde_json",
@@ -4172,7 +4172,7 @@ dependencies = [
 
 [[package]]
 name = "transly-core"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "chrono",
  "schemars 0.8.22",
@@ -4186,7 +4186,7 @@ dependencies = [
 
 [[package]]
 name = "transly-driver"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "serde",
  "serde_json",
@@ -4202,7 +4202,7 @@ dependencies = [
 
 [[package]]
 name = "transly-runtime"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4223,7 +4223,7 @@ dependencies = [
 
 [[package]]
 name = "transly-store"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "base64 0.22.1",
  "chrono",
