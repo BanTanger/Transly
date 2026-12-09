@@ -346,11 +346,16 @@ class BuildLockTests(unittest.TestCase):
         "numpy",
         "onnxruntime",
         "pillow",
-        "playwright",
         "sherpa-onnx",
         "trafilatura",
         "yt-dlp",
     )
+
+    # The SPA renderer drives the installed Chrome/Edge over the DevTools
+    # Protocol. Playwright's Python client would drag its ~150 MB Node driver
+    # into the sidecar even when it reuses the system browser, so neither the
+    # declaration nor a pin may come back.
+    EXCLUDED_RUNTIMES = ("playwright", "greenlet", "pyee")
 
     @staticmethod
     def requirements() -> list[str]:
@@ -437,6 +442,21 @@ class BuildLockTests(unittest.TestCase):
                     Requirement(declared[name]).specifier,
                     f"{name}=={version} is outside {declared[name]}",
                 )
+
+    def test_the_bundled_automation_driver_stays_out(self) -> None:
+        """A browser driver is ~150 MB of the sidecar and buys nothing.
+
+        The renderer launches the installed Chrome/Edge over the DevTools
+        Protocol, so a Playwright pin (and its greenlet/pyee closure) is either
+        dead weight or a second renderer nobody uses.
+        """
+
+        pins = self.pins()
+        declared = self.declared_runtime_dependencies()
+        for name in self.EXCLUDED_RUNTIMES:
+            with self.subTest(dependency=name):
+                self.assertNotIn(name, pins, f"{name} must not be pinned in requirements-build.lock")
+                self.assertNotIn(name, declared, f"{name} must not be declared by engine/pyproject.toml")
 
 
 class BuildSidecarTests(unittest.TestCase):

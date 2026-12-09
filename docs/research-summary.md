@@ -80,7 +80,7 @@
 ### 09 · [链接正文与图片提取](../research/09-web-extraction.md)
 
 - **用途**：把 URL 提取成「有序正文块 + 图片」，供阅读模式与图片回填。
-- **[已定]** Trafilatura（基准 F-Score 0.926）主选，Readability.js 备选，Boilerpipe 排除；静态优先，SPA 才用 Playwright，且优先复用系统 Chrome/Edge 避免打包 Chromium；图片下载带 `Referer:<文章URL>` 过防盗链；Trafilatura ≥2.4.0 已内置懒加载属性；canvas 与 CSS 背景图只能尽力；SSRF 防护必须保持开启。
+- **[已定]** Trafilatura（基准 F-Score 0.926）主选，Readability.js 备选，Boilerpipe 排除；静态优先，SPA 才用系统已安装的 Chrome/Edge 经 DevTools Protocol 渲染（Playwright 自带 ~150MB 驱动，不随包）；图片下载带 `Referer:<文章URL>` 过防盗链；Trafilatura ≥2.4.0 已内置懒加载属性；canvas 与 CSS 背景图只能尽力；SSRF 防护必须保持开启。
 - **[推断]** 图片位置 = 块数组下标；SPA 判定启发式（空正文/框架空壳/域名清单）；正文失败最终让用户粘贴。
 - **[待测]** 懒加载属性覆盖度；国内图床防盗链与签名时效；SPA 渲染延时拐点；无系统浏览器时的降级；`favor_precision`/`favor_recall` 在日中/英中上的差异；canvas 页面占比；付费墙/登录墙文案的法务口径。
 - **影响**：F3 的静态/动态边界、图片回填与失败入口。文中「登录态抓图、自动接受 cookie、付费墙绕过」与 spec 冲突，见 §4。

@@ -111,6 +111,14 @@ Readability.js 同理：它只吃 DOM，Node 下用 jsdom 且官方「strongly r
 | Playwright `channel="chrome"`（mac）/`channel="msedge"`（Win） | **0**（复用系统浏览器） | 推荐默认；系统必装 Chrome/Edge，走 CDP 免捆绑 |
 | nodriver（undetected Chrome）+ browserforge（指纹） | 复用系统 Chrome | Trafilatura 官方点名的「绕过检测」方案，付费墙/反爬站用 |
 
+> **实施后更正（2026-12-09）**：上一行的「0」只算对了浏览器本体，算漏了 Playwright 自己的驱动。
+> Python 版 Playwright 无论 `channel` 指向谁，都会随包带 `playwright/driver/node`（macOS arm64 实测 140 MB，
+> 整个 `playwright` 目录 154 MB），占当时 340 MB 安装包的 45%。实测还发现 `wait_until="networkidle"`
+> 会在延迟渲染的页面上提前返回骨架 DOM。因此实现改为直接用系统 Chrome/Edge 的 DevTools Protocol
+> 渲染（`engine/transly_engine/web/cdp.py`），不引入任何浏览器或自动化驱动；渲染完成信号改为
+> 「`load` 之后可见文本稳定 0.6 秒」，并用正文长度增长避免读到骨架。
+> 原始方案对比保留在此，作为「体积结论必须按最终产物实测」的案例。
+
 `[官方]` playwright.dev（Chromium/WebKit/Firefox 多引擎、headless）、trafilatura troubleshooting（nodriver/browserforge 原文）。
 
 **SPA 渲染「何时算完」**：`page.goto()` 只等 `load` 事件，SPA 内容在其后异步填充。Playwright 官方：「There is no way to tell that the page is loaded」。务实做法：`wait_until="networkidle"` 或等一个正文选择器出现，再加固定短延时。`[官方]` playwright navigations 页。这是「尽力」而非「保证」，需真机校准延时。`[推断]`

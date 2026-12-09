@@ -8,9 +8,11 @@ isolated browser context that never attaches a user profile. Body images are
 downloaded with a ``Referer`` header; a failed image records an ``ASSET_MISSING``
 warning without undoing the body.
 
-Trafilatura and Playwright are imported lazily, mirroring the OCR/image/asr
+Trafilatura is imported lazily and the SPA renderer launches the installed
+Chrome/Edge through the DevTools Protocol, mirroring the OCR/image/asr
 capabilities: importing this package never loads a network or browser runtime,
-and a missing dependency surfaces as :class:`DependencyError` at first use.
+and a missing extraction dependency surfaces as :class:`DependencyError` at
+first use while a missing browser surfaces as :class:`BrowserNotFoundError`.
 """
 
 from __future__ import annotations
