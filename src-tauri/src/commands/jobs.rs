@@ -7,7 +7,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use transly_core::{ApiError, Id, JobState, JobSummary};
+use transly_core::{ApiError, ErrorCode, Id, JobState, JobSummary, Pipeline};
 
 use crate::jobs::edit;
 use crate::jobs::error::api_error;
@@ -94,7 +94,7 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
             })
             .and_then(to_value),
         _ => Err(api_error(
-            transly_core::ErrorCode::InvalidArgument,
+            ErrorCode::InvalidArgument,
             "command.unknown",
             false,
         )),
@@ -159,6 +159,15 @@ fn resume_job(host: &Host, args: JobIdArgs) -> Result<JobSummary, crate::jobs::J
         JobState::Interrupted | JobState::Failed | JobState::Cancelled => {}
         _ => return Err(crate::jobs::JobFailure::conflict("job.not_resumable")),
     }
+    if matches!(job.pipeline, Pipeline::VideoLink | Pipeline::WebLink)
+        && host.video_ref(&job.id).is_none()
+    {
+        return Err(crate::jobs::JobFailure::new(
+            ErrorCode::SourceUnavailable,
+            "job.source_reacquire_required",
+            false,
+        ));
+    }
     job.state = JobState::Queued;
     job.stage = job.checkpoint.stage;
     job.error = None;
@@ -183,7 +192,7 @@ fn resume_job(host: &Host, args: JobIdArgs) -> Result<JobSummary, crate::jobs::J
 fn decode<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, ApiError> {
     serde_json::from_value(arguments).map_err(|_| {
         api_error(
-            transly_core::ErrorCode::InvalidArgument,
+            ErrorCode::InvalidArgument,
             "command.invalid_arguments",
             false,
         )
@@ -193,7 +202,7 @@ fn decode<T: for<'de> Deserialize<'de>>(arguments: Value) -> Result<T, ApiError>
 fn to_value<T: serde::Serialize>(value: T) -> Result<Value, ApiError> {
     serde_json::to_value(value).map_err(|_| {
         api_error(
-            transly_core::ErrorCode::InternalError,
+            ErrorCode::InternalError,
             "command.serialize",
             false,
         )

@@ -1500,11 +1500,15 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobBar.setAttribute("aria-valuemax", String(total));
   }
 
-  function renderJobErrorDetail(error: JobProjection["error"]): void {
+  function renderJobErrorDetail(projection: JobProjection): void {
     jobErrorDetail.replaceChildren();
+    const error = projection.error;
     if (error === null) return;
     const message = errorLabel(error);
     const component = error.details.component;
+    // A link pipeline drops its transient input ref when the run ends, so a
+    // stage retry can never resume it; the card re-opens the import instead.
+    const reimport = projection.pipeline === "video_link";
     // A missing dependency is a deterministic install problem: only an install
     // fixes it, so the detail offers the install path and no stage retry.
     const deterministic = error.code === "DEPENDENCY_MISSING";
@@ -1519,36 +1523,48 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     for (const [key, value] of rows) {
       meta.append(element("dt", undefined, key), element("dd", undefined, value));
     }
+    const reimportHint =
+      "该任务需要重新导入链接后才能继续，重新导入后会从探测媒体阶段重新开始。";
     const hint = element(
       "p",
       "launcher-job-error-hint",
-      deterministic
-        ? dependencyHint(component ?? "")
-        : "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
+      reimport
+        ? deterministic
+          ? `${reimportHint}${dependencyHint(component ?? "")}`
+          : reimportHint
+        : deterministic
+          ? dependencyHint(component ?? "")
+          : "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
     );
     const actions = element("div", "launcher-job-error-actions");
     const close = element("button", "launcher-ghost", "收起");
     close.type = "button";
     close.dataset["action"] = "close";
-    if (deterministic) {
-      // A catalog model id (never a media binary or a shipped inference
-      // runtime) is fixed by installing it, so the card opens the model
-      // manager instead of offering a stage retry that can never succeed.
-      if (component !== null && isModelComponent(component)) {
-        const openModels = element("button", "launcher-primary", "打开模型管理");
-        openModels.type = "button";
-        openModels.dataset["action"] = "open_models";
-        openModels.setAttribute("data-testid", "job-error-open-models");
-        actions.append(openModels);
-      }
-      actions.append(close);
-    } else {
+    if (reimport) {
+      const reimportButton = element("button", "launcher-primary", "重新导入");
+      reimportButton.type = "button";
+      reimportButton.dataset["action"] = "reimport";
+      reimportButton.setAttribute("data-testid", "job-error-reimport");
+      actions.append(reimportButton);
+    } else if (!deterministic) {
       const resume = element("button", "launcher-primary", "从失败阶段重试");
       resume.type = "button";
       resume.dataset["action"] = "resume";
       resume.setAttribute("data-testid", "job-error-resume");
-      actions.append(resume, close);
+      actions.append(resume);
     }
+    // A catalog model id (never a media binary or a shipped inference runtime)
+    // is fixed by installing it, so the card opens the model manager instead of
+    // offering a stage retry that can never succeed. For a video link the
+    // install path accompanies the reimport rather than replacing it.
+    if (deterministic && component !== null && isModelComponent(component)) {
+      const openModels = element("button", "launcher-primary", "打开模型管理");
+      openModels.type = "button";
+      openModels.dataset["action"] = "open_models";
+      openModels.setAttribute("data-testid", "job-error-open-models");
+      actions.append(openModels);
+    }
+    actions.append(close);
     jobErrorDetail.append(meta, hint, actions);
   }
 
@@ -1557,8 +1573,15 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       const state = effectiveState(projection.state);
       jobCard.dataset["state"] = state;
       jobStateLabel.textContent = STATE_LABELS[state] ?? state;
-      jobStep.textContent = stepLabel(projection.pipeline, projection.stage);
-      jobStage.textContent = STAGE_LABELS[projection.stage] ?? projection.stage;
+      jobStep.textContent = isTerminal(state)
+        ? ""
+        : stepLabel(projection.pipeline, projection.stage);
+      const stage = isTerminal(state)
+        ? projection.error !== null
+          ? projection.error.stage
+          : null
+        : projection.stage;
+      jobStage.textContent = stage !== null ? STAGE_LABELS[stage] ?? stage : "";
       jobProgress.textContent = formatProgress(projection.progress);
       jobElapsed.textContent = elapsedLabel(clockOf(projection), Date.now());
       cancelButton.hidden = isTerminal(state);
@@ -1568,7 +1591,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         jobError.textContent = `${error !== null ? errorLabel(error) : "失败"} · 查看详情`;
         jobError.setAttribute("aria-expanded", jobErrorOpen ? "true" : "false");
         jobErrorDetail.hidden = !jobErrorOpen;
-        renderJobErrorDetail(error);
+        renderJobErrorDetail(projection);
       } else {
         jobErrorOpen = false;
         jobError.hidden = true;
@@ -2575,6 +2598,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (action === "resume") {
       const job = selectedJob();
       if (job !== null) void resumeJob(job);
+    } else if (action === "reimport") {
+      const job = selectedJob();
+      if (job !== null) {
+        workspaceMode = modeOfJob(job);
+        onNewTask();
+      }
     } else if (action === "open_models") {
       void context.openPreferences();
     } else if (action === "close") {
