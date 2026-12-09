@@ -173,6 +173,16 @@ pub fn run() {
             } else if std::env::var_os("TRANSLY_SMOKE_OPEN_QUICK_RESULT").is_some() {
                 let _ = quick_result::open(&app.handle());
             }
+            // Smoke hook for the subtitle bar (#78): the bar has no launcher
+            // entry outside an icon click, so the capture suite opens it here.
+            // The optional document id mounts a result document on first paint;
+            // both variables are inert unless set.
+            if std::env::var_os("TRANSLY_SMOKE_OPEN_SPEECH_BAR").is_some() {
+                let document = std::env::var("TRANSLY_SMOKE_SPEECH_BAR_DOCUMENT")
+                    .ok()
+                    .and_then(|raw| transly_core::Id::try_from(raw).ok());
+                let _ = speech_window::open(&app.handle(), document);
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

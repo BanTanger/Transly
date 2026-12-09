@@ -57,6 +57,10 @@ pub struct SpeechBarSpec {
     pub max_height: u32,
     /// The initial height before any cue is shown.
     pub default_height: u32,
+    /// Whether the OS blanks this window from screen capture. The bar is user
+    /// content — a person reports what it looks like — so it stays capturable,
+    /// unlike the floating ball, whose exclusion is deliberate.
+    pub content_protected: bool,
 }
 
 pub fn speech_bar_spec() -> SpeechBarSpec {
@@ -66,6 +70,7 @@ pub fn speech_bar_spec() -> SpeechBarSpec {
         min_height: 96,
         max_height: 320,
         default_height: 96,
+        content_protected: false,
     }
 }
 
@@ -654,7 +659,7 @@ pub fn open<R: Runtime>(app: &AppHandle<R>, document_id: Option<Id>) -> Result<(
         .transparent(true)
         .always_on_top(true)
         .skip_taskbar(true)
-        .content_protected(true)
+        .content_protected(spec.content_protected)
         .focused(false)
         .position(x, y)
         .build()
@@ -1996,5 +2001,27 @@ mod tests {
             "missing moved-listener permission: {permissions:?}"
         );
         assert_eq!(permissions.len(), 3, "unexpected over-grant: {permissions:?}");
+    }
+
+    #[test]
+    fn the_bar_window_stays_capturable() {
+        // #78: the bar shows the user's subtitles, so a desktop screenshot or
+        // `PrintWindow` must include it. Content protection made both platforms
+        // paint a black rectangle instead, which is why a person could not
+        // report what the bar looked like. The floating ball keeps its own
+        // exclusion (`desktop_windows::floating_ball_spec`).
+        assert!(!speech_bar_spec().content_protected);
+    }
+
+    #[test]
+    fn the_bar_spec_keeps_the_section_22_bounds() {
+        // The builder and `speech_bar_resize` clamp against these, so a drift
+        // here would let one path size the window outside the documented range.
+        let spec = speech_bar_spec();
+        assert_eq!(spec.min_width, 360);
+        assert_eq!(spec.max_width, 1200);
+        assert_eq!(spec.min_height, 96);
+        assert_eq!(spec.max_height, 320);
+        assert_eq!(spec.default_height, 96);
     }
 }
