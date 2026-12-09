@@ -226,6 +226,21 @@ impl UiHost {
             .or_else(|| Some(transly_core::Settings::default()))
     }
 
+    /// Hand one result document to the next bar window mount. Called by
+    /// `speech_bar_open` before the window is built.
+    pub(crate) fn queue_speech_bar_mount(&self, document_id: transly_core::Id) {
+        let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+        if let Some(host) = guard.as_ref() {
+            host.host().speech_window.queue_mount(document_id);
+        }
+    }
+
+    /// Take the queued bar mount, clearing it so one open mounts at most once.
+    pub(crate) fn take_speech_bar_mount(&self) -> Option<transly_core::Id> {
+        let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+        guard.as_ref()?.host().speech_window.take_mount()
+    }
+
     /// Write one value through the single settings path. The tray uses this for
     /// the floating-ball toggle; the preferences surface writes through
     /// `ui_invoke`, which reaches the same function.

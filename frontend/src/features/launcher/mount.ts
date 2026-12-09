@@ -2528,7 +2528,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     void context.openPreferences();
   };
   const barListener = () => {
-    void context.speech?.barOpen().catch(() => {
+    // The bar mounts whatever result document the workspace has open; with
+    // none open it starts at the idle loader instead of an invented document.
+    const documentId = center === "document" ? jobStore?.documentId : undefined;
+    void context.speech?.barOpen(documentId).catch(() => {
       /* a failed open leaves the launcher view as it was */
     });
   };

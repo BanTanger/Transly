@@ -53,6 +53,16 @@
   cursor: pointer;
 }
 
+/* The bar's OS window is transparent and sized to the card, so the shell's
+ * opaque `body` surface would paint a panel below it. Scope the painter away
+ * for this window only, the same way the floating ball scopes its own. */
+html[data-window="speech-bar"],
+html[data-window="speech-bar"] body,
+html[data-window="speech-bar"] #app {
+  background: transparent;
+  border-radius: 0;
+}
+
 /* The subtitle bar: an always-on-top, content-driven card. It follows the
  * live theme tokens and keeps one accent for the play button and the ready
  * state. The idle surface is a file loader, never a text box. */
@@ -195,6 +205,26 @@
 .speech-bar[data-drag="over"] .speech-bar-drop {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+
+/* The loader's two panes: an icon in a fixed 30 px box and the copy beside it,
+ * stacked as a title over one hint line instead of running together inline. */
+.speech-bar-drop-icon {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-control);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.speech-bar-drop-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .speech-bar[data-drag="over"] {

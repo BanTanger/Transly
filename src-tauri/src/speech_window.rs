@@ -29,7 +29,7 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 use transly_capture::{Capability, Display, PermissionStatus, Rect};
-use transly_core::{ApiError, BarPosition, ErrorCode, Label};
+use transly_core::{ApiError, BarPosition, ErrorCode, Id, Label};
 
 use crate::jobs::error::api_error;
 use crate::jobs::host::Host;
@@ -238,12 +238,16 @@ impl BarSession {
 /// surfaces use.
 pub(crate) struct BarState {
     session: Mutex<Option<BarSession>>,
+    /// The result document the launcher handed to the next bar mount. Taken
+    /// once by the WebView, so a remount never mounts the same document twice.
+    pending_mount: Mutex<Option<Id>>,
 }
 
 impl Default for BarState {
     fn default() -> Self {
         Self {
             session: Mutex::new(None),
+            pending_mount: Mutex::new(None),
         }
     }
 }
@@ -253,6 +257,23 @@ impl BarState {
     /// frame. Called when the bar window closes and at exit.
     pub(crate) fn clear(&self) {
         *self.session.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        // A pending mount belongs to the window that just closed: the next
+        // open must start from the loader, not from a document the user
+        // opened in a bar they already dismissed.
+        *self.pending_mount.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
+
+    /// Hand one document id to the next bar window mount.
+    pub(crate) fn queue_mount(&self, document_id: Id) {
+        *self.pending_mount.lock().unwrap_or_else(|p| p.into_inner()) = Some(document_id);
+    }
+
+    /// Take the queued document id, clearing it so it mounts at most once.
+    pub(crate) fn take_mount(&self) -> Option<Id> {
+        self.pending_mount
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
     }
 }
 
@@ -590,11 +611,20 @@ fn next_status(
 }
 
 /// Open (or focus) the bar window. Width and height come from the canonical
-/// `desktop.speech_bar` setting; a manual resize persists there.
-pub fn open<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+/// `desktop.speech_bar` setting; a manual resize persists there. A fresh window
+/// queues `document_id` (the result document the launcher has open) for its
+/// first mount; an already-open bar keeps its live session untouched.
+pub fn open<R: Runtime>(app: &AppHandle<R>, document_id: Option<Id>) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(WINDOW_LABEL) {
         let _ = window.show();
         return Ok(());
+    }
+    // Queued before the build: the WebView mounts asynchronously once the
+    // window exists, and the mount reads it back with `speech_bar_take_mount`.
+    if let Some(document_id) = document_id {
+        if let Some(ui) = app.try_state::<crate::ui_dispatch::UiHost>() {
+            ui.queue_speech_bar_mount(document_id);
+        }
     }
     let spec = speech_bar_spec();
     let settings = app
@@ -701,11 +731,23 @@ pub fn close<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
 
 /// Tauri command: create or focus the subtitle-bar window.
 ///
+/// `document_id` is the result document the caller has open; a fresh bar mounts
+/// its cues on first paint instead of stopping at the idle loader. An id that
+/// is not a canonical UUIDv7 is refused here, so the bar never mounts a
+/// document that cannot exist.
+///
 /// `async` because it builds a window: a window built on the event-loop thread
 /// deadlocks WebView2 on Windows (`WebviewWindowBuilder::new` docs, wry#583).
-#[tauri::command]
-pub async fn speech_bar_open(app: AppHandle) -> Value {
-    match open(&app) {
+///
+/// `rename_all` keeps the frozen snake_case argument names the rest of the IPC
+/// surface uses (`document_id`), not Tauri's camelCase default.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn speech_bar_open(app: AppHandle, document_id: Option<String>) -> Value {
+    let document_id = match mount_document_id(document_id) {
+        Ok(value) => value,
+        Err(error) => return error_envelope(&error),
+    };
+    match open(&app, document_id) {
         Ok(()) => json!({ "schema_version": 1, "ok": true, "data": null }),
         Err(error) => json!({
             "schema_version": 1,
@@ -713,6 +755,56 @@ pub async fn speech_bar_open(app: AppHandle) -> Value {
             "error": { "code": "INTERNAL_ERROR", "message_key": "speech_bar.open_failed", "retryable": true, "detail": error }
         }),
     }
+}
+
+/// Tauri command: take the document a fresh bar window should mount, once.
+///
+/// The bar WebView calls this after mount. A caller outside the bar window gets
+/// the same classification as the geometry command instead of mounting a
+/// document the window cannot show; an empty queue leaves the idle loader.
+#[tauri::command]
+pub fn speech_bar_take_mount(
+    app: AppHandle,
+    state: State<'_, crate::ui_dispatch::UiHost>,
+) -> Value {
+    if let Some(refusal) = window_presence_fail(app.get_webview_window(WINDOW_LABEL).is_some()) {
+        return refusal;
+    }
+    json!({
+        "schema_version": 1,
+        "ok": true,
+        "data": { "document_id": state.take_speech_bar_mount() }
+    })
+}
+
+/// The handoff reply when the bar window a command targets is gone. A caller
+/// that lost its window is told so instead of acting on state nothing renders.
+fn window_presence_fail(window_present: bool) -> Option<Value> {
+    (!window_present).then(|| geometry_fail("speech_bar.window_missing"))
+}
+
+/// Parse the optional document id `speech_bar_open` carries. `Id` only accepts
+/// a canonical lowercase UUIDv7, so any other string is an argument error.
+fn mount_document_id(raw: Option<String>) -> Result<Option<Id>, ApiError> {
+    raw.map(|value| {
+        Id::try_from(value)
+            .map_err(|_| api_error(ErrorCode::InvalidArgument, "command.invalid_arguments", false))
+    })
+    .transpose()
+}
+
+/// One `Result<T>` envelope for a failure the command hit before it could call
+/// a handler (argument validation).
+fn error_envelope(error: &ApiError) -> Value {
+    json!({
+        "schema_version": 1,
+        "ok": false,
+        "error": {
+            "code": error.code,
+            "message_key": error.message_key,
+            "retryable": error.retryable,
+        },
+    })
 }
 
 /// Tauri command: destroy the bar window and release its session.
@@ -1715,6 +1807,52 @@ mod tests {
         assert_eq!(state["session_active"], true);
         assert_eq!(state["cue_count"], 1);
         assert_eq!(state["current"], "hello");
+    }
+
+    #[test]
+    fn the_open_document_id_must_be_a_uuid_v7() {
+        // No document is a valid handoff.
+        assert_eq!(mount_document_id(None).expect("no id"), None);
+        let id = new_id();
+        assert_eq!(
+            mount_document_id(Some(id.to_string())).expect("v7 id"),
+            Some(id)
+        );
+        // A hand-written id, an uppercase id and a v4 id are all refused
+        // before the window is built.
+        for bad in [
+            "doc-123".to_owned(),
+            new_id().to_string().to_uppercase(),
+            "01890000-0000-4000-8000-000000000000".to_owned(),
+        ] {
+            let error = mount_document_id(Some(bad.clone())).expect_err(&format!("reject {bad}"));
+            assert_eq!(error.code, ErrorCode::InvalidArgument);
+            assert_eq!(error.message_key.as_str(), "command.invalid_arguments");
+        }
+    }
+
+    #[test]
+    fn a_bar_command_without_a_window_is_refused() {
+        let refused = window_presence_fail(false).expect("refuse");
+        assert_eq!(refused["ok"], false);
+        assert_eq!(refused["error"]["message_key"], "speech_bar.window_missing");
+        assert!(window_presence_fail(true).is_none());
+    }
+
+    #[test]
+    fn the_mount_handoff_is_taken_once_and_cleared_on_close() {
+        let state = BarState::default();
+        assert_eq!(state.take_mount(), None);
+        let id = new_id();
+        state.queue_mount(id.clone());
+        assert_eq!(state.take_mount(), Some(id.clone()));
+        assert_eq!(state.take_mount(), None, "a mount is handed over once");
+
+        // Closing the window drops an unconsumed handoff with the session, so
+        // the next open starts from the loader.
+        state.queue_mount(id);
+        state.clear();
+        assert_eq!(state.take_mount(), None);
     }
 
     #[test]

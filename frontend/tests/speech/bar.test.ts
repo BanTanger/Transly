@@ -50,6 +50,63 @@ function activeBarState(current: string | null, status = "aligned", calibrationE
   });
 }
 
+function idleBarState() {
+  return data({
+    session_active: false,
+    cue_count: 0,
+    clock_ms: 0,
+    playing: false,
+    current: null,
+    calibration: null,
+    status: "aligned",
+  });
+}
+
+/** Heights the modelled card reports: the loader, one cue line, two cue lines. */
+const IDLE_CARD_PX = 120;
+const ONE_LINE_CARD_PX = 150;
+const TWO_LINE_CARD_PX = 210;
+
+/**
+ * jsdom never lays out, so model the card's content height the way a real
+ * layout would: `scrollHeight` follows the visible loader or the rendered cue
+ * lines. `fixed` overrides the model so a test can prove the 96..320 clamp.
+ * Returns the restore function.
+ */
+function installCardLayout(fixed?: number): () => void {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+  Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+    configurable: true,
+    get(this: HTMLElement) {
+      if (!this.classList.contains("speech-bar")) return 0;
+      if (fixed !== undefined) return fixed;
+      const drop = this.querySelector<HTMLElement>(".speech-bar-drop");
+      if (drop !== null && !drop.hidden) return IDLE_CARD_PX;
+      return this.querySelectorAll(".speech-bar-line").length === 2
+        ? TWO_LINE_CARD_PX
+        : ONE_LINE_CARD_PX;
+    },
+  });
+  return () => {
+    if (descriptor === undefined) {
+      delete (HTMLElement.prototype as { scrollHeight?: unknown }).scrollHeight;
+    } else {
+      Object.defineProperty(HTMLElement.prototype, "scrollHeight", descriptor);
+    }
+  };
+}
+
+/** Every height the view asked the window to take, in call order. */
+function appliedHeights(transport: FakeTransport): number[] {
+  return transport.calls
+    .filter((call) => call.command === "speech_bar_resize" && call.args.height !== undefined)
+    .map((call) => Number(call.args.height));
+}
+
+function speechCss(): string {
+  return readFileSync(resolve(process.cwd(), "src", "features", "speech", "speech.css"), "utf8");
+}
+
 afterEach(() => {
   for (const unmount of unmounts) unmount();
   unmounts.length = 0;
@@ -342,22 +399,148 @@ describe("subtitle bar view", () => {
     expect(css).toMatch(/\.speech-bar \[hidden\]\s*\{[^}]*display:\s*none\s*!important/);
   });
 
-  it("applies the persisted height instead of measuring content", async () => {
+  it("sizes the window to the measured card, not the persisted height", async () => {
+    const restore = installCardLayout();
+    try {
+      const transport = new FakeTransport();
+      transport.on("settings_get", () => data(defaultSettings));
+      transport.on("speech_bar_get_state", () => idleBarState());
+      const root = mount(transport);
+      await settle();
+
+      // The loader is taller than the persisted 148 px fallback and the card
+      // is what the window follows.
+      expect(appliedHeights(transport)).toEqual([IDLE_CARD_PX]);
+      // Width and position still come from settings.
+      const widthCall = transport.calls.find(
+        (call) => call.command === "speech_bar_resize" && call.args.width !== undefined,
+      );
+      expect(widthCall?.args.width).toBe(defaultSettings.desktop.speech_bar.width_px);
+      expect(root.querySelectorAll(".speech-bar-resize")).toHaveLength(8);
+    } finally {
+      restore();
+    }
+  });
+
+  it("follows a one-line and a two-line cue", async () => {
+    const restore = installCardLayout();
+    try {
+      for (const [cue, expected] of [
+        ["第一行", ONE_LINE_CARD_PX],
+        ["第一行\n第二行", TWO_LINE_CARD_PX],
+      ] as const) {
+        const transport = new FakeTransport();
+        transport.on("settings_get", () => data(defaultSettings));
+        transport.on("speech_bar_get_state", () => activeBarState(cue));
+        mount(transport);
+        await settle();
+
+        const heights = appliedHeights(transport);
+        expect(heights.at(-1)).toBe(expected);
+        expect(heights.filter((height) => height === expected)).toHaveLength(1);
+      }
+    } finally {
+      restore();
+    }
+  });
+
+  it("clamps the measured card to the 96..320 band", async () => {
+    for (const [measured, expected] of [
+      [60, 96],
+      [600, 320],
+    ] as const) {
+      const restore = installCardLayout(measured);
+      try {
+        const transport = new FakeTransport();
+        transport.on("settings_get", () => data(defaultSettings));
+        transport.on("speech_bar_get_state", () => activeBarState("内容"));
+        mount(transport);
+        await settle();
+
+        expect(appliedHeights(transport).at(-1)).toBe(expected);
+      } finally {
+        restore();
+      }
+    }
+  });
+
+  it("does not re-apply an unchanged height on the poll", async () => {
+    vi.useFakeTimers();
+    const restore = installCardLayout();
+    try {
+      const transport = new FakeTransport();
+      transport.on("settings_get", () => data(defaultSettings));
+      transport.on("speech_bar_get_state", () => activeBarState("内容"));
+      mount(transport);
+      await settle();
+
+      const before = appliedHeights(transport).length;
+      vi.advanceTimersByTime(400);
+      await settle();
+
+      expect(appliedHeights(transport)).toHaveLength(before);
+    } finally {
+      restore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders the loader's icon and copy as separate panes", async () => {
     const transport = new FakeTransport();
     transport.on("settings_get", () => data(defaultSettings));
-    transport.on("speech_bar_get_state", () => activeBarState("第一行\n第二行"));
-    const resizeCalls: Array<Record<string, unknown>> = [];
-    transport.on("speech_bar_resize", (args) => {
-      resizeCalls.push(args);
-      return data(null);
-    });
+    transport.on("speech_bar_get_state", () => idleBarState());
     const root = mount(transport);
     await settle();
 
-    const heightCalls = resizeCalls.filter((call) => call.height !== undefined);
-    expect(heightCalls.length).toBeGreaterThan(0);
-    expect(heightCalls[0]?.height).toBe(defaultSettings.desktop.speech_bar.height_px);
-    expect(root.querySelectorAll(".speech-bar-resize")).toHaveLength(8);
+    const drop = root.querySelector(".speech-bar-drop");
+    const icon = root.querySelector(".speech-bar-drop-icon");
+    const copy = root.querySelector(".speech-bar-drop-copy");
+    expect(icon).not.toBeNull();
+    expect(copy).not.toBeNull();
+    expect(icon).not.toBe(copy);
+    expect(icon?.parentElement).toBe(drop);
+    expect(copy?.parentElement).toBe(drop);
+
+    // jsdom never applies the stylesheet, so guard the two rules directly.
+    const css = speechCss();
+    expect(css).toMatch(/\.speech-bar-drop-icon\s*\{[^}]*width:\s*30px/);
+    expect(css).toMatch(/\.speech-bar-drop-copy\s*\{[^}]*flex-direction:\s*column/);
+  });
+
+  it("mounts the result document the launcher handed to the window", async () => {
+    const transport = new FakeTransport();
+    const mounted: { value: string | null } = { value: null };
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("speech_bar_take_mount", () =>
+      data({ document_id: "0190a5c4-1f0e-7a1b-9c4d-2e3f4a5b6c7d" }),
+    );
+    transport.on("speech_bar_mount_document", (args) => {
+      mounted.value = String(args["document_id"]);
+      return activeBarState("来自文档");
+    });
+    transport.on("speech_bar_get_state", () =>
+      mounted.value === null ? idleBarState() : activeBarState("来自文档"),
+    );
+    const root = mount(transport);
+    await settle();
+    await settle();
+
+    expect(mounted.value).toBe("0190a5c4-1f0e-7a1b-9c4d-2e3f4a5b6c7d");
+    expect(transport.calls.filter((call) => call.command === "speech_bar_mount_document")).toHaveLength(1);
+    expect(transport.commands()).not.toContain("speech_bar_pick_srt");
+    expect(root.querySelector<HTMLElement>(".speech-bar-drop")!.hidden).toBe(true);
+  });
+
+  it("keeps the loader when no document was handed over", async () => {
+    const transport = new FakeTransport();
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("speech_bar_take_mount", () => data({ document_id: null }));
+    transport.on("speech_bar_get_state", () => idleBarState());
+    const root = mount(transport);
+    await settle();
+
+    expect(transport.commands()).not.toContain("speech_bar_mount_document");
+    expect(root.querySelector<HTMLElement>(".speech-bar-drop")!.hidden).toBe(false);
   });
 
   it("applies a width change immediately", async () => {
