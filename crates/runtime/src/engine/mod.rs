@@ -66,7 +66,10 @@ pub enum EngineError {
     Spawn(std::io::Error),
     Containment(String),
     Io(std::io::Error),
-    NotReady,
+    /// The engine cannot serve the request. `component` names the missing
+    /// dependency (a Python module, an external binary, or a model id) when the
+    /// fault is a deterministic install problem; `None` is a bare not-ready.
+    NotReady { component: Option<transly_core::Label> },
     Stopped,
     Failed(EngineFailure),
     HandshakeTimeout,
@@ -95,7 +98,14 @@ impl std::fmt::Display for EngineError {
             EngineError::Spawn(error) => write!(formatter, "engine spawn failed: {error}"),
             EngineError::Containment(detail) => write!(formatter, "engine containment: {detail}"),
             EngineError::Io(error) => write!(formatter, "engine ipc: {error}"),
-            EngineError::NotReady => formatter.write_str("engine is not ready"),
+            EngineError::NotReady { component } => match component {
+                Some(component) => write!(
+                    formatter,
+                    "engine is not ready: missing {}",
+                    component.as_str()
+                ),
+                None => formatter.write_str("engine is not ready"),
+            },
             EngineError::Stopped => formatter.write_str("engine is stopped"),
             EngineError::Failed(failure) => write!(formatter, "engine failed: {failure}"),
             EngineError::HandshakeTimeout => formatter.write_str("engine handshake timed out"),

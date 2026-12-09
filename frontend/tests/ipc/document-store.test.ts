@@ -191,7 +191,7 @@ describe("document projection store", () => {
       progress: { completed: 7, total: 1200, unit: "segment" },
       error: {
         code: "LOCAL_INFERENCE_FAILED",
-        details: { asset_id: null, segment_id: null },
+        details: { asset_id: null, component: null, segment_id: null },
         domain: null,
         domain_code: null,
         message_key: "errors.provider_failed",

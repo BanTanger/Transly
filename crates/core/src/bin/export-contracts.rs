@@ -1726,6 +1726,7 @@ impl Sample {
             details: JobErrorDetails {
                 segment_id: Some(self.ids(2)),
                 asset_id: None,
+                component: None,
             },
         }
     }
@@ -1999,6 +2000,7 @@ impl Sample {
                 code: TransportCode::EngineNotReady,
                 retryable: true,
                 domain_code: None,
+                component: None,
             },
         }
     }

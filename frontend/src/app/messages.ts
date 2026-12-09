@@ -14,6 +14,7 @@ const MESSAGE_TEXT: Readonly<Record<string, string>> = {
   "stage.engine_timeout": "引擎响应超时",
   "stage.engine_failed": "引擎执行失败",
   "stage.engine_not_ready": "引擎尚未就绪",
+  "stage.dependency_missing": "缺少运行依赖",
   "stage.translation_failed": "翻译失败",
   "stage.translation_missing": "翻译结果缺失",
   "stage.invalid_output": "引擎返回了无效结果",

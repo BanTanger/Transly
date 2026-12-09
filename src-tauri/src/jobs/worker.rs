@@ -3141,11 +3141,15 @@ fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>
 }
 
 /// Convert a dispatcher `StageFailure` into the job-layer failure, keeping any
-/// video-link domain code so `Job.error.domain_code` is populated.
+/// video-link domain code and missing-dependency component so `Job.error` names
+/// the exact rule and the absent install.
 fn job_failure_from_stage(failure: crate::jobs::dispatch::StageFailure) -> JobFailure {
     let mut job = JobFailure::new(failure.code, failure.message_key, failure.retryable);
     if let Some(code) = failure.domain_code {
         job = job.domain_code(code);
+    }
+    if let Some(component) = failure.component {
+        job = job.missing_component(component);
     }
     job
 }
@@ -3165,6 +3169,7 @@ fn job_error(failure: &JobFailure) -> JobError {
         details: JobErrorDetails {
             segment_id: None,
             asset_id: None,
+            component: failure.component.clone(),
         },
     }
 }
@@ -3474,6 +3479,21 @@ mod tests {
         let error = job_error(&job);
         assert_eq!(error.domain, None);
         assert_eq!(error.domain_code, None);
+        assert_eq!(error.details.component, None);
+    }
+
+    #[test]
+    fn a_missing_dependency_component_reaches_job_error_details() {
+        let component = label("onnxruntime");
+        let failure = StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
+            .missing_component(component.clone());
+        let job = job_failure_from_stage(failure).at_stage(Stage::Segment);
+        let error = job_error(&job);
+        assert_eq!(error.code, ErrorCode::DependencyMissing);
+        assert_eq!(error.message_key.as_str(), "stage.dependency_missing");
+        assert!(!error.retryable);
+        assert_eq!(error.details.component, Some(component));
+        error.validate().expect("the component detail is valid");
     }
 
     #[test]

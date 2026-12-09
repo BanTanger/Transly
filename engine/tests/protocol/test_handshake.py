@@ -43,7 +43,7 @@ def test_ping_before_hello_is_not_ready_and_engine_keeps_serving() -> None:
         harness.send(ping_frame(generation=3))
         error = harness.read()
         assert error["kind"] == "error"
-        assert error["error"] == {"code": "ENGINE_NOT_READY", "retryable": True, "domain_code": None}
+        assert error["error"] == {"code": "ENGINE_NOT_READY", "retryable": True, "domain_code": None, "component": None}
         harness.send(hello_frame(generation=3))
         assert harness.read()["result"] == {"state": "ready"}
         assert harness.exit_code is None
@@ -57,7 +57,7 @@ def test_incompatible_protocol_version_is_fatal() -> None:
         harness.send(hello_frame(generation=3, protocol_version=2))
         error = harness.read()
         assert error["kind"] == "error"
-        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None}
+        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None, "component": None}
         assert harness.join()
         assert harness.exit_code == 2
     finally:
@@ -71,7 +71,7 @@ def test_old_engine_generation_is_rejected_without_running() -> None:
         harness.read()
         harness.send(ping_frame(generation=2))
         error = harness.read()
-        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None}
+        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None, "component": None}
         assert error["engine_generation"] == 3
         assert harness.join()
         assert harness.exit_code == 2
@@ -98,7 +98,7 @@ def test_second_hello_with_different_session_is_fatal() -> None:
         harness.read()
         harness.send(hello_frame(generation=3, nonce=id7(5), request_id=id7(4)))
         error = harness.read()
-        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None}
+        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None, "component": None}
         assert harness.join()
         assert harness.exit_code == 2
     finally:
@@ -110,7 +110,7 @@ def test_empty_data_endpoint_is_rejected() -> None:
     try:
         harness.send(hello_frame(generation=3, data_endpoint=""))
         error = harness.read()
-        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None}
+        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None, "component": None}
         assert harness.join()
         assert harness.exit_code == 2
     finally:
@@ -131,7 +131,7 @@ def test_unknown_method_is_fatal() -> None:
             }
         )
         error = harness.read()
-        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None}
+        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None, "component": None}
         assert error["request_id"] == id7(1)
         assert harness.join()
         assert harness.exit_code == 2
@@ -145,7 +145,7 @@ def test_malformed_frame_replies_with_unknown_request_id_and_keeps_serving() -> 
         harness.send_raw(b"{not json")
         error = harness.read()
         assert error["kind"] == "error"
-        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None}
+        assert error["error"] == {"code": "PROTOCOL_MISMATCH", "retryable": False, "domain_code": None, "component": None}
         assert error["request_id"] == "00000000-0000-7000-8000-000000000000"
         harness.send(hello_frame(generation=3))
         assert harness.read()["result"] == {"state": "ready"}

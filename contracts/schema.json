@@ -1600,6 +1600,7 @@
         "PERMISSION_DENIED",
         "SOURCE_UNAVAILABLE",
         "MODEL_UNAVAILABLE",
+        "DEPENDENCY_MISSING",
         "MODEL_IN_USE",
         "QUEUE_FULL",
         "PROVIDER_DISABLED",
@@ -2744,6 +2745,17 @@
             }
           ]
         },
+        "component": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Label"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The missing component's stable name (a Python module, an external binary, or a model id); ``null`` when the failure names no single component."
+        },
         "segment_id": {
           "anyOf": [
             {
@@ -2757,6 +2769,7 @@
       },
       "required": [
         "asset_id",
+        "component",
         "segment_id"
       ],
       "type": "object"
@@ -5765,6 +5778,17 @@
         "code": {
           "$ref": "#/$defs/TransportCode"
         },
+        "component": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Label"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The missing component's stable name (a Python module, an external binary, or a model id); ``null`` for a pure transport fault."
+        },
         "domain_code": {
           "anyOf": [
             {
@@ -5782,6 +5806,7 @@
       },
       "required": [
         "code",
+        "component",
         "domain_code",
         "retryable"
       ],

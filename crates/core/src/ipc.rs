@@ -997,6 +997,10 @@ pub struct TransportError {
     /// transport faults.
     #[serde(deserialize_with = "crate::values::required_nullable")]
     pub domain_code: Option<DomainCode>,
+    /// The missing component's stable name (a Python module, an external binary,
+    /// or a model id); ``null`` for a pure transport fault.
+    #[serde(deserialize_with = "crate::values::required_nullable")]
+    pub component: Option<Label>,
 }
 
 impl Validate for TransportError {
