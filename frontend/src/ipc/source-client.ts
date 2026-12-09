@@ -17,7 +17,7 @@
  * injected transport so the Result envelope is parsed in exactly one place.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invokeCommand } from "./tauri-invoke";
 import { EnvelopeError, parseResult, unwrap } from "./envelope";
 import type { IpcTransport } from "./subscription";
 import type { RegisteredCommand } from "./command-routes.generated";
@@ -103,7 +103,7 @@ export interface SourceClient {
 export type SourcePicker = (kind: SourceKind) => Promise<string | null>;
 
 const tauriPicker: SourcePicker = (kind) =>
-  invoke<string | null>("desktop_pick_source", { kind });
+  invokeCommand<string | null>("desktop_pick_source", { kind });
 
 function isSourceSnapshot(value: unknown): value is SourceSnapshot {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;

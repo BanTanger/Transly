@@ -17,6 +17,7 @@
  */
 
 import type { JobEvent, JobSummary, SegmentPage } from "../generated/types";
+import type { RegisteredCommand } from "./command-routes.generated";
 import type { CommandArgs, CommandData, CommandName } from "./commands.generated";
 import { EnvelopeError, isFailure, parseResult, unwrap } from "./envelope";
 import type { Result } from "./envelope";
@@ -42,9 +43,19 @@ export interface IpcChannel {
   close?(): void;
 }
 
+/**
+ * Every name the WebView may hand the transport.
+ *
+ * `RegisteredCommand` is generated from `command_specs`; `ui_invoke` and
+ * `ui_status` are the dispatch bridge. A raw literal outside this union is a
+ * compile error, so a name cannot dodge the generated table the way
+ * `update_install` did when it was only registered in Rust.
+ */
+export type TransportCommand = RegisteredCommand | "ui_invoke" | "ui_status";
+
 /** The single seam that knows how to reach Rust. */
 export interface IpcTransport {
-  invoke(command: string, args: Readonly<Record<string, unknown>>): Promise<unknown>;
+  invoke(command: TransportCommand, args: Readonly<Record<string, unknown>>): Promise<unknown>;
   channel(): IpcChannel;
 }
 
