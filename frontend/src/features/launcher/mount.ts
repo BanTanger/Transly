@@ -60,6 +60,7 @@ import {
   isModelComponent,
   messageText,
 } from "../../app/messages";
+import { renderMarkdown } from "../../app/markdown";
 
 /**
  * The launcher's widened mount context (T23). The frozen v1 `MountContext`
@@ -991,19 +992,25 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const updateTitle = element("h2", "launcher-update-title", "发现新版本");
   updateTitle.id = "launcher-update-title";
   const updateLead = element("p", "launcher-update-lead");
+  const updateNotesLabel = element("h3", "launcher-update-notes-label", "更新内容");
+  updateNotesLabel.hidden = true;
   const updateNotes = element("div", "launcher-update-notes");
   const updateStatus = element("p", "launcher-update-status");
   updateStatus.setAttribute("role", "status");
   updateStatus.dataset["testid"] = "launcher-update-status";
   const updateActions = element("div", "launcher-update-actions");
+  const updateManualButton = element("button", "launcher-update-manual", "手动下载安装包");
+  updateManualButton.type = "button";
+  updateManualButton.hidden = true;
+  updateManualButton.dataset["testid"] = "launcher-update-manual";
   const updateInstallButton = element("button", "launcher-update-install", "立即更新");
   updateInstallButton.type = "button";
   updateInstallButton.dataset["testid"] = "launcher-update-install";
   const updateLaterButton = element("button", "launcher-update-later", "稍后");
   updateLaterButton.type = "button";
   updateLaterButton.dataset["testid"] = "launcher-update-later";
-  updateActions.append(updateInstallButton, updateLaterButton);
-  updateDialog.append(updateTitle, updateLead, updateNotes, updateStatus, updateActions);
+  updateActions.append(updateManualButton, updateInstallButton, updateLaterButton);
+  updateDialog.append(updateTitle, updateLead, updateNotesLabel, updateNotes, updateStatus, updateActions);
 
   // The header is built before the overlay list, so the clock only appears once
   // a history overlay exists to open.
@@ -1030,20 +1037,25 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   let updateBusy = false;
 
   function closeUpdatePrompt(): void {
+    updateManualButton.hidden = true;
     updateDialog.hidden = true;
     updateScrim.hidden = true;
   }
 
   function openUpdatePrompt(report: UpdateReport): void {
     updateTitle.textContent = `发现新版本 ${report.latest_version}`;
-    updateLead.textContent = `当前 ${report.current_version}。更新会先做完整本地备份，完成后 Transly 自动重启。`;
+    updateLead.textContent = `当前版本 ${report.current_version}。更新前会自动备份本地数据，完成后应用自动重启。`;
     const notes = report.notes ?? "";
-    updateNotes.textContent = notes;
-    updateNotes.hidden = notes.trim() === "";
+    renderMarkdown(updateNotes, notes);
+    const notesEmpty = notes.trim() === "";
+    updateNotesLabel.hidden = notesEmpty;
+    updateNotes.hidden = notesEmpty;
     updateStatus.textContent = "";
     updateStatus.dataset["state"] = "idle";
     updateInstallButton.disabled = false;
     updateInstallButton.textContent = "立即更新";
+    updateManualButton.hidden = true;
+    updateManualButton.disabled = false;
     updateLaterButton.disabled = false;
     updateScrim.hidden = false;
     updateDialog.hidden = false;
@@ -1056,6 +1068,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (update === undefined) return;
     updateBusy = true;
     updateInstallButton.disabled = true;
+    updateManualButton.disabled = true;
     updateLaterButton.disabled = true;
     updateStatus.textContent = "正在下载并校验安装包…";
     updateStatus.dataset["state"] = "busy";
@@ -1065,11 +1078,14 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       updateStatus.textContent = `已安装 ${report.installed_version}，正在重启…`;
       updateStatus.dataset["state"] = "done";
       updateInstallButton.textContent = "正在重启…";
+      updateManualButton.hidden = true;
     } catch (reason) {
       if (disposed) return;
-      updateStatus.textContent = ipcErrorText(reason, "更新失败，稍后重试。");
+      updateStatus.textContent = `更新未完成：${ipcErrorText(reason, "更新失败，稍后重试。")}`;
       updateStatus.dataset["state"] = "error";
       updateInstallButton.disabled = false;
+      updateManualButton.hidden = false;
+      updateManualButton.disabled = false;
       updateLaterButton.disabled = false;
       updateBusy = false;
     }
@@ -2556,6 +2572,13 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     });
   };
   const updateInstallListener = () => void installFromPrompt();
+  const updateManualListener = (): void => {
+    const update = context.update;
+    if (update === undefined || updateBusy) return;
+    void update.openRelease().catch(() => {
+      /* a failed open leaves the manual download path as it was */
+    });
+  };
   const updateDismissListener = () => closeUpdatePrompt();
   const updateKeyListener = (event: KeyboardEvent): void => {
     if (event.key !== "Escape" || updateDialog.hidden) return;
@@ -2646,6 +2669,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   railExpand.addEventListener("click", railLeftExpandListener);
   settingsButton.addEventListener("click", settingsListener);
   updateInstallButton.addEventListener("click", updateInstallListener);
+  updateManualButton.addEventListener("click", updateManualListener);
   updateLaterButton.addEventListener("click", updateDismissListener);
   updateScrim.addEventListener("click", updateDismissListener);
   document.addEventListener("keydown", updateKeyListener);
@@ -2698,6 +2722,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => railExpand.removeEventListener("click", railLeftExpandListener),
     () => settingsButton.removeEventListener("click", settingsListener),
     () => updateInstallButton.removeEventListener("click", updateInstallListener),
+    () => updateManualButton.removeEventListener("click", updateManualListener),
     () => updateLaterButton.removeEventListener("click", updateDismissListener),
     () => updateScrim.removeEventListener("click", updateDismissListener),
     () => document.removeEventListener("keydown", updateKeyListener),
