@@ -1,0 +1,15 @@
+{
+  "skill": "verify-transly",
+  "path": "cli",
+  "scenario": "models-root",
+  "command": "cargo run -q -p transly-driver -- scenario models-root --exe /tmp/transly-model-root-verify/Apps/Transly.app/Contents/MacOS/transly-app --data-root /tmp/transly-model-root-verify/data",
+  "verdict": "PASS",
+  "exitCode": 0,
+  "at": "2026-12-09T09:32:47.055Z",
+  "head": "9537d28d72b99b68feb570a68507ac1c471c4733",
+  "lines": [
+    "scenario=models-root",
+    "exit=0",
+    "evidence=/Users/zz/AiProjects/Transly-model-root/verification/verify-transly/cli/model-root-install-location"
+  ]
+}

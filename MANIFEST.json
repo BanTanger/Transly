@@ -1,0 +1,21 @@
+{
+  "skill": "verify-transly",
+  "runId": "model-root-install-location",
+  "verdict": "PASS",
+  "sha": "9537d28d72b99b68feb570a68507ac1c471c4733",
+  "repo": "BanTanger/Transly",
+  "branch": "evidence/model-root-install-location",
+  "at": "2026-12-09T09:34:23.254Z",
+  "localPath": "/Users/zz/AiProjects/Transly-model-root/verification/verify-transly/cli/model-root-install-location",
+  "target": {
+    "type": "pr",
+    "number": 86
+  },
+  "files": [
+    {
+      "rel": "summary.json",
+      "size": 581
+    }
+  ],
+  "skipped": []
+}
