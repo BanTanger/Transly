@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use transly_core::{
     ApiError, Asset, ErrorCode, Id, InputRef, JobEvent, Label, ProviderProfile, Stage,
@@ -21,6 +21,7 @@ use transly_runtime::engine::{
 use transly_runtime::llm::{
     CancelToken, LocalLlmRuntime, LlmError, ProviderCredential,
 };
+use transly_runtime::scheduler::{Clock, FailureClass, RestartBudget, SystemClock, IDLE_TTL};
 use transly_runtime::secrets::{default_store, SecretRef, SecretStore};
 use transly_store::{Assets, Database, StoreError};
 
@@ -263,6 +264,24 @@ pub(crate) struct Host {
     models_resources: Option<PathBuf>,
     /// The Job-initiated model-install seam; `None` uses the real service.
     model_installer: Option<ModelAutoInstaller>,
+    /// The one loaded local model. One process per host, exactly like §7's
+    /// single GPU lease: a Job takes it while it translates and gives it back,
+    /// so a second Job cannot start a second llama-server.
+    local_session: Mutex<Option<LocalSession>>,
+    /// Ordinary-crash restarts for the local runtime, keyed by catalog id.
+    local_restarts: Mutex<RestartBudget>,
+    local_clock: Arc<SystemClock>,
+}
+
+pub(crate) struct LocalSession {
+    pub(crate) asset_id: Id,
+    pub(crate) profile_id: Id,
+    catalog_id: String,
+    /// `None` while a Job holds it; the Job puts it back after the batch.
+    runtime: Option<LocalLlmRuntime>,
+    busy: bool,
+    last_used: Instant,
+    started_at: Instant,
 }
 
 impl Host {
@@ -512,6 +531,231 @@ impl Host {
         }
     }
 
+    /// The model asset the host currently has loaded, idle or in a Job.
+    pub(crate) fn local_loaded_asset(&self) -> Option<Id> {
+        let slot = self
+            .local_session
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        slot.as_ref()
+            .filter(|session| session.runtime.is_some() || session.busy)
+            .map(|session| session.asset_id.clone())
+    }
+
+    /// Hand the loaded runtime to one Job. The session stays in the host with
+    /// an empty slot and `busy`, so `models_unload` reports busy instead of
+    /// stopping a process under a live request.
+    pub(crate) fn take_local_runtime(&self, profile_id: &Id) -> Option<LocalLlmRuntime> {
+        let mut slot = self
+            .local_session
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let session = slot.as_mut()?;
+        if session.busy || &session.profile_id != profile_id {
+            return None;
+        }
+        let runtime = session.runtime.take()?;
+        session.busy = true;
+        session.last_used = Instant::now();
+        Some(runtime)
+    }
+
+    /// Put a Job's runtime back. A stop that raced the unload discards it here
+    /// rather than leaking a process.
+    pub(crate) fn restore_local_runtime(&self, profile_id: &Id, runtime: LocalLlmRuntime) {
+        let mut slot = self
+            .local_session
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        match slot.as_mut() {
+            Some(session) if &session.profile_id == profile_id => {
+                session.runtime = Some(runtime);
+                session.busy = false;
+                session.last_used = Instant::now();
+            }
+            _ => {
+                let mut runtime = runtime;
+                let _ = runtime.stop();
+            }
+        }
+    }
+
+    /// Start (or keep) the model a user asked to load. Idempotent for the same
+    /// profile; a different model stops the old process first.
+    pub(crate) fn load_local_runtime(
+        &self,
+        profile: &ProviderProfile,
+        asset: &Asset,
+    ) -> Result<(), LlmError> {
+        let mut slot = self
+            .local_session
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if let Some(session) = slot.as_ref() {
+            if session.profile_id == profile.id && (session.runtime.is_some() || session.busy) {
+                return Ok(());
+            }
+            if session.busy {
+                return Err(LlmError::Local(transly_runtime::llm::LocalFailure::Busy));
+            }
+        }
+        if let Some(mut previous) = slot.take() {
+            if let Some(mut runtime) = previous.runtime.take() {
+                let _ = runtime.stop();
+            }
+        }
+        let Some(factory) = self.local_runtime.as_ref() else {
+            return Err(LlmError::InvalidRequest(
+                "local runtime factory is not installed",
+            ));
+        };
+        let catalog_id = asset
+            .metadata
+            .model
+            .as_ref()
+            .map(|model| model.catalog_id.as_str().to_owned())
+            .unwrap_or_else(|| profile.id.as_str().to_owned());
+        if self.local_circuit_open(&catalog_id) {
+            return Err(LlmError::Local(
+                transly_runtime::llm::LocalFailure::CircuitOpen,
+            ));
+        }
+        match factory(profile, asset) {
+            Ok(runtime) => {
+                *slot = Some(LocalSession {
+                    asset_id: asset.id.clone(),
+                    profile_id: profile.id.clone(),
+                    catalog_id,
+                    runtime: Some(runtime),
+                    busy: false,
+                    last_used: Instant::now(),
+                    started_at: Instant::now(),
+                });
+                Ok(())
+            }
+            Err(error) => {
+                let class = match error.failure_class() {
+                    transly_runtime::llm::FailureClass::Deterministic => {
+                        FailureClass::Deterministic
+                    }
+                    _ => FailureClass::Ordinary,
+                };
+                let now = self.local_clock.now();
+                let mut budget = self
+                    .local_restarts
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                let decision = budget.record_failure(&catalog_id, now, class);
+                Err(error).inspect(|_| {
+                    if let transly_runtime::scheduler::RestartDecision::Exhausted { .. } = decision
+                    {
+                        crate::logging::log_event(crate::logging::LogEvent::new(
+                            "error",
+                            "local_runtime",
+                            "circuit_open",
+                        ));
+                    }
+                })
+            }
+        }
+    }
+
+    /// Stop and reap the loaded model. A Job holding it is a typed busy error,
+    /// never a silent kill under a live request.
+    pub(crate) fn unload_local_runtime(&self) -> Result<(), LlmError> {
+        let mut slot = self
+            .local_session
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let Some(session) = slot.as_ref() else {
+            return Ok(());
+        };
+        if session.busy {
+            return Err(LlmError::Local(transly_runtime::llm::LocalFailure::Busy));
+        }
+        let Some(mut session) = slot.take() else {
+            return Ok(());
+        };
+        if let Some(mut runtime) = session.runtime.take() {
+            runtime.stop()?;
+        }
+        Ok(())
+    }
+
+    fn local_circuit_open(&self, catalog_id: &str) -> bool {
+        let now = self.local_clock.now();
+        let mut budget = self
+            .local_restarts
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        budget.failures_in_window(catalog_id, now) > budget.policy().max_restarts
+    }
+
+    /// The §7 idle rule: a model that no Job has touched for 900 s stops and is
+    /// reaped. Survival past the restart window clears old crash counts.
+    fn local_idle_sweep(&self) {
+        let mut slot = self
+            .local_session
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let Some(session) = slot.as_ref() else {
+            return;
+        };
+        if session.busy || session.runtime.is_none() {
+            return;
+        }
+        let key = session.catalog_id.clone();
+        let started = session.started_at.elapsed();
+        let idle = session.last_used.elapsed();
+        {
+            // §7 clears old crash counts after five minutes of stable uptime,
+            // not after the 900 s idle stop. `record_survival` no-ops below the
+            // policy window, so calling it every sweep is safe.
+            let mut budget = self
+                .local_restarts
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            budget.record_survival(&key, started);
+        }
+        if idle < IDLE_TTL {
+            return;
+        }
+        let Some(mut session) = slot.take() else {
+            return;
+        };
+        // Stop outside the lock: a bounded stop can take seconds, and the
+        // model list must not block behind it.
+        drop(slot);
+        let catalog_id = session.catalog_id.clone();
+        let Some(mut runtime) = session.runtime.take() else {
+            return;
+        };
+        match runtime.stop() {
+            Ok(()) => {
+                let mut event =
+                    crate::logging::LogEvent::new("info", "local_runtime", "idle_stopped");
+                event.missing_component = Some(catalog_id.clone());
+                crate::logging::log_event(event);
+            }
+            Err(error) => {
+                let _ = error;
+                // Never claim a release that did not happen: keep the process
+                // in the session and try again on the next sweep.
+                let mut event =
+                    crate::logging::LogEvent::new("warn", "local_runtime", "idle_stop_failed");
+                event.missing_component = Some(catalog_id.clone());
+                crate::logging::log_event(event);
+                session.runtime = Some(runtime);
+                session.last_used = Instant::now();
+                let mut slot = self
+                    .local_session
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                *slot = Some(session);
+            }
+        }
+    }
+
     /// The effective cloud gate: the launch-time switch or the stored
     /// `Settings.cloud_enabled`, whichever is on. Read at Job start so a window
     /// that flips the preference affects the next Job without a restart.
@@ -628,7 +872,23 @@ impl JobHost {
             models_root,
             models_resources,
             model_installer: config.model_installer,
+            local_session: Mutex::new(None),
+            local_restarts: Mutex::new(RestartBudget::with_defaults()),
+            local_clock: Arc::new(SystemClock::new()),
         });
+
+        // §7 idle TTL. A weak handle stops the sweep when the host is dropped;
+        // every pass only reads the loaded session's own timestamps.
+        let idle_host = Arc::downgrade(&host);
+        let _ = thread::Builder::new()
+            .name("transly-local-idle".to_owned())
+            .spawn(move || loop {
+                thread::sleep(Duration::from_secs(5));
+                let Some(host) = idle_host.upgrade() else {
+                    break;
+                };
+                host.local_idle_sweep();
+            });
 
         recover::interrupt_stale(&host)?;
 

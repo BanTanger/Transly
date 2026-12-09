@@ -54,6 +54,10 @@ pub enum LocalFailure {
     MissingTemplate,
     /// The endpoint shape is unusable for this platform.
     InvalidEndpoint,
+    /// Another Job is using the loaded runtime; stop or wait before switching.
+    Busy,
+    /// The rolling restart budget for this model is exhausted.
+    CircuitOpen,
     /// The child was stopped but the endpoint still answers.
     EndpointStillLive,
     /// The server refused a request with this HTTP status.
@@ -163,6 +167,8 @@ impl LlmError {
                 | LocalFailure::MissingModel
                 | LocalFailure::MissingTemplate
                 | LocalFailure::InvalidEndpoint
+                | LocalFailure::Busy
+                | LocalFailure::CircuitOpen
                 | LocalFailure::EndpointStillLive,
             ) => FailureClass::Deterministic,
             Self::OutOfMemory => FailureClass::OutOfMemory,
@@ -195,6 +201,8 @@ impl LlmError {
                 LocalFailure::MissingModel => "missing model",
                 LocalFailure::MissingTemplate => "missing chat template",
                 LocalFailure::InvalidEndpoint => "invalid endpoint",
+                LocalFailure::Busy => "local runtime busy",
+                LocalFailure::CircuitOpen => "local runtime circuit open",
                 LocalFailure::EndpointStillLive => "endpoint still live",
                 LocalFailure::Request(_) => "local request rejected",
             },

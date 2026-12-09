@@ -61,6 +61,7 @@ function entry(overrides: Partial<ModelEntry> = {}): ModelEntry {
     download_url:
       "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf",
     download_blocked: null,
+    loadable: true,
     ...overrides,
   };
 }
@@ -122,6 +123,8 @@ function fakeClient(overrides: Partial<ModelsClient> = {}): ModelsClient {
     acceptLicense: vi.fn(async () => {}),
     openDownload: vi.fn(async () => {}),
     remove: vi.fn(async () => {}),
+    load: vi.fn(async () => ({ asset_id: "asset-1", profile_id: "profile-1", state: "ready" })),
+    unload: vi.fn(async () => ({ asset_id: "asset-1", profile_id: null, state: "stopped" })),
     ...overrides,
   };
 }
@@ -200,6 +203,25 @@ describe("six-state projection", () => {
       "accept_license",
       "download",
     ]);
+  });
+
+  it("offers load and unload only when the package ships the runtime", () => {
+    const ready = entry({
+      asset_id: "asset-1",
+      installed_bytes: 10,
+      install: { phase: "installed", operation_id: "op", bytes_done: 10, bytes_total: 10, file_index: null, file_count: null, partial_retained: false, queue_position: null, error_code: null, retryable: false, seq: 1 },
+    });
+    // No runtime in this build: a load button would be dead.
+    expect(actionsFor("ready", ready, false)).toEqual(["remove"]);
+    expect(actionsFor("ready", ready, true)).toEqual(["load", "remove"]);
+    // An OCR/ASR entry is installed for another stage and is not loadable.
+    expect(actionsFor("ready", { ...ready, loadable: false }, true)).toEqual(["remove"]);
+    const running = entry({
+      asset_id: "asset-1",
+      runtime: { state: "ready", detail: null, error_code: null },
+    });
+    expect(actionsFor("running", running, true)).toEqual(["unload"]);
+    expect(actionsFor("running", running, false)).toEqual([]);
   });
 
   it("withholds every fetching action from a row this build cannot download", () => {

@@ -48,12 +48,16 @@ export function projectUiState(entry: ModelEntry): UiState {
 }
 
 /**
- * Actions a state may offer. Runtime load/unload commands are not delivered by
- * this ticket, so no state offers them; a ready model only offers removal and
- * a running model offers no action rather than a dead button.
+ * Actions a state may offer. A ready model offers load only when the package
+ * ships llama-server and the entry is a translate GGUF; a running model offers
+ * unload. Without a runtime the buttons would be dead, so they are absent.
  */
-export function actionsFor(state: UiState, entry: ModelEntry): ModelAction[] {
-  const actions = stateActions(state, entry);
+export function actionsFor(
+  state: UiState,
+  entry: ModelEntry,
+  runtimeAvailable = false,
+): ModelAction[] {
+  const actions = stateActions(state, entry, runtimeAvailable);
   if (entry.download_blocked === null) return actions;
   // A model this build cannot fetch offers nothing that fetches it: no
   // download, no retry and no license acceptance. A never-downloaded blocked
@@ -64,7 +68,11 @@ export function actionsFor(state: UiState, entry: ModelEntry): ModelAction[] {
   );
 }
 
-function stateActions(state: UiState, entry: ModelEntry): ModelAction[] {
+function stateActions(
+  state: UiState,
+  entry: ModelEntry,
+  runtimeAvailable: boolean,
+): ModelAction[] {
   const partial = entry.install?.partial_retained === true;
   switch (state) {
     case "not_downloaded": {
@@ -84,9 +92,9 @@ function stateActions(state: UiState, entry: ModelEntry): ModelAction[] {
     case "verifying":
       return ["cancel"];
     case "ready":
-      return ["remove"];
+      return runtimeAvailable && entry.loadable ? ["load", "remove"] : ["remove"];
     case "running":
-      return [];
+      return runtimeAvailable ? ["unload"] : [];
     case "failed":
       return entry.downloadable ? ["retry", "open_system_settings", "refresh"] : [];
   }

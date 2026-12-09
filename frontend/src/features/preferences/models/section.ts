@@ -197,6 +197,12 @@ export function mountModelsSection(
         case "remove":
           if (entry.asset_id !== null) await client.remove(entry.asset_id);
           break;
+        case "load":
+          if (entry.asset_id !== null) await client.load(entry.asset_id);
+          break;
+        case "unload":
+          if (entry.asset_id !== null) await client.unload(entry.asset_id);
+          break;
         case "accept_license":
           if (disposed) return;
           state = { ...state, licenseFor: catalogId, busy: null };
@@ -429,7 +435,7 @@ export function mountModelsSection(
     }
 
     const actions = element("div", "models-actions");
-    for (const action of actionsFor(uiState, entry)) {
+    for (const action of actionsFor(uiState, entry, state.capabilities.runtime)) {
       const button = element("button", "models-action", ACTION_LABEL[action]);
       button.type = "button";
       button.dataset["action"] = action;

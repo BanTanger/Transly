@@ -17,12 +17,14 @@ use transly_core::{
     SegmentKind,
     SegmentUnit, Stage, SubtitleAlignment, SubtitleCue, SubtitleCueSettings, SubtitleRole,
     BlockType, ContainerPath, OcrUnit, OrderSource, Point, Polygon, TextAlign, TextBlock,
-    TextBlockStructure, TextBlockStyle, WritingMode, BBox,
+    TextBlockStructure, TextBlockStyle, WritingMode, BBox, ProviderProfile,
     SubtitleSource, TerminalOutcome, Time, TranslateInputSegment, TranslateOutput, TranslateUnit,
     Translation, TranslationContext, TranslationOrigin, TranslationProvenance, TranslationQa,
     TranslationUsage, UnitOutput, UnitPayload, UnitSpec, VideoLinkError,
 };
-use transly_runtime::llm::{ProviderGate, TranslationRequest, TranslationSegment, MAX_SEGMENTS};
+use transly_runtime::llm::{
+    LocalLlmRuntime, ProviderGate, TranslationRequest, TranslationSegment, MAX_SEGMENTS,
+};
 use transly_runtime::engine::EngineSupervisor;
 use transly_core::Validate;
 use transly_store::{execution_parameters, Database, StoreError};
@@ -2557,41 +2559,12 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         })],
         None => Vec::new(),
     };
-    let mut local_runtime = match profile.kind {
-        transly_core::ProviderKind::Local => {
-            let factory = host
-                .local_runtime
-                .as_ref()
-                .ok_or_else(|| {
-                    JobFailure::new(
-                        ErrorCode::LocalInferenceFailed,
-                        "stage.local_runtime_missing",
-                        false,
-                    )
-                })?;
-            let model_asset_id = profile
-                .model_ref
-                .clone()
-                .ok_or_else(|| {
-                    JobFailure::new(ErrorCode::ModelUnavailable, "error.model_unavailable", false)
-                })?;
-            let asset = host
-                .db
-                .get_asset(&model_asset_id)
-                .map_err(JobFailure::from)?;
-            Some(factory(&profile, &asset).map_err(|error| {
-                let failure = JobFailure::from(error).at_stage(Stage::Translate);
-                // A missing local GGUF is the same class of failure as a
-                // missing engine model: name its catalog id so the retry
-                // wrapper can auto-install the weights and re-run the stage.
-                if failure.code == ErrorCode::ModelUnavailable {
-                    if let Some(model) = &asset.metadata.model {
-                        return failure.missing_component(model.catalog_id.clone());
-                    }
-                }
-                failure
-            })?)
-        }
+    // A model the user loaded stays in the host and is reused across Jobs. A
+    // Job that finds none starts a transient one through the same factory and
+    // stops it when the stage ends. The lease restores or stops on every exit
+    // path, including a failed chunk, so the session cannot stay busy forever.
+    let local_lease = match profile.kind {
+        transly_core::ProviderKind::Local => Some(LocalRuntimeLease::acquire(host, &profile)?),
         transly_core::ProviderKind::Cloud => None,
     };
     let empty_glossary: Vec<transly_runtime::llm::GlossaryEntry> = Vec::new();
@@ -2694,7 +2667,9 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
             profile: &profile,
             gate: &gate,
             credential: credential.as_ref(),
-            local: local_runtime.as_ref(),
+            local: local_lease
+                .as_ref()
+                .and_then(|lease| lease.runtime.as_ref()),
             glossary: &empty_glossary,
             request: &request,
             cancel: &token,
@@ -2735,13 +2710,85 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         job.event_seq = job.event_seq.saturating_add(1);
         persist(host, job)?;
     }
-    if let Some(runtime) = local_runtime.as_mut() {
-        let _ = runtime.stop();
-    }
+    drop(local_lease);
     job.progress.completed = job.progress.total.unwrap_or(0);
     job.updated_at = now();
     job.event_seq = job.event_seq.saturating_add(1);
     persist(host, job)
+}
+
+/// One Job's claim on a local runtime. `Drop` gives a loaded model back to the
+/// host and stops a transient one, on success or failure alike.
+struct LocalRuntimeLease<'a> {
+    host: &'a Host,
+    profile_id: Id,
+    from_host: bool,
+    runtime: Option<LocalLlmRuntime>,
+}
+
+impl<'a> LocalRuntimeLease<'a> {
+    fn acquire(host: &'a Host, profile: &ProviderProfile) -> Result<Self, JobFailure> {
+        if let Some(runtime) = host.take_local_runtime(&profile.id) {
+            return Ok(Self {
+                host,
+                profile_id: profile.id.clone(),
+                from_host: true,
+                runtime: Some(runtime),
+            });
+        }
+        Ok(Self {
+            host,
+            profile_id: profile.id.clone(),
+            from_host: false,
+            runtime: Some(launch_transient_local_runtime(host, profile)?),
+        })
+    }
+}
+
+impl Drop for LocalRuntimeLease<'_> {
+    fn drop(&mut self) {
+        let Some(runtime) = self.runtime.take() else {
+            return;
+        };
+        if self.from_host {
+            self.host.restore_local_runtime(&self.profile_id, runtime);
+        } else {
+            let mut runtime = runtime;
+            let _ = runtime.stop();
+        }
+    }
+}
+
+/// Start one local runtime for a Job when the user has not loaded a model. The
+/// factory is the only place that resolves the packaged executable and the
+/// verified weights, so this path cannot invent a second configuration.
+fn launch_transient_local_runtime(
+    host: &Host,
+    profile: &ProviderProfile,
+) -> Result<LocalLlmRuntime, JobFailure> {
+    let factory = host.local_runtime.as_ref().ok_or_else(|| {
+        JobFailure::new(
+            ErrorCode::LocalInferenceFailed,
+            "stage.local_runtime_missing",
+            false,
+        )
+    })?;
+    let model_asset_id = profile.model_ref.clone().ok_or_else(|| {
+        JobFailure::new(ErrorCode::ModelUnavailable, "error.model_unavailable", false)
+    })?;
+    let asset = host.db.get_asset(&model_asset_id).map_err(JobFailure::from)?;
+    factory(profile, &asset).map_err(|error| {
+        let failure = JobFailure::from(error).at_stage(Stage::Translate);
+        // A missing local GGUF is the same class of failure as a missing
+        // engine model: name its catalog id so the retry wrapper can
+        // auto-install the weights and re-run the stage.
+        if failure.code == ErrorCode::ModelUnavailable {
+            if let Some(model) = &asset.metadata.model {
+                return failure.missing_component(model.catalog_id.clone());
+            }
+        }
+        failure
+    })
 }
 
 fn context_for(ordered: &[Segment], segment: &Segment) -> Vec<transly_runtime::llm::ContextSegment> {
