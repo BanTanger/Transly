@@ -939,6 +939,23 @@ fn current_logical_size<R: Runtime>(window: &tauri::WebviewWindow<R>) -> (f64, f
         .unwrap_or((720.0, 96.0))
 }
 
+/// The window's current logical frame `(x, y, width, height)`, or a fixed
+/// fallback. The top-left is the outer position; the size is the inner size,
+/// matching `speech_bar_save_position` and `current_logical_size`.
+fn current_logical_frame<R: Runtime>(window: &tauri::WebviewWindow<R>) -> (f64, f64, f64, f64) {
+    let (width, height) = current_logical_size(window);
+    let scale = window.scale_factor().unwrap_or(1.0).max(0.0);
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let (x, y) = window
+        .outer_position()
+        .map(|position| {
+            let logical = position.to_logical::<f64>(scale);
+            (logical.x, logical.y)
+        })
+        .unwrap_or((0.0, 0.0));
+    (x, y, width, height)
+}
+
 /// Tauri command: apply bar geometry without a reopen. `width`/`height` are
 /// logical pixels (clamped to the §22 bounds); `position` is the normalized
 /// `[0, 1]` workspace pair from `desktop.speech_bar.position`. The WebView
@@ -984,11 +1001,105 @@ pub fn speech_bar_resize(
     json!({ "schema_version": 1, "ok": true, "data": null })
 }
 
+/// Compute the new window frame after an incremental resize delta on one of
+/// the eight edges/corners. `frame` is the current logical `(x, y, width,
+/// height)`; `dx`/`dy` are the pointer deltas since the last sample (positive
+/// = right/down). The edge opposite the grip stays anchored: resizing the
+/// left or top edge also moves the top-left so the far edge does not drift.
+/// The size clamps to the §22 bounds. An unknown edge is a no-op.
+fn resized_frame(
+    edge: &str,
+    frame: (f64, f64, f64, f64),
+    dx: f64,
+    dy: f64,
+) -> (f64, f64, f64, f64) {
+    let (x0, y0, w0, h0) = frame;
+    let spec = speech_bar_spec();
+    let (w_delta, h_delta) = match edge {
+        "e" => (dx, 0.0),
+        "w" => (-dx, 0.0),
+        "s" => (0.0, dy),
+        "n" => (0.0, -dy),
+        "se" => (dx, dy),
+        "sw" => (-dx, dy),
+        "ne" => (dx, -dy),
+        "nw" => (-dx, -dy),
+        _ => (0.0, 0.0),
+    };
+    let width = (w0 + w_delta).clamp(spec.min_width as f64, spec.max_width as f64);
+    let height = (h0 + h_delta).clamp(spec.min_height as f64, spec.max_height as f64);
+    // A grip on the left edge moves that edge (the right edge stays put); a
+    // grip on the top edge moves it (the bottom edge stays put).
+    let moves_left = matches!(edge, "w" | "sw" | "nw");
+    let moves_top = matches!(edge, "n" | "nw" | "ne");
+    let x = if moves_left { x0 + w0 - width } else { x0 };
+    let y = if moves_top { y0 + h0 - height } else { y0 };
+    (x, y, width, height)
+}
+
+/// Tauri command: resize the bar from one of the eight edges/corners by an
+/// incremental logical delta. macOS tao returns `NotSupported` for
+/// `startResizeDragging`, so the WebView drives the resize itself with pointer
+/// capture and sends deltas here; this command reads the current frame, applies
+/// the delta and sets both size and position (a left/top grip also moves the
+/// window). The resting geometry is persisted by `speech_bar_save_position`.
+#[tauri::command]
+pub fn speech_bar_resize_drag(app: AppHandle, edge: String, dx: f64, dy: f64) -> Value {
+    let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
+        return geometry_fail("speech_bar.window_missing");
+    };
+    let frame = current_logical_frame(&window);
+    let (x, y, width, height) = resized_frame(&edge, frame, dx, dy);
+    if window
+        .set_size(Size::Logical(LogicalSize::new(width, height)))
+        .is_err()
+    {
+        return geometry_fail("speech_bar.resize_failed");
+    }
+    if window
+        .set_position(Position::Logical(LogicalPosition::new(x, y)))
+        .is_err()
+    {
+        return geometry_fail("speech_bar.resize_failed");
+    }
+    json!({ "schema_version": 1, "ok": true, "data": null })
+}
+
+/// The geometry a save persists. `position` (the normalized `[0, 1]` pair) and
+/// `width_px` are always written from the live window; `height_px` is written
+/// only when the save carries a vertical-resize marker — an edge with a
+/// north/south component — clamped to the §22 bounds. A marker-free save (a
+/// window drag or a width-only resize) returns `None` for the height so the
+/// stored height survives and the bar keeps hugging its content.
+fn persisted_geometry(
+    edge: Option<&str>,
+    position: (f64, f64),
+    size: (f64, f64),
+) -> (BarPosition, u16, Option<u16>) {
+    let spec = speech_bar_spec();
+    let (x, y) = position;
+    let (width, height) = size;
+    let width_px = width.round().clamp(spec.min_width as f64, spec.max_width as f64) as u16;
+    let height_px = match edge {
+        Some(edge) if edge.contains('n') || edge.contains('s') => {
+            Some(height.round().clamp(spec.min_height as f64, spec.max_height as f64) as u16)
+        }
+        _ => None,
+    };
+    (BarPosition { x, y }, width_px, height_px)
+}
+
 /// Tauri command: persist the bar's current position as the normalized
 /// `[0, 1]` workspace pair. Called after a drag ends; the next open restores
-/// the same spot.
+/// the same spot. `edge` is the resize grip that ended (if any): only a
+/// vertical edge persists the live height as the user's chosen height, so a
+/// drag or a width-only resize never freezes the bar's content-hugging.
 #[tauri::command]
-pub fn speech_bar_save_position(app: AppHandle, state: State<'_, crate::ui_dispatch::UiHost>) -> Value {
+pub fn speech_bar_save_position(
+    app: AppHandle,
+    state: State<'_, crate::ui_dispatch::UiHost>,
+    edge: Option<String>,
+) -> Value {
     let Some(window) = app.get_webview_window(WINDOW_LABEL) else {
         return geometry_fail("speech_bar.window_missing");
     };
@@ -1011,12 +1122,12 @@ pub fn speech_bar_save_position(app: AppHandle, state: State<'_, crate::ui_dispa
     let Some(mut settings) = state.settings_snapshot() else {
         return geometry_fail("error.host_unavailable");
     };
-    let spec = speech_bar_spec();
-    settings.desktop.speech_bar.position = Some(BarPosition { x, y });
-    settings.desktop.speech_bar.width_px =
-        width.round().clamp(spec.min_width as f64, spec.max_width as f64) as u16;
-    settings.desktop.speech_bar.height_px =
-        height.round().clamp(spec.min_height as f64, spec.max_height as f64) as u16;
+    let (position, width_px, height_px) = persisted_geometry(edge.as_deref(), (x, y), (width, height));
+    settings.desktop.speech_bar.position = Some(position);
+    settings.desktop.speech_bar.width_px = width_px;
+    if let Some(height) = height_px {
+        settings.desktop.speech_bar.height_px = height;
+    }
     match state.replace_settings(settings) {
         Ok(_) => json!({ "schema_version": 1, "ok": true, "data": null }),
         Err(_) => geometry_fail("settings.write_failed"),
@@ -1974,9 +2085,13 @@ mod tests {
     #[test]
     fn speech_bar_capability_grants_exactly_drag_and_listen() {
         // The bar drags its own window (`data-tauri-drag-region`) and listens
-        // for the `moved` event to persist its resting position. Without a
-        // matching capability those two IPC calls are denied at runtime, so a
-        // test pins the exact permission set and rejects an over-grant.
+        // for the `moved` event to persist its resting position. Resize is
+        // driven by the WebView through the app's own `speech_bar_resize_drag`
+        // command, which needs no core permission, so the native
+        // `start-resize-dragging` grant (NotSupported on macOS) is gone.
+        // Without a matching capability those two IPC calls are denied at
+        // runtime, so a test pins the exact permission set and rejects an
+        // over-grant.
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
         let text =
             std::fs::read_to_string(dir.join("speech-bar.json")).expect("speech-bar capability");
@@ -1993,14 +2108,14 @@ mod tests {
             "missing drag permission: {permissions:?}"
         );
         assert!(
-            permissions.contains(&"core:window:allow-start-resize-dragging"),
-            "missing resize permission: {permissions:?}"
-        );
-        assert!(
             permissions.contains(&"core:event:allow-listen"),
             "missing moved-listener permission: {permissions:?}"
         );
-        assert_eq!(permissions.len(), 3, "unexpected over-grant: {permissions:?}");
+        assert!(
+            !permissions.contains(&"core:window:allow-start-resize-dragging"),
+            "start-resize-dragging is NotSupported on macOS and must not be granted: {permissions:?}"
+        );
+        assert_eq!(permissions.len(), 2, "unexpected over-grant: {permissions:?}");
     }
 
     #[test]
@@ -2023,5 +2138,80 @@ mod tests {
         assert_eq!(spec.min_height, 96);
         assert_eq!(spec.max_height, 320);
         assert_eq!(spec.default_height, 96);
+    }
+
+    #[test]
+    fn resize_drag_grows_from_the_gripped_edge_and_keeps_the_far_edge_anchored() {
+        let frame = (100.0, 200.0, 720.0, 96.0);
+
+        // Right and bottom edges grow away from the anchored left/top.
+        assert_eq!(resized_frame("e", frame, 30.0, 0.0), (100.0, 200.0, 750.0, 96.0));
+        assert_eq!(resized_frame("s", frame, 0.0, 40.0), (100.0, 200.0, 720.0, 136.0));
+        assert_eq!(resized_frame("se", frame, 50.0, 60.0), (100.0, 200.0, 770.0, 156.0));
+
+        // Left and top edges move the top-left so the right/bottom edge stays put.
+        assert_eq!(resized_frame("w", frame, -30.0, 0.0), (70.0, 200.0, 750.0, 96.0));
+        assert_eq!(resized_frame("n", frame, 0.0, -40.0), (100.0, 160.0, 720.0, 136.0));
+        assert_eq!(resized_frame("nw", frame, -50.0, -60.0), (50.0, 140.0, 770.0, 156.0));
+
+        // Corners combine both axes.
+        assert_eq!(resized_frame("ne", frame, 30.0, -40.0), (100.0, 160.0, 750.0, 136.0));
+        assert_eq!(resized_frame("sw", frame, -30.0, 40.0), (70.0, 200.0, 750.0, 136.0));
+
+        // An unknown edge is a no-op.
+        assert_eq!(resized_frame("?", frame, 5.0, 5.0), frame);
+    }
+
+    #[test]
+    fn resize_drag_clamps_to_the_section_22_bounds_with_the_far_edge_anchored() {
+        let spec = speech_bar_spec();
+        let frame = (100.0, 200.0, 720.0, 96.0);
+
+        // Right edge beyond 1200 clamps with the left edge anchored.
+        let (x, _y, w, h) = resized_frame("e", frame, 10_000.0, 0.0);
+        assert_eq!((w, x, h), (spec.max_width as f64, 100.0, 96.0));
+
+        // Left edge below 360 clamps with the right edge anchored.
+        let (x, _y, w, _h) = resized_frame("w", frame, 10_000.0, 0.0);
+        assert_eq!((w, x), (spec.min_width as f64, 100.0 + 720.0 - 360.0));
+
+        // Top edge above 320 clamps with the bottom edge anchored.
+        let (_x, y, _w, h) = resized_frame("n", frame, 0.0, -10_000.0);
+        assert_eq!((h, y), (spec.max_height as f64, 200.0 + 96.0 - 320.0));
+
+        // Bottom edge dragged above 96 clamps with the top edge anchored.
+        let (_x, y, _w, h) = resized_frame("s", frame, 0.0, -10_000.0);
+        assert_eq!((h, y), (spec.min_height as f64, 200.0));
+    }
+
+    #[test]
+    fn save_position_writes_height_only_for_a_vertical_resize() {
+        // A window drag (no marker) leaves the stored height alone while the
+        // normalized position and the live width still persist.
+        let (position, width, height) = persisted_geometry(None, (0.3, 0.4), (720.0, 210.0));
+        assert_eq!(position, BarPosition { x: 0.3, y: 0.4 });
+        assert_eq!(width, 720);
+        assert_eq!(height, None);
+
+        // A width-only resize carries a side edge: same contract, no height.
+        let (position, width, height) = persisted_geometry(Some("e"), (0.3, 0.4), (900.0, 210.0));
+        assert_eq!(position, BarPosition { x: 0.3, y: 0.4 });
+        assert_eq!(width, 900);
+        assert_eq!(height, None);
+        assert_eq!(persisted_geometry(Some("w"), (0.0, 0.0), (720.0, 210.0)).2, None);
+
+        // Every vertical edge (a north/south component) persists the live
+        // height, rounded, with the position and width still written.
+        for edge in ["n", "s", "ne", "nw", "se", "sw"] {
+            let (position, width, height) = persisted_geometry(Some(edge), (0.5, 0.5), (720.0, 210.6));
+            assert_eq!(position, BarPosition { x: 0.5, y: 0.5 });
+            assert_eq!(width, 720);
+            assert_eq!(height, Some(211), "edge {edge} must persist the height");
+        }
+
+        // Both size axes clamp to the §22 band.
+        assert_eq!(persisted_geometry(Some("s"), (0.5, 0.5), (5000.0, 40.0)).1, 1200);
+        assert_eq!(persisted_geometry(Some("s"), (0.5, 0.5), (720.0, 40.0)).2, Some(96));
+        assert_eq!(persisted_geometry(Some("s"), (0.5, 0.5), (720.0, 400.0)).2, Some(320));
     }
 }

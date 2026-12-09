@@ -102,6 +102,7 @@ pub fn run() {
             speech_window::speech_bar_open_region,
             speech_window::speech_bar_close_region,
             speech_window::speech_bar_resize,
+            speech_window::speech_bar_resize_drag,
             speech_window::speech_bar_take_mount,
             speech_window::speech_bar_save_position,
             speech_window::speech_bar_pick_srt,
