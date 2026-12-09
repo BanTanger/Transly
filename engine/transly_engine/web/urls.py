@@ -4,14 +4,15 @@ A pasted link is refused unless every hop is a well-formed public http(s) URL.
 The check runs in two layers:
 
 1. ``validate_public_url`` parses the URL and rejects userinfo, fragments and
-   queries, then resolves the hostname and requires every address to be on the
-   public internet (loopback, link-local, site-local, reserved and multicast
-   ranges are refused). A name answered only by a TUN proxy's fake-IP sentinel
-   is accepted, because the proxy owns that connection (see
-   :mod:`transly_engine.net_targets`).
-2. ``check_redirects`` re-runs the address check for every redirect hop so a
-   public-looking URL that bounces to ``127.0.0.1`` is refused before any body
-   is fetched.
+   queries, then resolves the hostname and keeps the public addresses
+   (loopback, link-local, site-local, reserved and multicast answers are
+   dropped). A name with no public answer is refused; a name answered only by a
+   TUN proxy's fake-IP sentinel is accepted, because the proxy owns that
+   connection (see :mod:`transly_engine.net_targets`). Every later request dials
+   only the approved addresses, so a non-public answer never becomes a peer.
+2. ``check_redirects`` re-runs the address check for every redirect hop and
+   probes each hop only at that hop's approved addresses, so a public-looking
+   URL that bounces to ``127.0.0.1`` is refused before that address is dialed.
 3. ``fetch_public`` fetches the body the same way: every redirect hop is
    re-validated and dialed only at the addresses that validation approved, and
    the body comes from the canonical final URL.
@@ -140,11 +141,13 @@ def _parse_public(
     url: str,
     resolver: Resolver | None,
 ) -> tuple[CanonicalUrl, list[str]]:
-    """Validate one URL and return its canonical form plus validated addresses.
+    """Validate one URL and return its canonical form plus approved addresses.
 
-    The addresses are the ones the public check ran on, so a caller can pin the
-    fetch to exactly those and never re-resolve a hostname that could rebind
-    between validation and use.
+    The approved addresses are the ones that passed the public check, so a
+    caller can pin every request to exactly those and never re-resolve a
+    hostname that could rebind between validation and use. A non-public answer
+    next to a public one is dropped, not dialed; a fake-IP name keeps its
+    sentinel answers because the local proxy owns that connection.
     """
 
     if not isinstance(url, str) or not url.strip():
@@ -178,12 +181,14 @@ def _parse_public(
             f"host {host!r} does not resolve",
             WebLinkError.HOST_UNRESOLVED,
         )
-    if not is_fake_ip_answer(host, resolved):
-        for address in resolved:
-            if not is_public_ip(address):
-                raise PrivateTargetError(
-                    f"host {host!r} resolves to a non-public address"
-                )
+    if is_fake_ip_answer(host, resolved):
+        approved = resolved
+    else:
+        approved = [address for address in resolved if is_public_ip(address)]
+        if not approved:
+            raise PrivateTargetError(
+                f"host {host!r} resolves to no public address"
+            )
     authority = f"{host}:{port}" if port is not None else host
     canonical = urllib.parse.urlunsplit((parts.scheme, authority, parts.path, "", ""))
     return (
@@ -194,7 +199,7 @@ def _parse_public(
             port=port,
             path=parts.path or "/",
         ),
-        resolved,
+        approved,
     )
 
 
@@ -206,8 +211,8 @@ def validate_public_url(
     """Parse, canonicalize and public-check one URL.
 
     Refuses a missing scheme, userinfo, a fragment, a query, an empty host or a
-    hostname that resolves to a non-public address. Returns the canonical URL
-    with any port normalized into the authority.
+    hostname with no public address. Returns the canonical URL with any port
+    normalized into the authority.
     """
 
     canonical, _addresses = _parse_public(url, resolver)
@@ -224,21 +229,22 @@ def check_redirects(
     """Validate every hop of a redirect chain and return the final URL.
 
     A ``fetcher`` returns ``(location, status)`` for a request that does not
-    follow redirects; the default uses ``urllib`` with redirects disabled via
-    :class:`_NoRedirect`, so a 3xx response is reported with its ``Location``
-    header and the hop is never contacted. Each ``Location`` is re-validated
-    through :func:`validate_public_url` before the next probe, so a chain that
-    bounces to a private address is refused before that address is contacted.
+    follow redirects; the default probes each hop with :func:`_probe_pinned`,
+    which dials only the addresses the public check approved, so a 3xx is
+    reported with its ``Location`` header and the target is never contacted.
+    Each ``Location`` is re-validated through :func:`_parse_public` before the
+    next probe, so a chain that bounces to a private address is refused before
+    that address is dialed.
     """
 
-    current = validate_public_url(url, resolver=resolver)
+    current, addresses = _parse_public(url, resolver)
     for _ in range(max_hops):
         if fetcher is None:
-            final, status = _urllib_fetch(current.url)
+            final, status = _probe_pinned(current.url, addresses)
         else:
             final, status = fetcher(current.url)
-        if status.startswith("3") and final and final != current.url:
-            current = validate_public_url(final, resolver=resolver)
+        if str(status).startswith("3") and final and final != current.url:
+            current, addresses = _parse_public(final, resolver)
             continue
         return current
     raise UrlValidationError(f"redirect chain exceeds {max_hops} hops")
@@ -256,28 +262,18 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _urllib_fetch(url: str) -> tuple[str, str]:
-    """Probe one URL with a HEAD request that never follows a redirect.
+def _probe_pinned(url: str, addresses: Iterable[str]) -> tuple[str, str]:
+    """Probe one URL with a HEAD request dialing only the approved addresses.
 
     Returns ``(location, status)`` where ``location`` is the ``Location`` header
     on a 3xx response (empty otherwise) and ``status`` is the status code as a
-    string. A 3xx target is returned to the caller for re-validation instead of
-    being contacted here.
+    string, so the caller re-validates the next hop instead of following it
+    here. Dialing the approved address rather than re-resolving the name keeps
+    an answer the public check dropped from ever becoming a peer.
     """
 
-    opener = urllib.request.build_opener(_NoRedirect())
-    request = urllib.request.Request(url, method="HEAD")
-    request.add_header("User-Agent", "transly-web/1.0")
-    try:
-        with opener.open(request, timeout=10) as response:
-            return "", str(response.status)
-    except urllib.error.HTTPError as error:
-        status = str(error.code)
-        if status.startswith("3"):
-            return error.headers.get("Location", ""), status
-        return "", status
-    except Exception as error:  # noqa: BLE001 - classified by the caller
-        raise UrlValidationError(f"redirect probe failed: {error}") from error
+    _body, status, headers = fetch_pinned(url, addresses, method="HEAD", timeout=10.0)
+    return (_header(headers, "location") or ""), str(status)
 
 
 class _PinnedHTTPConnection(http.client.HTTPConnection):
