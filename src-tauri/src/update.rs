@@ -204,11 +204,11 @@ pub fn evaluate(current: &str, release: &LatestRelease) -> Value {
     })
 }
 
-fn envelope(data: Value) -> Value {
+pub(crate) fn envelope(data: Value) -> Value {
     json!({ "schema_version": 1, "ok": true, "data": data })
 }
 
-fn failure(code: ErrorCode, message_key: &'static str, retryable: bool) -> Value {
+pub(crate) fn failure(code: ErrorCode, message_key: &'static str, retryable: bool) -> Value {
     json!({
         "schema_version": 1,
         "ok": false,
