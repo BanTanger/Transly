@@ -96,70 +96,17 @@ fn drag_name() -> Option<String> {
     }
 }
 
-/// A filename-safe stem, never a path. Empty when the name has no usable text.
-fn safe_stem(raw: &str) -> Option<String> {
-    let base = raw.rsplit(['/', '\\']).next()?.trim();
-    let stem = base.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(base);
-    let cleaned: String = stem
-        .chars()
-        .filter(|character| character.is_alphanumeric() || matches!(character, '-' | '_' | ' '))
-        .take(80)
-        .collect();
-    let cleaned = cleaned.trim();
-    (!cleaned.is_empty()).then(|| cleaned.to_owned())
-}
-
 /// Read the promised drag image and stage it as a temp PNG under the app cache.
 ///
 /// The launcher requests this through `transly://drop/stage` while handling a
 /// pathless drop; the normal image Job then copies the bytes into the asset
-/// store. The file is deleted two minutes later, and a sweep on the next stage
-/// removes anything a quit left behind.
+/// store. See [`crate::drop_stage`] for the lifetime of the staged file.
 pub fn stage_drag_png<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Option<std::path::PathBuf> {
-    use tauri::Manager;
-
     let bytes = drag_png()?;
-    let dir = app.path().app_cache_dir().ok()?.join("drops");
-    std::fs::create_dir_all(&dir).ok()?;
-    let sweep = std::time::SystemTime::now()
-        .checked_sub(std::time::Duration::from_secs(600))
-        .unwrap_or(std::time::UNIX_EPOCH);
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let stale = entry
-                .metadata()
-                .and_then(|metadata| metadata.modified())
-                .map(|modified| modified < sweep)
-                .unwrap_or(false);
-            if stale {
-                let _ = std::fs::remove_file(entry.path());
-            }
-        }
-    }
-    let stem = drag_name()
-        .and_then(|name| safe_stem(&name))
-        .unwrap_or_else(|| format!("drop-{}", uuid::Uuid::now_v7()));
-    let path = dir.join(format!("{stem}.png"));
-    std::fs::write(&path, bytes).ok()?;
-    let cleanup = path.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(120));
-        let _ = std::fs::remove_file(cleanup);
-    });
-    Some(path)
+    let stem = drag_name().and_then(|name| crate::drop_stage::safe_stem(&name));
+    crate::drop_stage::stage(app, stem, "png", &bytes)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::safe_stem;
 
-    #[test]
-    fn keeps_a_readable_stem_and_never_a_path() {
-        assert_eq!(safe_stem("transly-page.png").as_deref(), Some("transly-page"));
-        assert_eq!(safe_stem("/tmp/漫画 第1话.jpg").as_deref(), Some("漫画 第1话"));
-        assert_eq!(safe_stem("../../etc/passwd").as_deref(), Some("passwd"));
-        assert_eq!(safe_stem("   ").as_deref(), None);
-    }
-}

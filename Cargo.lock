@@ -4157,6 +4157,9 @@ dependencies = [
  "transly-store",
  "unicode-normalization",
  "uuid",
+ "webview2-com",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]
