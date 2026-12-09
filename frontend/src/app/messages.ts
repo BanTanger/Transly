@@ -136,7 +136,8 @@ const MESSAGE_TEXT: Readonly<Record<string, string>> = {
   "update.backup_failed": "更新前的本地备份失败，已停止更新。",
   "update.running_jobs": "还有任务在运行，等它们结束后再更新。",
   "update.install_unsupported": "当前运行方式不支持应用内更新，请从 Releases 页面手动替换。",
-  "update.install_permission": "没有写入安装目录的权限，请从 Releases 页面手动替换。",
+  "update.install_permission": "没有写入安装目录的权限，请把 Transly 移到「应用程序」后重试，或从 Releases 页面手动替换。",
+  "update.translocated": "Transly 正从「下载」里的只读副本运行，应用内更新无法替换它。请把 Transly.app 移到「应用程序」后重新打开再更新，或从 Releases 页面手动下载。",
   "update.install_failed": "无法启动安装程序，请重试。",
 };
 

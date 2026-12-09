@@ -3,11 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 import { mountUpdateSection } from "../../src/features/preferences/update/section";
 import { IpcCallError } from "../../src/ipc/envelope";
 import type { UpdateClient, UpdateReport } from "../../src/ipc/update-client";
+import { progressText } from "../../src/ipc/update-client";
 
 const LATEST: UpdateReport = {
   current_version: "0.1.2",
   latest_version: "0.1.2",
   update_available: false,
+  installable: true,
+  install_block: null,
   release_url: "https://github.com/BanTanger/Transly/releases/tag/v0.1.2",
   published_at: "2026-12-08T02:00:00Z",
   notes: null,
@@ -187,6 +190,56 @@ describe("version update block", () => {
     expect(button.hidden).toBe(false);
     expect(button.disabled).toBe(false);
     unmount();
+  });
+
+  it("disables the install when this copy cannot replace itself", async () => {
+    const install = vi.fn(async () => ({
+      current_version: "0.1.2",
+      installed_version: "0.1.3",
+      backup: "backup-1",
+      restarting: true,
+    }));
+    const root = document.createElement("div");
+    const unmount = mountUpdateSection(
+      root,
+      client({
+        status: async () => ({ current_version: "0.1.2", has_token: true }),
+        check: async () => ({
+          ...NEWER,
+          installable: false,
+          install_block: "update.translocated",
+        }),
+        install,
+      }),
+    );
+
+    const checkButton = query(root, '[data-testid="update-check"]') as HTMLButtonElement;
+    await vi.waitFor(() => expect(checkButton.disabled).toBe(false));
+    checkButton.click();
+    const button = query(root, '[data-testid="update-install"]') as HTMLButtonElement;
+    await vi.waitFor(() => expect(button.hidden).toBe(false));
+    await vi.waitFor(() =>
+      expect(query(root, '[data-testid="update-status"]').textContent).toContain("只读副本"),
+    );
+    expect(button.disabled).toBe(true);
+
+    button.click();
+    expect(install).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it("reports download bytes so a slow install is visibly progressing", () => {
+    expect(progressText({ stage: "download", received: 0, total: 0 })).toBe("正在下载安装包…");
+    expect(
+      progressText({
+        stage: "download",
+        received: 90 * 1024 * 1024,
+        total: 180 * 1024 * 1024,
+      }),
+    ).toContain("50%");
+    expect(progressText({ stage: "verify", received: 0, total: 0 })).toBe("正在校验安装包…");
+    expect(progressText({ stage: "backup", received: 0, total: 0 })).toBe("正在备份本地数据…");
+    expect(progressText({ stage: "install", received: 0, total: 0 })).toBe("正在替换应用…");
   });
 
   it("names a token that cannot read Releases instead of a generic failure", async () => {

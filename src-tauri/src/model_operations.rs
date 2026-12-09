@@ -1142,6 +1142,57 @@ pub fn models_download(
     })
 }
 
+/// Why a Job must not auto-install a missing catalog model, or `None` when the
+/// install may run. A Job may only fetch an entry this build can execute, and
+/// it never auto-accepts a license: a gated entry whose exact license text has
+/// no persisted acceptance stays blocked.
+pub fn auto_install_blocked(
+    operations: &ModelOperations,
+    database: &Database,
+    catalog_id: &str,
+) -> Option<&'static str> {
+    let manifest = match operations.manager.catalog().get(catalog_id) {
+        Some(manifest) => manifest,
+        None => return Some("unknown_catalog"),
+    };
+    if let Some(reason) = download_blocked(manifest) {
+        return Some(reason);
+    }
+    if !is_downloadable(manifest) {
+        return Some("not_downloadable");
+    }
+    if manifest.license.requires_acceptance && persisted_acceptance(database, manifest).is_err() {
+        return Some("license_required");
+    }
+    None
+}
+
+/// `models_auto_install`. A Job whose stage failed on a missing catalog model
+/// asks the model service to install that exact entry. No license is ever
+/// auto-accepted: a gated entry reuses the persisted acceptance for the bundled
+/// license text, and [`auto_install_blocked`] already refused an unaccepted
+/// one. Download ownership stays in `ModelManager`; this only starts it.
+pub fn models_auto_install(
+    operations: &ModelOperations,
+    database: &Database,
+    catalog_id: &str,
+    intent_key: &str,
+) -> Result<OperationSnapshot, ModelError> {
+    let manifest = operations.manager.catalog().require(catalog_id)?.clone();
+    let acceptance = if manifest.license.requires_acceptance {
+        Some(persisted_acceptance(database, &manifest)?)
+    } else {
+        None
+    };
+    operations.manager.start_download(DownloadRequest {
+        catalog_id: catalog_id.to_owned(),
+        source_id: None,
+        intent_key: intent_key.to_owned(),
+        hardware: operations.hardware().into(),
+        acceptance,
+    })
+}
+
 /// `models_open_download`. Opens the entry's pinned weights URL in the user's
 /// browser. The URL is resolved from the embedded catalog by `catalog_id`, so
 /// this can never become an opener for a URL the WebView chooses.
@@ -1482,6 +1533,84 @@ mod tests {
     fn blocked(catalog_id: &str) -> Option<&'static str> {
         let catalog = Catalog::embedded().expect("catalog");
         download_blocked(catalog.require(catalog_id).expect("published entry"))
+    }
+
+    /// A model service over a fresh temp models root plus an empty store, so
+    /// eligibility and the network-gated install run against the real bundled
+    /// catalog without touching the developer's own models directory.
+    fn operations_and_db() -> (tempfile::TempDir, ModelOperations, Database) {
+        let dir = tempfile::tempdir().expect("temp root");
+        let operations = build(&dir.path().join("models"), None).expect("model service");
+        let data_root = dir.path().join("data");
+        std::fs::create_dir_all(&data_root).expect("data root");
+        let db = Database::open(&data_root).expect("store");
+        (dir, operations, db)
+    }
+
+    #[test]
+    fn auto_install_eligibility_matches_the_catalog_boundaries() {
+        let (_dir, operations, db) = operations_and_db();
+        // The engine can execute this one, it has no license gate, and its
+        // origin is remote: a Job may install it.
+        assert_eq!(auto_install_blocked(&operations, &db, "silero-vad-onnx"), None);
+        // A local/offline package has no remote source.
+        assert_eq!(
+            auto_install_blocked(&operations, &db, "lama-onnx"),
+            Some("offline_package")
+        );
+        // A gated entry without a persisted acceptance is never auto-accepted.
+        assert_eq!(
+            auto_install_blocked(&operations, &db, "comic-text-detector-onnx"),
+            Some("license_required")
+        );
+        // A runtime this build does not ship would install unusable weights.
+        assert_eq!(
+            auto_install_blocked(&operations, &db, "whisper-turbo-ggml"),
+            Some("runtime_missing")
+        );
+        // A name that is not a catalog id at all.
+        assert_eq!(
+            auto_install_blocked(&operations, &db, "onnxruntime"),
+            Some("unknown_catalog")
+        );
+    }
+
+    /// The real install primitive against the live network, run only when
+    /// `TRANSLY_TEST_NETWORK=1` (the repo rule: tests that need external
+    /// weights must skip with a stated reason otherwise).
+    #[test]
+    fn auto_install_reaches_installed_over_the_network() {
+        if std::env::var("TRANSLY_TEST_NETWORK").as_deref() != Ok("1") {
+            eprintln!(
+                "skip: auto_install_reaches_installed_over_the_network needs \
+                 TRANSLY_TEST_NETWORK=1 (downloads silero-vad-onnx)"
+            );
+            return;
+        }
+        let (_dir, operations, db) = operations_and_db();
+        let snapshot = models_auto_install(&operations, &db, "silero-vad-onnx", "test-auto-install")
+            .expect("start download");
+        let operation_id = snapshot.operation_id;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        let mut phase = snapshot.phase;
+        while phase != transly_runtime::model_install::OperationPhase::Installed {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "install did not reach Installed within 120s: {phase:?}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            match operations.manager().operation(operation_id) {
+                Some(snapshot) => phase = snapshot.phase,
+                None => panic!("operation {operation_id} disappeared"),
+            }
+        }
+        let installed = operations.manager().installed();
+        assert!(
+            installed
+                .iter()
+                .any(|model| model.catalog_id == "silero-vad-onnx"),
+            "installed list should contain silero-vad-onnx: {installed:?}"
+        );
     }
 
     #[test]
