@@ -443,9 +443,10 @@ class BuildSidecarTests(unittest.TestCase):
     """The packaged sidecar must collect every lazily imported native runtime.
 
     PyInstaller's static analysis cannot see ``import onnxruntime`` inside the
-    OCR detector, so ``--collect-all`` is the only thing that ships its native
-    inference libraries; without it every image-URL OCR Job dies at
-    ``detect_text`` in the package while the dev engine passes (issue #77).
+    OCR detector, so the engine names that module as a hidden import and carries
+    its native libraries. It must not use ``--collect-all onnxruntime``: that
+    also copies ``transformers`` sources and ``datasets`` fixtures, which the
+    package audit rejects (issue #77).
     """
 
     def test_the_sidecar_collects_the_ocr_runtime(self) -> None:
@@ -480,9 +481,15 @@ class BuildSidecarTests(unittest.TestCase):
                 packager.build_sidecar(root, Path(sys.executable))
 
         argv = calls[0]
-        collected = [argv[index + 1] for index, arg in enumerate(argv) if arg == "--collect-all"]
-        self.assertIn("sherpa_onnx", collected)
-        self.assertIn("onnxruntime", collected)
+
+        def values(flag: str) -> list[str]:
+            return [argv[index + 1] for index, arg in enumerate(argv) if arg == flag]
+
+        self.assertIn("sherpa_onnx", values("--collect-all"))
+        self.assertNotIn("onnxruntime", values("--collect-all"))
+        self.assertIn("onnxruntime", values("--hidden-import"))
+        self.assertIn("onnxruntime.capi._pybind_state", values("--hidden-import"))
+        self.assertIn("onnxruntime", values("--collect-binaries"))
 
 
 class ManifestTests(unittest.TestCase):

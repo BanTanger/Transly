@@ -176,11 +176,20 @@ def build_sidecar(root: Path, python: Path) -> Path:
             # pauses on every transcription while the dev engine passes.
             "--collect-all",
             "sherpa_onnx",
-            # The OCR detector/recogniser import onnxruntime lazily too, so
-            # static analysis misses it; without its native inference libraries
-            # every image-URL OCR Job dies at detect_text in the package while
-            # the dev engine passes.
-            "--collect-all",
+            # ``engine/transly_engine/ocr/detect.py`` imports onnxruntime lazily
+            # (``_import("onnxruntime")``), so static analysis misses it; without
+            # it every image-URL OCR Job dies at ``detect_text`` in the package
+            # while the dev engine passes. Collect the modules and native
+            # libraries only: ``--collect-all`` also drags in
+            # ``onnxruntime/transformers`` sources and the ``datasets`` fixtures,
+            # which the audit rejects (``audit-package.py`` ``check_forbidden``:
+            # any ``.py`` under ``sidecar/``, a ``models`` directory, a ``.onnx``
+            # weight).
+            "--hidden-import",
+            "onnxruntime",
+            "--hidden-import",
+            "onnxruntime.capi._pybind_state",
+            "--collect-binaries",
             "onnxruntime",
             str(root / "engine" / "entry.py"),
         ],
