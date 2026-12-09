@@ -1,0 +1,15 @@
+{
+  "skill": "verify-transly",
+  "path": "cli",
+  "scenario": "job-recovery",
+  "command": "cargo run -q -p transly-driver -- scenario job-recovery --provider-profile /Users/zz/AiProjects/Transly-83/verification/verify-transly/cli/2026-12-09T09-04-14-483Z/provider-profile.json --python /Users/zz/AiProjects/Transly-83/engine/.venv/bin/python --faults all",
+  "verdict": "PASS",
+  "exitCode": 0,
+  "at": "2026-12-09T09:04:19.168Z",
+  "head": "04ccca73418cb7d03f86d930b274ba372c730b19",
+  "lines": [
+    "scenario=job-recovery",
+    "exit=0",
+    "evidence=/Users/zz/AiProjects/Transly-83/verification/verify-transly/cli/2026-12-09T09-04-14-483Z"
+  ]
+}

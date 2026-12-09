@@ -1,0 +1,4 @@
+{"at":"2026-12-09T09:04:14.551Z","event":"listening","port":49558,"pid":97428}
+{"at":"2026-12-09T09:04:18.746Z","path":"/v1/messages","model":"gpt","segments":["be0b4622-5b51-7faa-ab86-2a212e55df4f","b4d5cbfd-32fd-7d97-9ff0-76c72d138f40"],"answered":2}
+{"at":"2026-12-09T09:04:19.017Z","path":"/v1/messages","model":"gpt","segments":["dffe5498-66f0-7035-8d50-77cb8841c762","4db83d56-9332-7c9a-b809-6833338d846f"],"answered":2}
+{"at":"2026-12-09T09:04:19.168Z","event":"stopping","signal":"SIGTERM","pid":97428}

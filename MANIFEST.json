@@ -1,0 +1,29 @@
+{
+  "skill": "verify-transly",
+  "runId": "2026-12-09T09-04-14-483Z",
+  "verdict": "PASS",
+  "sha": "04ccca73418cb7d03f86d930b274ba372c730b19",
+  "repo": "BanTanger/Transly",
+  "branch": "evidence/2026-12-09T09-04-14-483Z",
+  "at": "2026-12-09T09:04:20.240Z",
+  "localPath": "/Users/zz/AiProjects/Transly-83/verification/verify-transly/cli/2026-12-09T09-04-14-483Z",
+  "target": {
+    "type": "pr",
+    "number": 84
+  },
+  "files": [
+    {
+      "rel": "summary.json",
+      "size": 652
+    },
+    {
+      "rel": "provider-profile.json",
+      "size": 1155
+    },
+    {
+      "rel": "mock-requests.jsonl",
+      "size": 511
+    }
+  ],
+  "skipped": []
+}
