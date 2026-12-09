@@ -303,6 +303,7 @@ fn execute(config: &Config) -> Result<(), String> {
         worker: true,
         resources: None,
         models_root: None,
+        model_installer: None,
     })
     .map_err(|error| format!("open job host: {error:?}"))?;
 
