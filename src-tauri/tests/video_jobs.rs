@@ -498,6 +498,44 @@ fn a_failed_video_job_cleans_up() {
 }
 
 #[test]
+fn a_failed_video_job_resume_without_a_ref_fails_fast_and_keeps_state() {
+    let Some(_python) = resolve_python() else {
+        eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
+        return;
+    };
+    let workspace = tempfile::tempdir().expect("workspace");
+    let stub = StubProvider::start();
+    let (host, _root) = open_fixture_host(&workspace, &stub).expect("fixture host");
+
+    let created = host
+        .invoke("create_job", create_args("https://fixture.test/region_restricted"))
+        .expect("video job");
+    let job_id = created["id"].as_str().expect("job id").to_owned();
+
+    let summary = wait_terminal(&host, &job_id);
+    assert_eq!(summary["state"], "failed", "region job: {summary}");
+    let attempt = summary["attempt"].as_u64().expect("attempt");
+    let generation = summary["generation"].as_u64().expect("generation");
+
+    // Cleanup dropped the transient video ref, so a stage retry can never
+    // resume: the command refuses before mutating the job or queueing it.
+    let resume = host
+        .invoke("resume_job", json!({ "job_id": job_id }))
+        .expect_err("resume without a transient ref");
+    assert_eq!(resume.code, ErrorCode::SourceUnavailable);
+    assert_eq!(resume.message_key.as_str(), "job.source_reacquire_required");
+
+    let after = host
+        .invoke("get_job", json!({ "job_id": job_id }))
+        .expect("get_job");
+    assert_eq!(after["state"], "failed", "resume mutated the job: {after}");
+    assert_eq!(after["attempt"].as_u64().expect("attempt"), attempt);
+    assert_eq!(after["generation"].as_u64().expect("generation"), generation);
+
+    let _ = host.shutdown();
+}
+
+#[test]
 fn an_auto_multi_language_job_waits_then_cancels() {
     let Some(_python) = resolve_python() else {
         eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
