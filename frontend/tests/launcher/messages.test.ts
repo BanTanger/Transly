@@ -15,6 +15,19 @@ describe("messageText", () => {
     expect(messageText("pipeline.not_implemented", "INTERNAL_ERROR")).toBe("该模式尚未实现");
   });
 
+  it("renders a video-link rejection as its own sentence, not 引擎通信失败", () => {
+    for (const key of [
+      "stage.video_login_required",
+      "stage.video_rate_limited",
+      "stage.video_disk_full",
+      "stage.video_extraction_failed",
+    ]) {
+      const text = messageText(key, "INTERNAL_ERROR");
+      expect(text).not.toBe("引擎通信失败");
+      expect(text).not.toBe(key);
+    }
+  });
+
   it("keeps an unknown key diagnosable and an empty key falls back to the code", () => {
     expect(messageText("stage.some_future_key", "INTERNAL_ERROR")).toBe("stage.some_future_key");
     expect(messageText("", "INTERNAL_ERROR")).toBe("INTERNAL_ERROR");

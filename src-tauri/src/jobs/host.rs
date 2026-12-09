@@ -269,9 +269,12 @@ impl Host {
     pub(crate) fn enqueue(&self, job_id: Id) {
         let mut queue = self.queue.lock().unwrap_or_else(|poison| poison.into_inner());
         if !queue.contains(&job_id) {
-            queue.push_back(job_id);
+            queue.push_back(job_id.clone());
         }
         drop(queue);
+        let mut event = crate::logging::LogEvent::new("info", "jobs", "job_queued");
+        event.job_id = Some(job_id.as_str().to_owned());
+        crate::logging::log_event(event);
         self.ready.notify_one();
     }
 

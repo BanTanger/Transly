@@ -4,10 +4,11 @@
  * `main.ts` only calls `startHost`.
  */
 
-import { Channel, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { createIpc } from "../ipc/adapter";
+import { createActivityLog } from "./activity";
+import { createDiagnosticsClient } from "../ipc/diagnostics-client";
 import { DIRECT_COMMANDS } from "../ipc/command-routes.generated";
 import { createDesktopClient } from "../ipc/desktop-client";
 import { createGlossaryClient } from "../ipc/glossary-client";
@@ -21,6 +22,7 @@ import { createSourceClient } from "../ipc/source-client";
 import { createDocumentEditClient } from "../ipc/document-edit-client";
 import { createSpeechClient } from "../ipc/speech-client";
 import { createUpdateClient } from "../ipc/update-client";
+import { Channel, invokeCommand } from "../ipc/tauri-invoke";
 import type { IpcChannel, IpcTransport } from "../ipc/subscription";
 import { createModelsClient } from "../ipc/models-client";
 import { mountFloatingBall } from "../features/preferences/desktop/ball";
@@ -53,7 +55,9 @@ export function tauriTransport(): IpcTransport {
     // `DIRECT_COMMANDS` is generated from `generate_handler!`, so a command that
     // is registered in Rust is routed directly without a second edit here.
     invoke: (command, args) =>
-      DIRECT_COMMANDS.has(command) ? invoke(command, args) : invoke("ui_invoke", { command, args }),
+      DIRECT_COMMANDS.has(command)
+        ? invokeCommand(command, args)
+        : invokeCommand("ui_invoke", { command, args }),
     channel(): IpcChannel {
       return new Channel<unknown>();
     },
@@ -81,7 +85,16 @@ export async function startHost(
   registry = new MountRegistry(),
 ): Promise<HostHandle> {
   const transport = tauriTransport();
-  const ipc = createIpc(transport);
+  const windowLabel = currentWindowLabel();
+  // Every click and the commands it runs share an activity id. The sink is a
+  // fire-and-forget Tauri command: a failed write never changes the action.
+  const activity = createActivityLog((event) => {
+    void invokeCommand("log_ui_event", { event }).catch(() => {
+      /* diagnostics are best effort */
+    });
+  }, windowLabel);
+  const ipc = createIpc(transport, activity);
+  const diagnostics = createDiagnosticsClient(transport);
   const settings = createSettingsClient(transport);
   const desktop = createDesktopClient(transport);
   const models = createModelsClient(transport);
@@ -97,12 +110,11 @@ export async function startHost(
   const saveExport = createExportSaveClient();
   let status: HostHandle["status"] = "unknown";
   try {
-    const reported = await invoke<string>("ui_status");
+    const reported = await invokeCommand<string>("ui_status");
     status = reported === "ready" ? "ready" : "unavailable";
   } catch {
     status = "unavailable";
   }
-  const windowLabel = currentWindowLabel();
   // Launcher-only: the element the speech feature builds its surface inside.
   let speechSlot: HTMLElement | null = null;
   if (windowLabel === PREFERENCES_LABEL) {
@@ -150,7 +162,7 @@ export async function startHost(
     });
   }
   const openPreferences = async (): Promise<void> => {
-    await invoke("open_preferences");
+    await invokeCommand("open_preferences");
   };
   // The frozen v1 context plus the T23 overlay composition. Features never
   // import each other, so the app layer builds the glossary and history
@@ -174,12 +186,18 @@ export async function startHost(
     speechRoot: speechSlot ?? undefined,
     edits,
     update: updateClient,
+    diagnostics,
+    activity,
   };
   registry.mountAll(context);
+  const disposeClicks = activity.bindClicks(document);
   return {
     registry,
     status,
     windowLabel,
-    unmount: () => registry.unmountAll(),
+    unmount: () => {
+      disposeClicks();
+      registry.unmountAll();
+    },
   };
 }

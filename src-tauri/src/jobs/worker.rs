@@ -8,7 +8,7 @@
 //! without a worker here fails fast instead of sitting `queued` forever.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use transly_core::{
     AsrCheckpoint, AsrCue, AsrOutput, AsrUnit, ContextMode, EmptyPayload, ErrorCode, ErrorDomain,
@@ -84,6 +84,8 @@ pub(crate) fn run(host: &Arc<Host>) {
             continue;
         }
         let entry_stage = job.stage;
+        log_stage_started(&job, entry_stage);
+        let stage_started = Instant::now();
         let speech = job.pipeline == Pipeline::Speech;
         let outcome = run_with_missing_model_retry(host, &mut job, |host, job| {
             if speech {
@@ -112,6 +114,13 @@ pub(crate) fn run(host: &Arc<Host>) {
                 }
             }
         });
+        let stage_duration_ms = stage_started.elapsed().as_millis() as u64;
+        log_stage_finished(
+            &job,
+            entry_stage,
+            stage_duration_ms,
+            outcome.as_ref().err().map(|failure| failure.code.as_str()),
+        );
         match outcome {
             Ok(()) => {
                 if job.cancel_requested {
@@ -3190,6 +3199,7 @@ fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>
         _ => None,
     };
     job.error = error.as_ref().map(job_error);
+    log_job_finished(&job, state, error.as_ref());
     if let Some(failure) = error.as_ref() {
         log_missing_component(&job.id, failure);
     }
@@ -3200,6 +3210,51 @@ fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>
     // `retain_recording` already promoted the Asset to `persistent`, so it is
     // left untouched by this sweep.
     let _ = host.delete_job_temp_assets(&job.id);
+}
+
+/// One `stage_started` entry: the Job, its generation and the stage it is
+/// about to run. The viewer pairs it with the matching `stage_finished`.
+fn log_stage_started(job: &Job, stage: Stage) {
+    let mut event = crate::logging::LogEvent::new("info", "jobs", "stage_started");
+    event.job_id = Some(job.id.as_str().to_owned());
+    event.generation = Some(job.generation);
+    event.stage = Some(stage.as_str());
+    crate::logging::log_event(event);
+}
+
+/// One `stage_finished` entry. A failed stage is `error` level and names its
+/// classified code; a success is `info` and carries the wall time only.
+fn log_stage_finished(
+    job: &Job,
+    stage: Stage,
+    duration_ms: u64,
+    error_code: Option<&'static str>,
+) {
+    let level = if error_code.is_some() { "error" } else { "info" };
+    let mut event = crate::logging::LogEvent::new(level, "jobs", "stage_finished");
+    event.job_id = Some(job.id.as_str().to_owned());
+    event.generation = Some(job.generation);
+    event.stage = Some(stage.as_str());
+    event.duration_ms = Some(duration_ms);
+    event.error_code = error_code.map(str::to_owned);
+    crate::logging::log_event(event);
+}
+
+/// The terminal entry: one line per Job outcome. A failed Job names the
+/// classified code; a successful or cancelled Job carries no error.
+fn log_job_finished(job: &Job, state: JobState, error: Option<&JobFailure>) {
+    let (code, level) = match state {
+        JobState::Succeeded => ("job_succeeded", "info"),
+        JobState::Failed => ("job_failed", "error"),
+        JobState::Cancelled => ("job_cancelled", "info"),
+        _ => return,
+    };
+    let mut event = crate::logging::LogEvent::new(level, "jobs", code);
+    event.job_id = Some(job.id.as_str().to_owned());
+    event.generation = Some(job.generation);
+    event.stage = Some(job.stage.as_str());
+    event.error_code = error.map(|failure| failure.code.as_str().to_owned());
+    crate::logging::log_event(event);
 }
 
 /// The one diagnostic line a deterministic install problem writes: the Job, the

@@ -41,8 +41,10 @@ Single-context: `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
 |测试必须在干净 checkout 上可跑；需要外部密钥/权重时显式跳过并写明原因，不得假装通过|`scripts/gate.py` 跑全量测试；测试内的 `eprintln!` 跳过 + `TRANSLY_*` 前提|
 | 产品版本只由 `scripts/set-version.py` 写入（Cargo.toml/Cargo.lock/tauri.conf.json/package.json/pyproject.toml 五处必须一致）|`scripts/gate.py` 的 `version` 门；合并 main 后由 `.github/workflows/release.yml` 自动升版并出双端包|
 | 验证默认走无窗口 CLI（`transly-driver` / `cli.mjs`）；只有像素、布局、可访问性需要真实窗口，且必须先得到操作者同意|`.cursor/skills/verify-transly/scripts/verify.mjs` 的 `launch`/`journey` 在 `TRANSLY_VERIFY_GUI=1` 之前 exit 64；`scripts/cli.mjs` 是一条命令的无窗口路径|
-|WebView 命令面只有一份来源：`command_specs/*.json`。`generate_handler!` 里的每个命令必须有 spec，每个 dispatch 命令必须被 `commands/mod.rs` 路由到 spec 声明的模块，前端只能调用 `RegisteredCommand` 里的名字|`scripts/generate-ui-registry.py --check`（`ui-registry` 门，同时产出 `ui_registry_generated.rs` 与 `command-routes.generated.ts`）+ 前端 `RegisteredCommand` 类型 + `frontend/tests/ipc/commands.test.ts`|
+|WebView 命令面只有一份来源：`command_specs/*.json`。`generate_handler!` 里的每个命令必须有 spec，每个 dispatch 命令必须被 `commands/mod.rs` 路由到 spec 声明的模块；前端只能通过 `frontend/src/ipc/tauri-invoke.ts` 调用 `TransportCommand`（生成命令 + `ui_invoke`/`ui_status`）里的名字，禁止直接 import `@tauri-apps/api/core`|`scripts/generate-ui-registry.py --check`（`ui-registry` 门，同时产出 `ui_registry_generated.rs` 与 `command-routes.generated.ts`）+ 前端 `TransportCommand` 类型 + `scripts/check-dependencies.py` 的 `check_tauri_invoke_imports` + `frontend/tests/ipc/commands.test.ts`|
 |Rust 能返回的每个 `message_key` 必须在 `frontend/src/app/messages.ts` 有展示文案；feature 不得自建第二份目录|`scripts/check-message-keys.py`（`messages` 门）；例外写进脚本 `ALLOWED`，需原因、到期日、审批人|
+|封闭失败词表（`VL_*`/`WEB_*`）的每个变体都必须映射到自己的展示文案，不得退回通用的 `stage.engine_transport`；映射不能有通配臂|`src-tauri/src/pipeline_dispatch.rs` 的穷尽 `match` + 迭代 `VideoLinkError::ALL`/`WebLinkError::ALL` 的测试（新增变体即失败）+ `scripts/check-message-keys.py` 要求文案存在|
+|声明的 Rust 最低版本必须覆盖 `Cargo.lock` 里每个依赖的 `rust-version`；依赖抬高下限时在同一提交里显式改 `[workspace.package] rust-version`|`scripts/check-msrv.py`（`msrv` 门）|
 
 新增规则时，先找“让错误写法编译不过”或“让 CI 失败”的执行者；找不到才写成上表之外的文档说明。
 

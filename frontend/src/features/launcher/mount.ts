@@ -32,6 +32,8 @@ import { DocumentStore } from "../../app/store/document-store";
 import { newId } from "../../ipc/ids";
 import { IpcCallError, unwrap } from "../../ipc/envelope";
 import type { SourceClient, SourceFailure } from "../../ipc/source-client";
+import type { DiagnosticsClient, LogEntry, LogPage } from "../../ipc/diagnostics-client";
+import type { ActivityLog } from "../../app/activity";
 import type { UpdateReport } from "../../ipc/update-client";
 import type { Subscription } from "../../ipc/subscription";
 import type {
@@ -70,6 +72,10 @@ import { renderMarkdown } from "../../app/markdown";
  */
 export interface LauncherMountContext extends MountContext {
   readonly overlays?: readonly OverlaySpec[];
+  /** Diagnostic log read/reveal. A build without it shows an actionable note. */
+  readonly diagnostics?: DiagnosticsClient;
+  /** The click/command audit log, used to find the action behind a Job. */
+  readonly activity?: ActivityLog;
 }
 
 type ModeId = "subtitle" | "audio" | "link" | "speech" | "screen" | "video";
@@ -368,6 +374,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const { root, ipc, settings } = context;
   const sources: SourceClient | undefined = context.sources;
   const edits = context.edits;
+  const diagnostics = context.diagnostics;
+  const activityLog = context.activity;
   const disposers: Unmount[] = [];
   root.textContent = "";
   root.dataset["feature"] = "launcher";
@@ -717,10 +725,40 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const jobErrorDetail = element("div", "launcher-job-error-detail");
   jobErrorDetail.setAttribute("data-testid", "job-error-detail");
   jobErrorDetail.hidden = true;
+  // The failed-job log viewer. It opens from the detail card and asks Rust for
+  // the current Job's entries plus the action that created it, so the chain
+  // reads click → command → stage → outcome.
+  const jobLogs = element("section", "launcher-job-logs");
+  jobLogs.setAttribute("data-testid", "job-logs");
+  jobLogs.hidden = true;
+  const jobLogsHead = element("div", "launcher-job-logs-head");
+  const jobLogsTitle = element("h3", "launcher-job-logs-title", "执行日志");
+  const jobLogsMeta = element("span", "launcher-job-logs-meta");
+  jobLogsMeta.setAttribute("data-testid", "job-logs-meta");
+  jobLogsHead.append(jobLogsTitle, jobLogsMeta);
+  const jobLogsList = element("ol", "launcher-job-logs-list");
+  jobLogsList.setAttribute("data-testid", "job-logs-list");
+  const jobLogsEmpty = element("p", "launcher-job-logs-empty", "本次运行还没有写入日志。");
+  jobLogsEmpty.setAttribute("data-testid", "job-logs-empty");
+  const jobLogsActions = element("div", "launcher-job-logs-actions");
+  const jobLogsCopy = element("button", "launcher-ghost", "复制日志");
+  jobLogsCopy.type = "button";
+  jobLogsCopy.dataset["action"] = "copy";
+  jobLogsCopy.setAttribute("data-testid", "job-logs-copy");
+  const jobLogsReveal = element("button", "launcher-ghost", "打开日志目录");
+  jobLogsReveal.type = "button";
+  jobLogsReveal.dataset["action"] = "reveal";
+  jobLogsReveal.setAttribute("data-testid", "job-logs-reveal");
+  const jobLogsRefresh = element("button", "launcher-ghost", "刷新");
+  jobLogsRefresh.type = "button";
+  jobLogsRefresh.dataset["action"] = "refresh";
+  jobLogsRefresh.setAttribute("data-testid", "job-logs-refresh");
+  jobLogsActions.append(jobLogsCopy, jobLogsReveal, jobLogsRefresh);
+  jobLogs.append(jobLogsHead, jobLogsList, jobLogsEmpty, jobLogsActions);
   const cancelButton = element("button", "launcher-ghost", "暂停");
   cancelButton.type = "button";
   cancelButton.setAttribute("data-testid", "job-cancel");
-  jobCard.append(jobHead, jobElapsed, jobBar, jobError, jobErrorDetail, cancelButton);
+  jobCard.append(jobHead, jobElapsed, jobBar, jobError, jobErrorDetail, jobLogs, cancelButton);
 
   const documentRoot = element("div", "launcher-document");
   documentRoot.hidden = true;
@@ -1026,6 +1064,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   let rightRailCollapsed = false;
   let leftRailCollapsed = false;
   let jobErrorOpen = false;
+  let jobLogsOpen = false;
+  let jobLogsLoading = false;
+  let jobLogsPage: LogPage | null = null;
+  let jobLogsError: string | null = null;
   let center: Center = "empty";
   let activeJob: { id: string; cancelRequested: boolean } | null = null;
   let jobProjection: JobProjection | null = null;
@@ -1516,6 +1558,167 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobBar.setAttribute("aria-valuemax", String(total));
   }
 
+  function logTime(entry: LogEntry): string {
+    if (entry.timestamp === undefined) return "—";
+    return new Date(entry.timestamp * 1000).toLocaleTimeString("zh-CN", { hour12: false });
+  }
+
+  function logLabel(entry: LogEntry): string {
+    const subject = entry.action ?? entry.command ?? entry.stage ?? entry.component ?? "";
+    return [entry.code ?? "log", subject].filter((part) => part !== "").join(" · ");
+  }
+
+  function logDetail(entry: LogEntry): string {
+    const parts: string[] = [];
+    if (entry.outcome !== undefined) parts.push(`结果 ${entry.outcome}`);
+    if (entry.error_code !== undefined) parts.push(`错误码 ${entry.error_code}`);
+    if (entry.missing_component !== undefined) parts.push(`缺失组件 ${entry.missing_component}`);
+    if (entry.duration_ms !== undefined) parts.push(`${entry.duration_ms} ms`);
+    if (entry.generation !== undefined) parts.push(`第 ${entry.generation} 代`);
+    return parts.join(" · ");
+  }
+
+  function logLine(entry: LogEntry): string {
+    const detail = logDetail(entry);
+    return [logTime(entry), entry.level ?? "info", logLabel(entry), detail]
+      .filter((part) => part !== "")
+      .join(" | ");
+  }
+
+  function renderJobLogs(): void {
+    jobLogs.hidden = !jobLogsOpen;
+    if (!jobLogsOpen) return;
+    const entries = jobLogsPage?.entries ?? [];
+    jobLogsMeta.textContent = jobLogsLoading
+      ? "读取中…"
+      : (jobLogsError ??
+        (diagnostics === undefined
+          ? "此构建没有安装诊断日志。"
+          : `${entries.length} 条${jobLogsPage?.truncated === true ? " · 已截断" : ""}`));
+    if (jobLogsPage !== null && jobLogsPage.log_dir !== "") {
+      jobLogsMeta.title = jobLogsPage.log_dir;
+    }
+    jobLogsList.replaceChildren();
+    for (const entry of entries) {
+      const row = element("li", "launcher-log-row");
+      row.dataset["level"] = entry.level ?? "info";
+      row.append(
+        element("time", "launcher-log-time", logTime(entry)),
+        element("span", "launcher-log-label", logLabel(entry)),
+        element("span", "launcher-log-detail", logDetail(entry)),
+      );
+      jobLogsList.append(row);
+    }
+    jobLogsEmpty.hidden =
+      jobLogsLoading || (entries.length > 0 && jobLogsError === null);
+    jobLogsEmpty.textContent =
+      jobLogsError ??
+      (diagnostics === undefined ? "此构建没有安装诊断日志。" : "本次运行还没有写入日志。");
+    jobLogsCopy.disabled = entries.length === 0;
+    jobLogsReveal.disabled = diagnostics === undefined;
+    jobLogsRefresh.disabled = jobLogsLoading || diagnostics === undefined;
+  }
+
+  async function loadJobLogs(): Promise<void> {
+    const projection = jobProjection;
+    if (projection === null) return;
+    jobLogsOpen = true;
+    if (diagnostics === undefined) {
+      jobLogsPage = null;
+      jobLogsError = "此构建没有安装诊断日志。";
+      renderJobLogs();
+      return;
+    }
+    jobLogsLoading = true;
+    jobLogsError = null;
+    renderJobLogs();
+    try {
+      // The action that created the Job is the first half of the chain; the
+      // Rust filter returns lines matching either id.
+      const activityId = activityLog?.activityForJob(projection.id);
+      const page = await diagnostics.read({
+        jobId: projection.id,
+        activityId,
+        limit: 200,
+      });
+      if (disposed) return;
+      jobLogsPage = page;
+      jobLogsError = page.entries.length === 0 && page.log_dir === "" ? "日志目录还没有创建。" : null;
+    } catch (error) {
+      if (disposed) return;
+      jobLogsPage = null;
+      jobLogsError = `读取日志失败：${errorText(error)}`;
+    } finally {
+      jobLogsLoading = false;
+      if (!disposed) renderJobLogs();
+    }
+  }
+
+  async function copyText(text: string): Promise<boolean> {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // A WebView without the async clipboard API (or without permission)
+      // falls back to the selection command that has always worked.
+    }
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    }
+    area.remove();
+    return copied;
+  }
+
+  async function copyJobLogs(): Promise<void> {
+    const entries = jobLogsPage?.entries ?? [];
+    if (entries.length === 0) return;
+    const copied = await copyText(entries.map(logLine).join("\n"));
+    jobLogsMeta.textContent = copied ? "已复制" : "复制失败";
+  }
+
+  async function revealJobLogs(): Promise<void> {
+    if (diagnostics === undefined) return;
+    try {
+      await diagnostics.reveal();
+      jobLogsMeta.textContent = "已打开日志目录";
+    } catch (error) {
+      jobLogsMeta.textContent = `打开失败：${errorText(error)}`;
+    }
+  }
+
+  function toggleJobLogs(): void {
+    if (jobProjection === null) return;
+    jobLogsOpen = !jobLogsOpen;
+    if (!jobLogsOpen) {
+      jobLogs.hidden = true;
+      return;
+    }
+    void loadJobLogs();
+  }
+
+  function resetJobLogs(): void {
+    jobLogsOpen = false;
+    jobLogsLoading = false;
+    jobLogsPage = null;
+    jobLogsError = null;
+    jobLogs.hidden = true;
+    jobLogsList.replaceChildren();
+    jobLogsEmpty.hidden = false;
+    jobLogsEmpty.textContent = "本次运行还没有写入日志。";
+    jobLogsMeta.textContent = "";
+    jobLogsMeta.removeAttribute("title");
+  }
+
   function renderJobErrorDetail(projection: JobProjection): void {
     jobErrorDetail.replaceChildren();
     const error = projection.error;
@@ -1580,6 +1783,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       openModels.setAttribute("data-testid", "job-error-open-models");
       actions.append(openModels);
     }
+    const logs = element("button", "launcher-ghost", jobLogsOpen ? "收起日志" : "查看日志");
+    logs.type = "button";
+    logs.dataset["action"] = "logs";
+    logs.setAttribute("data-testid", "job-error-logs");
+    actions.append(logs);
     actions.append(close);
     jobErrorDetail.append(meta, hint, actions);
   }
@@ -1612,6 +1820,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         jobErrorOpen = false;
         jobError.hidden = true;
         jobErrorDetail.hidden = true;
+        jobLogsOpen = false;
+        jobLogs.hidden = true;
       }
       syncProgressBar(projection.progress);
     }
@@ -1698,6 +1908,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobError.hidden = true;
     jobErrorOpen = false;
     jobErrorDetail.hidden = true;
+    resetJobLogs();
     jobBar.hidden = true;
     jobStep.textContent = "";
     jobElapsed.textContent = "";
@@ -2629,9 +2840,23 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       }
     } else if (action === "open_models") {
       void context.openPreferences();
+    } else if (action === "logs") {
+      toggleJobLogs();
     } else if (action === "close") {
       jobErrorOpen = false;
       if (jobProjection !== null) renderJobCard(jobProjection);
+    }
+  };
+  const jobLogsListener = (event: Event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const action = target.closest<HTMLElement>("[data-action]")?.dataset["action"];
+    if (action === "copy") {
+      void copyJobLogs();
+    } else if (action === "reveal") {
+      void revealJobLogs();
+    } else if (action === "refresh") {
+      void loadJobLogs();
     }
   };
   const railToggleListener = () => {
@@ -2692,6 +2917,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   historyButton.addEventListener("click", historyListener);
   jobError.addEventListener("click", jobErrorListener);
   jobErrorDetail.addEventListener("click", jobErrorDetailListener);
+  jobLogs.addEventListener("click", jobLogsListener);
   railToggle.addEventListener("click", railToggleListener);
   railCollapse.addEventListener("click", railCollapseListener);
   railCollapseLeft.addEventListener("click", railLeftCollapseListener);
@@ -2745,6 +2971,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => historyButton.removeEventListener("click", historyListener),
     () => jobError.removeEventListener("click", jobErrorListener),
     () => jobErrorDetail.removeEventListener("click", jobErrorDetailListener),
+    () => jobLogs.removeEventListener("click", jobLogsListener),
     () => railToggle.removeEventListener("click", railToggleListener),
     () => railCollapse.removeEventListener("click", railCollapseListener),
     () => railCollapseLeft.removeEventListener("click", railLeftCollapseListener),

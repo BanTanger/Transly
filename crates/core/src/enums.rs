@@ -21,6 +21,14 @@ macro_rules! string_enum {
                     $(Self::$variant => $value),+
                 }
             }
+
+            /// Every declared member, in declaration order.
+            ///
+            /// A mapping whose completeness matters iterates this instead of
+            /// naming a representative subset: a new member then fails the
+            /// covering test on the same commit instead of silently taking a
+            /// fallback arm.
+            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
         }
         impl crate::values::Validate for $name {
             fn validate(&self) -> Validation {
@@ -241,18 +249,6 @@ string_enum!(JobState {
 });
 
 impl JobState {
-    pub const ALL: [JobState; 9] = [
-        JobState::Queued,
-        JobState::Running,
-        JobState::WaitingResource,
-        JobState::WaitingInput,
-        JobState::Interrupted,
-        JobState::Cancelling,
-        JobState::Succeeded,
-        JobState::Failed,
-        JobState::Cancelled,
-    ];
-
     pub fn is_terminal(self) -> bool {
         matches!(
             self,

@@ -119,10 +119,15 @@ fn cancel_job(host: &Host, args: JobIdArgs) -> Result<JobSummary, crate::jobs::J
     job.updated_at = crate::jobs::util::now();
     job.event_seq = job.event_seq.saturating_add(1);
     let generation = job.generation;
+    let stage = job.stage;
     host.db
         .update_job(job, generation)
         .map_err(crate::jobs::JobFailure::from)?;
     host.cancel_token(&args.job_id);
+    let mut event = crate::logging::LogEvent::new("info", "jobs", "cancel_requested");
+    event.job_id = Some(args.job_id.as_str().to_owned());
+    event.stage = Some(stage.as_str());
+    crate::logging::log_event(event);
     host.db
         .get_job(&args.job_id)
         .map_err(crate::jobs::JobFailure::from)

@@ -332,6 +332,33 @@ def check_feature_imports(frontend: Path, aliases: dict) -> list:
     return violations
 
 
+TAURI_INVOKE_OWNER = "src/ipc/tauri-invoke.ts"
+
+
+def check_tauri_invoke_imports(frontend: Path) -> list:
+    """Only the typed wrapper may import Tauri's `invoke`.
+
+    `@tauri-apps/api/core` types the command as `string`, so a raw literal that
+    no `command_specs` entry defines compiles and answers `command.unknown` at
+    runtime (issue #145: `update_install`). `tauri-invoke.ts` narrows the
+    parameter to the generated union; a surface importing `invoke` directly
+    reopens the hole.
+    """
+    violations = []
+    for source in iter_sources(frontend / "src"):
+        relative = source.relative_to(frontend).as_posix()
+        if relative == TAURI_INVOKE_OWNER:
+            continue
+        for specifier in import_specifiers(source.read_text(encoding="utf-8")):
+            if specifier == "@tauri-apps/api/core":
+                violations.append(
+                    f"{source.relative_to(frontend)} imports @tauri-apps/api/core; "
+                    f"use invokeCommand from {TAURI_INVOKE_OWNER}"
+                )
+                break
+    return violations
+
+
 def check_ui_frameworks(frontend: Path) -> list:
     package_json = frontend / "package.json"
     if not package_json.is_file():
@@ -364,6 +391,7 @@ def check_frontend(frontend: Path) -> list:
         check_ui_frameworks(frontend)
         + check_ui_framework_imports(frontend)
         + check_feature_imports(frontend, aliases)
+        + check_tauri_invoke_imports(frontend)
         + alias_violations
     )
 
@@ -635,6 +663,27 @@ def self_test() -> int:
             "imports UI framework react",
         )
         (frontend / "src" / "main.ts").write_text("", encoding="utf-8")
+
+        (frontend / "src" / "ipc").mkdir(parents=True, exist_ok=True)
+        (frontend / "src" / "ipc" / "surface.ts").write_text(
+            'import { invoke } from "@tauri-apps/api/core";\n', encoding="utf-8"
+        )
+        _expect(
+            failures,
+            "a surface importing Tauri invoke directly is rejected",
+            check_frontend(frontend),
+            "use invokeCommand from src/ipc/tauri-invoke.ts",
+        )
+        (frontend / "src" / "ipc" / "surface.ts").unlink()
+        (frontend / "src" / "ipc" / "tauri-invoke.ts").write_text(
+            'import { invoke } from "@tauri-apps/api/core";\n', encoding="utf-8"
+        )
+        _expect(
+            failures,
+            "the typed invoke wrapper is the one allowed importer",
+            check_frontend(frontend),
+        )
+        (frontend / "src" / "ipc" / "tauri-invoke.ts").unlink()
 
         for feature in ("a", "b"):
             (frontend / "src" / "features" / feature).mkdir(parents=True)

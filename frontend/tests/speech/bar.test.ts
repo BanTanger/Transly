@@ -10,6 +10,21 @@ import { FakeTransport, settle } from "../ipc/fake-transport";
 import { defaultSettings } from "../contracts/default-settings.generated";
 import type { Settings } from "../../src/generated/types";
 
+const windowMoved = vi.hoisted(() => ({
+  handler: null as ((event: unknown) => void) | null,
+}));
+
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({
+    onMoved: async (handler: (event: unknown) => void) => {
+      windowMoved.handler = handler;
+      return () => {
+        windowMoved.handler = null;
+      };
+    },
+  }),
+}));
+
 function data(value: unknown): { schema_version: 1; ok: true; data: unknown } {
   return { schema_version: 1, ok: true, data: value };
 }
@@ -68,17 +83,19 @@ const ONE_LINE_CARD_PX = 150;
 const TWO_LINE_CARD_PX = 210;
 
 /**
- * jsdom never lays out, so model the card's content height the way a real
- * layout would: `scrollHeight` follows the visible loader or the rendered cue
- * lines. `fixed` overrides the model so a test can prove the 96..320 clamp.
- * Returns the restore function.
+ * jsdom never lays out, so model the padded content column's height the way a
+ * real layout would: `scrollHeight` follows the visible loader or the rendered
+ * cue lines. It reports for the inner wrapper (`.speech-bar-inner`), not the
+ * outer card, because the outer card fills the window and its own height would
+ * lock the window. `fixed` overrides the model so a test can prove the 96..320
+ * clamp. Returns the restore function.
  */
 function installCardLayout(fixed?: number): () => void {
   const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
   Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
     configurable: true,
     get(this: HTMLElement) {
-      if (!this.classList.contains("speech-bar")) return 0;
+      if (!this.classList.contains("speech-bar-inner")) return 0;
       if (fixed !== undefined) return fixed;
       const drop = this.querySelector<HTMLElement>(".speech-bar-drop");
       if (drop !== null && !drop.hidden) return IDLE_CARD_PX;
@@ -110,6 +127,7 @@ function speechCss(): string {
 afterEach(() => {
   for (const unmount of unmounts) unmount();
   unmounts.length = 0;
+  windowMoved.handler = null;
   document.body.innerHTML = "";
 });
 
@@ -123,9 +141,11 @@ describe("subtitle bar view", () => {
 
     const bar = root.querySelector<HTMLElement>(".speech-bar");
     expect(bar).not.toBeNull();
-    // opacity 92 → 0.92; width 720px; font scale 1.0; follow_theme.
+    // opacity 92 → 0.92; font scale 1.0; follow_theme. Width is no longer an
+    // inline style: the card fills the window via CSS, so the window width
+    // (applied through speech_bar_resize) is the only width that matters.
     expect(bar?.style.opacity).toBe("0.92");
-    expect(bar?.style.width).toBe("720px");
+    expect(bar?.style.width).toBe("");
     expect(bar?.dataset.textColor).toBe("follow_theme");
   });
 
@@ -485,6 +505,229 @@ describe("subtitle bar view", () => {
     }
   });
 
+  it("grows and shrinks with the cue when the user never resized", async () => {
+    vi.useFakeTimers();
+    const restore = installCardLayout();
+    try {
+      const transport = new FakeTransport();
+      let current = "第一行";
+      transport.on("settings_get", () => data(defaultSettings));
+      transport.on("speech_bar_get_state", () => activeBarState(current));
+      mount(transport);
+      await settle();
+      expect(appliedHeights(transport).at(-1)).toBe(ONE_LINE_CARD_PX);
+
+      // One line → two lines raises the window.
+      current = "第一行\n第二行";
+      vi.advanceTimersByTime(100);
+      await settle();
+      expect(appliedHeights(transport).at(-1)).toBe(TWO_LINE_CARD_PX);
+
+      // Two lines → one line shrinks back: no user height was captured.
+      current = "第一行";
+      vi.advanceTimersByTime(100);
+      await settle();
+      expect(appliedHeights(transport).at(-1)).toBe(ONE_LINE_CARD_PX);
+    } finally {
+      restore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the taller window after a vertical resize", async () => {
+    vi.useFakeTimers();
+    const restore = installCardLayout();
+    try {
+      const transport = new FakeTransport();
+      let current = "第一行";
+      const stored = structuredClone(defaultSettings) as Settings;
+      transport.on("settings_get", () => data(stored));
+      transport.on("speech_bar_get_state", () => activeBarState(current));
+      transport.on("speech_bar_resize_drag", () => data(null));
+      transport.on("speech_bar_save_position", (args) => {
+        // A vertical grip carries its edge, so Rust persists the live height
+        // alongside the resting position and width.
+        expect(args).toEqual({ edge: "s" });
+        stored.desktop.speech_bar.height_px = 300;
+        stored.desktop.speech_bar.position = { x: 0.5, y: 0.5 };
+        return data(null);
+      });
+      const root = mount(transport);
+      await settle();
+      expect(appliedHeights(transport).at(-1)).toBe(ONE_LINE_CARD_PX);
+
+      current = "第一行\n第二行";
+      vi.advanceTimersByTime(100);
+      await settle();
+      expect(appliedHeights(transport).at(-1)).toBe(TWO_LINE_CARD_PX);
+
+      // A vertical (south) resize adopts the persisted 300 px as the floor.
+      const handle = root.querySelector<HTMLElement>(".speech-bar-resize--s");
+      handle!.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 1, screenX: 100, screenY: 100, bubbles: true }));
+      window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, screenX: 100, screenY: 130, bubbles: true }));
+      window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, bubbles: true }));
+      await settle();
+      expect(appliedHeights(transport).at(-1)).toBe(300);
+
+      // Two lines → one line keeps the taller window (no snap back).
+      current = "第一行";
+      vi.advanceTimersByTime(100);
+      await settle();
+      expect(appliedHeights(transport).at(-1)).toBe(300);
+    } finally {
+      restore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("honours a stored height across content changes and a remount, and hugs with defaults", async () => {
+    vi.useFakeTimers();
+    const restore = installCardLayout();
+    try {
+      const stored = structuredClone(defaultSettings) as Settings;
+      stored.desktop.speech_bar.height_px = 320;
+      let current = "第一行";
+      const t1 = new FakeTransport();
+      t1.on("settings_get", () => data(stored));
+      t1.on("speech_bar_get_state", () => activeBarState(current));
+      mount(t1);
+      await settle();
+      expect(appliedHeights(t1).at(-1)).toBe(320);
+
+      // A cue change never lowers the window below the stored height.
+      current = "第一行\n第二行";
+      vi.advanceTimersByTime(100);
+      await settle();
+      expect(appliedHeights(t1).at(-1)).toBe(320);
+
+      // A remount with the same stored height still honours it.
+      const t2 = new FakeTransport();
+      t2.on("settings_get", () => data(stored));
+      t2.on("speech_bar_get_state", () => idleBarState());
+      mount(t2);
+      await settle();
+      expect(appliedHeights(t2).at(-1)).toBe(320);
+
+      // Default settings still hug the idle content, not the 148 px fallback.
+      const t3 = new FakeTransport();
+      t3.on("settings_get", () => data(defaultSettings));
+      t3.on("speech_bar_get_state", () => idleBarState());
+      mount(t3);
+      await settle();
+      expect(appliedHeights(t3).at(-1)).toBe(IDLE_CARD_PX);
+    } finally {
+      restore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("a horizontal resize does not freeze the height", async () => {
+    vi.useFakeTimers();
+    const restore = installCardLayout();
+    try {
+      const transport = new FakeTransport();
+      let current = "第一行";
+      const stored = structuredClone(defaultSettings) as Settings;
+      transport.on("settings_get", () => data(stored));
+      transport.on("speech_bar_get_state", () => activeBarState(current));
+      transport.on("speech_bar_resize_drag", () => data(null));
+      transport.on("speech_bar_save_position", (args) => {
+        // A width-only grip carries no edge marker, so Rust leaves the height
+        // untouched; only the resting position and width persist.
+        expect(args).toEqual({});
+        stored.desktop.speech_bar.position = { x: 0.5, y: 0.5 };
+        return data(null);
+      });
+      const root = mount(transport);
+      await settle();
+
+      current = "第一行\n第二行";
+      vi.advanceTimersByTime(100);
+      await settle();
+      expect(appliedHeights(transport).at(-1)).toBe(TWO_LINE_CARD_PX);
+
+      // A horizontal (east) resize changes width only; it must not capture a
+      // user height, so the next cue change still shrinks.
+      const handle = root.querySelector<HTMLElement>(".speech-bar-resize--e");
+      handle!.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 1, screenX: 100, screenY: 100, bubbles: true }));
+      window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, screenX: 140, screenY: 100, bubbles: true }));
+      window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, bubbles: true }));
+      await settle();
+
+      current = "第一行";
+      vi.advanceTimersByTime(100);
+      await settle();
+      expect(appliedHeights(transport).at(-1)).toBe(ONE_LINE_CARD_PX);
+    } finally {
+      restore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("passes the edge marker only for a vertical resize release", async () => {
+    const transport = new FakeTransport();
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("speech_bar_get_state", () => activeBarState("内容"));
+    transport.on("speech_bar_resize_drag", () => data(null));
+    transport.on("speech_bar_save_position", () => data(null));
+    const root = mount(transport);
+    await settle();
+
+    const resize = (edge: string): void => {
+      const handle = root.querySelector<HTMLElement>(`.speech-bar-resize--${edge}`);
+      handle!.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 1, screenX: 100, screenY: 100, bubbles: true }));
+      window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, screenX: 130, screenY: 130, bubbles: true }));
+      window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, bubbles: true }));
+    };
+
+    const saves = (): unknown[] =>
+      transport.calls
+        .filter((call) => call.command === "speech_bar_save_position")
+        .map((call) => call.args);
+
+    // Every vertical edge carries its own marker so Rust persists the height.
+    for (const edge of ["n", "s", "ne", "nw", "se", "sw"]) {
+      resize(edge);
+      await settle();
+    }
+    // The horizontal grips are indistinguishable from a window drag: no marker.
+    resize("e");
+    await settle();
+    resize("w");
+    await settle();
+
+    const calls = saves();
+    expect(calls).toHaveLength(8);
+    for (const edge of ["n", "s", "ne", "nw", "se", "sw"]) {
+      expect(calls).toContainEqual({ edge });
+    }
+    expect(calls.filter((args) => !("edge" in (args as object)))).toHaveLength(2);
+  });
+
+  it("a native window drag saves with no edge marker", async () => {
+    vi.useFakeTimers();
+    try {
+      const transport = new FakeTransport();
+      transport.on("settings_get", () => data(defaultSettings));
+      transport.on("speech_bar_get_state", () => idleBarState());
+      transport.on("speech_bar_save_position", () => data(null));
+      mount(transport);
+      await settle();
+
+      expect(windowMoved.handler).not.toBeNull();
+      windowMoved.handler!(null);
+      vi.advanceTimersByTime(300);
+      await settle();
+
+      const saves = transport.calls.filter((call) => call.command === "speech_bar_save_position");
+      expect(saves).toHaveLength(1);
+      expect(saves[0]?.args).toEqual({});
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+
   it("renders the loader's icon and copy as separate panes", async () => {
     const transport = new FakeTransport();
     transport.on("settings_get", () => data(defaultSettings));
@@ -564,5 +807,134 @@ describe("subtitle bar view", () => {
     expect(writtenRef.value?.desktop.speech_bar.width_px).toBe(900);
     const resizeCalls = transport.calls.filter((call) => call.command === "speech_bar_resize");
     expect(resizeCalls.some((call) => call.args.width === 900)).toBe(true);
+  });
+
+  it("marks the header and body as deep drag regions and keeps handles and buttons out", async () => {
+    const transport = new FakeTransport();
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("speech_bar_get_state", () => activeBarState("内容"));
+    const root = mount(transport);
+    await settle();
+
+    // The whole header (title, brand, copy) and the whole body (cue, status,
+    // clock, empty area) start a native drag; a bare self-only region would
+    // drag only on a direct hit and leave the card center inert.
+    expect(root.querySelector<HTMLElement>(".speech-bar-head")?.getAttribute("data-tauri-drag-region")).toBe("deep");
+    expect(root.querySelector<HTMLElement>(".speech-bar-body")?.getAttribute("data-tauri-drag-region")).toBe("deep");
+
+    // The cue lives inside the body's deep region, so its text drags without
+    // carrying its own attribute.
+    const cue = root.querySelector<HTMLElement>(".speech-bar-cue");
+    expect(cue).not.toBeNull();
+    expect(cue?.getAttribute("data-tauri-drag-region")).toBeNull();
+
+    // Resize handles sit outside the drag regions (no attribute), so a grip
+    // resizes the bar instead of moving it; buttons carry no attribute so
+    // Tauri's drag.js blocks them.
+    for (const handle of root.querySelectorAll<HTMLElement>(".speech-bar-resize")) {
+      expect(handle.getAttribute("data-tauri-drag-region")).toBeNull();
+    }
+    expect(root.querySelector<HTMLButtonElement>(".speech-bar-exit")?.getAttribute("data-tauri-drag-region")).toBeNull();
+    expect(root.querySelector<HTMLButtonElement>(".speech-bar-drop")?.getAttribute("data-tauri-drag-region")).toBeNull();
+  });
+
+  it("lets the card fill the window width instead of a fixed inline width", () => {
+    // The card must stretch to the window so a resize never leaves a
+    // transparent gutter or clips the card at a fixed width.
+    expect(speechCss()).toMatch(/\.speech-bar\s*\{[^}]*width:\s*100%/);
+  });
+
+  it("paints the whole window with the card and keeps the padded content in an inner wrapper", () => {
+    const css = speechCss();
+    const barRule = css.match(/\.speech-bar\s*\{[^}]*\}/)?.[0] ?? "";
+    // The outer card fills both axes and carries the paint (border, radius,
+    // background) with no padding, so a taller window shows card, not desktop.
+    expect(barRule).toContain("height: 100%");
+    expect(barRule).toContain("width: 100%");
+    expect(barRule).toContain("min-height: 96px");
+    expect(barRule).toContain("max-height: 320px");
+    expect(barRule).not.toContain("padding:");
+    // The inner wrapper carries the padding and hugs its content (auto height).
+    expect(css).toMatch(/\.speech-bar-inner\s*\{[^}]*padding:\s*9px 12px 12px/);
+    expect(css).toMatch(/\.speech-bar-inner\s*\{[^}]*flex:\s*none/);
+  });
+
+  it("re-reads settings before a style change so a Rust-saved geometry survives", async () => {
+    const transport = new FakeTransport();
+    // Rust saved a new geometry after a drag; the frontend's cached copy is
+    // stale until it re-reads, so a style change must not restore the old one.
+    const dragged = structuredClone(defaultSettings) as Settings;
+    dragged.desktop.speech_bar.position = { x: 0.7, y: 0.8 };
+    dragged.desktop.speech_bar.width_px = 900;
+    let reads = 0;
+    const writtenRef: { value: Settings | null } = { value: null };
+    transport.on("settings_get", () => {
+      reads += 1;
+      return data(reads === 1 ? defaultSettings : dragged);
+    });
+    transport.on("settings_set", (args) => {
+      writtenRef.value = args.value as Settings;
+      return data(args.value);
+    });
+    transport.on("speech_bar_get_state", () => activeBarState("内容"));
+    transport.on("speech_bar_resize", () => data(null));
+    const root = mount(transport);
+    await settle();
+
+    const scaleInput = root.querySelector<HTMLInputElement>('.speech-bar-field input[aria-label="字号"]');
+    scaleInput!.value = "1.2";
+    scaleInput!.dispatchEvent(new Event("change"));
+    await settle();
+
+    expect(writtenRef.value?.desktop.speech_bar.font_scale).toBe(1.2);
+    expect(writtenRef.value?.desktop.speech_bar.position).toEqual({ x: 0.7, y: 0.8 });
+    expect(writtenRef.value?.desktop.speech_bar.width_px).toBe(900);
+  });
+
+  it("resizes from a handle with incremental deltas and persists on release", async () => {
+    const transport = new FakeTransport();
+    transport.on("settings_get", () => data(defaultSettings));
+    transport.on("speech_bar_get_state", () => activeBarState("内容"));
+    transport.on("speech_bar_resize_drag", () => data(null));
+    transport.on("speech_bar_save_position", () => data(null));
+    const root = mount(transport);
+    await settle();
+
+    const handle = root.querySelector<HTMLElement>(".speech-bar-resize--e");
+    handle!.dispatchEvent(new PointerEvent("pointerdown", { button: 0, pointerId: 1, screenX: 100, screenY: 100, bubbles: true }));
+    window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, screenX: 130, screenY: 100, bubbles: true }));
+    window.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, screenX: 150, screenY: 100, bubbles: true }));
+    window.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, bubbles: true }));
+
+    const dragCalls = transport.calls.filter((call) => call.command === "speech_bar_resize_drag");
+    expect(dragCalls).toHaveLength(2);
+    expect(dragCalls[0]?.args).toEqual({ edge: "e", dx: 30, dy: 0 });
+    expect(dragCalls[1]?.args).toEqual({ edge: "e", dx: 20, dy: 0 });
+    // Releasing the handle persists the resting geometry.
+    expect(transport.commands()).toContain("speech_bar_save_position");
+  });
+
+  it("never persists a content-height resize as a user resize", async () => {
+    vi.useFakeTimers();
+    const restore = installCardLayout();
+    try {
+      const transport = new FakeTransport();
+      transport.on("settings_get", () => data(defaultSettings));
+      transport.on("speech_bar_get_state", () => activeBarState("内容"));
+      transport.on("speech_bar_resize", () => data(null));
+      mount(transport);
+      await settle();
+      vi.advanceTimersByTime(500);
+      await settle();
+
+      // The 100 ms poll applies content height through speech_bar_resize, but
+      // it must never persist that as a user geometry change.
+      expect(transport.commands()).toContain("speech_bar_resize");
+      expect(transport.commands()).not.toContain("speech_bar_save_position");
+      expect(transport.commands()).not.toContain("speech_bar_resize_drag");
+    } finally {
+      restore();
+      vi.useRealTimers();
+    }
   });
 });

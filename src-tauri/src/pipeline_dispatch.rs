@@ -577,12 +577,43 @@ fn domain_error_code(code: DomainCode) -> ErrorCode {
     }
 }
 
-/// The user-facing reason for a domain rejection. A transport fault still falls
-/// back to the generic copy; every classified code names the exact rule.
+/// The user-facing reason for a domain rejection. Every classified code names
+/// the exact rule; the generic transport copy is reserved for a transport fault
+/// that carries no domain code at all.
 fn domain_message_key(code: DomainCode) -> &'static str {
     match code {
-        DomainCode::VideoLink(_) => "stage.engine_transport",
+        DomainCode::VideoLink(code) => video_link_message_key(code),
         DomainCode::WebLink(code) => web_link_message_key(code),
+    }
+}
+
+/// The user-facing reason for a video-link rejection.
+///
+/// `docs/design/18-video-link.md` §"错误表" gives every `VL_*` code its own
+/// sentence and action. Collapsing them to `stage.engine_transport` told the
+/// user "引擎通信失败" whether they had to log in, wait out a rate limit, free
+/// disk space, or pick another source. The match has no wildcard, so a new
+/// code is a compile error until it gets copy.
+fn video_link_message_key(code: VideoLinkError) -> &'static str {
+    use VideoLinkError::*;
+    match code {
+        LoginRequired => "stage.video_login_required",
+        RegionRestricted => "stage.video_region_restricted",
+        CookieAbe | SafariPermission | KeychainDenied => "stage.video_permission_denied",
+        YtdlpOutdated => "stage.video_ytdlp_outdated",
+        DiskFull => "stage.video_disk_full",
+        CookieSnapshotBusy | CookieDatabaseTooLarge => "stage.video_cookie_unavailable",
+        CookieFileInvalid | CookieFileNoMatch => "stage.video_cookie_file_invalid",
+        BrowserNotFound | BrowserUnsupported => "stage.video_browser_unavailable",
+        NotSingleMedia => "stage.video_not_single_media",
+        NoAudioFormat | NoAudioTrack => "stage.video_no_audio",
+        HardsubRegionInvalid => "stage.video_hardsub_region_invalid",
+        MediaTooLarge => "stage.video_media_too_large",
+        RateLimited => "stage.video_rate_limited",
+        Timeout | Network => "stage.video_network_unavailable",
+        AsrFailed => "stage.video_asr_failed",
+        CleanupFailed => "stage.video_cleanup_failed",
+        ExtractionFailed => "stage.video_extraction_failed",
     }
 }
 
@@ -737,9 +768,36 @@ mod tests {
         assert_eq!(video_link_error_code(YtdlpOutdated), ErrorCode::CheckpointIncompatible);
         assert_eq!(video_link_error_code(Timeout), ErrorCode::InternalError);
         assert_eq!(video_link_error_code(ExtractionFailed), ErrorCode::InternalError);
-        // No domain code is ever MODEL_UNAVAILABLE for a video rejection.
-        for code in [LoginRequired, RegionRestricted, DiskFull, AsrFailed, Timeout] {
-            assert_ne!(video_link_error_code(code), ErrorCode::ModelUnavailable);
+    }
+
+    #[test]
+    fn every_video_link_rejection_names_its_own_reason() {
+        // The design table gives each `VL_*` code its own sentence and action.
+        // Iterating `ALL` (not a sample) is what makes a newly added code fail
+        // here instead of inheriting the generic "引擎通信失败" copy.
+        assert_eq!(
+            VideoLinkError::ALL.len(),
+            24,
+            "a new VL_* code needs its own copy in `video_link_message_key`",
+        );
+        for code in VideoLinkError::ALL.iter().copied() {
+            let key = domain_message_key(DomainCode::VideoLink(code));
+            assert_ne!(
+                key, "stage.engine_transport",
+                "{code:?} must not collapse to the generic transport copy",
+            );
+            assert_eq!(
+                key,
+                video_link_message_key(code),
+                "{code:?} must take the video-link branch",
+            );
+            // A classified video rejection is never "the model is unavailable":
+            // that copy sends the user to install a model the failure cannot use.
+            assert_ne!(
+                domain_error_code(DomainCode::VideoLink(code)),
+                ErrorCode::ModelUnavailable,
+                "{code:?} must not read as MODEL_UNAVAILABLE",
+            );
         }
     }
 }
@@ -751,16 +809,13 @@ mod web_domain_tests {
     #[test]
     fn web_link_rejections_keep_their_reason_and_never_retry() {
         use WebLinkError::*;
-        for (code, key) in [
-            (UrlInvalid, "stage.web_url_invalid"),
-            (QueryNotDurable, "stage.web_query_not_durable"),
-            (FragmentNotDurable, "stage.web_fragment_not_durable"),
-            (HostUnresolved, "stage.web_host_unresolved"),
-            (PrivateTarget, "stage.web_private_target"),
-        ] {
+        let mut keys = std::collections::HashSet::new();
+        for code in WebLinkError::ALL.iter().copied() {
+            let key = web_link_message_key(code);
             // A refused URL is an input error, never MODEL_UNAVAILABLE.
             assert_eq!(web_link_error_code(code), ErrorCode::InvalidArgument);
-            assert_eq!(web_link_message_key(code), key);
+            assert_ne!(key, "stage.engine_transport", "{code:?} needs its own copy");
+            assert!(keys.insert(key), "{code:?} shares copy with another rule");
 
             let failure = engine_failure(EngineError::Transport {
                 code: transly_core::TransportCode::EngineNotReady,
