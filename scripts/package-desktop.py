@@ -330,7 +330,13 @@ def tauri_bundles(platform_name: str) -> str:
     return "app" if platform_name == "darwin" else "nsis"
 
 
-def validate_backend_set(runtime: build.RuntimeInfo, platform_name: str, profile: str) -> None:
+def validate_backend_set(runtime: build.RuntimeInfo | None, platform_name: str, profile: str) -> None:
+    if runtime is None:
+        # A release package ships no llama.cpp runtime (issue #121); the app
+        # links to the pinned release instead. Only the smoke profile stages one.
+        if profile != "smoke":
+            return
+        raise build.BuildError("no llama backend was staged")
     if not runtime.backend_names:
         raise build.BuildError("no llama backend was staged")
     primary = backend_name(platform_name)
@@ -601,6 +607,7 @@ def main(argv: list[str] | None = None) -> int:
             resources / "runtime" / "llama",
             backend=backend_name(platform_name),
             llama_source=args.llama_source,
+            bundle_runtime=args.profile == "smoke",
         )
         validate_backend_set(runtime, platform_name, args.profile)
         document = build.manifest(
@@ -612,7 +619,7 @@ def main(argv: list[str] | None = None) -> int:
             resources=resources,
         )
         committed, staged = build.write_manifests(ROOT, document)
-        if not runtime.compatible_with_floor:
+        if runtime is not None and not runtime.compatible_with_floor:
             print(
                 f"warning: staged llama runtime needs macOS {runtime.minimum_os}, "
                 f"above the {document['minimum_os']} schema floor; "

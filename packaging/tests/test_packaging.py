@@ -981,11 +981,21 @@ class AuditResourceTests(unittest.TestCase):
             failures = self.check(root, expected_commit="0" * 40).failures
             self.assertTrue(any("not the reviewed commit" in failure for failure in failures))
 
-    def test_missing_runtime_is_rejected(self) -> None:
+    def test_a_missing_runtime_is_allowed(self) -> None:
+        # The installer no longer bundles llama-server (issue #121); the app
+        # links to the pinned release instead, so a package with no runtime
+        # still audits clean. A staged-but-broken runtime is still rejected.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             resources = make_package(root)
             shutil.rmtree(resources / "runtime")
+            self.assertEqual(self.check(root).failures, [])
+
+    def test_a_backend_without_llama_server_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            (resources / "runtime" / "llama" / "metal" / "llama-server").unlink()
             self.assertTrue(any("runtime/llama" in failure for failure in self.check(root).failures))
 
     @unittest.skipUnless(sys.platform == "darwin", "codesign is macOS only")

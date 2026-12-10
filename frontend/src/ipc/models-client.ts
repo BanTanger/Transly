@@ -50,6 +50,8 @@ export interface ModelsClient {
   download(request: DownloadRequest): Promise<OperationSnapshot>;
   /** Open the entry's pinned weights URL in the user's browser. */
   openDownload(catalogId: string): Promise<void>;
+  /** Open the pinned llama.cpp runtime release for this platform. */
+  openRuntimeDownload(): Promise<void>;
   pause(operationId: string): Promise<OperationSnapshot>;
   resume(operationId: string): Promise<OperationSnapshot>;
   cancel(operationId: string): Promise<OperationSnapshot>;
@@ -101,6 +103,9 @@ export function createModelsClient(transport: IpcTransport): ModelsClient {
       }),
     openDownload: async (catalogId) => {
       await read<unknown>(transport, "models_open_download", { catalog_id: catalogId });
+    },
+    openRuntimeDownload: async () => {
+      await read<unknown>(transport, "models_open_runtime_download", {});
     },
     pause: (operationId) =>
       read<OperationSnapshot>(transport, "models_pause", { operation_id: operationId }),

@@ -27,6 +27,12 @@ fn models_list_reaches_the_operations_and_is_registered() {
     let capabilities = &result["capabilities"];
     assert_eq!(capabilities["runtime"], false, "runtime commands are not delivered");
     assert_eq!(capabilities["import"], true, "the GGUF import surface is delivered");
+    if cfg!(any(target_os = "macos", target_os = "windows")) {
+        assert!(
+            capabilities["runtime_download_url"].is_string(),
+            "the shipped platforms link to the pinned llama.cpp runtime"
+        );
+    }
     let sensevoice = items
         .iter()
         .find(|item| item["catalog_id"] == "sensevoice-small-int8")

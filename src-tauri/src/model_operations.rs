@@ -255,10 +255,11 @@ impl ModelOperations {
         }
     }
 
-    /// Attach the packaged resource directory so the admission probe can list
-    /// devices through the staged `llama-server`.
-    pub fn with_resources(mut self, resources: impl Into<PathBuf>) -> Self {
-        self.resources = Some(resources.into());
+    /// Attach the packaged resource directory when one exists. The installer no
+    /// longer bundles a runtime, so `None` is the normal release state and the
+    /// models root is the only place a user-placed runtime is found.
+    pub fn with_resources_opt(mut self, resources: Option<&Path>) -> Self {
+        self.resources = resources.map(Path::to_path_buf);
         self
     }
 
@@ -266,25 +267,12 @@ impl ModelOperations {
         &self.manager
     }
 
-    /// Whether this package ships a runnable `llama-server`. A dev tree without
-    /// `resources/runtime/llama/<backend>/llama-server` reports `false`, and the
-    /// row never offers a load that cannot start.
+    /// Whether a runnable `llama-server` is present. The installer no longer
+    /// bundles it; a user who downloads the runtime places it under the models
+    /// root, and a dev tree may still stage one under `resources/`. The row
+    /// never offers a load that cannot start.
     pub fn runtime_available(&self) -> bool {
-        let Some(resources) = self.resources.as_ref() else {
-            return false;
-        };
-        let executable = if cfg!(windows) {
-            "llama-server.exe"
-        } else {
-            "llama-server"
-        };
-        std::fs::read_dir(resources.join("runtime").join("llama"))
-            .map(|entries| {
-                entries
-                    .flatten()
-                    .any(|entry| entry.path().join(executable).is_file())
-            })
-            .unwrap_or(false)
+        staged_llama_server(self.resources.as_deref(), &self.manager.models_root()).is_some()
     }
 
     /// The measured hardware facts `models_download` hands to the catalog
@@ -300,7 +288,7 @@ impl ModelOperations {
         {
             return hardware.clone();
         }
-        let measured = probe_hardware(self.resources.as_deref());
+        let measured = probe_hardware(self.resources.as_deref(), &self.manager.models_root());
         let mut cached = self
             .hardware
             .lock()
@@ -310,42 +298,40 @@ impl ModelOperations {
     }
 }
 
-/// The staged `llama-server` under `runtime/llama/<backend>/`, if this package
-/// ships one. The shipped macOS and Windows packages each carry exactly one
-/// backend; a development tree may carry none.
-fn staged_llama_server(resources: &Path) -> Option<LlamaBinary> {
-    let root = resources.join("runtime").join("llama");
+/// The staged `llama-server` under `runtime/llama/<backend>/`, if one is
+/// present. The installer no longer bundles it, so a user-downloaded runtime
+/// under the models root is found too; a development tree may stage one under
+/// the packaged resources. Whichever appears first in sorted backend order wins.
+fn staged_llama_server(resources: Option<&Path>, models_root: &Path) -> Option<LlamaBinary> {
     let executable = if cfg!(windows) {
         "llama-server.exe"
     } else {
         "llama-server"
     };
-    let mut backends: Vec<PathBuf> = std::fs::read_dir(&root)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .collect();
-    backends.sort();
-    backends
-        .into_iter()
-        .map(|directory| directory.join(executable))
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(resources) = resources {
+        roots.push(resources.join("runtime").join("llama"));
+    }
+    roots.push(models_root.join("runtime").join("llama"));
+    roots
+        .iter()
+        .flat_map(|root| std::fs::read_dir(root).into_iter().flatten().flatten())
+        .map(|entry| entry.path().join(executable))
         .find(|candidate| candidate.is_file())
         .map(LlamaBinary::new)
 }
 
-/// Probe this host once for the admission gate. A package without a staged
-/// runtime still reports the measured host memory; the device rows then match
-/// nothing, which is the honest answer rather than an invented budget.
-fn probe_hardware(resources: Option<&Path>) -> HardwareRequest {
-    let binary = resources
-        .and_then(staged_llama_server)
-        .unwrap_or_else(|| {
-            LlamaBinary::new(if cfg!(windows) {
-                "llama-server-absent.exe"
-            } else {
-                "llama-server-absent"
-            })
-        });
+/// Probe this host once for the admission gate. A package without a runtime
+/// still reports the measured host memory; the device rows then match nothing,
+/// which is the honest answer rather than an invented budget.
+fn probe_hardware(resources: Option<&Path>, models_root: &Path) -> HardwareRequest {
+    let binary = staged_llama_server(resources, models_root).unwrap_or_else(|| {
+        LlamaBinary::new(if cfg!(windows) {
+            "llama-server-absent.exe"
+        } else {
+            "llama-server-absent"
+        })
+    });
     hardware_request(&transly_runtime::hardware::probe_system(
         &binary,
         &SystemProcessRunner,
@@ -452,18 +438,16 @@ pub fn build(models_root: &Path, resources: Option<&Path>) -> Option<ModelOperat
         }
     };
     let operations = ModelOperations::new(manager, Arc::new(FileGrants::new()));
-    let Some(resources) = resources else {
-        return Some(operations);
-    };
-    let operations = operations.with_resources(resources);
+    let operations = operations.with_resources_opt(resources);
     // Warm the admission probe off the command thread: the first download
     // click must not block on `llama-server --list-devices`.
     let cache = Arc::clone(&operations.hardware);
-    let resource_dir = resources.to_path_buf();
+    let resource_dir = resources.map(Path::to_path_buf);
+    let models_dir = models_root.to_path_buf();
     let _ = std::thread::Builder::new()
         .name("transly-hardware-probe".to_owned())
         .spawn(move || {
-            let measured = probe_hardware(Some(&resource_dir));
+            let measured = probe_hardware(resource_dir.as_deref(), &models_dir);
             let mut cached = cache.lock().unwrap_or_else(|poison| poison.into_inner());
             if cached.is_none() {
                 *cached = Some(measured);
@@ -536,6 +520,9 @@ pub fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Value, Api
         }
         "models_download" => call_db!(DownloadArgs, models_download),
         "models_open_download" => call!(CatalogArgs, models_open_download),
+        "models_open_runtime_download" => {
+            to_json(models_open_runtime_download().map_err(model_error_to_api)?)
+        }
         "models_pause" => call!(OperationArgs, models_pause),
         "models_resume" => call_db!(ResumeArgs, models_resume),
         "models_cancel" => call!(OperationArgs, models_cancel),
@@ -681,6 +668,7 @@ pub fn models_list(
         capabilities: ModelCapabilities {
             runtime: runtime.available,
             import: true,
+            runtime_download_url: runtime_download_url(),
         },
     })
 }
@@ -1005,6 +993,25 @@ pub struct ModelListResult {
 pub struct ModelCapabilities {
     pub runtime: bool,
     pub import: bool,
+    /// The pinned llama.cpp release for this platform. The installer no longer
+    /// bundles the runtime, so the model settings show this as a clickable
+    /// download link; `null` on a platform with no matching release asset.
+    pub runtime_download_url: Option<&'static str>,
+}
+
+/// The pinned llama.cpp release the app links to when the runtime is absent.
+/// Keep the tag in step with `LLAMA_CPP_TAG` in `.github/workflows/release.yml`
+/// and the asset names in `scripts/stage-llama-runtime.py`.
+fn runtime_download_url() -> Option<&'static str> {
+    if cfg!(target_os = "macos") && cfg!(target_arch = "aarch64") {
+        Some("https://github.com/ggml-org/llama.cpp/releases/download/b8360/llama-b8360-bin-macos-arm64.tar.gz")
+    } else if cfg!(target_os = "macos") {
+        Some("https://github.com/ggml-org/llama.cpp/releases/download/b8360/llama-b8360-bin-macos-x64.tar.gz")
+    } else if cfg!(windows) && cfg!(target_arch = "x86_64") {
+        Some("https://github.com/ggml-org/llama.cpp/releases/download/b8360/llama-b8360-bin-win-vulkan-x64.zip")
+    } else {
+        None
+    }
 }
 
 /// Whether `models_download` can fetch this entry at all.
@@ -1655,6 +1662,24 @@ pub fn models_open_download(
     })
 }
 
+/// `models_open_runtime_download`. Opens the pinned llama.cpp release for this
+/// platform in the user's browser. The installer no longer bundles the runtime,
+/// so this link is the only way the model settings can offer it; the URL is
+/// fixed here, never chosen by the WebView.
+pub fn models_open_runtime_download() -> Result<(), ModelError> {
+    let url = runtime_download_url().ok_or_else(|| ModelError::Io {
+        path: "runtime download".to_owned(),
+        source: std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no pinned llama.cpp release asset for this platform",
+        ),
+    })?;
+    crate::update::open_external(url).map_err(|source| ModelError::Io {
+        path: "open runtime download".to_owned(),
+        source,
+    })
+}
+
 /// `models_pause`. Keeps the partial and `resume.json`; nothing else pauses a
 /// download, so closing the settings surface cannot cancel one.
 pub fn models_pause(
@@ -1977,6 +2002,31 @@ mod tests {
     fn blocked(catalog_id: &str) -> Option<&'static str> {
         let catalog = Catalog::embedded().expect("catalog");
         download_blocked(catalog.require(catalog_id).expect("published entry"))
+    }
+
+    #[test]
+    fn a_runtime_under_the_models_root_is_found() {
+        // The installer no longer bundles llama-server (issue #121); a runtime
+        // the user places under the models root is the only one found.
+        let dir = tempfile::tempdir().expect("temp root");
+        let models_root = dir.path().join("models");
+        let backend = models_root.join("runtime").join("llama").join("metal");
+        std::fs::create_dir_all(&backend).expect("runtime dir");
+        let executable = if cfg!(windows) {
+            "llama-server.exe"
+        } else {
+            "llama-server"
+        };
+        std::fs::write(backend.join(executable), b"binary").expect("executable");
+        assert!(staged_llama_server(None, &models_root).is_some());
+        // A resource directory with no runtime falls through to the models root.
+        assert!(staged_llama_server(Some(dir.path()), &models_root).is_some());
+    }
+
+    #[test]
+    fn no_runtime_reports_none() {
+        let dir = tempfile::tempdir().expect("temp root");
+        assert!(staged_llama_server(None, dir.path()).is_none());
     }
 
     /// A model service over a fresh temp models root plus an empty store, so
