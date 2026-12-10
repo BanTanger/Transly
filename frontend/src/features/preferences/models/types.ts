@@ -96,6 +96,12 @@ export interface ModelCapabilities {
   readonly runtime: boolean;
   /** Native GGUF picker is delivered. */
   readonly import: boolean;
+  /**
+   * The pinned llama.cpp release for this platform. The installer no longer
+   * bundles the runtime, so the settings show this as a clickable download
+   * link; `null` on a platform with no matching release asset.
+   */
+  readonly runtime_download_url: string | null;
 }
 
 export interface ModelList {

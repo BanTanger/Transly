@@ -9,7 +9,7 @@
 | 模型入口 | 内置版本化清单，手动导入 GGUF；不做搜索、评分、第三方上架或市场 UI | 自用不需要远程目录和供应链扩展面 | `research/13-runtime.md` §6.1、§6.4；[推断] 产品取舍 |
 | 默认翻译 | GPU 8GB 档 Qwen3-8B Q4_K_M，16K ctx、q8_0 KV、Flash Attention、单 slot；CPU 默认 Qwen3-4B Q4_K_M | 兼顾许可证与资源预算 | `research/01-local-models.md` §三、§四、§五、§六；`research/13-runtime.md` §3.3、§3.4 |
 | Hunyuan | Hunyuan-MT-7B 为显式可选，不默认下载；确认许可后才准下载、导入、启用 | 自用不豁免地域和用途限制 | `research/01-local-models.md` §六 |
-| 模型与程序分发 | 权重不进安装包；清单、许可证和运行时随包。Python onedir、llama-server 与相邻库作为完整资源目录 | 模型体积大；拆散 onedir 会破坏运行时 | `research/13-runtime.md` §6.1；`research/14-packaging.md` §1、§2 |
+| 模型与程序分发 | 权重和 llama.cpp 运行时不进安装包；清单、许可证随包。Python onedir 作为完整资源目录。用户在「设置 → 模型与运行」点固定链接下载 `llama-server` 与相邻库，放到模型根 `runtime/llama/<backend>/` 后启用本地翻译 | 权重和运行时体积大；移出安装包后每次更新只付一次安装包体（issue #121） | `research/13-runtime.md` §6.1；`research/14-packaging.md` §1、§2；issue #121 |
 | 后端 | macOS Metal 优先；Windows 内置 Vulkan 与 CPU，可选下载 CUDA 或 ROCm；探测用将要启动的二进制 | 不把驱动存在误判为后端可用 | `research/13-runtime.md` §3.1、§3.2 |
 | 生命周期 | 一模型一进程，LLM 同时最多一个；GPU 重任务单租约；900 秒空闲后退出模型进程 | 进程退出确定释放权重、KV 和分配器 | `research/13-runtime.md` §2.2、§4.3、§7.3 |
 | 故障恢复 | 普通崩溃五分钟最多自动重启两次；OOM 按固定链降级；缺目录权重由 Job 按该目录 id 自动安装后重试，不转云端、不偷换模型；不重放已开始的流 | 防止重启风暴和重复结果 | `research/13-runtime.md` §5、§8；[推断] 精确预算 |
@@ -49,7 +49,7 @@ appLocalDataDir(com.transly.app)/
 
 resource_dir()/catalog/models.json       # 随应用只读、无远程热更新
 resource_dir()/catalog/licenses/
-resource_dir()/runtime/llama/<backend>/  # llama-server 和相邻库完整目录
+resource_dir()/runtime/llama/<backend>/  # 开发树可暂存；release 安装包不随包
 resource_dir()/runtime/whisper/<backend>/
 resource_dir()/sidecar/transly-engine/   # PyInstaller onedir
 ```

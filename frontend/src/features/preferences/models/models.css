@@ -153,6 +153,18 @@
   gap: var(--space-2);
 }
 
+/* The installer ships no llama.cpp runtime (issue 121); this banner links to
+   the pinned release instead of a dead end. A dashed border marks it as advice,
+   not the section-wide failure `.models-remedy` reports. */
+.models-runtime {
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-control);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
 .models-remedy-title {
   margin: 0;
   font-size: var(--text-body);

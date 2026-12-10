@@ -110,7 +110,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 120
     env:
-      LLAMA_CPP_TAG: b8360
       TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
@@ -160,26 +159,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path $bin | Out-Null
           Copy-Item (Join-Path $expanded "cargo-tauri.exe") (Join-Path $bin "cargo-tauri.exe") -Force
           & (Join-Path $bin "cargo-tauri.exe") --version
-
-      - name: Stage the Windows llama.cpp runtime
-        shell: pwsh
-        run: |
-          $tag = $env:LLAMA_CPP_TAG
-          $archive = Join-Path $env:RUNNER_TEMP "llama.zip"
-          $expanded = Join-Path $env:RUNNER_TEMP "llama"
-          $url = "https://github.com/ggml-org/llama.cpp/releases/download/$tag/llama-$tag-bin-win-vulkan-x64.zip"
-          Invoke-WebRequest -Uri $url -OutFile $archive
-          if (Test-Path $expanded) { Remove-Item -Recurse -Force $expanded }
-          Expand-Archive -Path $archive -DestinationPath $expanded -Force
-          $runtime = "staging/llama/vulkan"
-          # Only llama-server and its DLL closure ship; the archive's other
-          # llama-*.exe tools are 75 MB no code path spawns.
-          python scripts/stage-llama-runtime.py --source $expanded --destination $runtime --max-bytes 100663296
-          # The Windows archive carries no licence, so the notice is fetched.
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/ggml-org/llama.cpp/$tag/LICENSE" -OutFile (Join-Path $runtime "LICENSE")
-          if (-not (Test-Path (Join-Path $runtime "llama-server.exe"))) {
-            throw "llama-server.exe was not staged"
-          }
 
       - name: Verify the embedded catalog on this checkout
         # The catalog templates are hashed at compile time. A Windows checkout
@@ -231,7 +210,6 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 120
     env:
-      LLAMA_CPP_TAG: b8360
       TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
@@ -279,24 +257,6 @@ jobs:
           cp "$RUNNER_TEMP/cargo-tauri/cargo-tauri" "$HOME/.cargo/bin/cargo-tauri"
           chmod +x "$HOME/.cargo/bin/cargo-tauri"
           cargo tauri --version
-
-      - name: Stage the macOS llama.cpp runtime
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/llama.tar.gz"
-          curl -fsSL -o "$archive" "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_CPP_TAG/llama-$LLAMA_CPP_TAG-bin-macos-arm64.tar.gz"
-          rm -rf "$RUNNER_TEMP/llama-$LLAMA_CPP_TAG"
-          tar xzf "$archive" -C "$RUNNER_TEMP"
-          # Only llama-server and its shared-library closure ship. The rest of the
-          # archive is llama.cpp's own CLI tools: 30 MB compressed that every
-          # update would download and nothing ever spawns.
-          python scripts/stage-llama-runtime.py \
-            --source "$RUNNER_TEMP/llama-$LLAMA_CPP_TAG" \
-            --destination staging/llama/metal \
-            --max-bytes 33554432
-          test -x staging/llama/metal/llama-server
-          test -f staging/llama/metal/LICENSE
 
       - name: Build the macOS release package
         shell: bash

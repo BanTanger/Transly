@@ -68,6 +68,7 @@ export const REGISTERED_COMMANDS = [
   "models_load",
   "models_migrate_root",
   "models_open_download",
+  "models_open_runtime_download",
   "models_pause",
   "models_remove",
   "models_remove_plan",

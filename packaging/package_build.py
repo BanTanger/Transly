@@ -503,8 +503,16 @@ def stage_runtime(
     *,
     backend: str,
     llama_source: Path | None,
-) -> RuntimeInfo:
-    """Stage runtime/llama/<backend> and return its provenance."""
+    bundle_runtime: bool = True,
+) -> RuntimeInfo | None:
+    """Stage runtime/llama/<backend> and return its provenance.
+
+    A release package no longer bundles `llama-server`: the app shows a download
+    link instead (issue #121), so `bundle_runtime=False` returns `None` and the
+    installer stays small. The smoke profile keeps a local runtime for testing.
+    """
+    if not bundle_runtime:
+        return None
     if llama_source is not None and not llama_source.is_dir():
         raise PrerequisiteError(f"--llama-source {llama_source} is not a directory")
     staging = llama_source or (root / "staging" / "llama")
@@ -627,7 +635,7 @@ def manifest(
     profile: str,
     target_platform: str,
     arch: str,
-    runtime: RuntimeInfo,
+    runtime: RuntimeInfo | None,
     resources: Path,
 ) -> dict:
     schema = data_schema_version(root)
@@ -651,7 +659,7 @@ def manifest(
     protocol = protocol_version(root)
     schema_floor = MINIMUM_OS_SCHEMA[target_platform]
     binary_floor = maximum_macho_minimum_os(resources)
-    measured = runtime.minimum_os
+    measured = runtime.minimum_os if runtime is not None else schema_floor
     if binary_floor and macho.version_tuple(binary_floor) > macho.version_tuple(measured):
         measured = binary_floor
     if macho.version_tuple(measured) < macho.version_tuple(schema_floor):
@@ -673,13 +681,20 @@ def manifest(
         "readable_schema_min": schema,
         "readable_schema_max": schema,
         "engine_version": engine,
-        "llama_build": runtime.llama_build,
-        "backend_names": list(runtime.backend_names),
-        "runtime_provenance": {
-            "source": runtime.source,
-            "compatible_with_target_floor": runtime.compatible_with_floor,
-            "notices": list(runtime.notices),
-        },
+        # A release package ships no llama.cpp runtime (issue #121); the app
+        # links to the pinned release instead, so these three fields are null
+        # for that profile.
+        "llama_build": runtime.llama_build if runtime is not None else None,
+        "backend_names": list(runtime.backend_names) if runtime is not None else [],
+        "runtime_provenance": (
+            {
+                "source": runtime.source,
+                "compatible_with_target_floor": runtime.compatible_with_floor,
+                "notices": list(runtime.notices),
+            }
+            if runtime is not None
+            else None
+        ),
     }
 
 

@@ -68,6 +68,8 @@ interface SectionState {
   licenseFor: string | null;
   /** The row whose pinned URL could not be handed to the browser. */
   openFailureFor: string | null;
+  /** The pinned llama.cpp runtime URL could not be handed to the browser. */
+  runtimeDownloadFailure: boolean;
   busy: string | null;
 }
 
@@ -87,10 +89,11 @@ export function mountModelsSection(
   let disposed = false;
   let state: SectionState = {
     entries: [],
-    capabilities: { runtime: false, import: false },
+    capabilities: { runtime: false, import: false, runtime_download_url: null },
     failure: null,
     licenseFor: null,
     openFailureFor: null,
+    runtimeDownloadFailure: false,
     busy: null,
   };
 
@@ -250,6 +253,54 @@ export function mountModelsSection(
         render();
       }
     })();
+  }
+
+  /** The installer no longer bundles `llama-server`. When the runtime is absent
+   * the settings must still point at the pinned release instead of a dead end;
+   * the user downloads it and places it under the models root. */
+  function runtimeBanner(): HTMLElement | null {
+    const url = state.capabilities.runtime_download_url;
+    if (state.capabilities.runtime || url === null) return null;
+    const block = element("div", "models-runtime");
+    block.dataset["testid"] = "model-runtime-download";
+    block.setAttribute("role", "note");
+    block.append(
+      element("p", "models-remedy-title", "本地推理组件未随安装包提供"),
+      element(
+        "p",
+        "models-remedy-detail",
+        "安装包不再内置 llama-server。下载后解压，把 llama-server 及其库放到模型的 runtime/llama 目录，本地翻译即可使用。",
+      ),
+    );
+    const actions = element("div", "models-remedy-actions");
+    const open = element("button", "models-action", "打开下载地址");
+    open.type = "button";
+    open.dataset["action"] = "open_runtime_download";
+    open.dataset["url"] = url;
+    open.addEventListener("click", () => {
+      void (async () => {
+        try {
+          await client.openRuntimeDownload();
+          if (state.runtimeDownloadFailure) {
+            state = { ...state, runtimeDownloadFailure: false };
+            render();
+          }
+        } catch {
+          if (disposed) return;
+          state = { ...state, runtimeDownloadFailure: true };
+          render();
+        }
+      })();
+    });
+    actions.append(open);
+    block.append(actions);
+    if (state.runtimeDownloadFailure) {
+      block.append(
+        element("p", "models-blocked", "无法自动打开浏览器，请手动复制下面的地址。"),
+        element("code", "models-download-url", url),
+      );
+    }
+    return block;
   }
 
   /** `catalogId` is `null` for a failure that belongs to the section: there is
@@ -550,6 +601,8 @@ export function mountModelsSection(
       block.dataset["scope"] = "section";
       body.append(block);
     }
+    const runtime = runtimeBanner();
+    if (runtime !== null) body.append(runtime);
     if (state.entries.length === 0) {
       if (sectionFailure === null) body.append(remedyBlock(EMPTY_LIST, null));
       syncPolling();

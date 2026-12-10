@@ -67,7 +67,7 @@ function entry(overrides: Partial<ModelEntry> = {}): ModelEntry {
 }
 
 function list(items: readonly ModelEntry[]): ModelList {
-  return { items, capabilities: { runtime: false, import: false } };
+  return { items, capabilities: { runtime: false, import: false, runtime_download_url: null } };
 }
 
 function fakeClient(overrides: Partial<ModelsClient> = {}): ModelsClient {
@@ -122,6 +122,7 @@ function fakeClient(overrides: Partial<ModelsClient> = {}): ModelsClient {
     })),
     acceptLicense: vi.fn(async () => {}),
     openDownload: vi.fn(async () => {}),
+    openRuntimeDownload: vi.fn(async () => {}),
     remove: vi.fn(async () => {}),
     load: vi.fn(async () => ({ asset_id: "asset-1", profile_id: "profile-1", state: "ready" })),
     unload: vi.fn(async () => ({ asset_id: "asset-1", profile_id: null, state: "stopped" })),
@@ -472,6 +473,27 @@ describe("model section", () => {
     expect(row.textContent).toContain(url);
     row.querySelector<HTMLButtonElement>('[data-action="open_download"]')!.click();
     await vi.waitFor(() => expect(client.openDownload).toHaveBeenCalledWith("qwen3-8b-q4_k_m"));
+    unmount();
+  });
+
+  it("offers the pinned runtime download when the installer ships no llama-server", async () => {
+    const url =
+      "https://github.com/ggml-org/llama.cpp/releases/download/b8360/llama-b8360-bin-macos-arm64.tar.gz";
+    const client = fakeClient({
+      list: vi.fn(async () => ({
+        items: [entry()],
+        capabilities: { runtime: false, import: false, runtime_download_url: url },
+      })),
+    });
+    const { container, unmount } = mount(client);
+    await settled(container);
+
+    const banner = container.querySelector<HTMLElement>(
+      '[data-testid="model-runtime-download"]',
+    )!;
+    expect(banner.textContent).toContain("本地推理组件未随安装包提供");
+    banner.querySelector<HTMLButtonElement>('[data-action="open_runtime_download"]')!.click();
+    await vi.waitFor(() => expect(client.openRuntimeDownload).toHaveBeenCalledTimes(1));
     unmount();
   });
 

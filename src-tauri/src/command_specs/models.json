@@ -27,6 +27,10 @@
       "args": "transly_app::model_operations::CatalogArgs"
     },
     {
+      "name": "models_open_runtime_download",
+      "implementation": "transly_app::model_operations::models_open_runtime_download"
+    },
+    {
       "name": "models_pause",
       "implementation": "transly_app::model_operations::models_pause",
       "args": "transly_app::model_operations::OperationArgs",

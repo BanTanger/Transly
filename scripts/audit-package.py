@@ -209,8 +209,10 @@ def dylib_rpaths(path: Path) -> list[str]:
 
 def check_runtime(resources: Path, manifest: dict, report: Report) -> None:
     root = resources / "runtime" / "llama"
-    if not root.is_dir():
-        report.fail("runtime/llama is missing from the package")
+    if not root.is_dir() or not any(path.is_dir() for path in root.iterdir()):
+        # A release package ships no llama.cpp runtime (issue #121); the app
+        # links to the pinned release instead, so there is nothing to verify.
+        # The smoke profile still stages one and is checked below.
         return
     announced = manifest.get("backend_names")
     if not isinstance(announced, list) or not announced:
