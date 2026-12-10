@@ -335,6 +335,13 @@ function icon(name: IconName, size = 16): SVGSVGElement {
   return host.firstElementChild as SVGSVGElement;
 }
 
+/** Provider failures the launcher fixes with a settings visit, not a stage retry. */
+const PROVIDER_CONFIG_KEYS: ReadonlySet<string> = new Set([
+  "error.provider_disabled",
+  "error.provider_missing_secret",
+  "error.cloud_credential_rejected",
+]);
+
 function errorLabel(error: JobError): string {
   return messageText(error.message_key, error.code);
 }
@@ -1778,6 +1785,21 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobLogsMeta.removeAttribute("title");
   }
 
+  /** The two settings fixes for a provider configuration failure. */
+  function providerActionButtons(): DocumentFragment {
+    const fragment = document.createDocumentFragment();
+    const openSettings = element("button", "launcher-primary", "打开设置");
+    openSettings.type = "button";
+    openSettings.dataset["action"] = "open_settings";
+    openSettings.setAttribute("data-testid", "job-error-open-settings");
+    const openModels = element("button", "launcher-ghost", "安装本地模型");
+    openModels.type = "button";
+    openModels.dataset["action"] = "open_models";
+    openModels.setAttribute("data-testid", "job-error-open-models");
+    fragment.append(openSettings, openModels);
+    return fragment;
+  }
+
   function renderJobErrorDetail(projection: JobProjection): void {
     jobErrorDetail.replaceChildren();
     const error = projection.error;
@@ -1790,6 +1812,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     // A missing dependency is a deterministic install problem: only an install
     // fixes it, so the detail offers the install path and no stage retry.
     const deterministic = error.code === "DEPENDENCY_MISSING";
+    // A provider configuration failure is fixed in settings, not by a stage
+    // retry that would fail the same way.
+    const providerConfig = PROVIDER_CONFIG_KEYS.has(error.message_key);
     const meta = element("dl", "launcher-job-error-meta");
     const rows: Array<[string, string]> = [
       ["失败阶段", STAGE_LABELS[error.stage] ?? error.stage],
@@ -1813,13 +1838,17 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
           : reimportHint
         : deterministic
           ? dependencyHint(component ?? "")
-          : "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
+          : providerConfig
+            ? "请打开设置开启云端或选择可用的翻译服务，然后重新发起任务。"
+            : "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
     );
     const actions = element("div", "launcher-job-error-actions");
     const close = element("button", "launcher-ghost", "收起");
     close.type = "button";
     close.dataset["action"] = "close";
-    if (reimport) {
+    if (providerConfig) {
+      actions.append(providerActionButtons());
+    } else if (reimport) {
       const reimportButton = element("button", "launcher-primary", "重新导入");
       reimportButton.type = "button";
       reimportButton.dataset["action"] = "reimport";
@@ -2065,6 +2094,21 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobBar.hidden = true;
     jobError.hidden = false;
     jobError.textContent = `失败：${message}`;
+    // A Job rejected at creation (no persisted row) still needs the settings
+    // repair: the same two actions the persisted failure card offers.
+    if (error instanceof IpcCallError && PROVIDER_CONFIG_KEYS.has(error.messageKey)) {
+      jobErrorDetail.replaceChildren();
+      const actions = element("div", "launcher-job-error-actions");
+      actions.append(providerActionButtons());
+      jobErrorDetail.append(actions);
+      jobErrorOpen = true;
+      jobErrorDetail.hidden = false;
+      jobError.textContent = `失败：${message} · 查看操作`;
+      jobError.setAttribute("aria-expanded", "true");
+    } else {
+      jobErrorOpen = false;
+      jobErrorDetail.hidden = true;
+    }
     cancelButton.hidden = true;
     center = "job";
     view = "workspace";
@@ -2932,6 +2976,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         onNewTask();
       }
     } else if (action === "open_models") {
+      void context.openPreferences();
+    } else if (action === "open_settings") {
       void context.openPreferences();
     } else if (action === "logs") {
       toggleJobLogs();
