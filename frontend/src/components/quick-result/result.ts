@@ -48,6 +48,8 @@ export interface QuickSurfaceProgress {
 
 export interface QuickSurfaceView {
   readonly phase: QuickSurfacePhase;
+  /** `本地模型 · …` / `云端服务 · …`; empty when no engine can be named. */
+  readonly engine: string;
   readonly originalText: string | null;
   readonly translationText: string | null;
   readonly imageUrl: string | null;
@@ -224,6 +226,20 @@ export function mountQuickResult(options: {
   progressElapsed.setAttribute("role", "timer");
   progressLine.append(progressSummary, progressElapsed);
 
+  const progressBar = document.createElement("div");
+  progressBar.className = "quick-result-bar";
+  progressBar.setAttribute("data-testid", "quick-result-bar");
+  progressBar.setAttribute("role", "progressbar");
+  progressBar.setAttribute("aria-valuemin", "0");
+  const progressFill = document.createElement("span");
+  progressBar.append(progressFill);
+  progressBar.hidden = true;
+
+  const engineLabel = document.createElement("p");
+  engineLabel.className = "quick-result-engine";
+  engineLabel.setAttribute("data-testid", "quick-result-engine");
+  engineLabel.hidden = true;
+
   const errorBlock = document.createElement("section");
   errorBlock.className = "quick-result-error";
   errorBlock.setAttribute("data-testid", "quick-result-error");
@@ -308,6 +324,8 @@ export function mountQuickResult(options: {
   surface.append(
     header,
     progressLine,
+    progressBar,
+    engineLabel,
     errorBlock,
     cancelledNote,
     image,
@@ -361,6 +379,41 @@ export function mountQuickResult(options: {
     progressLine.hidden =
       summaryText === "" && (clock === null || elapsedLabel(clock, Date.now()) === "");
     paintElapsed();
+
+    engineLabel.textContent = view.engine;
+    engineLabel.hidden = view.engine === "";
+
+    // The bar answers "is it moving?" even before a stage knows its total.
+    const total = view.progress?.total ?? null;
+    const waiting =
+      view.progress !== null &&
+      (view.phase === "idle" ||
+        view.phase === "reading" ||
+        view.phase === "needs_input" ||
+        view.phase === "running");
+    if (!waiting) {
+      progressBar.hidden = true;
+      progressBar.removeAttribute("data-indeterminate");
+      progressBar.removeAttribute("aria-valuenow");
+      progressBar.removeAttribute("aria-valuemax");
+      progressBar.removeAttribute("aria-valuetext");
+      progressFill.style.transform = "scaleX(0)";
+    } else if (total !== null && total > 0) {
+      const ratio = Math.min(1, Math.max(0, (view.progress?.completed ?? 0) / total));
+      progressBar.hidden = false;
+      progressBar.removeAttribute("data-indeterminate");
+      progressFill.style.transform = `scaleX(${ratio})`;
+      progressBar.setAttribute("aria-valuenow", String(view.progress?.completed ?? 0));
+      progressBar.setAttribute("aria-valuemax", String(total));
+      progressBar.setAttribute("aria-valuetext", `${Math.round(ratio * 100)}%`);
+    } else {
+      progressBar.hidden = false;
+      progressBar.setAttribute("data-indeterminate", "true");
+      progressBar.removeAttribute("aria-valuenow");
+      progressBar.removeAttribute("aria-valuemax");
+      progressBar.setAttribute("aria-valuetext", "正在执行，进度未知");
+      progressFill.style.transform = "scaleX(0)";
+    }
 
     const remedy = remedyFor(view.error);
     errorBlock.hidden = view.error === null;

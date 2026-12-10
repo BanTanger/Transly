@@ -171,6 +171,7 @@ pub fn job_summary(connection: &Connection, job_id: &Id) -> Result<JobSummary, S
     let summary = JobSummary {
         id: job.id.clone(),
         document_id: job.document_id.clone(),
+        provider_profile_id: job.provider_profile_id.clone(),
         pipeline: job.pipeline,
         state: job.state,
         stage: job.stage,

@@ -3062,6 +3062,17 @@ export const contractsSchema: AnySchemaObject =   {
           "progress": {
             "$ref": "#/$defs/Progress"
           },
+          "provider_profile_id": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Id"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The provider profile this Job pinned at creation. The launcher names the exact engine (local model or cloud service) from it; `null` only for a Job that resolves no provider (for example a render-only PDF pass)."
+          },
           "stage": {
             "$ref": "#/$defs/Stage"
           },
@@ -3087,6 +3098,7 @@ export const contractsSchema: AnySchemaObject =   {
           "id",
           "pipeline",
           "progress",
+          "provider_profile_id",
           "stage",
           "state",
           "updated_at",

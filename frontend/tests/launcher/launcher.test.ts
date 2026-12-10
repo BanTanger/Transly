@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mountLauncher, type LauncherMountContext } from "../../src/features/launcher/mount";
 import { launcherOverlays, type OverlaySpec } from "../../src/app/launcher-overlays";
 import type { MountContext, Unmount } from "../../src/app/mount-contract";
-import type { JobError, JobSummary, Settings, Theme } from "../../src/generated/types";
+import type { JobError, JobSummary, ProviderProfile, Settings, Theme } from "../../src/generated/types";
 import type { SettingsClient } from "../../src/ipc/settings-client";
 import type { ProviderClient } from "../../src/ipc/provider-client";
 import { createGlossaryClient } from "../../src/ipc/glossary-client";
@@ -11,7 +11,7 @@ import { createHistoryClient } from "../../src/ipc/history-client";
 import { createIpc } from "../../src/ipc/adapter";
 import { createSourceClient } from "../../src/ipc/source-client";
 import type { UpdateClient } from "../../src/ipc/update-client";
-import type { DiagnosticsClient, LogEntry, LogPage } from "../../src/ipc/diagnostics-client";
+import type { DiagnosticsClient, LogEntry, LogFilter, LogPage } from "../../src/ipc/diagnostics-client";
 import type { ActivityLog } from "../../src/app/activity";
 import { IpcCallError, ok } from "../../src/ipc/envelope";
 import { FakeTransport, settle } from "../ipc/fake-transport";
@@ -36,11 +36,12 @@ function context(
   openPreferences?: () => Promise<void>,
   diagnostics?: DiagnosticsClient,
   activity?: ActivityLog,
+  providers?: ProviderClient,
 ): LauncherMountContext {
   const unused = async (): Promise<never> => {
     throw new Error("unused");
   };
-  const providers: ProviderClient = {
+  const providerClient: ProviderClient = providers ?? {
     list: unused,
     get: unused,
     upsert: unused,
@@ -52,7 +53,7 @@ function context(
     root,
     ipc,
     settings,
-    providers,
+    providers: providerClient,
     openPreferences: openPreferences ?? (async () => {}),
     windowLabel: "launcher",
     title: "Transly",
@@ -79,6 +80,7 @@ function mount(
     readonly openPreferences?: () => Promise<void>;
     readonly diagnostics?: DiagnosticsClient;
     readonly activity?: ActivityLog;
+    readonly providers?: ProviderClient;
   } = {},
 ): Harness {
   const transport = new FakeTransport();
@@ -102,6 +104,7 @@ function mount(
       options.openPreferences,
       options.diagnostics,
       options.activity,
+      options.providers,
     ),
   );
   return { transport, root, unmount };
@@ -640,6 +643,104 @@ describe("launcher surface", () => {
       .poll(() => query<HTMLElement>(root, '[data-testid="job-progress"]').textContent)
       .toBe("1/1200 段");
     expect(query<HTMLElement>(root, '[data-testid="job-step"]').textContent).toBe("第 5/8 步");
+    unmount();
+  });
+
+  it("names the local engine and keeps an indeterminate bar before the total is known", async () => {
+    const profile = {
+      id: "019ba100-0000-7000-8000-0000000000aa",
+      kind: "local",
+      models: { fast: null, structured: null, translate: "qwen3-4b-q4_k_m", vision: null },
+      name: "本地翻译 · qwen3-4b-q4_k_m",
+    } as unknown as ProviderProfile;
+    const unused = async (): Promise<never> => {
+      throw new Error("unused");
+    };
+    const providers: ProviderClient = {
+      list: async () => ({ items: [profile], default_profile_id: profile.id }),
+      get: unused,
+      upsert: unused,
+      setSecret: unused,
+      clearSecret: unused,
+      test: unused,
+    };
+    const { transport, root, unmount } = mount(
+      (t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+        t.on("create_text_job", () =>
+          ok(
+            makeJobSummary({
+              id: JOB_ID,
+              state: "running",
+              document_id: DOCUMENT_ID,
+              progress: { completed: 0, total: null, unit: "segment" },
+              provider_profile_id: profile.id,
+            }),
+          ),
+        );
+        scriptReadHandlers(t);
+      },
+      { providers },
+    );
+
+    query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "こんにちは";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    await expect
+      .poll(() => query<HTMLElement>(root, '[data-testid="job-engine"]').textContent)
+      .toBe("本地模型 · qwen3-4b-q4_k_m");
+
+    const bar = query<HTMLElement>(root, '[data-testid="job-card"] .launcher-job-bar');
+    expect(bar.hidden).toBe(false);
+    expect(bar.getAttribute("data-indeterminate")).toBe("true");
+    expect(bar.getAttribute("aria-valuetext")).toBe("正在执行，进度未知");
+
+    transport.latestChannel.emit(
+      makeJobEvent({ event_seq: 11, progress: { completed: 2, total: 8, unit: "segment" } }),
+    );
+    await expect.poll(() => bar.getAttribute("data-indeterminate")).toBeNull();
+    expect(bar.getAttribute("aria-valuenow")).toBe("2");
+    unmount();
+  });
+
+  it("opens the stage log while the job runs and refreshes it on a stage change", async () => {
+    const read = vi.fn(async (_filter: LogFilter) => ({
+      entries: [
+        {
+          component: "jobs",
+          code: "stage_started",
+          level: "info",
+          stage: "translate",
+          timestamp: 1_765_000_000,
+        },
+      ],
+      truncated: false,
+      log_dir: "/tmp/logs",
+    }));
+    const diagnostics: DiagnosticsClient = { read, reveal: async () => {} };
+    const { transport, root, unmount } = mount(
+      (t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+        t.on("create_text_job", () =>
+          ok(makeJobSummary({ id: JOB_ID, state: "running", document_id: DOCUMENT_ID })),
+        );
+        scriptReadHandlers(t);
+      },
+      { diagnostics },
+    );
+
+    query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "こんにちは";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    const logs = query<HTMLElement>(root, '[data-testid="job-logs"]');
+    await expect.poll(() => read.mock.calls.length).toBe(1);
+    expect(logs.hidden).toBe(false);
+    expect(read.mock.calls[0]?.[0]).toMatchObject({ jobId: JOB_ID, limit: 200 });
+    expect(query<HTMLElement>(root, '[data-testid="job-logs-list"]').textContent).toContain(
+      "stage_started",
+    );
+
+    transport.latestChannel.emit(makeJobEvent({ event_seq: 11, stage: "export" }));
+    await expect.poll(() => read.mock.calls.length).toBe(2);
+    expect(read.mock.calls[1]?.[0]).toMatchObject({ jobId: JOB_ID });
     unmount();
   });
 
@@ -1443,7 +1544,7 @@ describe("failed job log viewer", () => {
 
     const toggle = detail.querySelector<HTMLButtonElement>('[data-testid="job-error-logs"]');
     expect(toggle).not.toBeNull();
-    toggle?.click();
+    // The running/failed Job opens its own log pane; the detail button collapses it.
     await expect.poll(() => read.mock.calls.length).toBe(1);
     expect(read).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1482,9 +1583,8 @@ describe("failed job log viewer", () => {
         ]),
       reveal,
     };
-    const { root, detail, unmount } = await mountFailedJobDetail(jobError({}), { diagnostics });
+    const { root, unmount } = await mountFailedJobDetail(jobError({}), { diagnostics });
 
-    detail.querySelector<HTMLButtonElement>('[data-testid="job-error-logs"]')?.click();
     const panel = query<HTMLElement>(root, '[data-testid="job-logs"]');
     await expect.poll(() => panel.querySelectorAll(".launcher-log-row").length).toBe(1);
 
@@ -1505,9 +1605,8 @@ describe("failed job log viewer", () => {
       read: async () => logPage([], false, ""),
       reveal: async () => {},
     };
-    const { root, detail, unmount } = await mountFailedJobDetail(jobError({}), { diagnostics });
+    const { root, unmount } = await mountFailedJobDetail(jobError({}), { diagnostics });
 
-    detail.querySelector<HTMLButtonElement>('[data-testid="job-error-logs"]')?.click();
     const empty = query<HTMLElement>(root, '[data-testid="job-logs-empty"]');
     await expect.poll(() => empty.textContent).toContain("日志目录还没有创建");
 

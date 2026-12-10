@@ -12,6 +12,7 @@ const CREATED_AT = "2026-12-04T00:00:00.000Z";
 function emptyView(patch: Partial<QuickSurfaceView> = {}): QuickSurfaceView {
   return {
     phase: "running",
+    engine: "云端服务 · DeepSeek",
     originalText: "今日は晴れです。",
     translationText: null,
     imageUrl: null,
@@ -69,6 +70,35 @@ describe("quick-result component", () => {
     expect(query<HTMLElement>('[data-testid="quick-result-original"]').hidden).toBe(false);
     expect(query<HTMLElement>('[data-testid="quick-result-cancel"]').hidden).toBe(false);
     expect(query<HTMLElement>('[data-testid="quick-result-translation"]').hidden).toBe(true);
+    expect(query<HTMLElement>('[data-testid="quick-result-engine"]').textContent).toBe(
+      "云端服务 · DeepSeek",
+    );
+    const bar = query<HTMLElement>('[data-testid="quick-result-bar"]');
+    expect(bar.hidden).toBe(false);
+    expect(bar.getAttribute("data-indeterminate")).toBeNull();
+    expect(bar.getAttribute("aria-valuenow")).toBe("2");
+  });
+
+  it("keeps the bar visible and indeterminate when the total is unknown", () => {
+    const { handle, query } = harness();
+    const running = emptyView().progress;
+    if (running === null) throw new Error("fixture progress is missing");
+    handle.update(emptyView({ progress: { ...running, completed: 3, total: null } }));
+    const bar = query<HTMLElement>('[data-testid="quick-result-bar"]');
+    expect(bar.hidden).toBe(false);
+    expect(bar.getAttribute("data-indeterminate")).toBe("true");
+    expect(bar.getAttribute("aria-valuetext")).toBe("正在执行，进度未知");
+
+    handle.update(
+      emptyView({ phase: "succeeded", translationText: "好", canCancel: false }),
+    );
+    expect(bar.hidden).toBe(true);
+  });
+
+  it("hides the engine line when no engine can be named", () => {
+    const { handle, query } = harness();
+    handle.update(emptyView({ engine: "" }));
+    expect(query<HTMLElement>('[data-testid="quick-result-engine"]').hidden).toBe(true);
   });
 
   it("shows the rendered translation and hides cancel once succeeded", () => {

@@ -1099,6 +1099,16 @@
   font-variant-numeric: tabular-nums;
 }
 
+.launcher-job-engine {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-small);
+}
+
+.launcher-job-logs-toggle {
+  align-self: flex-start;
+}
+
 .launcher-job [data-testid="job-progress"] {
   margin-left: auto;
   font-variant-numeric: tabular-nums;
@@ -1126,6 +1136,29 @@
   transform: scaleX(0);
   transform-origin: left center;
   transition: transform var(--dur-enter) var(--ease-out);
+}
+
+.launcher-job-bar[data-indeterminate="true"] > span {
+  width: 35%;
+  transform: none;
+  animation: launcher-job-indeterminate 1.2s var(--ease-out) infinite;
+}
+
+@keyframes launcher-job-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .launcher-job-bar[data-indeterminate="true"] > span {
+    width: 100%;
+    animation: none;
+    opacity: 0.45;
+  }
 }
 
 .launcher-job [data-testid="job-cancel"] {

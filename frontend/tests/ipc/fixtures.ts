@@ -47,6 +47,7 @@ export function makeJobSummary(patch: Partial<JobSummary> = {}): JobSummary {
     id: JOB_ID,
     pipeline: "subtitle",
     progress: { completed: 0, total: 1200, unit: "segment" },
+    provider_profile_id: null,
     stage: "translate",
     state: "running",
     updated_at: CREATED_AT,

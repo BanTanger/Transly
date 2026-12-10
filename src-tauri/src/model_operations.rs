@@ -639,11 +639,21 @@ pub fn models_list(
     let mut items = Vec::new();
     for manifest in operations.manager().catalog().manifests() {
         let installed_bytes = installed.get(&manifest.id).copied().unwrap_or(0);
+        let asset_id = asset_by_catalog.get(&manifest.id).cloned();
+        // A row whose runtime this build does not ship has no executable path,
+        // so offering its weights would only install something that can never
+        // run. An already installed copy stays visible so the user can remove
+        // it and reclaim the space.
+        if download_blocked(manifest) == Some("runtime_missing")
+            && asset_id.is_none()
+            && installed_bytes == 0
+        {
+            continue;
+        }
         let install = operations_by_catalog
             .get(&manifest.id)
             .map(project_install)
             .or_else(|| (installed_bytes > 0).then(project_installed_snapshot));
-        let asset_id = asset_by_catalog.get(&manifest.id).cloned();
         items.push(ModelEntryProjection {
             catalog_id: manifest.id.clone(),
             asset_id: asset_id.as_ref().map(|id| id.as_str().to_owned()),
@@ -2139,5 +2149,34 @@ mod tests {
         assert_eq!(blocked("qwen3-4b-q4_k_m"), None);
         // The local origin reason still wins over the runtime check.
         assert_eq!(blocked("lama-onnx"), Some("offline_package"));
+    }
+
+    #[test]
+    fn the_model_list_omits_rows_this_build_cannot_run() {
+        let (_dir, operations, db) = operations_and_db();
+        let list = models_list(
+            &operations,
+            &db,
+            RuntimeView {
+                available: false,
+                local_asset: None,
+                loaded_asset: None,
+            },
+        )
+        .expect("list");
+        let ids: Vec<&str> = list
+            .items
+            .iter()
+            .map(|item| item.catalog_id.as_str())
+            .collect();
+        // No executable runtime means no row: the weights would be dead weight.
+        assert!(!ids.contains(&"whisper-turbo-ct2"));
+        assert!(!ids.contains(&"whisper-turbo-ggml"));
+        assert!(!ids.contains(&"silero-vad-ggml"));
+        // Every runtime the package executes keeps its row.
+        assert!(ids.contains(&"sensevoice-small-int8"));
+        assert!(ids.contains(&"silero-vad-onnx"));
+        assert!(ids.contains(&"qwen3-4b-q4_k_m"));
+        assert!(ids.contains(&"rapidocr-ppocrv5-onnx"));
     }
 }

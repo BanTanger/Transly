@@ -3661,6 +3661,7 @@ export const fixtures: readonly ContractFixture[] = [
           "total": 2,
           "unit": "segment"
         },
+        "provider_profile_id": "019ba100-0000-7000-8000-000000000004",
         "stage": "translate",
         "state": "running",
         "updated_at": "2026-12-04T00:00:01.000Z",

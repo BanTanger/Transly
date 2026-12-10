@@ -198,6 +198,11 @@ pub struct JobSummary {
     pub id: Id,
     #[serde(deserialize_with = "crate::values::required_nullable")]
     pub document_id: Option<Id>,
+    /// The provider profile this Job pinned at creation. The launcher names the
+    /// exact engine (local model or cloud service) from it; `null` only for a
+    /// Job that resolves no provider (for example a render-only PDF pass).
+    #[serde(deserialize_with = "crate::values::required_nullable")]
+    pub provider_profile_id: Option<Id>,
     pub pipeline: Pipeline,
     pub state: JobState,
     pub stage: Stage,

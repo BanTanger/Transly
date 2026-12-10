@@ -56,6 +56,7 @@ pub(crate) fn job_summary_of(job: &Job) -> JobSummary {
     JobSummary {
         id: job.id.clone(),
         document_id: job.document_id.clone(),
+        provider_profile_id: job.provider_profile_id.clone(),
         pipeline: job.pipeline,
         state: job.state,
         stage: job.stage,
