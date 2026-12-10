@@ -152,7 +152,8 @@ pub struct JobErrorDetails {
     pub asset_id: Option<Id>,
     /// The missing component's stable name (a Python module, an external binary,
     /// or a model id); ``null`` when the failure names no single component.
-    #[serde(deserialize_with = "crate::values::required_nullable")]
+    // Accept error rows persisted before component existed (#98).
+    #[serde(default, deserialize_with = "crate::values::required_nullable")]
     pub component: Option<Label>,
 }
 
@@ -171,7 +172,7 @@ pub struct JobOptions {
     pub provider_profile_id: Option<Id>,
     /// Explicit source language for media pipelines (video/audio); `None` means
     /// auto-detect. Only `video_link` consumes it today.
-    #[serde(deserialize_with = "crate::values::required_nullable")]
+    #[serde(default, deserialize_with = "crate::values::required_nullable")]
     pub source_lang: Option<Lang>,
     pub output_format: OutputFormat,
     pub bilingual: bool,

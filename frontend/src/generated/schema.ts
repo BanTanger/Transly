@@ -2771,6 +2771,7 @@ export const contractsSchema: AnySchemaObject =   {
                 "type": "null"
               }
             ],
+            "default": null,
             "description": "The missing component's stable name (a Python module, an external binary, or a model id); ``null`` when the failure names no single component."
           },
           "segment_id": {
@@ -2964,6 +2965,7 @@ export const contractsSchema: AnySchemaObject =   {
                 "type": "null"
               }
             ],
+            "default": null,
             "description": "Explicit source language for media pipelines (video/audio); `None` means auto-detect. Only `video_link` consumes it today."
           },
           "target_lang": {
