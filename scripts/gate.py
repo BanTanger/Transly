@@ -120,6 +120,11 @@ def gates(root: Path) -> tuple[Gate, ...]:
             (python, "-m", "pytest", "engine/tests", "-q"),
         ),
         Gate(
+            "llama-staging",
+            "the llama runtime allowlist drops every tool the product never spawns",
+            (python, "scripts/stage-llama-runtime.py", "--self-test"),
+        ),
+        Gate(
             "packaging",
             "the package auditor and builder unit tests",
             (python, "-m", "unittest", "discover", "-s", "packaging/tests"),

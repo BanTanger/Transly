@@ -44,7 +44,8 @@ Single-context: `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
 |WebView 命令面只有一份来源：`command_specs/*.json`。`generate_handler!` 里的每个命令必须有 spec，每个 dispatch 命令必须被 `commands/mod.rs` 路由到 spec 声明的模块；前端只能通过 `frontend/src/ipc/tauri-invoke.ts` 调用 `TransportCommand`（生成命令 + `ui_invoke`/`ui_status`）里的名字，禁止直接 import `@tauri-apps/api/core`|`scripts/generate-ui-registry.py --check`（`ui-registry` 门，同时产出 `ui_registry_generated.rs` 与 `command-routes.generated.ts`）+ 前端 `TransportCommand` 类型 + `scripts/check-dependencies.py` 的 `check_tauri_invoke_imports` + `frontend/tests/ipc/commands.test.ts`|
 |Rust 能返回的每个 `message_key` 必须在 `frontend/src/app/messages.ts` 有展示文案；feature 不得自建第二份目录|`scripts/check-message-keys.py`（`messages` 门）；例外写进脚本 `ALLOWED`，需原因、到期日、审批人|
 |封闭失败词表（`VL_*`/`WEB_*`）的每个变体都必须映射到自己的展示文案，不得退回通用的 `stage.engine_transport`；映射不能有通配臂|`src-tauri/src/pipeline_dispatch.rs` 的穷尽 `match` + 迭代 `VideoLinkError::ALL`/`WebLinkError::ALL` 的测试（新增变体即失败）+ `scripts/check-message-keys.py` 要求文案存在|
-|声明的 Rust 最低版本必须覆盖 `Cargo.lock` 里每个依赖的 `rust-version`；依赖抬高下限时在同一提交里显式改 `[workspace.package] rust-version`|`scripts/check-msrv.py`（`msrv` 门）|
+| 声明的 Rust 最低版本必须覆盖 `Cargo.lock` 里每个依赖的 `rust-version`；依赖抬高下限时在同一提交里显式改 `[workspace.package] rust-version`|`scripts/check-msrv.py`（`msrv` 门）|
+| 发布包里的 llama.cpp 运行时只允许 `llama-server`、它的共享库闭包和 `LICENSE`；整个发行版不得进包，暂存树超出预算即失败（每次更新的下载量就是用户等的时间）|`scripts/stage-llama-runtime.py`（`llama-staging` 门跑 `--self-test`；`release.yml` 两个平台都传 `--max-bytes`）|
 
 新增规则时，先找“让错误写法编译不过”或“让 CI 失败”的执行者；找不到才写成上表之外的文档说明。
 
