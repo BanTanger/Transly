@@ -398,3 +398,84 @@ fn a_fresh_store_resolves_default_job_options() {
         ),
     }
 }
+
+/// A probe that cannot reach its host names the transport cause, not the
+/// generic request failure; a probe that can names the HTTP status. The route
+/// check itself stays hermetic when no probe is asked for.
+#[test]
+fn a_probe_reports_reachability_and_its_classified_failure() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    let (_root, host) = host();
+    let profile = upsert(&host, "anthropic-messages");
+    let profile_id = profile["id"].as_str().expect("profile id").to_owned();
+    set_secret(&host, &profile_id, "sk-secret-value");
+    set_cloud_enabled(&host, true);
+
+    // A closed loopback port: the connect is refused, so the probe says so.
+    let closed = {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+        listener.local_addr().expect("address").port()
+    };
+    invoke_checked(
+        &host,
+        "provider_upsert",
+        Some(json!({
+            "id": profile_id,
+            "name": "test-cloud",
+            "protocol": "anthropic-messages",
+            "base_url": format!("http://127.0.0.1:{closed}"),
+            "model": "test-model",
+        })),
+    )
+    .expect("provider_upsert with a loopback base");
+    let refused = invoke_checked(
+        &host,
+        "provider_test",
+        Some(json!({ "profile_id": profile_id, "probe": true })),
+    )
+    .expect_err("a closed port must fail the probe");
+    assert_eq!(refused.code, ErrorCode::CloudRequestFailed);
+    assert_eq!(refused.message_key.as_str(), "error.cloud_connection_refused");
+
+    // A live listener: any HTTP status is reachability, reported as its number.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let port = listener.local_addr().expect("address").port();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        let mut raw = Vec::new();
+        let mut chunk = [0u8; 1024];
+        while !raw.windows(4).any(|window| window == b"\r\n\r\n") {
+            let read = stream.read(&mut chunk).expect("read");
+            if read == 0 {
+                break;
+            }
+            raw.extend_from_slice(&chunk[..read]);
+        }
+        let _ = stream.write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n");
+    });
+    invoke_checked(
+        &host,
+        "provider_upsert",
+        Some(json!({
+            "id": profile_id,
+            "name": "test-cloud",
+            "protocol": "anthropic-messages",
+            "base_url": format!("http://127.0.0.1:{port}"),
+            "model": "test-model",
+        })),
+    )
+    .expect("provider_upsert with a live base");
+    let answered = invoke_checked(
+        &host,
+        "provider_test",
+        Some(json!({ "profile_id": profile_id, "probe": true })),
+    )
+    .expect("a live listener answers the probe");
+    assert_eq!(answered["status"], 401);
+
+    server.join().expect("server thread");
+    host.shutdown();
+}
