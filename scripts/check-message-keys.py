@@ -27,7 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG = ROOT / "frontend" / "src" / "app" / "messages.ts"
 RUST_ROOTS = (ROOT / "crates", ROOT / "src-tauri" / "src")
-PREFIXES = ("stage", "pipeline", "error", "errors", "command", "update", "speech_bar")
+PREFIXES = ("stage", "pipeline", "error", "errors", "command", "update", "speech_bar", "input_ref")
 KEY = re.compile(r"^(?:" + "|".join(PREFIXES) + r")\.[a-z0-9_.]+$")
 # Keys whose suffix is data, not vocabulary: `speech_bar.srt_parse_failed.3`.
 PARAMETRIC = re.compile(r"^(speech_bar\.srt_parse_failed)\.\d+$")
@@ -96,6 +96,12 @@ def emitted_keys() -> list[tuple[str, Path, int]]:
         files.extend(sorted(root.rglob("*.rs")))
     for file in files:
         if "tests" in file.parts:
+            continue
+        # Build binaries are generators, not runtime command code. Their string
+        # literals are contract fixture labels, not message keys: the contract
+        # generator's `"input_ref.asset"` shares the `input_ref` prefix but is a
+        # fixture name, never a value the WebView displays.
+        if "bin" in file.parts:
             continue
         source = strip_comments(file.read_text(encoding="utf-8", errors="replace"))
         for line_number, line in enumerate(source.splitlines(), 1):

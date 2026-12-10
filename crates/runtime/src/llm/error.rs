@@ -32,6 +32,21 @@ pub enum InvalidOutput {
     EmptyText,
 }
 
+/// Why a cloud transport failed below the HTTP layer, so the reason is worth
+/// surfacing: a dead proxy is a different repair from an unresolved host, and a
+/// dropped read is different again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransportFailure {
+    /// The TCP connect was refused or reset. A listener is missing, which a
+    /// dead proxy also produces.
+    ConnectionRefused,
+    /// The host name could not be resolved.
+    Dns,
+    /// The connection dropped or the response read failed mid-stream, even
+    /// after a status line arrived.
+    Io,
+}
+
 /// Deterministic local lifecycle failures. None of these is worth an automatic
 /// restart, and none of them downloads a model or reaches the cloud.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +117,7 @@ pub enum LlmError {
     },
     Transport {
         origin: Origin,
+        failure: TransportFailure,
     },
     Protocol {
         origin: Origin,
@@ -130,7 +146,7 @@ impl LlmError {
             Self::CredentialRejected | Self::CloudStatus(_) => ErrorCode::CloudRequestFailed,
             Self::InvalidOutput { origin, .. }
             | Self::Timeout { origin }
-            | Self::Transport { origin }
+            | Self::Transport { origin, .. }
             | Self::Protocol { origin, .. } => match origin {
                 Origin::Cloud => ErrorCode::CloudRequestFailed,
                 Origin::Local => ErrorCode::LocalInferenceFailed,
@@ -176,6 +192,24 @@ impl LlmError {
         }
     }
 
+    /// Whether one more attempt of the same request could clear the failure.
+    /// Only cloud transport failures qualify: an HTTP status or a malformed
+    /// answer is deterministic for the same request, so the transport retry
+    /// budget is not spent on it. A timeout is transient, but the retry loop
+    /// re-checks the shared deadline first, so a timeout that already consumed
+    /// the budget has no attempt left.
+    pub fn is_transient_transport(&self) -> bool {
+        matches!(
+            self,
+            Self::Timeout {
+                origin: Origin::Cloud
+            } | Self::Transport {
+                origin: Origin::Cloud,
+                ..
+            }
+        )
+    }
+
     /// A static, log-safe reason. Never interpolates provider or model text.
     pub fn reason(&self) -> &'static str {
         match self {
@@ -189,7 +223,11 @@ impl LlmError {
             Self::InvalidOutput { .. } => "invalid model output",
             Self::InvalidBaseUrl => "invalid base url",
             Self::Timeout { .. } => "timeout",
-            Self::Transport { .. } => "transport",
+            Self::Transport { failure, .. } => match failure {
+                TransportFailure::ConnectionRefused => "connection refused",
+                TransportFailure::Dns => "dns resolution failed",
+                TransportFailure::Io => "connection interrupted",
+            },
             Self::Protocol { reason, .. } => reason,
             Self::Local(failure) => match failure {
                 LocalFailure::Spawn => "local spawn",

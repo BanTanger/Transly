@@ -13,7 +13,7 @@ use transly_core::{
     ProviderHeaders, ProviderKind, ProviderLimits, ProviderModels, ProviderPricing, ProviderProfile,
     ProviderTransport, ResponseFormat,
 };
-use transly_runtime::llm::{ensure_route, ProviderGate};
+use transly_runtime::llm::{ensure_route, probe_cloud, CancelToken, ProviderGate};
 use transly_runtime::providers::{ensure_capabilities, ProtocolPlan, StructuredOutput};
 use transly_runtime::secrets::{SecretRef, SecretStore};
 use transly_store::{Database, StoreError};
@@ -27,6 +27,16 @@ use crate::jobs::JobFailure;
 #[serde(deny_unknown_fields)]
 struct ProviderIdArgs {
     profile_id: Id,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProviderTestArgs {
+    profile_id: Id,
+    /// Run a reachability probe against the endpoint instead of the route-only
+    /// check. The preferences test button passes this; hermetic tests do not.
+    #[serde(default)]
+    probe: bool,
 }
 
 #[derive(Deserialize)]
@@ -70,13 +80,13 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
             Ok(Value::Null)
         }
         "provider_test" => {
-            let args = decode::<ProviderIdArgs>(arguments)?;
+            let args = decode::<ProviderTestArgs>(arguments)?;
             let profile = get(host.db.as_ref(), &args.profile_id)?;
             // The same resolution a real cloud call uses: an env-file key or a
             // smoke credential counts, so a validation run reports the route as
             // ready without a Keychain entry.
             let has_secret = host.resolve_credential(&profile).is_some();
-            test_route(host.db.as_ref(), &profile, has_secret)
+            test_route(host.db.as_ref(), &profile, has_secret, args.probe)
         }
         "provider_upsert" => {
             let args = decode::<ProviderUpsertArgs>(arguments)?;
@@ -146,6 +156,7 @@ fn test_route(
     db: &Database,
     profile: &ProviderProfile,
     has_secret: bool,
+    probe: bool,
 ) -> Result<Value, ApiError> {
     let settings = db
         .get_settings()
@@ -183,6 +194,17 @@ fn test_route(
             false,
         ));
     }
+    // A requested probe additionally proves the host answers: one lightweight
+    // GET with a short timeout. A transport failure is classified the same way
+    // a real request is, so the settings test reports why the route is unusable.
+    let status = if probe && profile.kind == ProviderKind::Cloud {
+        Some(
+            probe_cloud(profile, &CancelToken::new())
+                .map_err(|error| JobFailure::from(error).to_api())?,
+        )
+    } else {
+        None
+    };
     Ok(json!({
         "profile_id": profile.id.as_str(),
         "protocol": profile.protocol.as_str(),
@@ -190,6 +212,7 @@ fn test_route(
         "chat_path": plan.chat_path,
         "cloud_enabled": settings.cloud_enabled,
         "has_secret": has_secret,
+        "status": status,
     }))
 }
 
@@ -460,7 +483,7 @@ mod tests {
         let canonical = profile(Protocol::AnthropicMessages);
         db.insert_provider_profile(canonical.clone())
             .expect("insert");
-        let error = test_route(&db, &canonical, false).expect_err("cloud off");
+        let error = test_route(&db, &canonical, false, false).expect_err("cloud off");
         assert_eq!(error.code, ErrorCode::ProviderDisabled);
     }
 
@@ -471,7 +494,7 @@ mod tests {
         db.insert_provider_profile(canonical.clone())
             .expect("insert");
         db.write_settings(1, None, cloud_enabled(), now()).expect("settings");
-        let error = test_route(&db, &canonical, false).expect_err("missing secret");
+        let error = test_route(&db, &canonical, false, false).expect_err("missing secret");
         assert_eq!(error.code, ErrorCode::InputRequired);
     }
 
@@ -485,7 +508,7 @@ mod tests {
         let store = MemorySecretStore::new();
         set_secret(&store, &id(), "sk-secret-value").expect("set");
 
-        let route = test_route(&db, &canonical, true).expect("route");
+        let route = test_route(&db, &canonical, true, false).expect("route");
         assert_eq!(route["protocol"], "anthropic-messages");
         assert_eq!(route["auth_style"], "x-api-key");
         assert_eq!(route["has_secret"], true);
@@ -504,7 +527,7 @@ mod tests {
             .expect("insert");
         db.write_settings(1, None, cloud_enabled(), now()).expect("settings");
 
-        let route = test_route(&db, &canonical, false).expect("keyless route");
+        let route = test_route(&db, &canonical, false, false).expect("keyless route");
         assert_eq!(route["protocol"], "google-web");
         assert_eq!(route["auth_style"], "none");
         assert_eq!(route["chat_path"], "");

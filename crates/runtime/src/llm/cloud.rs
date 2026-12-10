@@ -1,10 +1,15 @@
 //! The cloud adapters: the `anthropic-messages` model turn and the
 //! machine-translation protocols.
 //!
-//! One turn, one POST, no replay. The request is built from the selected
-//! profile, bounded by `transport.timeout_ms`, and cancellable. Only text
-//! blocks are read: a thinking block never becomes translated text. Nothing from
-//! the response body is retained or logged except the parsed usage counts.
+//! One turn, one request. The request is built from the selected profile,
+//! bounded by `transport.timeout_ms`, and cancellable. Only text blocks are
+//! read: a thinking block never becomes translated text. Nothing from the
+//! response body is retained or logged except the parsed usage counts.
+//!
+//! A transient transport failure (a refused socket, an unresolved host, a read
+//! that died) is retried up to `transport.max_retries` extra attempts inside the
+//! same deadline; an HTTP status or a malformed answer is never replayed,
+//! because the same request can only produce the same answer.
 
 use std::io::Read;
 use std::sync::mpsc;
@@ -21,7 +26,7 @@ use transly_core::{
 use url::Url;
 
 use crate::llm::{cloud_chat, cloud_mt};
-use crate::llm::error::{InvalidOutput, LlmError, Origin};
+use crate::llm::error::{InvalidOutput, LlmError, Origin, TransportFailure};
 use crate::llm::provider::{auth_headers, ProviderCredential};
 use crate::llm::request::{
     ActualProvenance, CancelToken, Endpoint, TranslationBatch, TranslationObserver,
@@ -105,31 +110,16 @@ pub(crate) fn post_json(
         .min(MAX_REQUEST_TIMEOUT);
     let deadline = Instant::now() + timeout;
     let client = build_client(timeout)?;
-    let (sender, receiver) = mpsc::channel();
-    let worker_cancel = cancel.clone();
-    let worker = thread::Builder::new()
-        .name("transly-cloud-request".to_owned())
-        .spawn(move || {
-            let outcome = perform(
-                &client,
-                reqwest::Method::POST,
-                url,
-                &headers,
-                &encoded,
-                deadline,
-                &worker_cancel,
-            );
-            let _ = sender.send(outcome);
-        })
-        .map_err(|_| LlmError::Runtime("cloud worker"))?;
-    let reply = match await_reply(&receiver, cancel, deadline) {
-        Ok(reply) => reply?,
-        Err(error) => {
-            drop(worker);
-            return Err(error);
-        }
-    };
-    drop(worker);
+    let reply = send_with_retries(
+        &client,
+        reqwest::Method::POST,
+        url,
+        headers,
+        encoded,
+        deadline,
+        profile.transport.max_retries,
+        cancel,
+    )?;
     if reply.status == 401 || reply.status == 403 {
         return Err(LlmError::CredentialRejected);
     }
@@ -342,6 +332,115 @@ pub(crate) fn await_reply(
     }
 }
 
+/// One attempt on its own worker thread, so a cancellation or a deadline can
+/// abandon a stalled socket. Mirrors the local adapter's per-request shape.
+fn request_once(
+    client: &Client,
+    method: reqwest::Method,
+    url: Url,
+    headers: Vec<(&'static str, String)>,
+    body: Vec<u8>,
+    deadline: Instant,
+    cancel: &CancelToken,
+) -> Result<Reply, LlmError> {
+    let client = client.clone();
+    let worker_cancel = cancel.clone();
+    let (sender, receiver) = mpsc::channel();
+    let worker = thread::Builder::new()
+        .name("transly-cloud-request".to_owned())
+        .spawn(move || {
+            let outcome = perform(&client, method, url, &headers, &body, deadline, &worker_cancel);
+            let _ = sender.send(outcome);
+        })
+        .map_err(|_| LlmError::Runtime("cloud worker"))?;
+    let reply = match await_reply(&receiver, cancel, deadline) {
+        Ok(outcome) => outcome?,
+        Err(error) => {
+            drop(worker);
+            return Err(error);
+        }
+    };
+    drop(worker);
+    Ok(reply)
+}
+
+/// Send one request, retrying only transient transport failures up to
+/// `max_retries` extra attempts. The whole sequence is bounded by `deadline`
+/// and honours cancellation; an HTTP status or a malformed answer is returned
+/// without a retry.
+pub(crate) fn send_with_retries(
+    client: &Client,
+    method: reqwest::Method,
+    url: Url,
+    headers: Vec<(&'static str, String)>,
+    body: Vec<u8>,
+    deadline: Instant,
+    max_retries: u32,
+    cancel: &CancelToken,
+) -> Result<Reply, LlmError> {
+    let mut attempt: u32 = 0;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(LlmError::Cancelled);
+        }
+        if Instant::now() >= deadline {
+            return Err(LlmError::Timeout {
+                origin: Origin::Cloud,
+            });
+        }
+        match request_once(
+            client,
+            method.clone(),
+            url.clone(),
+            headers.clone(),
+            body.clone(),
+            deadline,
+            cancel,
+        ) {
+            Ok(reply) => return Ok(reply),
+            Err(error) if attempt < max_retries && error.is_transient_transport() => {
+                attempt += 1;
+                // A dead proxy refuses instantly; back off instead of hammering.
+                cancellable_sleep(backoff_delay(attempt), deadline, cancel)?;
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// The retry delay grows in 200 ms steps (200 ms, 400 ms, ...) capped at 2 s,
+/// so a refused socket is never hammered.
+fn backoff_delay(attempt: u32) -> Duration {
+    Duration::from_millis(200)
+        .saturating_mul(attempt)
+        .min(Duration::from_secs(2))
+}
+
+/// Sleep up to `duration`, waking early on cancellation or the request
+/// deadline. The caller re-checks the deadline after this returns.
+fn cancellable_sleep(
+    duration: Duration,
+    deadline: Instant,
+    cancel: &CancelToken,
+) -> Result<(), LlmError> {
+    let end = Instant::now() + duration;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(LlmError::Cancelled);
+        }
+        let now = Instant::now();
+        if now >= end || now >= deadline {
+            return Ok(());
+        }
+        let slice = end
+            .saturating_duration_since(now)
+            .min(deadline.saturating_duration_since(now))
+            .min(Duration::from_millis(50));
+        std::thread::sleep(slice);
+    }
+}
+
 fn map_request(error: reqwest::Error) -> LlmError {
     if error.is_timeout() {
         LlmError::Timeout {
@@ -350,6 +449,7 @@ fn map_request(error: reqwest::Error) -> LlmError {
     } else if error.is_connect() {
         LlmError::Transport {
             origin: Origin::Cloud,
+            failure: classify_connect(&error),
         }
     } else {
         LlmError::Protocol {
@@ -366,8 +466,29 @@ fn map_read(error: std::io::Error) -> LlmError {
         },
         _ => LlmError::Transport {
             origin: Origin::Cloud,
+            failure: TransportFailure::Io,
         },
     }
+}
+
+/// A refused or reset connect names a missing listener (a dead proxy included);
+/// any other connect failure is treated as host resolution.
+fn classify_connect(error: &reqwest::Error) -> TransportFailure {
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            if matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+            ) {
+                return TransportFailure::ConnectionRefused;
+            }
+        }
+        source = cause.source();
+    }
+    TransportFailure::Dns
 }
 
 /// The completion budget for one batch.
@@ -415,6 +536,58 @@ pub(crate) fn remote_host(url: &Url) -> String {
     match url.port() {
         Some(port) => format!("{host}:{port}"),
         None => host.to_owned(),
+    }
+}
+
+/// The provider test probe budget: short enough that a hung host does not
+/// stall the preferences window, long enough for a real endpoint to answer.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// One lightweight reachability check for the provider test. A single GET to
+/// the profile's base URL returns as soon as the status line arrives (the body
+/// is never read), retried per the profile's transport budget. Any HTTP answer
+/// — including 4xx/5xx — means only that the host responded; it never proves
+/// the route translates. A transport failure is classified like a real request.
+/// The same endpoint policy as a real request applies: HTTPS, or loopback HTTP
+/// for a fault-injection listener, so a stored profile cannot probe a private
+/// network target.
+pub fn probe_cloud(profile: &ProviderProfile, cancel: &CancelToken) -> Result<u16, LlmError> {
+    let base = profile
+        .base_url
+        .as_deref()
+        .ok_or(LlmError::InvalidRequest("cloud profile has no base url"))?;
+    let url = validated_url(base.to_owned())?;
+    let client = build_client(PROBE_TIMEOUT)?;
+    let deadline = Instant::now() + PROBE_TIMEOUT;
+    let mut attempt: u32 = 0;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(LlmError::Cancelled);
+        }
+        if Instant::now() >= deadline {
+            return Err(LlmError::Timeout {
+                origin: Origin::Cloud,
+            });
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let outcome = client
+            .get(url.clone())
+            .timeout(remaining)
+            .send()
+            .map(|response| response.status().as_u16())
+            .map_err(map_request);
+        match outcome {
+            Ok(status) => return Ok(status),
+            Err(error)
+                if attempt < profile.transport.max_retries
+                    && error.is_transient_transport() =>
+            {
+                attempt += 1;
+                cancellable_sleep(backoff_delay(attempt), deadline, cancel)?;
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
     }
 }
 

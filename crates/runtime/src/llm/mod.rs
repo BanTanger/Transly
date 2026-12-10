@@ -34,8 +34,8 @@ mod sse;
 
 use std::time::Duration;
 
-pub use cloud::vision_text;
-pub use error::{FailureClass, InvalidOutput, LlmError, LocalFailure, Origin};
+pub use cloud::{probe_cloud, vision_text};
+pub use error::{FailureClass, InvalidOutput, LlmError, LocalFailure, Origin, TransportFailure};
 pub use guard::{is_guard_invocation, run, GUARD_FLAG};
 pub use local::{
     HealthState, Liveness, LocalEndpoint, LocalLlmRuntime, LocalRuntimeSpec, RuntimeDiagnostics,

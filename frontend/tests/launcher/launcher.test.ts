@@ -908,6 +908,37 @@ describe("launcher surface", () => {
     unmount();
   });
 
+  it("replaces the stage retry with the settings repair for a provider failure", async () => {
+    const openPreferences = vi.fn(async () => {});
+    const { detail, unmount } = await mountFailedJobDetail(
+      jobError({ code: "PROVIDER_DISABLED", message_key: "error.provider_disabled" }),
+      { openPreferences },
+    );
+
+    // Retrying the stage would fail the same way until a provider is selected.
+    expect(detail.querySelector('[data-testid="job-error-resume"]')).toBeNull();
+    expect(detail.textContent).toContain("请打开设置");
+
+    const settings = detail.querySelector<HTMLButtonElement>(
+      '[data-testid="job-error-open-settings"]',
+    );
+    expect(settings).not.toBeNull();
+    settings?.click();
+    expect(openPreferences).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("keeps the retry when the provider failed for a reason settings cannot fix", async () => {
+    const { detail, unmount } = await mountFailedJobDetail(
+      jobError({ code: "CLOUD_REQUEST_FAILED", message_key: "error.cloud_timeout" }),
+    );
+
+    // A timeout is transient: retrying the stage is the correct action.
+    expect(detail.querySelector('[data-testid="job-error-resume"]')).not.toBeNull();
+    expect(detail.querySelector('[data-testid="job-error-open-settings"]')).toBeNull();
+    unmount();
+  });
+
   it("opens the model manager for a missing model component", async () => {
     const openPreferences = vi.fn(async () => {});
     const { detail, unmount } = await mountFailedJobDetail(

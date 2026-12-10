@@ -29,7 +29,8 @@ export interface ProviderList {
   readonly default_profile_id: Id | null;
 }
 
-/** `provider_test` route check: no network, no secret in the answer. */
+/** `provider_test` route check; `status` is the HTTP answer from a reachability
+ * probe when the caller asked for one, `null` for the route-only check. */
 export interface ProviderRouteCheck {
   readonly profile_id: Id;
   readonly protocol: Protocol;
@@ -37,6 +38,7 @@ export interface ProviderRouteCheck {
   readonly chat_path: string;
   readonly cloud_enabled: boolean;
   readonly has_secret: boolean;
+  readonly status: number | null;
 }
 
 export interface ProviderClient {
@@ -56,7 +58,8 @@ export function createProviderClient(transport: IpcTransport): ProviderClient {
     setSecret: (profileId, secret) =>
       write(transport, "provider_set_secret", { profile_id: profileId, secret }),
     clearSecret: (profileId) => write(transport, "provider_clear_secret", { profile_id: profileId }),
-    test: (profileId) => read<ProviderRouteCheck>(transport, "provider_test", { profile_id: profileId }),
+    test: (profileId) =>
+      read<ProviderRouteCheck>(transport, "provider_test", { profile_id: profileId, probe: true }),
   };
 }
 

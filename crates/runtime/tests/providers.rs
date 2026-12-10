@@ -177,7 +177,7 @@ use std::thread;
 
 use transly_core::{ContextMode, Id, Lang, Quality};
 use transly_runtime::llm::{
-    translate, Backend, CancelToken, NoObserver, ProviderGate, TranslationRequest,
+    probe_cloud, translate, Backend, CancelToken, NoObserver, ProviderGate, TranslationRequest,
     TranslationSegment,
 };
 
@@ -405,4 +405,74 @@ fn gemini_native_sends_the_key_and_disables_thinking() {
     );
     assert!(captured.body.contains("\"thinkingBudget\":0"));
     assert!(captured.body.contains("\"responseMimeType\":\"application/json\""));
+}
+
+/// A listener that answers one request with `response` and closes. The probe
+/// reads only the status line, so the body is optional.
+fn listener_answering(response: &'static str) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let port = listener.local_addr().expect("address").port();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        let mut raw = Vec::new();
+        let mut chunk = [0u8; 1024];
+        loop {
+            let read = stream.read(&mut chunk).expect("read");
+            if read == 0 {
+                break;
+            }
+            raw.extend_from_slice(&chunk[..read]);
+            if find_headers_end(&raw).is_some() {
+                break;
+            }
+        }
+        let _ = stream.write_all(response.as_bytes());
+    });
+    port
+}
+
+/// The probe answers reachability, not route correctness: any HTTP status means
+/// the host spoke. A 418 is therefore a success with status 418.
+#[test]
+fn the_probe_reports_the_status_of_any_http_answer() {
+    let port = listener_answering("HTTP/1.1 418 I'm a teapot\r\ncontent-length: 0\r\n\r\n");
+    let mut profile = profile(Protocol::AnthropicMessages);
+    profile.base_url = Some(format!("http://127.0.0.1:{port}"));
+    let status = probe_cloud(&profile, &CancelToken::new()).expect("reachable");
+    assert_eq!(status, 418);
+}
+
+/// A closed port is a refused listener, reported as such rather than as a
+/// generic request failure. The retry budget is spent and still fails.
+#[test]
+fn a_closed_port_probe_is_a_classified_refusal_after_its_retries() {
+    let port = {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+        listener.local_addr().expect("address").port()
+    };
+    let mut profile = profile(Protocol::AnthropicMessages);
+    profile.base_url = Some(format!("http://127.0.0.1:{port}"));
+    profile.transport.max_retries = 2;
+    let error = probe_cloud(&profile, &CancelToken::new()).expect_err("closed port");
+    assert!(
+        matches!(
+            error,
+            LlmError::Transport {
+                failure: transly_runtime::llm::TransportFailure::ConnectionRefused,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(error.reason(), "connection refused");
+}
+
+/// A stored profile cannot point the probe at a private network target: only
+/// HTTPS or loopback HTTP pass the endpoint policy.
+#[test]
+fn the_probe_refuses_plain_http_off_loopback() {
+    let mut profile = profile(Protocol::AnthropicMessages);
+    profile.base_url = Some("http://10.0.0.5/v1".to_owned());
+    let error = probe_cloud(&profile, &CancelToken::new()).expect_err("private target");
+    assert!(matches!(error, LlmError::InvalidBaseUrl), "{error:?}");
 }

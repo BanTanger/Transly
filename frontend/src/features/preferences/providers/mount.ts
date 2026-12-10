@@ -1,5 +1,6 @@
 import type { FeatureMount, MountContext, Unmount } from "../../../app/mount-contract";
 import { IpcCallError } from "../../../ipc/envelope";
+import { messageText } from "../../../app/messages";
 import type { ProviderInput } from "../../../ipc/provider-client";
 import type { AuthStyle, ProviderProfile, Protocol, Settings } from "../../../generated/types";
 
@@ -139,6 +140,10 @@ function failureText(error: unknown): string {
   if (error instanceof IpcCallError) {
     if (error.code === "PROVIDER_DISABLED") return "云端已关闭，需在下方开启";
     if (error.code === "INPUT_REQUIRED") return "请先填写 API Key";
+    // A reachability probe failure carries a classified transport reason:
+    // refused, DNS, timeout or an interrupted connection. HTTP status and body
+    // parsing never fail here, so the repair is always a network one.
+    if (error.code === "CLOUD_REQUEST_FAILED") return messageText(error.messageKey, error.code);
   }
   return "连接不可用";
 }
@@ -377,9 +382,13 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
       return;
     }
     try {
-      await context.providers.test(existing.id);
+      const result = await context.providers.test(existing.id);
       if (disposed) return;
-      setStatus("连接正常");
+      setStatus(
+        result.status !== null
+          ? `服务已响应（HTTP ${result.status}），仅确认可达，尚未验证翻译`
+          : "服务可达",
+      );
     } catch (error) {
       if (disposed) return;
       setStatus(failureText(error));

@@ -383,6 +383,26 @@ describe("launcher modes", () => {
     unmount();
   });
 
+  it("prepends https:// to a bare-host video link before it reaches the backend", async () => {
+    const { transport, root, unmount } = mountWithSources(async () => null);
+    query<HTMLButtonElement>(root, '[data-testid="mode-video"]').click();
+    query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
+    query<HTMLInputElement>(root, '[data-testid="video-url"]').value =
+      "bilibili.com/video/BV1piCwzBEgh/?spm_id_from=333.1387";
+    query<HTMLButtonElement>(root, '[data-testid="video-run"]').click();
+
+    await expect.poll(() => transport.commands().includes("create_job")).toBe(true);
+    const args = callArgs(transport, "create_job");
+    expect(args["input_ref"]).toEqual({
+      type: "video",
+      url: "https://bilibili.com/video/BV1piCwzBEgh/?spm_id_from=333.1387",
+      browser: "none",
+      profile_ref: "none",
+      media_path: null,
+    });
+    unmount();
+  });
+
   it("starts both screen captures through the source client and shows the failure key", async () => {
     const { transport, root, unmount } = mountWithSources(async () => null);
     query<HTMLButtonElement>(root, '[data-testid="mode-screen"]').click();

@@ -108,15 +108,42 @@ impl From<transly_runtime::llm::LlmError> for JobFailure {
             error.failure_class(),
             transly_runtime::llm::FailureClass::OutOfMemory
         );
-        let key = match error.code() {
-            ErrorCode::ProviderDisabled => "error.provider_disabled",
-            ErrorCode::ModelUnavailable => "error.model_unavailable",
-            ErrorCode::LocalInferenceFailed => "error.local_inference_failed",
-            ErrorCode::CloudRequestFailed => "error.cloud_request_failed",
-            ErrorCode::Cancelled => "error.cancelled",
-            ErrorCode::InvalidArgument => "error.invalid_argument",
-            ErrorCode::InternalError => "error.internal",
-            _ => "error.local_inference_failed",
+        use transly_runtime::llm::{Origin as LlmOrigin, TransportFailure};
+        // The code stays the frozen coarse `ErrorCode`; the message key carries
+        // the fine, actionable reason a failure card and a remedy read.
+        let key = match &error {
+            transly_runtime::llm::LlmError::MissingCredential => "error.provider_missing_secret",
+            transly_runtime::llm::LlmError::CredentialRejected => "error.cloud_credential_rejected",
+            transly_runtime::llm::LlmError::CloudStatus(_) => "error.cloud_http_status",
+            transly_runtime::llm::LlmError::Timeout {
+                origin: LlmOrigin::Cloud,
+            } => "error.cloud_timeout",
+            transly_runtime::llm::LlmError::Transport {
+                origin: LlmOrigin::Cloud,
+                failure,
+            } => match failure {
+                TransportFailure::ConnectionRefused => "error.cloud_connection_refused",
+                TransportFailure::Dns => "error.cloud_dns",
+                TransportFailure::Io => "error.cloud_network",
+            },
+            transly_runtime::llm::LlmError::InvalidOutput {
+                origin: LlmOrigin::Cloud,
+                ..
+            }
+            | transly_runtime::llm::LlmError::Protocol {
+                origin: LlmOrigin::Cloud,
+                ..
+            } => "error.cloud_bad_response",
+            _ => match error.code() {
+                ErrorCode::ProviderDisabled => "error.provider_disabled",
+                ErrorCode::ModelUnavailable => "error.model_unavailable",
+                ErrorCode::LocalInferenceFailed => "error.local_inference_failed",
+                ErrorCode::CloudRequestFailed => "error.cloud_request_failed",
+                ErrorCode::Cancelled => "error.cancelled",
+                ErrorCode::InvalidArgument => "error.invalid_argument",
+                ErrorCode::InternalError => "error.internal",
+                _ => "error.local_inference_failed",
+            },
         };
         JobFailure::new(error.code(), key, retryable)
     }

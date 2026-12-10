@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isVideoHost, linkTargetOf } from "../../src/app/link-target";
+import { isVideoHost, linkTargetOf, normalizeVideoLink } from "../../src/app/link-target";
 
 describe("composer link classification", () => {
   it("keeps plain text as text", () => {
@@ -81,5 +81,38 @@ describe("composer link classification", () => {
     expect(isVideoHost("www.bilibili.com")).toBe(true);
     expect(isVideoHost("bilibili.com.evil.test")).toBe(false);
     expect(isVideoHost("example.com")).toBe(false);
+  });
+});
+
+describe("video link normalization", () => {
+  it("prepends https:// to a bare host and path", () => {
+    expect(normalizeVideoLink("bilibili.com/video/BV1piCwzBEgh/")).toBe(
+      "https://bilibili.com/video/BV1piCwzBEgh/",
+    );
+    expect(normalizeVideoLink("www.bilibili.com/video/BV1Wb1czGEh2/?spm_id_from=333")).toBe(
+      "https://www.bilibili.com/video/BV1Wb1czGEh2/?spm_id_from=333",
+    );
+  });
+
+  it("keeps an existing http or https scheme unchanged", () => {
+    expect(normalizeVideoLink("https://www.bilibili.com/video/BV1Wb1czGEh2/")).toBe(
+      "https://www.bilibili.com/video/BV1Wb1czGEh2/",
+    );
+    expect(normalizeVideoLink("http://example.com/watch?v=9")).toBe(
+      "http://example.com/watch?v=9",
+    );
+  });
+
+  it("leaves any other absolute URL alone for the strict backend to reject", () => {
+    expect(normalizeVideoLink("ftp://example.com/a")).toBe("ftp://example.com/a");
+    expect(normalizeVideoLink("file:///tmp/a.mp4")).toBe("file:///tmp/a.mp4");
+  });
+
+  it("does not prepend a scheme to blank or multi-token input", () => {
+    expect(normalizeVideoLink("")).toBe("");
+    expect(normalizeVideoLink("   ")).toBe("");
+    expect(normalizeVideoLink("看看这个 bilibili.com/video/BV1 怎么样")).toBe(
+      "看看这个 bilibili.com/video/BV1 怎么样",
+    );
   });
 });
