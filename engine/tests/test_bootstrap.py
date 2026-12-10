@@ -13,8 +13,16 @@ MODEL_RUNTIME_MODULES = frozenset(
 
 
 def import_engine():
-    sys.modules.pop("transly_engine", None)
-    return importlib.import_module("transly_engine")
+    # Re-import to observe the side effects of the package import alone. Restore
+    # the previous module object afterwards: the fresh one has no submodule
+    # attributes (`transly_engine.web`, ...), and leaving it in `sys.modules`
+    # breaks any later string-targeted `monkeypatch.setattr` that walks them.
+    previous = sys.modules.pop("transly_engine", None)
+    try:
+        return importlib.import_module("transly_engine")
+    finally:
+        if previous is not None:
+            sys.modules["transly_engine"] = previous
 
 
 def test_import_does_not_start_threads_or_child_processes():
