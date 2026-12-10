@@ -225,6 +225,7 @@ fn dispatch_stage(
         supervisor,
         translation: None,
         observer: &mut observer,
+        progress: None,
     };
     match dispatcher.dispatch(call) {
         Ok(UnitOutput::Empty(_)) => Ok(()),

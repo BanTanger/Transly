@@ -162,11 +162,12 @@ def test_download_audio_rejects_oversized_media():
     assert exc.value.code is VideoLinkError.MEDIA_TOO_LARGE
 
 
-def test_download_audio_rejects_oversized_file():
-    info = _media_info(audio_formats=(AudioFormat(url="https://x/a.m4a", abr=128, filesize=3 * 1024 ** 3),))
-    with pytest.raises(MediaError) as exc:
-        download_audio(info, Path("/tmp/x"), _Cancel(), _downloader(_store()), lambda _d: 10 ** 12)
-    assert exc.value.code is VideoLinkError.MEDIA_TOO_LARGE
+def test_download_audio_accepts_a_file_over_two_gib(tmp_path):
+    # #127: the fixed 2 GiB cap only refused legitimate long media. Disk room,
+    # the wall clock and the stall timeout are the bounds.
+    info = _media_info(audio_formats=(AudioFormat(url="https://fixture.test/single_manual.m4a", abr=128, filesize=3 * 1024 ** 3),))
+    path = download_audio(info, tmp_path, _Cancel(), _downloader(_store()), lambda _d: 10 ** 12)
+    assert path.is_file()
 
 
 def test_download_audio_rejects_insufficient_free_space():
@@ -342,23 +343,28 @@ def test_download_video_rejects_no_picture():
     assert exc.value.code is VideoLinkError.EXTRACTION_FAILED
 
 
-def test_download_video_rejects_oversized_picture():
+def test_download_video_accepts_a_picture_over_two_gib(tmp_path):
+    # #127: the picture is a best-effort playback cache, so its size is bounded
+    # by free disk instead of an arbitrary byte cap.
     info = _media_info(
         video_formats=(
             VideoFormat(url="https://fixture.test/no_subtitle.wav", height=720, filesize=3 * 1024 ** 3, vcodec="avc1", ext="mp4"),
         ),
         audio_formats=(),
     )
-    with pytest.raises(MediaError) as exc:
-        download_video(
-            info,
-            Path("/tmp/x"),
-            _Cancel(),
-            _downloader(_store()),
-            lambda _args, _work: 0,
-            lambda _dir: 10 ** 12,
-        )
-    assert exc.value.code is VideoLinkError.MEDIA_TOO_LARGE
+    def fake_ffmpeg(args, _work):
+        Path(args[-1]).write_bytes(b"muxed")
+        return 0
+
+    playback = download_video(
+        info,
+        tmp_path,
+        _Cancel(),
+        _downloader(_store()),
+        fake_ffmpeg,
+        lambda _dir: 10 ** 12,
+    )
+    assert playback.path.is_file()
 
 
 def test_download_video_muxes_a_dash_picture_and_audio(tmp_path):

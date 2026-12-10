@@ -514,13 +514,13 @@ describe("launcher surface", () => {
 
     // The snapshot (0/1200) painted the progress row.
     const progress = query<HTMLElement>(root, '[data-testid="job-progress"]');
-    expect(progress.textContent).toBe("0/1200 段");
+    expect(progress.textContent).toBe("0/1200 段 · 0%");
 
     // A progress event advances the projection and the card in one frame.
     transport.latestChannel.emit(
       makeJobEvent({ event_seq: 11, progress: { completed: 12, total: 1200, unit: "segment" } }),
     );
-    await expect.poll(() => progress.textContent).toBe("12/1200 段");
+    await expect.poll(() => progress.textContent).toBe("12/1200 段 · 1%");
     await expect
       .poll(() => transport.calls.some((call) => call.command === "desktop_ack"))
       .toBe(true);
@@ -635,13 +635,28 @@ describe("launcher surface", () => {
     // subtitle: ingest, parse_subtitle, segment, screen_keywords, translate, ...
     expect(query<HTMLElement>(root, '[data-testid="job-step"]').textContent).toBe("第 5/8 步");
     expect(query<HTMLElement>(root, '[data-testid="job-stage"]').textContent).toBe("翻译中");
-    expect(query<HTMLElement>(root, '[data-testid="job-progress"]').textContent).toBe("0/1200 段");
+    expect(query<HTMLElement>(root, '[data-testid="job-progress"]').textContent).toBe("0/1200 段 · 0%");
+
+    // One row per legal step: the four already run, the live translate step,
+    // then the remaining steps. The live row carries the moving percentage.
+    const steps = [...root.querySelectorAll('[data-testid="job-steps"] li')];
+    expect(steps.map((item) => item.getAttribute("data-status"))).toEqual([
+      "done",
+      "done",
+      "done",
+      "done",
+      "active",
+      "pending",
+      "pending",
+      "pending",
+    ]);
+    expect(steps[4]?.textContent).toContain("翻译中 · 进行中 0%");
 
     // A progress event keeps the step and moves only the count.
     transport.latestChannel.emit(makeJobEvent({ event_seq: 11 }));
     await expect
       .poll(() => query<HTMLElement>(root, '[data-testid="job-progress"]').textContent)
-      .toBe("1/1200 段");
+      .toBe("1/1200 段 · 0%");
     expect(query<HTMLElement>(root, '[data-testid="job-step"]').textContent).toBe("第 5/8 步");
     unmount();
   });
@@ -1207,7 +1222,7 @@ describe("launcher surface", () => {
       }),
     );
     const progress = query<HTMLElement>(root, '[data-testid="job-progress"]');
-    await expect.poll(() => progress.textContent).toBe("1200/1200 段");
+    await expect.poll(() => progress.textContent).toBe("1200/1200 段 · 100%");
     expect(card.dataset["state"]).toBe("cancelling");
     expect(root.querySelector('[data-testid="document-view"]')).toBeNull();
 

@@ -45,8 +45,6 @@ from transly_engine.video.resolve import (
 __all__ = [
     "AUDIO_TIMEOUT_SECONDS",
     "LANGUAGE_WAIT_SECONDS",
-    "MAX_AUDIO_BYTES",
-    "MAX_VIDEO_BYTES",
     "METADATA_TIMEOUT_SECONDS",
     "MIN_FREE_SPACE",
     "PRE_DOWNLOAD_FREE_SPACE",
@@ -71,8 +69,9 @@ __all__ = [
     "select_subtitle",
 ]
 
-# Resource bounds (docs/design/18-video-link.md §限速、超时与代理).
-MAX_AUDIO_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
+# Resource bounds (docs/design/18-video-link.md §限速、超时与代理). Downloads have
+# no byte cap: the available disk, the 45-minute wall clock and the 60-second
+# no-byte stall are the bounds. A byte cap only refused legitimate long media.
 PRE_DOWNLOAD_FREE_SPACE = 512 * 1024 * 1024  # 512 MiB before any download
 MIN_FREE_SPACE = 128 * 1024 * 1024  # 128 MiB mid-download floor
 LANGUAGE_WAIT_SECONDS = 600  # 10 minutes for a source-language choice
@@ -89,10 +88,9 @@ SOCKET_TIMEOUT_SECONDS = 20  # single socket connect/read
 # Best-audio format filter: prefer at most 160 kbit/s, never fall back to video.
 MAX_AUDIO_ABR = 160
 
-# Playback picture budget. A 1080p ten-minute video is typically 100-300 MiB;
-# the cap keeps one Job from filling the data volume. A picture over the cap is
-# best-effort skipped, not a Job failure: subtitles still translate.
-MAX_VIDEO_BYTES = 2 * 1024 * 1024 * 1024
+# Playback picture ceiling by height only. The picture is a best-effort cache:
+# a format taller than 1080p is skipped, not a Job failure, and the file size is
+# bounded by free disk rather than an arbitrary byte cap.
 MAX_VIDEO_HEIGHT = 1080
 
 # A downloader writes the URL's body to ``work_dir`` and returns the path.
@@ -358,7 +356,8 @@ def _audio_estimate(info: MediaInfo, fmt: AudioFormat) -> int:
         return int(fmt.filesize)
     duration_s = (info.duration_ms or 0) / 1000
     if duration_s <= 0:
-        return MAX_AUDIO_BYTES
+        # Nothing to estimate from: the pre-download floor still applies.
+        return 0
     # 320 kbit/s upper bound when the size is unknown.
     return int(duration_s * 320_000 / 8)
 
@@ -477,8 +476,6 @@ def download_video(
     combined = video.acodec not in ("", "none")
     audio = None if combined else _select_audio_format(info)
     estimated = _video_estimate(info, video, audio)
-    if estimated > MAX_VIDEO_BYTES:
-        raise MediaError(VideoLinkError.MEDIA_TOO_LARGE, detail="picture exceeds 2 GiB")
     duration_s = (info.duration_ms or 0) / 1000
     needed = estimated + int(duration_s * 32_000) + PRE_DOWNLOAD_FREE_SPACE
     _require_free_space(space, work_dir, needed)
@@ -547,8 +544,6 @@ def download_audio(
     if fmt is None:
         raise MediaError(VideoLinkError.NO_AUDIO_FORMAT, detail="no pure-audio format")
     estimated = _audio_estimate(info, fmt)
-    if estimated > MAX_AUDIO_BYTES:
-        raise MediaError(VideoLinkError.MEDIA_TOO_LARGE, detail="audio exceeds 2 GiB")
     duration_s = (info.duration_ms or 0) / 1000
     needed = estimated + int(duration_s * 32_000) + PRE_DOWNLOAD_FREE_SPACE
     _require_free_space(space, work_dir, needed)

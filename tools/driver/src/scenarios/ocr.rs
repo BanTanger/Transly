@@ -186,6 +186,7 @@ fn dispatch_ocr(
         supervisor,
         translation: None,
         observer: &mut observer,
+        progress: None,
     };
     match dispatcher.dispatch(call) {
         Ok(UnitOutput::Ocr(_)) => Ok(()),
@@ -314,6 +315,7 @@ fn execute(config: &Config) -> Result<(), String> {
         supervisor: &missing_supervisor,
         translation: None,
         observer: &mut missing_observer,
+        progress: None,
     });
     match missing {
         Err(StageFailure { code: ErrorCode::ModelUnavailable, .. }) => {}

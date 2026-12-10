@@ -172,6 +172,7 @@ fn run_stage(
         input_refs,
         options,
         deadline,
+        progress,
         ..
     } = call;
     let unit = UnitSpec {
@@ -188,9 +189,14 @@ fn run_stage(
         options,
         unit,
     };
-    let result = supervisor
-        .run(params, deadline)
-        .map_err(PipelineDispatchError::Engine)?;
+    let result = match progress {
+        Some(sink) => supervisor.run_with_progress(params, deadline, |event| {
+            let payload = &event.payload;
+            sink(payload.stage, payload.completed, payload.total);
+        }),
+        None => supervisor.run(params, deadline),
+    }
+    .map_err(PipelineDispatchError::Engine)?;
     result
         .validate()
         .map_err(PipelineDispatchError::InvalidOutput)?;

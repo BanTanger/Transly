@@ -16,7 +16,7 @@ pypdf, never a fake empty output.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from .assemble import assemble_segments
@@ -69,6 +69,7 @@ def run_render_pages(
     translations: Mapping[str, str] | None = None,
     model_assets_root: Path | None = None,
     ocr_fixture: Path | None = None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> PdfRenderResult:
     """Classify, extract, normalize and assemble one PDF.
 
@@ -77,6 +78,8 @@ def run_render_pages(
     the translate/export stages supply real translations. ``model_assets_root``
     names the runtime-granted model root for scanned-page OCR; ``ocr_fixture``
     switches the OCR adapter to its deterministic synthetic detector for tests.
+    ``progress(completed_pages, page_count)`` is called once per page so the host
+    can show how many pages are left; a skipped page still counts as handled.
     """
 
     page_count = read_page_count(pdf_path)
@@ -84,6 +87,8 @@ def run_render_pages(
     blocks: list[PdfTextBlock] = []
     warnings: list[PdfWarning] = []
     for index in range(page_count):
+        if progress is not None:
+            progress(index, page_count)
         try:
             geometry = read_geometry(pdf_path, index)
         except UnsupportedPdfError as error:
@@ -175,6 +180,8 @@ def run_render_pages(
         translated_pdf = str(
             run_assemble_pdf(pdf_path, tuple(pages), translations, output_dir)
         )
+    if progress is not None:
+        progress(page_count, page_count)
     return PdfRenderResult(
         pages=tuple(pages),
         segments=segments,

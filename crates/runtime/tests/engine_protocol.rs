@@ -816,3 +816,55 @@ os._exit(0)
         "engine pid {pid} outlived its parent"
     );
 }
+
+const PROGRESS_DISPATCHER: &str = r#"
+import time
+from transly_engine.protocol.server import build_server
+
+
+class ProgressDispatcher:
+    def dispatch(self, ctx):
+        ctx.report_progress(1024, 4096)
+        time.sleep(0.15)
+        ctx.report_progress(4096, 4096)
+        return {
+            "segments": [
+                {"segment_id": segment["segment_id"], "text": "translated"}
+                for segment in ctx.payload["segments"]
+            ]
+        }
+
+    def close(self):
+        pass
+
+
+raise SystemExit(build_server(ProgressDispatcher()).run())
+"#;
+
+#[test]
+fn run_with_progress_delivers_job_progress_before_the_unit_returns() {
+    let directory = worktree();
+    let script = harness(directory.path(), "progress.py", PROGRESS_DISPATCHER);
+    let supervisor =
+        EngineSupervisor::with_defaults(launch_for(&script)).expect("engine handshake");
+    let job_id = id();
+    let mut seen: Vec<(Stage, u64, Option<u64>)> = Vec::new();
+    let result = supervisor
+        .run_with_progress(
+            run_params(job_id.clone(), 1, "https://fixture.test/one".to_owned()),
+            Duration::from_secs(10),
+            |event| seen.push((event.payload.stage, event.payload.completed, event.payload.total)),
+        )
+        .expect("progress run");
+    assert_eq!(result.job_id, job_id);
+    assert_eq!(
+        seen,
+        vec![
+            (Stage::Translate, 1024, Some(4096)),
+            (Stage::Translate, 4096, Some(4096)),
+        ]
+    );
+    supervisor
+        .shutdown(Duration::from_secs(2))
+        .expect("graceful shutdown");
+}

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import importlib
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -25,6 +25,18 @@ __all__ = [
     "UnavailableDispatcher",
     "resolve_default_dispatcher",
 ]
+
+ProgressSink = Callable[[int, int | None], None]
+"""One stage's progress channel: ``(completed, total_or_None)``.
+
+``total`` is ``None`` when the engine cannot learn it; the host then shows the
+count without inventing a percentage.
+"""
+
+
+def _ignore_progress(_completed: int, _total: int | None) -> None:
+    """The default sink: a dispatcher that never reports progress."""
+
 
 _DISPATCHER_MODULES = (
     "transly_engine.pipelines.dispatch",
@@ -73,6 +85,9 @@ class DispatchContext:
     input_refs: tuple[Mapping[str, Any], ...]
     options: Mapping[str, Any]
     cancel: CancelToken = field(default_factory=CancelToken)
+    # The stage's byte/page/millisecond progress channel. The protocol layer
+    # writes the ``job.progress`` event frame; handlers never build a frame.
+    report_progress: ProgressSink = _ignore_progress
 
 
 class PipelineDispatcher(Protocol):

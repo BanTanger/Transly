@@ -22,7 +22,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Callable
 
@@ -53,10 +53,11 @@ __all__ = [
     "real_ffmpeg",
     "real_prober",
     "real_space",
+    "stream_video_frames",
 ]
 
-# A single download is at most 2 GiB (docs/design/18-video-link.md §限速、超时与代理).
-MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024
+# A download has no byte cap: the 45-minute wall clock, the 60-second no-byte
+# stall and the free-space floor bound it (docs/design/18-video-link.md §限速、超时与代理).
 # Re-check free space after every 8 MiB written (docs/design/18-video-link.md).
 FREE_SPACE_CHECK_STRIDE = 8 * 1024 * 1024
 
@@ -213,6 +214,67 @@ def real_prober() -> Callable[[str], Mapping]:
     return probe
 
 
+def stream_video_frames(
+    args: Sequence[str],
+    *,
+    frame_size: int,
+    timeout: float = AUDIO_TIMEOUT_SECONDS,
+) -> Iterator[bytes]:
+    """Yield raw RGB frames as ``ffmpeg`` decodes them.
+
+    Frames are read from the child's stdout one at a time so a long source never
+    becomes a multi-gigabyte buffer: the caller hashes and encodes a frame
+    before the next read. A missing ffmpeg is a classified dependency, a
+    mid-frame end or a non-zero exit is a classified extraction failure, and a
+    run over ``timeout`` is a classified timeout; none of them is a short result
+    read as success.
+    """
+
+    if frame_size <= 0:
+        raise ValueError("frame_size must be positive")
+    ffmpeg = _which("ffmpeg")
+    if ffmpeg is None:
+        raise DependencyError("ffmpeg")
+    process = subprocess.Popen(
+        [ffmpeg, "-nostdin", "-loglevel", "error", *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    assert process.stdout is not None
+    deadline = time.monotonic() + timeout
+    failure: Exception | None = None
+    completed = False
+    try:
+        while True:
+            if time.monotonic() > deadline:
+                failure = MediaError(VideoLinkError.TIMEOUT, detail="frame sampling timed out")
+                break
+            chunk = process.stdout.read(frame_size)
+            if not chunk:
+                completed = True
+                break
+            if len(chunk) < frame_size:
+                failure = MediaError(
+                    VideoLinkError.EXTRACTION_FAILED,
+                    detail="frame stream ended mid-frame",
+                )
+                break
+            yield chunk
+    finally:
+        process.stdout.close()
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        if process.stderr is not None:
+            process.stderr.close()
+    if failure is None and completed and process.returncode != 0:
+        failure = MediaError(
+            VideoLinkError.EXTRACTION_FAILED, detail="frame sampling failed"
+        )
+    if failure is not None:
+        raise failure
+
+
 def _host(url: str) -> str | None:
     parts = urllib.parse.urlsplit(url)
     return parts.hostname
@@ -231,12 +293,16 @@ def _download_name(url: str) -> str:
     return path.rsplit("/", 1)[-1] or "download"
 
 
-def real_downloader() -> Callable[[str, Path], Path]:
+def real_downloader(
+    progress: Callable[[int, int | None], None] | None = None,
+) -> Callable[[str, Path], Path]:
     """Download one signed media URL, guarded by the fixed budgets.
 
     A private/loopback target is refused before any request; the socket timeout
-    is 20 s, a 60 s stall (no bytes) aborts, the body is capped at 2 GiB and the
-    128 MiB free-space floor is re-checked every 8 MiB.
+    is 20 s, a 60 s stall (no bytes) aborts, and the 128 MiB free-space floor is
+    re-checked every 8 MiB. There is no byte cap. ``progress`` receives
+    ``(bytes_written, content_length_or_None)`` after every chunk; the caller
+    bounds how often that turns into a job event.
     """
 
     def download(
@@ -259,7 +325,10 @@ def real_downloader() -> Callable[[str, Path], Path]:
         last_byte_at = started
         try:
             with urllib.request.urlopen(request, timeout=SOCKET_TIMEOUT_SECONDS) as response:
+                total = _content_length(response)
                 with open(target, "wb") as out:
+                    if progress is not None:
+                        progress(0, total)
                     while True:
                         chunk = response.read(1024 * 1024)
                         if not chunk:
@@ -272,8 +341,8 @@ def real_downloader() -> Callable[[str, Path], Path]:
                         if now - last_byte_at > STALL_TIMEOUT_SECONDS:
                             raise MediaError(VideoLinkError.TIMEOUT, detail="download stalled")
                         last_byte_at = now
-                        if written > MAX_DOWNLOAD_BYTES:
-                            raise MediaError(VideoLinkError.MEDIA_TOO_LARGE, detail="download exceeds 2 GiB")
+                        if progress is not None:
+                            progress(written, total)
                         if written % FREE_SPACE_CHECK_STRIDE == 0 and shutil.disk_usage(work_dir).free < MIN_FREE_SPACE:
                             raise MediaError(VideoLinkError.DISK_FULL, detail="insufficient free space mid-download")
         except urllib.error.HTTPError as error:
@@ -291,6 +360,20 @@ def real_downloader() -> Callable[[str, Path], Path]:
         return target
 
     return download
+
+
+def _content_length(response: object) -> int | None:
+    """The declared body size, or ``None`` when the server omits or lies about it."""
+
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return None
+    raw = headers.get("Content-Length")
+    try:
+        value = int(raw) if raw is not None else 0
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
 
 
 # Explicit login/age/membership evidence only. A bare ``age`` substring must

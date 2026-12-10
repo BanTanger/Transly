@@ -3,9 +3,13 @@ import { describe, expect, it } from "vitest";
 import {
   elapsedLabel,
   engineLabel,
+  estimatedRemainingSeconds,
   formatElapsed,
   formatProgress,
+  pipelineStages,
   pipelineStep,
+  progressPercent,
+  progressSummary,
   stepLabel,
 } from "../../src/components/job-progress";
 
@@ -61,7 +65,7 @@ describe("progress count", () => {
   it("appends the unit so 128/640 reads as segments or pages", () => {
     expect(formatProgress({ completed: 128, total: 640, unit: "segment" })).toBe("128/640 段");
     expect(formatProgress({ completed: 3, total: 12, unit: "page" })).toBe("3/12 页");
-    expect(formatProgress({ completed: 512, total: 4096, unit: "byte" })).toBe("512/4096 字节");
+    expect(formatProgress({ completed: 512, total: 4096, unit: "byte" })).toBe("512 B / 4 KiB");
     expect(formatProgress({ completed: 900, total: 2_500, unit: "millisecond" })).toBe(
       "900/2500 毫秒",
     );
@@ -149,5 +153,110 @@ describe("engine label", () => {
     expect(engineLabel({ profileId: null, profile: null, profilesLoaded: true })).toBe(
       "翻译引擎未指定",
     );
+  });
+});
+
+describe("byte progress", () => {
+  it("shows a readable current size, the total and the live percent", () => {
+    expect(
+      formatProgress({
+        completed: 12.4 * 1024 * 1024,
+        total: 87.6 * 1024 * 1024,
+        unit: "byte",
+      }),
+    ).toBe("12.4 MiB / 87.6 MiB");
+    expect(progressPercent({ completed: 14, total: 100 })).toBe(14);
+    expect(progressPercent({ completed: 14, total: null })).toBeNull();
+    expect(progressPercent({ completed: 14, total: 0 })).toBeNull();
+  });
+
+  it("shows only the written bytes while the total is unknown", () => {
+    expect(formatProgress({ completed: 3_400_000, total: null, unit: "byte" })).toBe("3.2 MiB");
+  });
+
+  it("adds the percent and the eta only when both are known", () => {
+    expect(
+      progressSummary({ completed: 12, total: 48, unit: "byte" }, 41),
+    ).toBe("12 B / 48 B · 25% · 预计剩余 00:41");
+    expect(progressSummary({ completed: 12, total: 48, unit: "byte" }, null)).toBe(
+      "12 B / 48 B · 25%",
+    );
+    expect(progressSummary({ completed: 12, total: null, unit: "byte" }, 41)).toBe("12 B");
+    // A finished stage never promises a remaining time.
+    expect(progressSummary({ completed: 48, total: 48, unit: "byte" }, 41)).toBe(
+      "48 B / 48 B · 100%",
+    );
+  });
+
+  it("computes the eta from at least five seconds of real movement", () => {
+    const base = 1_000_000;
+    expect(
+      estimatedRemainingSeconds(
+        [
+          { at: base, completed: 0 },
+          { at: base + 4_000, completed: 4_000_000 },
+        ],
+        20_000_000,
+        base + 4_000,
+      ),
+    ).toBeNull();
+
+    const samples = [
+      { at: base, completed: 0 },
+      { at: base + 5_000, completed: 5_000_000 },
+    ];
+    // 1 MB/s over the window, 15 MB left → 15 s.
+    expect(estimatedRemainingSeconds(samples, 20_000_000, base + 5_000)).toBe(15);
+    expect(estimatedRemainingSeconds(samples, null, base + 5_000)).toBeNull();
+    // No byte movement is not a rate.
+    expect(
+      estimatedRemainingSeconds(
+        [
+          { at: base, completed: 5_000_000 },
+          { at: base + 8_000, completed: 5_000_000 },
+        ],
+        20_000_000,
+        base + 8_000,
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("step list", () => {
+  it("marks completed, active and pending steps on the chosen path", () => {
+    const entries = pipelineStages("audio", "transcribe", ["ingest", "vad", "transcribe"]);
+    expect(entries).not.toBeNull();
+    const list = entries ?? [];
+    expect(list.map((entry) => entry.status)).toEqual([
+      "done",
+      "done",
+      "active",
+      "pending",
+      "pending",
+      "pending",
+      "pending",
+      "pending",
+      "pending",
+    ]);
+    expect(list[0]?.stage).toBe("ingest");
+    expect(list[2]?.index).toBe(3);
+  });
+
+  it("uses the observed prefix to keep a branch the Job already ran", () => {
+    // The bitmap branch precedes the audio fallback; the shortest path for
+    // `download_audio` alone would not contain it.
+    const seen = [
+      "probe_media",
+      "extract_bitmap_subtitle",
+      "ocr_bitmap_subtitle",
+      "download_audio",
+    ];
+    const entries = pipelineStages("video_link", "download_audio", seen) ?? [];
+    expect(entries.map((entry) => entry.stage).slice(0, 4)).toEqual(seen);
+    expect(entries[3]?.status).toBe("active");
+  });
+
+  it("returns nothing for a stage outside every legal path", () => {
+    expect(pipelineStages("subtitle", "ocr_hardsub", [])).toBeNull();
   });
 });

@@ -16,6 +16,7 @@ use transly_core::{
     JobErrorDetails, JobOptions, JobState, Lang, OutputFormat, Pipeline, Segment, SegmentFlags,
     SegmentKind,
     SegmentUnit, Stage, SubtitleAlignment, SubtitleCue, SubtitleCueSettings, SubtitleRole,
+    Progress, ProgressUnit,
     BlockType, ContainerPath, OcrUnit, OrderSource, Point, Polygon, TextAlign, TextBlock,
     TextBlockStructure, TextBlockStyle, WritingMode, BBox, ProviderProfile,
     SubtitleSource, TerminalOutcome, Time, TranslateInputSegment, TranslateOutput, TranslateUnit,
@@ -505,6 +506,45 @@ fn is_local_video(input_refs: &[InputRef]) -> bool {
         .is_some()
 }
 
+
+/// The unit a stage's progress counts in. A download counts bytes, page OCR
+/// counts pages, audio stages count media milliseconds and text stages count
+/// segments. The unit changes with the stage, so the UI never reads "12 bytes"
+/// on a translate step.
+fn stage_progress_unit(stage: Stage) -> ProgressUnit {
+    match stage {
+        Stage::ProbeMedia
+        | Stage::DownloadSubtitle
+        | Stage::DownloadAudio
+        | Stage::ExtractAudio
+        | Stage::FetchImages => ProgressUnit::Byte,
+        Stage::RenderPages | Stage::DetectText | Stage::Ocr => ProgressUnit::Page,
+        Stage::Vad | Stage::Transcribe => ProgressUnit::Millisecond,
+        _ => ProgressUnit::Segment,
+    }
+}
+
+/// Move the Job onto `stage` and reset its progress before the stage runs.
+///
+/// A Job event for a stage change is how the UI knows a step started; without
+/// it the video pipeline looked stuck on `probe_media` for the whole run. A
+/// repeat entry (the source-language wait) keeps the existing event.
+fn enter_stage(host: &Host, job: &mut Job, stage: Stage) -> Result<(), JobFailure> {
+    if job.stage == stage {
+        return Ok(());
+    }
+    job.stage = stage;
+    job.checkpoint.stage = stage;
+    job.progress = Progress {
+        completed: 0,
+        total: None,
+        unit: stage_progress_unit(stage),
+    };
+    job.updated_at = now();
+    job.event_seq = job.event_seq.saturating_add(1);
+    persist(host, job)
+}
+
 /// Forward one video ASR unit (vad/transcribe) through the frozen dispatcher.
 fn run_video_asr_stage(
     host: &Arc<Host>,
@@ -514,6 +554,7 @@ fn run_video_asr_stage(
     observer: &mut HostObserver,
     stage: Stage,
 ) -> Result<AsrOutput, JobFailure> {
+    enter_stage(host, job, stage)?;
     let unit = UnitSpec {
         stage,
         unit_key: sha256_str(&format!("video.v1:{}:{}", job.id, stage.as_str())),
@@ -541,6 +582,7 @@ fn run_video_asr_stage(
         supervisor,
         translation: None,
         observer,
+        progress: None,
     };
     match host.dispatcher.dispatch(call) {
         Ok(UnitOutput::Asr(output)) => Ok(output),
@@ -792,6 +834,7 @@ fn run_video_stage(
     observer: &mut HostObserver,
     stage: Stage,
 ) -> Result<(), JobFailure> {
+    enter_stage(host, job, stage)?;
     let unit = UnitSpec {
         stage,
         unit_key: sha256_str(&format!("video.v1:{}:{}", job.id, stage.as_str())),
@@ -799,18 +842,36 @@ fn run_video_stage(
         execution_fingerprint: job.execution_fingerprint.clone(),
         payload: UnitPayload::Empty(EmptyPayload {}),
     };
+    // Own the call's borrowed fields so the progress closure can hold the Job:
+    // the engine reports bytes while the stage runs, and every report must reach
+    // the UI before the stage returns.
+    let job_id_for_call = job.id.clone();
+    let options_for_call = job.options.clone();
+    let generation = job.generation;
+    let mut report = |event_stage: Stage, completed: u64, total: Option<u64>| {
+        job.stage = event_stage;
+        job.progress = Progress {
+            completed,
+            total,
+            unit: stage_progress_unit(event_stage),
+        };
+        job.updated_at = now();
+        job.event_seq = job.event_seq.saturating_add(1);
+        let _ = host.publish(JobHostEvent::Job(public_event(job)));
+    };
     let call = StageCall {
         pipeline: Pipeline::VideoLink,
         input_subtype: InputSubtype::Video,
         stage,
-        job_id: &job.id,
-        generation: job.generation,
+        job_id: &job_id_for_call,
+        generation,
         unit: &unit,
-        options: &job.options,
+        options: &options_for_call,
         input_refs,
         supervisor,
         translation: None,
         observer,
+        progress: Some(&mut report),
     };
     match host.dispatcher.dispatch(call) {
         Ok(_) => Ok(()),
@@ -1033,6 +1094,7 @@ fn dispatch_speech_asr(
         supervisor,
         translation: None,
         observer: &mut observer,
+        progress: None,
     };
     match host.dispatcher.dispatch(call) {
         Ok(UnitOutput::Asr(output)) => Ok(output),
@@ -1166,6 +1228,7 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         supervisor,
         translation: None,
         observer: &mut observer,
+        progress: None,
     };
     let output = match host.dispatcher.dispatch(call) {
         Ok(UnitOutput::Segment(output)) => output,
@@ -1360,6 +1423,7 @@ fn run_web_stage(
         supervisor,
         translation: None,
         observer,
+        progress: None,
     };
     match host.dispatcher.dispatch(call) {
         Ok(UnitOutput::Empty(_)) => Ok(()),
@@ -1552,6 +1616,7 @@ fn run_page_ocr(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     };
     let media_path = image_path.to_string_lossy().into_owned();
     for stage in [Stage::DetectText, Stage::Ocr] {
+        enter_stage(host, job, stage)?;
         let unit = UnitSpec {
             stage,
             unit_key: sha256_str(&format!("ocr.v1:{}:{}", job.id, stage.as_str())),
@@ -1573,6 +1638,7 @@ fn run_page_ocr(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
             supervisor,
             translation: None,
             observer: &mut observer,
+            progress: None,
         };
         match host.dispatcher.dispatch(call) {
             Ok(UnitOutput::Ocr(output)) => {
@@ -2315,6 +2381,7 @@ fn run_render_pages(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         translations.as_ref(),
     )
     .map_err(pdf_manifest_failure)?;
+    enter_stage(host, job, Stage::RenderPages)?;
 
     let unit = UnitSpec {
         stage: Stage::RenderPages,
@@ -2343,18 +2410,33 @@ fn run_render_pages(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         )
         .at_stage(Stage::RenderPages)
     })?;
+    let job_id_for_call = job.id.clone();
+    let options_for_call = job.options.clone();
+    let pipeline = job.pipeline;
+    let generation = job.generation;
+    let mut report = |event_stage: Stage, completed: u64, total: Option<u64>| {
+        job.progress = Progress {
+            completed,
+            total,
+            unit: stage_progress_unit(event_stage),
+        };
+        job.updated_at = now();
+        job.event_seq = job.event_seq.saturating_add(1);
+        let _ = host.publish(JobHostEvent::Job(public_event(job)));
+    };
     let call = StageCall {
-        pipeline: job.pipeline,
+        pipeline,
         input_subtype: InputSubtype::Page,
         stage: Stage::RenderPages,
-        job_id: &job.id,
-        generation: job.generation,
+        job_id: &job_id_for_call,
+        generation,
         unit: &unit,
-        options: &job.options,
+        options: &options_for_call,
         input_refs: &input_refs,
         supervisor,
         translation: None,
         observer: &mut observer,
+        progress: Some(&mut report),
     };
     match host.dispatcher.dispatch(call) {
         Ok(UnitOutput::Empty(_)) => {}
@@ -2687,6 +2769,7 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
             supervisor,
             translation: Some(&run),
             observer: &mut observer,
+            progress: None,
         };
         let output = match host.dispatcher.dispatch(call) {
             Ok(UnitOutput::Translate(output)) => output,

@@ -291,6 +291,27 @@ struct EngineProcess {
     events: EventHub,
 }
 
+/// How often a progress-tapped wait wakes to drain the event channel.
+const PROGRESS_PUMP_INTERVAL: Duration = Duration::from_millis(50);
+
+/// The per-run view of one Job's progress events.
+struct EventTap<'a> {
+    events: Receiver<EngineLifecycleEvent>,
+    job_id: &'a str,
+    generation: u32,
+    callback: &'a mut dyn FnMut(&EngineEvent),
+}
+
+fn drain_progress(tap: &mut EventTap<'_>) {
+    while let Ok(event) = tap.events.try_recv() {
+        if let EngineLifecycleEvent::Progress(progress) = event {
+            if progress.job_id.as_str() == tap.job_id && progress.generation == tap.generation {
+                (tap.callback)(&progress);
+            }
+        }
+    }
+}
+
 impl EngineProcess {
     fn request(
         &self,
@@ -309,6 +330,19 @@ impl EngineProcess {
         bytes: Vec<u8>,
         request_id: &str,
         deadline: Duration,
+    ) -> (bool, Result<IncomingFrame, EngineError>) {
+        self.request_written_with_events(bytes, request_id, deadline, None)
+    }
+
+    /// Like [`Self::request_written`], but drains this Job's progress events
+    /// while the answer is outstanding. Events arrive on their own frames, so a
+    /// blocking `recv` would starve them until the stage returned.
+    fn request_written_with_events(
+        &self,
+        bytes: Vec<u8>,
+        request_id: &str,
+        deadline: Duration,
+        mut tap: Option<EventTap<'_>>,
     ) -> (bool, Result<IncomingFrame, EngineError>) {
         if let Some(failure) = self
             .failure
@@ -337,16 +371,47 @@ impl EngineProcess {
                 .remove(request_id);
             return (false, Err(error));
         }
-        match receiver.recv_timeout(deadline) {
+        let expires_at = Instant::now() + deadline;
+        let waited = if tap.is_some() {
+            // A short tick keeps progress fresh without polling the transport.
+            loop {
+                let remaining = expires_at.saturating_duration_since(Instant::now());
+                match receiver.recv_timeout(remaining.min(PROGRESS_PUMP_INTERVAL)) {
+                    Ok(result) => {
+                        // Frames arrive in stdout order, so every progress event
+                        // written before the response is already in the channel.
+                        if let Some(tap) = tap.as_mut() {
+                            drain_progress(tap);
+                        }
+                        break Ok(result);
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        if let Some(tap) = tap.as_mut() {
+                            drain_progress(tap);
+                        }
+                        if remaining.is_zero() {
+                            break Err(EngineError::Timeout);
+                        }
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break Err(EngineError::Stopped),
+                }
+            }
+        } else {
+            match receiver.recv_timeout(deadline) {
+                Ok(result) => Ok(result),
+                Err(RecvTimeoutError::Timeout) => Err(EngineError::Timeout),
+                Err(RecvTimeoutError::Disconnected) => Err(EngineError::Stopped),
+            }
+        };
+        match waited {
             Ok(result) => (true, result),
-            Err(RecvTimeoutError::Timeout) => {
+            Err(error) => {
                 self.pending
                     .lock()
                     .unwrap_or_else(|poison| poison.into_inner())
                     .remove(request_id);
-                (true, Err(EngineError::Timeout))
+                (true, Err(error))
             }
-            Err(RecvTimeoutError::Disconnected) => (true, Err(EngineError::Stopped)),
         }
     }
 
@@ -718,6 +783,30 @@ impl EngineSupervisor {
         params: EngineRunParams,
         deadline: Duration,
     ) -> Result<UnitResult, EngineError> {
+        self.run_inner(params, deadline, None)
+    }
+
+    /// Dispatch one unit while forwarding its `job.progress` events.
+    ///
+    /// The engine writes progress as its own event frames, so the wait for the
+    /// response pumps this Job's events instead of blocking until the stage
+    /// returns. The callback runs on the calling (Job worker) thread.
+    pub fn run_with_progress(
+        &self,
+        params: EngineRunParams,
+        deadline: Duration,
+        on_progress: impl FnMut(&EngineEvent),
+    ) -> Result<UnitResult, EngineError> {
+        let mut on_progress = on_progress;
+        self.run_inner(params, deadline, Some(&mut on_progress))
+    }
+
+    fn run_inner(
+        &self,
+        params: EngineRunParams,
+        deadline: Duration,
+        on_progress: Option<&mut dyn FnMut(&EngineEvent)>,
+    ) -> Result<UnitResult, EngineError> {
         params.validate().map_err(EngineError::InvalidRequest)?;
         let process = self.process()?;
         let job_id = params.job_id.clone();
@@ -757,7 +846,21 @@ impl EngineSupervisor {
                 return Err(error);
             }
         };
-        let (written, result) = process.request_written(bytes, &request_id, deadline);
+        let events = on_progress.as_ref().map(|_| process.events.subscribe());
+        let (written, result) = match (events, on_progress) {
+            (Some(events), Some(callback)) => process.request_written_with_events(
+                bytes,
+                &request_id,
+                deadline,
+                Some(EventTap {
+                    events,
+                    job_id: job_id.as_str(),
+                    generation: job_generation,
+                    callback,
+                }),
+            ),
+            _ => process.request_written(bytes, &request_id, deadline),
+        };
         let result = result.and_then(protocol::response_unit);
         match result {
             Ok(unit) => {

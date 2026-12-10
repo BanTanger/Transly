@@ -560,6 +560,7 @@ pub(crate) fn run_ocr(
         supervisor,
         translation: None,
         observer: &mut observer,
+        progress: None,
     };
     let warnings = match host.dispatcher.dispatch(call) {
         Ok(UnitOutput::Ocr(output)) => output

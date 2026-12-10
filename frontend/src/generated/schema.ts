@@ -1330,9 +1330,13 @@ export const contractsSchema: AnySchemaObject =   {
             "$ref": "#/$defs/Stage"
           },
           "total": {
+            "description": "`None` when the engine cannot learn the total (no `Content-Length` and no format size). The engine never invents a total just to fill the field.",
             "format": "uint64",
             "minimum": 0.0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
