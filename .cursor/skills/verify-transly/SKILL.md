@@ -222,6 +222,14 @@ for a dragged selection. The launcher then runs the same creator a picked
 file, a pasted link or a typed sentence would, and raises its own window so the
 inactive WebView repaints.
 
+This recipe is macOS only: `ax drag` drives the AppKit pasteboard. Windows
+publishes a picture as `CFSTR_FILECONTENTS` instead, which
+`src-tauri/src/drop_target_win.rs` reads and stages itself, then emits
+`transly:drop` with the same payload shape. The unit tests in that module cover
+the parsing and staging on the Windows host (`cargo test -p transly-app`); the
+drag itself has to be checked on a Windows desktop, because no macOS host can
+start an OLE drag.
+
 Prove the image path with a real drag:
 
 1. Serve an image and open it in Safari:

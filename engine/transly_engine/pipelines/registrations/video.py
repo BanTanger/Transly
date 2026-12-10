@@ -237,6 +237,11 @@ def _capture_playback(
     job.video_height = playback.height
     if playback.audio_path is not None:
         job.audio_path = playback.audio_path
+    elif job.info.has_audio_track:
+        # A combined or generic direct-media picture carries its own audio.
+        # ASR normalizes the container and extracts that track, so the Job
+        # never downloads the same bytes a second time.
+        job.audio_path = playback.path
     payload = _playback_payload(job)
     if payload is not None:
         _write_json(context, "probe_media", payload)

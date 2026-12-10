@@ -3432,29 +3432,59 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     disposers.push(() => document.removeEventListener(type, onDocumentDrag, true));
   }
 
+  // A native drop arrives through one of two events with the same payload: the
+  // built-in `onDragDropEvent` on macOS, and `transly:drop` from the Windows drop
+  // target, which reads the OLE data object itself because wry only accepts
+  // drops that carry file paths. Both run the same creator.
+  type DragPayload = {
+    type?: string;
+    paths?: string[];
+    url?: string | null;
+    text?: string | null;
+  };
+  const applyNativeDrag = (payload: DragPayload): void => {
+    if (payload.type === "drop") {
+      setDragging(false);
+      // The drop lands on a window macOS has not made key yet, and an
+      // unfocused WKWebView keeps painting the pre-drop frame: the
+      // composer's placeholder and the error text stay blank until the
+      // window is clicked. Activating here repaints and matches what the
+      // drop means anyway. It waits past the drag session because macOS
+      // ignores an activation made while it is still ending the drag.
+      window.setTimeout(() => {
+        void focusWindow?.().catch(() => {
+          /* Browser/test mounts have no native window. */
+        });
+      }, 120);
+      const paths = payload.paths ?? [];
+      if (paths.length > 0) {
+        void onDroppedPaths(paths);
+        return;
+      }
+      // A dragged link or a selection is what a paste would be: put it in the
+      // composer and run the same submit. Windows has no pathless pasteboard
+      // route, so the drop target carries the text itself.
+      const dropped = payload.url ?? payload.text;
+      if (typeof dropped === "string" && dropped.trim() !== "") {
+        inputError.hidden = true;
+        textarea.value = dropped;
+        growInput();
+        void onRun();
+        return;
+      }
+      void onDroppedPaths([]);
+      return;
+    }
+    setDragging(payload.type !== "leave");
+  };
+
   let dragUnlisten: (() => void) | null = null;
+  let dropEventUnlisten: (() => void) | null = null;
   let focusWindow: (() => Promise<void>) | null = null;
   void import("@tauri-apps/api/webview")
     .then(async ({ getCurrentWebview }) => {
       const unlisten = await getCurrentWebview().onDragDropEvent((event) => {
-        const payload = event.payload;
-        if (payload.type === "drop") {
-          setDragging(false);
-          // The drop lands on a window macOS has not made key yet, and an
-          // unfocused WKWebView keeps painting the pre-drop frame: the
-          // composer's placeholder and the error text stay blank until the
-          // window is clicked. Activating here repaints and matches what the
-          // drop means anyway. It waits past the drag session because macOS
-          // ignores an activation made while it is still ending the drag.
-          window.setTimeout(() => {
-            void focusWindow?.().catch(() => {
-              /* Browser/test mounts have no native window. */
-            });
-          }, 120);
-          void onDroppedPaths(payload.paths);
-          return;
-        }
-        setDragging(payload.type !== "leave");
+        applyNativeDrag(event.payload);
       });
       if (disposed) unlisten();
       else dragUnlisten = unlisten;
@@ -3465,6 +3495,21 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   disposers.push(() => {
     dragUnlisten?.();
     dragUnlisten = null;
+  });
+  void import("@tauri-apps/api/event")
+    .then(({ listen }) =>
+      listen<DragPayload>("transly:drop", (event) => applyNativeDrag(event.payload)),
+    )
+    .then((stop) => {
+      if (disposed) stop();
+      else dropEventUnlisten = stop;
+    })
+    .catch(() => {
+      /* Browser/test mounts have no Tauri event bus. */
+    });
+  disposers.push(() => {
+    dropEventUnlisten?.();
+    dropEventUnlisten = null;
   });
 
   // A macOS three-finger drag reaches the WebView as a normal pointer drag, so

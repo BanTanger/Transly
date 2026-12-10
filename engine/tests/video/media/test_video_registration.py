@@ -301,6 +301,60 @@ def test_dispatcher_product_engine_missing_ffprobe_pauses(monkeypatch, tmp_path)
         dispatcher.dispatch(local_video_context("probe_media", job_id="no-ffprobe"))
 
 
+def test_link_playback_reuses_the_picture_for_asr(monkeypatch, tmp_path):
+    from transly_engine.pipelines.registrations import video as video_mod
+    from transly_engine.video.resolve import AudioFormat, MediaInfo, VideoFormat
+
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    url = "https://cdn.test/remote_control.php?file=a.mp4&acctoken=x"
+    info = MediaInfo(
+        kind="link",
+        title="t",
+        duration_ms=1000,
+        language=None,
+        subtitles=(),
+        automatic_captions=(),
+        bitmap_subtitle_tracks=(),
+        audio_formats=(AudioFormat(url=url),),
+        video_formats=(
+            VideoFormat(url=url, acodec="unknown", vcodec="", ext="mp4", filesize=4096),
+        ),
+    )
+    job = video_mod._Job(info)
+    from transly_engine.video.worker import reset_rate_limit
+
+    reset_rate_limit()
+
+    def downloader(download_url, work_dir, headers):
+        work_dir.mkdir(parents=True, exist_ok=True)
+        target = work_dir / "remote_control.php"
+        target.write_bytes(b"media")
+        return target
+
+    def ffmpeg(args, work_dir):
+        Path(args[-1]).write_bytes(b"muxed")
+        return 0
+
+    class Context:
+        job_id = "playback-reuse"
+
+    video_mod._capture_playback(
+        Context(),
+        job,
+        None,
+        {"downloader": downloader, "ffmpeg": ffmpeg, "space": lambda _dir: 10**12},
+    )
+
+    # One download, one mux; the ASR stage reads that picture instead of
+    # fetching the same bytes as a separate audio track.
+    assert job.video_path is not None and job.video_path.is_file()
+    assert job.audio_path == job.video_path
+    payload = json.loads((tmp_path / "probe_media-playback-reuse.json").read_text())
+    assert payload["kind"] == "link"
+    video_mod._JOBS.pop("playback-reuse", None)
+    reset_rate_limit()
+
+
 def test_audio_context_prefers_platform_language_then_the_job_choice():
     from transly_engine.pipelines.registrations import video as video_mod
     from transly_engine.video.resolve import MediaInfo

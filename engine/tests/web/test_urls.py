@@ -43,15 +43,20 @@ def test_clean_url_is_canonicalized():
     assert canonical.origin == "https://public.test"
 
 
-def test_query_and_fragment_are_refused():
-    # A query and fragment make the link non-durable and must be refused, not
-    # silently dropped, so the caller re-pastes a clean URL.
+def test_query_is_refused():
+    # A query can change what the server returns, so the caller re-pastes a
+    # clean URL instead of the engine silently fetching another page.
     with pytest.raises(UrlValidationError) as query:
         validate_public_url("https://public.test/article?utm=1", resolver=resolver)
     assert query.value.code is WebLinkError.QUERY_NOT_DURABLE
-    with pytest.raises(UrlValidationError) as fragment:
-        validate_public_url("https://public.test/article#sec", resolver=resolver)
-    assert fragment.value.code is WebLinkError.FRAGMENT_NOT_DURABLE
+
+
+def test_fragment_is_dropped_not_refused():
+    # A fragment is resolved by the browser, never sent to the server. A reader
+    # link such as `…/reader/1.html#2` is the same page, and canonicalizing
+    # without it keeps the durable identity while the fetch still works.
+    canonical = validate_public_url("https://public.test/article#sec", resolver=resolver)
+    assert canonical.url == "https://public.test/article"
 
 
 def test_scheme_is_restricted():
