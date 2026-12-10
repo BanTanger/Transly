@@ -60,6 +60,30 @@ def test_assert_public_target_uses_injectable_resolver():
     assert_public_target("example.com", resolver=lambda host: ["93.184.216.34"])
 
 
+def test_assert_public_target_accepts_fake_ip_proxy_answer():
+    # A TUN proxy in fake-IP mode answers every name from 198.18.0.0/15 and
+    # routes the connection itself; the name is not a local service.
+    assert_public_target("bilibili.com", resolver=lambda host: ["198.18.0.14"])
+
+
+def test_assert_public_target_rejects_literal_fake_ip():
+    with pytest.raises(MediaError) as exc:
+        assert_public_target("198.18.0.13", resolver=lambda host: ["198.18.0.13"])
+    assert exc.value.code is VideoLinkError.NETWORK
+
+
+def test_assert_public_target_rejects_trailing_dot_literal():
+    with pytest.raises(MediaError):
+        assert_public_target("198.18.0.13.", resolver=lambda host: ["198.18.0.13"])
+
+
+def test_assert_public_target_rejects_fake_ip_mixed_with_private():
+    with pytest.raises(MediaError):
+        assert_public_target(
+            "example.com", resolver=lambda host: ["198.18.0.13", "10.0.0.1"]
+        )
+
+
 def test_validate_link_url_rejects_non_http_schemes():
     for url in ("file:///etc/passwd", "ftp://example.com/x", "javascript:alert(1)", ""):
         with pytest.raises(MediaError) as exc:

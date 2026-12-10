@@ -1,6 +1,20 @@
 /* design-allow-hardcoded: fixed subtitle colour presets are explicit user choices. */
 /* Speech recording view and subtitle bar (T33). */
 
+/* Transparent OS windows: keep html/body/#app clear so WebView2 does not
+ * paint the global --bg behind the bar or the region picker (same pattern as
+ * the floating ball). The bar card and picker dim layer own their own fill. */
+html[data-window="speech-bar"],
+html[data-window="speech-bar"] body,
+html[data-window="speech-bar"] #app,
+html[data-window="speech-bar-region"],
+html[data-window="speech-bar-region"] body,
+html[data-window="speech-bar-region"] #app {
+  background: transparent;
+  overflow: hidden;
+  border-radius: 0;
+}
+
 .speech-recorder {
   display: flex;
   flex-direction: column;
@@ -63,17 +77,20 @@ html[data-window="speech-bar"] #app {
   border-radius: 0;
 }
 
-/* The subtitle bar: an always-on-top, content-driven card. It follows the
- * live theme tokens and keeps one accent for the play button and the ready
+/* The subtitle bar: an always-on-top card that paints the whole window. The
+ * padded content lives in `.speech-bar-inner`, which hugs the cue, so a taller
+ * (user-resized) window shows card, not desktop, below the text. It follows
+ * the live theme tokens and keeps one accent for the play button and the ready
  * state. The idle surface is a file loader, never a text box. */
 .speech-bar {
   position: relative;
   display: flex;
   flex-direction: column;
   flex: none;
+  width: 100%;
+  height: 100%;
   min-height: 96px;
   max-height: 320px;
-  padding: 9px 12px 12px;
   box-sizing: border-box;
   border-radius: var(--radius-card);
   border: 1px solid var(--line-strong);
@@ -83,6 +100,16 @@ html[data-window="speech-bar"] #app {
   color: var(--ink);
   font-size: calc(13px * var(--speech-font-scale, 1));
   user-select: none;
+}
+
+/* The padded content column. Auto height (flex: none) so the view measures it
+ * for the content-driven window height while the outer card fills the window. */
+.speech-bar-inner {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  padding: 9px 12px 12px;
+  box-sizing: border-box;
 }
 
 .speech-bar [hidden] {

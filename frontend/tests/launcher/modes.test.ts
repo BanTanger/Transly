@@ -72,6 +72,8 @@ function scriptCommands(transport: FakeTransport): void {
   transport.on("create_subtitle_job", () => ok(makeJobSummary({ id: JOB_ID, state: "queued" })));
   transport.on("create_audio_job", () => ok(makeJobSummary({ id: JOB_ID, state: "queued" })));
   transport.on("create_web_job", () => ok(makeJobSummary({ id: JOB_ID, state: "queued" })));
+  transport.on("create_image_job", () => ok(makeJobSummary({ id: JOB_ID, state: "queued", pipeline: "capture" })));
+  transport.on("create_pdf_job", () => ok(makeJobSummary({ id: JOB_ID, state: "queued", pipeline: "capture" })));
   transport.on("create_job", () => ok(makeJobSummary({ id: JOB_ID, state: "queued" })));
   transport.on("settings_get", () => ok(defaultSettings as Settings));
   transport.on("settings_set", (args) =>
@@ -150,13 +152,14 @@ function callArgs(
 }
 
 describe("launcher modes", () => {
-  it("shows all six modes enabled when the source client is wired", () => {
+  it("shows all seven modes enabled when the source client is wired", () => {
     const { root, unmount } = mountWithSources(async () => null);
     const chips = modeButtons(root);
     expect(chips.map((chip) => chip.textContent)).toEqual([
       "字幕",
       "音频",
       "链接",
+      "图片",
       "语音",
       "屏幕",
       "视频",
@@ -289,6 +292,38 @@ describe("launcher modes", () => {
     const error = query<HTMLElement>(root, '[data-testid="link-error"]');
     expect(error.hidden).toBe(false);
     expect(error.textContent).toContain("http");
+    expect(transport.commands()).not.toContain("create_web_job");
+    unmount();
+  });
+
+  it("creates an image Job from a picked local file", async () => {
+    const { transport, root, picks, unmount } = mountWithSources(async () => "/media/page.png");
+    query<HTMLButtonElement>(root, '[data-testid="mode-image"]').click();
+    query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
+    query<HTMLButtonElement>(root, '[data-testid="image-pick"]').click();
+    await expect.poll(() => picks).toEqual(["image"]);
+    await expect
+      .poll(() => query<HTMLElement>(root, '[data-testid="image-source"]').textContent ?? "")
+      .toContain("page.png");
+    query<HTMLButtonElement>(root, '[data-testid="image-run"]').click();
+    await expect.poll(() => transport.commands().includes("create_image_job")).toBe(true);
+    const args = callArgs(transport, "create_image_job");
+    expect(args["image_path"]).toBe("/media/page.png");
+    expect(args["options"]).toEqual({ target_lang: "zh-Hans" });
+    unmount();
+  });
+
+  it("creates an image Job from a pasted image URL in 图片 mode", async () => {
+    const { transport, root, unmount } = mountWithSources(async () => null);
+    query<HTMLButtonElement>(root, '[data-testid="mode-image"]').click();
+    query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
+    query<HTMLInputElement>(root, '[data-testid="image-url"]').value =
+      "https://cdn.example.com/shots/page.png";
+    query<HTMLButtonElement>(root, '[data-testid="image-run"]').click();
+    await expect.poll(() => transport.commands().includes("create_image_job")).toBe(true);
+    expect(callArgs(transport, "create_image_job")["image_path"]).toBe(
+      "https://cdn.example.com/shots/page.png",
+    );
     expect(transport.commands()).not.toContain("create_web_job");
     unmount();
   });
@@ -491,7 +526,7 @@ describe("launcher modes", () => {
   it("marks client-backed modes unavailable without hiding them when no source client is wired", () => {
     const { transport, root, unmount } = mountWithoutSources();
     const chips = modeButtons(root);
-    expect(chips.length).toBe(6);
+    expect(chips.length).toBe(7);
     for (const chip of chips) {
       const mode = chip.dataset["mode"];
       if (mode === "speech") {
@@ -507,6 +542,7 @@ describe("launcher modes", () => {
     expect(transport.commands()).not.toContain("create_subtitle_job");
     expect(transport.commands()).not.toContain("create_audio_job");
     expect(transport.commands()).not.toContain("create_web_job");
+    expect(transport.commands()).not.toContain("create_image_job");
     expect(transport.commands()).not.toContain("create_job");
     expect(transport.commands()).not.toContain("desktop_quick_result_start");
     unmount();

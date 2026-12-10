@@ -6,9 +6,16 @@
 //! 7 days, and retaining at most 10 stack-only crash records for 30 days. The
 //! allow-listed log fields are `timestamp, level, component, code, build_id,
 //! session_id, job_id, generation, duration_ms, byte_count, exit_code, stage,
-//! missing_component`; no title, body, selection, OCR/ASR intermediate text,
-//! prompt, cookie, Authorization, URL, path or raw third-party exception text is
-//! ever written.
+//! missing_component, activity_id, action, command, outcome, window,
+//! target_kind, target_id, error_code`; no title, body, selection, OCR/ASR
+//! intermediate text, prompt, cookie, Authorization, URL, path or raw
+//! third-party exception text is ever written.
+//!
+//! The activity fields record the user-action chain: one click and every command
+//! it ran share `activity_id`, `action` names the control, `command` names the
+//! WebView command, `outcome` is the closed result, and `target_kind` plus
+//! `target_id` name the canonical object a command read or changed. The values
+//! are identifiers and closed enums, never user text.
 //!
 //! stderr (`eprintln!`) stays the developer/`tauri dev` surface. The file sink
 //! is additive: it never duplicates raw stderr text, and it is inert when the
@@ -52,6 +59,12 @@ impl Default for LogLimits {
 
 /// One structured diagnostic entry. Only the §6 allow-listed fields exist here,
 /// so nothing sensitive can reach the log by construction.
+///
+/// The activity fields form the user-action chain: `activity_id` correlates one
+/// click with the commands it ran, `action` names the control, `command` names
+/// the WebView command, `outcome` is the closed result, and `target_kind` plus
+/// `target_id` name the canonical object a command read or changed. Every value
+/// is a stable identifier or a closed enum; none is user text.
 #[derive(Clone, Debug, Default)]
 pub struct LogEvent {
     pub level: &'static str,
@@ -68,6 +81,22 @@ pub struct LogEvent {
     /// A path, a URL or an exception sentence is never a component name, so the
     /// sink drops anything wider than an identifier.
     pub missing_component: Option<String>,
+    /// One user action: a click and every command it ran share this UUID.
+    pub activity_id: Option<String>,
+    /// The stable control name, for example `launcher.job_error`.
+    pub action: Option<String>,
+    /// The registered WebView command, for example `create_text_job`.
+    pub command: Option<String>,
+    /// `ok`, `failed` or `cancelled`.
+    pub outcome: Option<String>,
+    /// The WebView window label, for example `launcher`.
+    pub window: Option<String>,
+    /// The canonical object a command read or changed.
+    pub target_kind: Option<String>,
+    /// The canonical object id. Only an id, never a path or a title.
+    pub target_id: Option<String>,
+    /// The classified business failure, for example `DEPENDENCY_MISSING`.
+    pub error_code: Option<String>,
 }
 
 impl LogEvent {
@@ -188,13 +217,304 @@ impl Diagnostics {
                 entry.insert("missing_component".to_owned(), component.into());
             }
         }
+        // The activity fields are the only ones a WebView can supply. Each is a
+        // closed shape or a canonical id, so a stale or hostile caller cannot
+        // widen the record with user text.
+        insert_identifier(&mut entry, "action", event.action.as_deref());
+        insert_identifier(&mut entry, "command", event.command.as_deref());
+        insert_uuid(&mut entry, "activity_id", event.activity_id.as_deref());
+        insert_uuid(&mut entry, "target_id", event.target_id.as_deref());
+        insert_closed(&mut entry, "outcome", event.outcome.as_deref(), &OUTCOMES);
+        insert_closed(&mut entry, "window", event.window.as_deref(), &WINDOWS);
+        insert_closed(
+            &mut entry,
+            "target_kind",
+            event.target_kind.as_deref(),
+            &TARGET_KINDS,
+        );
+        insert_error_code(&mut entry, "error_code", event.error_code.as_deref());
         let line = serde_json::Value::Object(entry).to_string();
         self.logs.write_line(&line)
+    }
+
+    /// Read the newest matching entries from the rotated log files.
+    ///
+    /// Files are scanned newest first and each line is parsed into [`LogEntry`],
+    /// so an unknown or malformed field never reaches the WebView. The scan
+    /// stops after `filter.limit + 1` matches or [`MAX_READ_BYTES`] read bytes,
+    /// whichever comes first; `truncated` reports that a match was left behind.
+    fn read_entries(&self, filter: &LogFilter) -> io::Result<LogPage> {
+        let dir = &self.logs.dir;
+        let limit = filter.limit.clamp(1, MAX_LIMIT);
+        let mut matched: Vec<LogEntry> = Vec::new();
+        let mut read_bytes = 0u64;
+        let mut truncated = false;
+        'files: for path in log_files(dir)? {
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            read_bytes = read_bytes.saturating_add(text.len() as u64);
+            // Files are chronological; read backwards so the newest matches win.
+            for line in text.lines().rev() {
+                let Ok(entry) = serde_json::from_str::<LogEntry>(line) else {
+                    continue;
+                };
+                if !filter.matches(&entry) {
+                    continue;
+                }
+                matched.push(entry);
+                if matched.len() > limit {
+                    // The newest `limit` entries are the ones we already pushed.
+                    matched.truncate(limit);
+                    truncated = true;
+                    break 'files;
+                }
+            }
+            if read_bytes >= MAX_READ_BYTES {
+                truncated = true;
+                break;
+            }
+        }
+        matched.reverse();
+        Ok(LogPage {
+            entries: matched,
+            truncated,
+            log_dir: dir.display().to_string(),
+        })
     }
 
     pub fn record_crash(&mut self, component: &str, code: &str, addresses: &[usize]) -> io::Result<()> {
         self.crashes.record(component, code, addresses, &self.build_id)
     }
+}
+
+/// Upper bound on one read. The viewer shows a bounded tail; the full files stay
+/// on disk for the log-directory action.
+const MAX_READ_BYTES: u64 = 512 * 1024;
+const MAX_LIMIT: usize = 1000;
+const OUTCOMES: [&str; 3] = ["ok", "failed", "cancelled"];
+const WINDOWS: [&str; 6] = [
+    "launcher",
+    "preferences",
+    "quick-result",
+    "speech-bar",
+    "speech-bar-region",
+    "floating-ball",
+];
+const TARGET_KINDS: [&str; 7] = [
+    "job", "document", "asset", "settings", "model", "profile", "update",
+];
+
+/// One whitelisted log line. Every field is optional so a line written by an
+/// older build still parses; unknown fields are rejected, so a hand-edited or
+/// future line cannot smuggle user text into the viewer.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub byte_count: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_component: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+}
+
+/// One read request. Both ids are optional; when both are set a line matches if
+/// either id matches, so a viewer can show one Job and the action that created
+/// it in one query.
+#[derive(Clone, Debug)]
+pub struct LogFilter {
+    pub job_id: Option<String>,
+    pub activity_id: Option<String>,
+    pub limit: usize,
+}
+
+impl Default for LogFilter {
+    fn default() -> Self {
+        Self {
+            job_id: None,
+            activity_id: None,
+            limit: 200,
+        }
+    }
+}
+
+impl LogFilter {
+    fn matches(&self, entry: &LogEntry) -> bool {
+        let job = self
+            .job_id
+            .as_ref()
+            .is_some_and(|id| entry.job_id.as_ref() == Some(id));
+        let activity = self
+            .activity_id
+            .as_ref()
+            .is_some_and(|id| entry.activity_id.as_ref() == Some(id));
+        match (self.job_id.is_some(), self.activity_id.is_some()) {
+            (false, false) => true,
+            _ => job || activity,
+        }
+    }
+}
+
+/// One read reply: ascending entries, whether an older match was left behind,
+/// and the directory the log-directory action opens.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct LogPage {
+    pub entries: Vec<LogEntry>,
+    pub truncated: bool,
+    pub log_dir: String,
+}
+
+/// The rotated log directory, or `None` before [`install`] ran.
+pub fn log_dir() -> Option<std::path::PathBuf> {
+    DIAGNOSTICS
+        .get()
+        .and_then(|sink| sink.lock().ok().map(|diagnostics| diagnostics.logs.dir.clone()))
+}
+
+/// Read the newest matching entries. An uninstalled sink returns an empty page
+/// with an empty `log_dir` instead of failing the command.
+pub fn read_entries(filter: &LogFilter) -> io::Result<LogPage> {
+    let Some(sink) = DIAGNOSTICS.get() else {
+        return Ok(LogPage {
+            entries: Vec::new(),
+            truncated: false,
+            log_dir: String::new(),
+        });
+    };
+    let diagnostics = sink
+        .lock()
+        .map_err(|_| io::Error::new(io::ErrorKind::Other, "diagnostics lock poisoned"))?;
+    diagnostics.read_entries(filter)
+}
+
+/// Rotated log files, newest first. The name is `app.<nanos>.<seq>.log`, so the
+/// parsed tuple orders files even when the nanosecond widths differ.
+fn log_files(dir: &Path) -> io::Result<Vec<std::path::PathBuf>> {
+    let mut files: Vec<(std::path::PathBuf, u128, u64)> = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("log") {
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let mut parts = name.split('.');
+        let _prefix = parts.next();
+        let nanos = parts.next().and_then(|value| value.parse().ok()).unwrap_or(0);
+        let seq = parts.next().and_then(|value| value.parse().ok()).unwrap_or(0);
+        files.push((path, nanos, seq));
+    }
+    files.sort_by(|a, b| (b.1, b.2).cmp(&(a.1, a.2)));
+    Ok(files.into_iter().map(|(path, _, _)| path).collect())
+}
+
+fn insert_identifier(entry: &mut serde_json::Map<String, serde_json::Value>, key: &str, value: Option<&str>) {
+    if let Some(value) = value {
+        if is_identifier(value) {
+            entry.insert(key.to_owned(), value.into());
+        }
+    }
+}
+
+fn insert_uuid(entry: &mut serde_json::Map<String, serde_json::Value>, key: &str, value: Option<&str>) {
+    if let Some(value) = value {
+        if is_uuid(value) {
+            entry.insert(key.to_owned(), value.into());
+        }
+    }
+}
+
+fn insert_closed(
+    entry: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    value: Option<&str>,
+    allowed: &[&str],
+) {
+    if let Some(value) = value {
+        if allowed.contains(&value) {
+            entry.insert(key.to_owned(), value.into());
+        }
+    }
+}
+
+fn insert_error_code(entry: &mut serde_json::Map<String, serde_json::Value>, key: &str, value: Option<&str>) {
+    if let Some(value) = value {
+        if is_error_code(value) {
+            entry.insert(key.to_owned(), value.into());
+        }
+    }
+}
+
+/// A stable action or command name: lower case, digits, `_` and `.`.
+fn is_identifier(value: &str) -> bool {
+    if value.is_empty() || value.len() > 64 {
+        return false;
+    }
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_lowercase()
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
+}
+
+/// A canonical UUID in hyphenated form. Activity ids are version 4 and Job,
+/// Document and Asset ids are version 7; the reader only needs the shape.
+pub(crate) fn is_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
+}
+
+/// A classified business code: upper case, digits and `_`.
+fn is_error_code(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
 struct ActiveFile {
@@ -575,6 +895,8 @@ mod tests {
     fn log_line_contains_only_whitelisted_fields() {
         let root = tempfile::tempdir().expect("tempdir");
         let mut diagnostics = open_diagnostics(root.path(), LogLimits::default());
+        let activity = "019ba100-0000-7000-8000-000000000001".to_owned();
+        let job = "019ba100-0000-7000-8000-000000000002".to_owned();
         diagnostics
             .log(LogEvent {
                 level: "warn",
@@ -587,6 +909,14 @@ mod tests {
                 exit_code: Some(0),
                 stage: Some("transcribe"),
                 missing_component: Some("ffprobe".to_owned()),
+                activity_id: Some(activity.clone()),
+                action: Some("launcher.run".to_owned()),
+                command: Some("create_text_job".to_owned()),
+                outcome: Some("ok".to_owned()),
+                window: Some("launcher".to_owned()),
+                target_kind: Some("job".to_owned()),
+                target_id: Some(job.clone()),
+                error_code: Some("INTERNAL_ERROR".to_owned()),
             })
             .expect("log");
         let names = log_files(&root.path().join("logs"));
@@ -610,6 +940,14 @@ mod tests {
                         | "exit_code"
                         | "stage"
                         | "missing_component"
+                        | "activity_id"
+                        | "action"
+                        | "command"
+                        | "outcome"
+                        | "window"
+                        | "target_kind"
+                        | "target_id"
+                        | "error_code"
                 ),
                 "unexpected log field: {key}"
             );
@@ -618,6 +956,136 @@ mod tests {
         assert_eq!(line["job_id"], "job-1");
         assert_eq!(line["stage"], "transcribe");
         assert_eq!(line["missing_component"], "ffprobe");
+        assert_eq!(line["activity_id"], activity);
+        assert_eq!(line["action"], "launcher.run");
+        assert_eq!(line["command"], "create_text_job");
+        assert_eq!(line["outcome"], "ok");
+        assert_eq!(line["window"], "launcher");
+        assert_eq!(line["target_kind"], "job");
+        assert_eq!(line["target_id"], job);
+        assert_eq!(line["error_code"], "INTERNAL_ERROR");
+    }
+
+    #[test]
+    fn activity_fields_drop_anything_that_is_not_a_closed_shape() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut diagnostics = open_diagnostics(root.path(), LogLimits::default());
+        diagnostics
+            .log(LogEvent {
+                activity_id: Some("/Users/me/secret".to_owned()),
+                action: Some("Launcher Run!".to_owned()),
+                command: Some("create_text_job --path /tmp".to_owned()),
+                outcome: Some("maybe".to_owned()),
+                window: Some("unknown-window".to_owned()),
+                target_kind: Some("secret".to_owned()),
+                target_id: Some("https://example.com".to_owned()),
+                error_code: Some("internal error".to_owned()),
+                ..LogEvent::new("info", "ui", "command")
+            })
+            .expect("log");
+        let names = log_files(&root.path().join("logs"));
+        let raw = fs::read_to_string(root.path().join("logs").join(&names[0])).expect("read log");
+        let entry: serde_json::Value = serde_json::from_str(raw.trim()).expect("parse log line");
+        for key in [
+            "activity_id",
+            "action",
+            "command",
+            "outcome",
+            "window",
+            "target_kind",
+            "target_id",
+            "error_code",
+        ] {
+            assert!(
+                entry.get(key).is_none(),
+                "a non-whitelisted value reached the log under {key}: {entry}"
+            );
+        }
+    }
+
+    #[test]
+    fn read_entries_filters_by_job_or_activity_and_reports_truncation() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut diagnostics = open_diagnostics(root.path(), LogLimits::default());
+        let job = "019ba100-0000-7000-8000-0000000000aa".to_owned();
+        let activity = "019ba100-0000-7000-8000-0000000000bb".to_owned();
+        for code in ["stage_started", "stage_finished", "job_failed"] {
+            diagnostics
+                .log(LogEvent {
+                    job_id: Some(job.clone()),
+                    ..LogEvent::new("info", "jobs", code)
+                })
+                .expect("log job entry");
+        }
+        diagnostics
+            .log(LogEvent {
+                activity_id: Some(activity.clone()),
+                action: Some("launcher.run".to_owned()),
+                ..LogEvent::new("info", "ui", "click")
+            })
+            .expect("log activity entry");
+        diagnostics
+            .log(LogEvent::new("info", "bootstrap", "diagnostics_ready"))
+            .expect("log unrelated entry");
+
+        let by_job = diagnostics
+            .read_entries(&LogFilter {
+                job_id: Some(job.clone()),
+                ..LogFilter::default()
+            })
+            .expect("read by job");
+        assert_eq!(by_job.entries.len(), 3);
+        assert!(!by_job.truncated);
+
+        let by_activity = diagnostics
+            .read_entries(&LogFilter {
+                activity_id: Some(activity.clone()),
+                ..LogFilter::default()
+            })
+            .expect("read by activity");
+        assert_eq!(by_activity.entries.len(), 1);
+        assert_eq!(by_activity.entries[0].action.as_deref(), Some("launcher.run"));
+
+        let both = diagnostics
+            .read_entries(&LogFilter {
+                job_id: Some(job),
+                activity_id: Some(activity),
+                ..LogFilter::default()
+            })
+            .expect("read by both");
+        assert_eq!(both.entries.len(), 4);
+
+        let limited = diagnostics
+            .read_entries(&LogFilter {
+                job_id: None,
+                activity_id: None,
+                limit: 2,
+            })
+            .expect("read recent");
+        assert_eq!(limited.entries.len(), 2);
+        assert!(limited.truncated);
+        assert!(!limited.log_dir.is_empty());
+    }
+
+    #[test]
+    fn read_entries_reads_every_rotated_file() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let mut diagnostics = open_diagnostics(root.path(), limits(128, 20, 7, 10, 30));
+        for index in 0..12 {
+            let code = format!("entry_{index}");
+            diagnostics
+                .logs
+                .write_line(&format!("{{\"level\":\"info\",\"code\":\"{code}\",\"timestamp\":{index}}}"))
+                .expect("write");
+        }
+        let page = diagnostics
+            .read_entries(&LogFilter {
+                ..LogFilter::default()
+            })
+            .expect("read");
+        assert_eq!(page.entries.len(), 12, "every rotated file is read");
+        assert_eq!(page.entries[11].code.as_deref(), Some("entry_11"));
+        assert_eq!(page.entries[0].code.as_deref(), Some("entry_0"));
     }
 
     #[test]

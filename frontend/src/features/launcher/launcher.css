@@ -442,15 +442,19 @@
 
 .launcher-error {
   margin: 0;
-  padding: var(--space-1) var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--line));
+  border-left: 3px solid var(--danger);
   border-radius: var(--radius-control);
-  background: var(--sunk);
+  background: color-mix(in srgb, var(--danger) 8%, var(--panel));
+  color: var(--ink);
   font-size: var(--text-small);
   font-weight: 600;
+  line-height: 1.5;
   text-align: left;
 }
 
-/* ---- six modes, one centered row ---- */
+/* ---- seven modes, one centered wrapping row ---- */
 
 .launcher-modes {
   display: flex;
@@ -597,9 +601,14 @@
 
 .launcher-tasks-empty {
   margin: 0;
-  padding: var(--space-2) 0;
-  color: var(--muted);
-  font-size: var(--text-micro);
+  padding: var(--space-3);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--sunk);
+  color: var(--ink-2);
+  font-size: var(--text-small);
+  line-height: 1.55;
+  text-align: center;
 }
 
 .launcher-task-row {
@@ -948,6 +957,20 @@
   color: var(--ink-2);
   font-size: var(--text-small);
   line-height: 1.6;
+}
+
+.launcher-image-source {
+  flex: 1 1 12rem;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-small);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.launcher-image-source[data-filled="true"] {
+  color: var(--ink-2);
+  font-weight: 600;
 }
 
 .launcher-status {
@@ -1409,7 +1432,7 @@
 }
 
 .launcher-job-error[aria-expanded="true"] {
-  border-color: var(--accent);
+  border-color: var(--danger);
   color: var(--ink);
 }
 
@@ -1418,7 +1441,8 @@
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-3);
-  border: 1px solid var(--line-strong);
+  border: 1px solid color-mix(in srgb, var(--danger) 22%, var(--line));
+  border-left: 3px solid var(--danger);
   border-radius: var(--radius-control);
   background: var(--panel);
 }
@@ -1449,6 +1473,85 @@
 }
 
 .launcher-job-error-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* ---- failed Job: the bounded diagnostic tail behind one click ---- */
+.launcher-job-logs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+}
+
+.launcher-job-logs-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.launcher-job-logs-title {
+  margin: 0;
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.launcher-job-logs-meta {
+  color: var(--muted);
+  font-size: var(--text-micro);
+}
+
+.launcher-job-logs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro);
+}
+
+.launcher-log-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  padding: 2px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.launcher-log-time {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.launcher-log-label {
+  overflow-wrap: anywhere;
+}
+
+.launcher-log-detail {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.launcher-log-row[data-level="error"] .launcher-log-label {
+  color: var(--danger);
+}
+
+.launcher-job-logs-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+.launcher-job-logs-actions {
   display: flex;
   gap: var(--space-2);
 }

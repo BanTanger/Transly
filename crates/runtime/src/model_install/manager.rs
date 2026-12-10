@@ -342,6 +342,8 @@ impl ModelManager {
     /// `models_download`. A repeated `intent_key` returns the same active
     /// operation. An already-installed aggregate returns a completed snapshot
     /// instead of downloading again.
+    ///
+    /// Catalog `dependencies` are started first as companion operations (#149).
     pub fn start_download(&self, request: DownloadRequest) -> Result<OperationSnapshot, ModelError> {
         if self.inner.closed.load(Ordering::SeqCst) {
             return Err(ModelError::Worker("manager is shutting down".to_string()));

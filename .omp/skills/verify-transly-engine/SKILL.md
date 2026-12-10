@@ -51,10 +51,15 @@ at startup:
 python3 - <<'PY'
 import pathlib, sys
 internal = pathlib.Path("/Applications/Transly.app/Contents/Resources/sidecar/transly-engine/_internal")
-for name in ("numpy", "PIL", "trafilatura", "yt_dlp", "lxml", "playwright"):
+for name in ("numpy", "PIL", "trafilatura", "yt_dlp", "lxml"):
     print(name, "present" if any(internal.glob(f"{name}*")) else "MISSING")
+print("playwright", "present (unexpected)" if any(internal.glob("playwright*")) else "absent")
 PY
 ```
+
+`playwright` must be **absent**: the SPA renderer drives the installed
+Chrome/Edge over the DevTools Protocol, and the Playwright client alone adds a
+~150 MB Node driver (`playwright/driver/node`) to the sidecar.
 
 A sidecar whose `_internal` has no `numpy` answers every `engine.run` with
 `ENGINE_CRASHED`: the registry imports `image.pipeline` (which imports numpy)

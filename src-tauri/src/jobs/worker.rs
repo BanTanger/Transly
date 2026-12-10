@@ -8,7 +8,7 @@
 //! without a worker here fails fast instead of sitting `queued` forever.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use transly_core::{
     AsrCheckpoint, AsrCue, AsrOutput, AsrUnit, ContextMode, EmptyPayload, ErrorCode, ErrorDomain,
@@ -17,12 +17,15 @@ use transly_core::{
     SegmentKind,
     SegmentUnit, Stage, SubtitleAlignment, SubtitleCue, SubtitleCueSettings, SubtitleRole,
     BlockType, ContainerPath, OcrUnit, OrderSource, Point, Polygon, TextAlign, TextBlock,
-    TextBlockStructure, TextBlockStyle, WritingMode, BBox,
+    TextBlockStructure, TextBlockStyle, WritingMode, BBox, ProviderProfile,
     SubtitleSource, TerminalOutcome, Time, TranslateInputSegment, TranslateOutput, TranslateUnit,
     Translation, TranslationContext, TranslationOrigin, TranslationProvenance, TranslationQa,
     TranslationUsage, UnitOutput, UnitPayload, UnitSpec, VideoLinkError,
 };
-use transly_runtime::llm::{ProviderGate, TranslationRequest, TranslationSegment, MAX_SEGMENTS};
+use transly_runtime::llm::{
+    LlmError, LocalFailure, LocalLlmRuntime, Liveness, ProviderGate, TranslationRequest,
+    TranslationSegment, MAX_SEGMENTS,
+};
 use transly_runtime::engine::EngineSupervisor;
 use transly_core::Validate;
 use transly_store::{execution_parameters, Database, StoreError};
@@ -84,32 +87,43 @@ pub(crate) fn run(host: &Arc<Host>) {
             continue;
         }
         let entry_stage = job.stage;
+        log_stage_started(&job, entry_stage);
+        let stage_started = Instant::now();
         let speech = job.pipeline == Pipeline::Speech;
-        let outcome = if speech {
-            run_speech(host, &mut job)
-        } else {
-            match job.stage {
-                Stage::Segment => run_segment(host, &mut job),
-                Stage::RenderPages => run_render_pages(host, &mut job),
-                Stage::ScreenKeywords => Ok(()),
-                Stage::Translate => Ok(()),
-                Stage::Export => run_export(host, &mut job),
-                Stage::ResolveLink | Stage::ExtractWeb | Stage::FetchImages => {
-                    run_web(host, &mut job)
+        let outcome = run_with_missing_model_retry(host, &mut job, |host, job| {
+            if speech {
+                run_speech(host, job)
+            } else {
+                match entry_stage {
+                    Stage::Segment => run_segment(host, job),
+                    Stage::RenderPages => run_render_pages(host, job),
+                    Stage::ScreenKeywords => Ok(()),
+                    Stage::Translate => Ok(()),
+                    Stage::Export => run_export(host, job),
+                    Stage::ResolveLink | Stage::ExtractWeb | Stage::FetchImages => {
+                        run_web(host, job)
+                    }
+                    Stage::Vad | Stage::Transcribe => run_audio(host, job),
+                    Stage::DetectText | Stage::Ocr => run_page_ocr(host, job),
+                    Stage::ProbeMedia
+                    | Stage::SelectSubtitle
+                    | Stage::DownloadSubtitle
+                    | Stage::ParseSubtitle
+                    | Stage::ExtractBitmapSubtitle
+                    | Stage::OcrBitmapSubtitle
+                    | Stage::DownloadAudio
+                    | Stage::ExtractAudio => run_video(host, job),
+                    _ => Err(JobFailure::invalid("job.stage").at_stage(entry_stage)),
                 }
-                Stage::Vad | Stage::Transcribe => run_audio(host, &mut job),
-                Stage::DetectText | Stage::Ocr => run_page_ocr(host, &mut job),
-                Stage::ProbeMedia
-                | Stage::SelectSubtitle
-                | Stage::DownloadSubtitle
-                | Stage::ParseSubtitle
-                | Stage::ExtractBitmapSubtitle
-                | Stage::OcrBitmapSubtitle
-                | Stage::DownloadAudio
-                | Stage::ExtractAudio => run_video(host, &mut job),
-                _ => Err(JobFailure::invalid("job.stage").at_stage(job.stage)),
             }
-        };
+        });
+        let stage_duration_ms = stage_started.elapsed().as_millis() as u64;
+        log_stage_finished(
+            &job,
+            entry_stage,
+            stage_duration_ms,
+            outcome.as_ref().err().map(|failure| failure.code.as_str()),
+        );
         match outcome {
             Ok(()) => {
                 if job.cancel_requested {
@@ -125,7 +139,13 @@ pub(crate) fn run(host: &Arc<Host>) {
                     } else {
                         Ok(())
                     };
-                    match segmented.and_then(|()| finish_job_tail(host, &mut job)) {
+                    let tail = match segmented {
+                        Ok(()) => run_with_missing_model_retry(host, &mut job, |host, job| {
+                            finish_job_tail(host, job)
+                        }),
+                        Err(error) => Err(error),
+                    };
+                    match tail {
                         Ok(()) => finish(host, &mut job, JobState::Succeeded, None),
                         Err(error) => {
                             if error.code == ErrorCode::Cancelled || job.cancel_requested {
@@ -143,6 +163,50 @@ pub(crate) fn run(host: &Arc<Host>) {
                 } else {
                     finish(host, &mut job, JobState::Failed, Some(error));
                 }
+            }
+        }
+    }
+}
+
+/// The most missing models one Job run may auto-install before the failure is
+/// final. A gated license, an offline package and an unshipped runtime never
+/// install; a runaway dependency chain still ends after this bound.
+const MAX_MODEL_AUTO_INSTALLS: usize = 3;
+
+/// Run a stage once, auto-installing a missing catalog model before each retry.
+///
+/// The real stage functions (`run_speech`, `run_segment`, the translate/export
+/// tail) report a missing model as a `JobFailure` whose `component` is the
+/// catalog id. When that id is eligible and the install succeeds, the stage is
+/// retried with the same generation; the Job state machine is untouched. A
+/// non-model failure, an ineligible component, a failed/cancelled install or a
+/// cancelled Job returns its failure unchanged.
+fn run_with_missing_model_retry(
+    host: &Arc<Host>,
+    job: &mut Job,
+    mut run: impl FnMut(&Arc<Host>, &mut Job) -> Result<(), JobFailure>,
+) -> Result<(), JobFailure> {
+    let mut installs = 0usize;
+    loop {
+        match run(host, job) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                let Some(catalog_id) = host.missing_model_catalog_id(&error) else {
+                    return Err(error);
+                };
+                if installs >= MAX_MODEL_AUTO_INSTALLS {
+                    return Err(error);
+                }
+                let cancel = host.token(&job.id);
+                if let Err(install_error) =
+                    host.install_catalog_model(&job.id, job.generation, &catalog_id, &cancel)
+                {
+                    return Err(install_error);
+                }
+                job.event_seq = job.event_seq.saturating_add(1);
+                job.updated_at = now();
+                let _ = persist(host, job);
+                installs += 1;
             }
         }
     }
@@ -2496,32 +2560,12 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         })],
         None => Vec::new(),
     };
-    let mut local_runtime = match profile.kind {
-        transly_core::ProviderKind::Local => {
-            let factory = host
-                .local_runtime
-                .as_ref()
-                .ok_or_else(|| {
-                    JobFailure::new(
-                        ErrorCode::LocalInferenceFailed,
-                        "stage.local_runtime_missing",
-                        false,
-                    )
-                })?;
-            let model_asset_id = profile
-                .model_ref
-                .clone()
-                .ok_or_else(|| {
-                    JobFailure::new(ErrorCode::ModelUnavailable, "error.model_unavailable", false)
-                })?;
-            let asset = host
-                .db
-                .get_asset(&model_asset_id)
-                .map_err(JobFailure::from)?;
-            Some(factory(&profile, &asset).map_err(|error| {
-                JobFailure::from(error).at_stage(Stage::Translate)
-            })?)
-        }
+    // A model the user loaded stays in the host and is reused across Jobs. A
+    // Job that finds none starts a transient one through the same factory and
+    // stops it when the stage ends. The lease restores or stops on every exit
+    // path, including a failed chunk, so the session cannot stay busy forever.
+    let local_lease = match profile.kind {
+        transly_core::ProviderKind::Local => Some(LocalRuntimeLease::acquire(host, &profile)?),
         transly_core::ProviderKind::Cloud => None,
     };
     let empty_glossary: Vec<transly_runtime::llm::GlossaryEntry> = Vec::new();
@@ -2624,7 +2668,9 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
             profile: &profile,
             gate: &gate,
             credential: credential.as_ref(),
-            local: local_runtime.as_ref(),
+            local: local_lease
+                .as_ref()
+                .and_then(|lease| lease.runtime.as_ref()),
             glossary: &empty_glossary,
             request: &request,
             cancel: &token,
@@ -2665,13 +2711,97 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         job.event_seq = job.event_seq.saturating_add(1);
         persist(host, job)?;
     }
-    if let Some(runtime) = local_runtime.as_mut() {
-        let _ = runtime.stop();
-    }
+    drop(local_lease);
     job.progress.completed = job.progress.total.unwrap_or(0);
     job.updated_at = now();
     job.event_seq = job.event_seq.saturating_add(1);
     persist(host, job)
+}
+
+/// One Job's claim on a local runtime. `Drop` gives a loaded model back to the
+/// host and stops a transient one, on success or failure alike.
+struct LocalRuntimeLease<'a> {
+    host: &'a Host,
+    profile_id: Id,
+    from_host: bool,
+    runtime: Option<LocalLlmRuntime>,
+}
+
+impl<'a> LocalRuntimeLease<'a> {
+    fn acquire(host: &'a Host, profile: &ProviderProfile) -> Result<Self, JobFailure> {
+        if let Some(runtime) = host.take_local_runtime(&profile.id) {
+            return Ok(Self {
+                host,
+                profile_id: profile.id.clone(),
+                from_host: true,
+                runtime: Some(runtime),
+            });
+        }
+        // A session for another model, or one a Job is using, owns the single
+        // GPU slot. Starting a second process would break the one-model rule.
+        if host.local_session_conflict(&profile.id) {
+            return Err(
+                JobFailure::from(LlmError::Local(LocalFailure::Busy)).at_stage(Stage::Translate),
+            );
+        }
+        Ok(Self {
+            host,
+            profile_id: profile.id.clone(),
+            from_host: false,
+            runtime: Some(launch_transient_local_runtime(host, profile)?),
+        })
+    }
+}
+
+impl Drop for LocalRuntimeLease<'_> {
+    fn drop(&mut self) {
+        let Some(mut runtime) = self.runtime.take() else {
+            return;
+        };
+        if self.from_host {
+            if runtime.probe() == Liveness::Crashed {
+                self.host
+                    .discard_crashed_local_runtime(&self.profile_id, runtime);
+            } else {
+                self.host.restore_local_runtime(&self.profile_id, runtime);
+            }
+        } else {
+            let mut runtime = runtime;
+            let _ = runtime.stop();
+        }
+    }
+}
+
+/// Start one local runtime for a Job when the user has not loaded a model. The
+/// factory is the only place that resolves the packaged executable and the
+/// verified weights, so this path cannot invent a second configuration.
+fn launch_transient_local_runtime(
+    host: &Host,
+    profile: &ProviderProfile,
+) -> Result<LocalLlmRuntime, JobFailure> {
+    let factory = host.local_runtime.as_ref().ok_or_else(|| {
+        JobFailure::new(
+            ErrorCode::LocalInferenceFailed,
+            "stage.local_runtime_missing",
+            false,
+        )
+    })?;
+    let model_asset_id = profile.model_ref.clone().ok_or_else(|| {
+        JobFailure::new(ErrorCode::ModelUnavailable, "error.model_unavailable", false)
+    })?;
+    let asset = host.db.get_asset(&model_asset_id).map_err(JobFailure::from)?;
+    factory(profile, &asset).map_err(|error| {
+        let failure = JobFailure::from(error).at_stage(Stage::Translate);
+        // A missing local GGUF is the same class of failure as a missing
+        // engine model: name its catalog id so the retry wrapper can
+        // auto-install the weights and re-run the stage.
+        if failure.code == ErrorCode::ModelUnavailable {
+            if let Some(model) = &asset.metadata.model {
+                return failure.missing_component(model.catalog_id.clone());
+            }
+        }
+        failure
+    })
 }
 
 fn context_for(ordered: &[Segment], segment: &Segment) -> Vec<transly_runtime::llm::ContextSegment> {
@@ -3129,6 +3259,7 @@ fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>
         _ => None,
     };
     job.error = error.as_ref().map(job_error);
+    log_job_finished(&job, state, error.as_ref());
     if let Some(failure) = error.as_ref() {
         log_missing_component(&job.id, failure);
     }
@@ -3139,6 +3270,51 @@ fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>
     // `retain_recording` already promoted the Asset to `persistent`, so it is
     // left untouched by this sweep.
     let _ = host.delete_job_temp_assets(&job.id);
+}
+
+/// One `stage_started` entry: the Job, its generation and the stage it is
+/// about to run. The viewer pairs it with the matching `stage_finished`.
+fn log_stage_started(job: &Job, stage: Stage) {
+    let mut event = crate::logging::LogEvent::new("info", "jobs", "stage_started");
+    event.job_id = Some(job.id.as_str().to_owned());
+    event.generation = Some(job.generation);
+    event.stage = Some(stage.as_str());
+    crate::logging::log_event(event);
+}
+
+/// One `stage_finished` entry. A failed stage is `error` level and names its
+/// classified code; a success is `info` and carries the wall time only.
+fn log_stage_finished(
+    job: &Job,
+    stage: Stage,
+    duration_ms: u64,
+    error_code: Option<&'static str>,
+) {
+    let level = if error_code.is_some() { "error" } else { "info" };
+    let mut event = crate::logging::LogEvent::new(level, "jobs", "stage_finished");
+    event.job_id = Some(job.id.as_str().to_owned());
+    event.generation = Some(job.generation);
+    event.stage = Some(stage.as_str());
+    event.duration_ms = Some(duration_ms);
+    event.error_code = error_code.map(str::to_owned);
+    crate::logging::log_event(event);
+}
+
+/// The terminal entry: one line per Job outcome. A failed Job names the
+/// classified code; a successful or cancelled Job carries no error.
+fn log_job_finished(job: &Job, state: JobState, error: Option<&JobFailure>) {
+    let (code, level) = match state {
+        JobState::Succeeded => ("job_succeeded", "info"),
+        JobState::Failed => ("job_failed", "error"),
+        JobState::Cancelled => ("job_cancelled", "info"),
+        _ => return,
+    };
+    let mut event = crate::logging::LogEvent::new(level, "jobs", code);
+    event.job_id = Some(job.id.as_str().to_owned());
+    event.generation = Some(job.generation);
+    event.stage = Some(job.stage.as_str());
+    event.error_code = error.map(|failure| failure.code.as_str().to_owned());
+    crate::logging::log_event(event);
 }
 
 /// The one diagnostic line a deterministic install problem writes: the Job, the
@@ -3295,6 +3471,7 @@ fn unused_marker(_: Time, _: JobOptions, _: Database) {}
 mod tests {
     use super::*;
     use crate::jobs::dispatch::StageFailure;
+    use crate::jobs::host::{JobHost, JobHostConfig, ModelAutoInstaller};
     use transly_core::VideoLinkError;
 
     #[test]
@@ -3586,5 +3763,160 @@ mod tests {
         let login = JobFailure::new(ErrorCode::SourceUnavailable, "stage.engine_transport", false)
             .domain_code(VideoLinkError::LoginRequired);
         assert!(!language_wait_retryable(&login));
+    }
+
+    /// A Job fixture deserialized from the shared contract shape, so the retry
+    /// wrapper reads a real `id`/`generation`/`event_seq`/`updated_at`.
+    fn job_fixture() -> Job {
+        serde_json::from_value(serde_json::json!({
+            "attempt": 1,
+            "cancel_requested": false,
+            "checkpoint": {
+                "asr": null,
+                "committed_units": [],
+                "document_revision": 1,
+                "input_fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+                "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+                "stage": "translate",
+                "version": 1,
+                "volatile_input_required": false
+            },
+            "client_request_id": "019ba100-0000-7000-8000-000000000004",
+            "created_at": "2026-12-04T00:00:00.000Z",
+            "document_id": "019ba100-0000-7000-8000-000000000001",
+            "error": null,
+            "event_seq": 3,
+            "execution": {
+                "attempts": [],
+                "requested_fingerprint": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+            },
+            "execution_fingerprint": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "finished_at": null,
+            "generation": 1,
+            "id": "019ba100-0000-7000-8000-000000000003",
+            "idempotency_key": "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "input_fingerprint": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "options": {
+                "allow_stale_user": false,
+                "bilingual": false,
+                "keyword_rules_version": "1",
+                "output_format": "srt",
+                "pipeline_schema_version": 1,
+                "polish": false,
+                "provider_profile_id": null,
+                "quality": "standard",
+                "rerun_nonce": null,
+                "selected_segment_ids": [],
+                "source_lang": null,
+                "target_lang": "zh-Hans"
+            },
+            "options_fingerprint": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "pipeline": "subtitle",
+            "progress": { "completed": 1, "total": 2, "unit": "segment" },
+            "provider_profile_id": null,
+            "provider_profile_revision": null,
+            "stage": "translate",
+            "state": "running",
+            "terminal_outcome": null,
+            "updated_at": "2026-12-04T00:00:01.000Z",
+            "warnings": []
+        }))
+        .expect("valid job fixture")
+    }
+
+    /// A hermetic host whose `run` closure stands in for the translate-stage
+    /// dispatch: it maps a scripted `StageFailure` through the exact
+    /// `job_failure_from_stage` conversion the worker performs, then succeeds.
+    /// A real `StageCall` needs a live `EngineSupervisor`, which hermetic
+    /// hosts do not start.
+    fn retry_host(
+        models_root: &std::path::Path,
+        installer: ModelAutoInstaller,
+    ) -> JobHost {
+        let config = JobHostConfig::new(
+            models_root.to_path_buf(),
+            transly_runtime::engine::EngineLaunch::new("python3"),
+        )
+        .with_models_root(models_root.join("models"))
+        .with_model_installer(installer)
+        .without_worker();
+        JobHost::open_hermetic(config).expect("hermetic host")
+    }
+
+    #[test]
+    fn a_missing_catalog_model_is_installed_once_then_the_stage_retries() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Mutex;
+
+        let root = tempfile::tempdir().expect("data root");
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let installed = Arc::new(Mutex::new(Vec::new()));
+        let installer: ModelAutoInstaller = {
+            let installed = Arc::clone(&installed);
+            Arc::new(move |catalog_id, _intent_key, _cancel| {
+                installed.lock().unwrap().push(catalog_id.to_owned());
+                Ok(())
+            })
+        };
+        let host = retry_host(root.path(), installer);
+        let mut job = job_fixture();
+
+        let attempts_for_run = Arc::clone(&attempts);
+        let outcome = run_with_missing_model_retry(host.host(), &mut job, move |_host, _job| {
+            let attempt = attempts_for_run.fetch_add(1, Ordering::SeqCst);
+            if attempt == 0 {
+                Err(job_failure_from_stage(
+                    StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
+                        .missing_component(label("silero-vad-onnx")),
+                    Stage::Translate,
+                ))
+            } else {
+                Ok(())
+            }
+        });
+
+        assert!(outcome.is_ok(), "{outcome:?}");
+        assert_eq!(attempts.load(Ordering::SeqCst), 2, "the stage ran twice");
+        let calls = installed.lock().unwrap();
+        assert_eq!(calls.len(), 1, "the installer ran once");
+        assert_eq!(calls[0], "silero-vad-onnx");
+        assert_eq!(job.event_seq, 4, "the retry bumped the event sequence");
+    }
+
+    #[test]
+    fn a_non_model_component_never_triggers_an_auto_install() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Mutex;
+
+        let root = tempfile::tempdir().expect("data root");
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let installed = Arc::new(Mutex::new(Vec::new()));
+        let installer: ModelAutoInstaller = {
+            let installed = Arc::clone(&installed);
+            Arc::new(move |catalog_id, _intent_key, _cancel| {
+                installed.lock().unwrap().push(catalog_id.to_owned());
+                Ok(())
+            })
+        };
+        let host = retry_host(root.path(), installer);
+        let mut job = job_fixture();
+
+        let attempts_for_run = Arc::clone(&attempts);
+        let outcome = run_with_missing_model_retry(host.host(), &mut job, move |_host, _job| {
+            attempts_for_run.fetch_add(1, Ordering::SeqCst);
+            Err(job_failure_from_stage(
+                StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
+                    .missing_component(label("onnxruntime")),
+                Stage::Translate,
+            ))
+        });
+
+        // `onnxruntime` is a package name, not a catalog id, so the failure is
+        // returned unchanged and no install runs.
+        let error = outcome.expect_err("the original failure is returned");
+        assert_eq!(error.code, ErrorCode::DependencyMissing);
+        assert_eq!(error.component, Some(label("onnxruntime")));
+        assert_eq!(attempts.load(Ordering::SeqCst), 1, "the stage ran once");
+        assert!(installed.lock().unwrap().is_empty(), "no install ran");
     }
 }

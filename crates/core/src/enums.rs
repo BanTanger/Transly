@@ -163,6 +163,25 @@ string_enum!(WebLinkError {
     PrivateTarget => "WEB_PRIVATE_TARGET",
 });
 
+string_enum!(
+    /// Runtime / ASR packaging pauses: missing external tools, inference runtimes,
+    /// or catalog model weights. Distinct from ``VL_*`` / ``WEB_*`` so a missing
+    /// ``ffprobe`` never reads as ``MODEL_UNAVAILABLE`` (#148/#149).
+    RuntimeError {
+    MissingFfmpeg => "RT_MISSING_FFMPEG",
+    MissingFfprobe => "RT_MISSING_FFPROBE",
+    MissingFasterWhisper => "RT_MISSING_FASTER_WHISPER",
+    MissingSherpaOnnx => "RT_MISSING_SHERPA_ONNX",
+    MissingWhisperCli => "RT_MISSING_WHISPER_CLI",
+    MissingRuntime => "RT_MISSING_RUNTIME",
+    MissingSileroVadOnnx => "RT_MISSING_SILERO_VAD_ONNX",
+    MissingSileroVadGgml => "RT_MISSING_SILERO_VAD_GGML",
+    MissingSensevoice => "RT_MISSING_SENSEVOICE",
+    MissingWhisperTurboCt2 => "RT_MISSING_WHISPER_TURBO_CT2",
+    MissingWhisperTurboGgml => "RT_MISSING_WHISPER_TURBO_GGML",
+    MissingModel => "RT_MISSING_MODEL",
+});
+
 string_enum!(TransportCode {
     PermissionDenied => "PERMISSION_DENIED",
     PermissionRestartRequired => "PERMISSION_RESTART_REQUIRED",
@@ -187,19 +206,22 @@ string_enum!(TransportCode {
 string_enum!(ErrorDomain {
     VideoLink => "video_link",
     WebLink => "web_link",
+    Runtime => "runtime",
 });
 
 /// A classified capability failure's closed domain code.
 ///
 /// Each family names one pipeline's deterministic rejections: ``VL_*`` for
-/// video-link resolution and ``WEB_*`` for web-link URL validation. The variant
-/// fixes the `Job.error.domain` the code pairs with, so a code from one family
-/// can never be reported under the other domain.
+/// video-link resolution, ``WEB_*`` for web-link URL validation, and ``RT_*``
+/// for runtime/ASR packaging pauses (ffmpeg, inference deps, model weights).
+/// The variant fixes the `Job.error.domain` the code pairs with, so a code from
+/// one family can never be reported under another domain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
 pub enum DomainCode {
     VideoLink(VideoLinkError),
     WebLink(WebLinkError),
+    Runtime(RuntimeError),
 }
 
 impl DomainCode {
@@ -207,6 +229,7 @@ impl DomainCode {
         match self {
             Self::VideoLink(_) => ErrorDomain::VideoLink,
             Self::WebLink(_) => ErrorDomain::WebLink,
+            Self::Runtime(_) => ErrorDomain::Runtime,
         }
     }
 
@@ -214,6 +237,7 @@ impl DomainCode {
         match self {
             Self::VideoLink(code) => code.as_str(),
             Self::WebLink(code) => code.as_str(),
+            Self::Runtime(code) => code.as_str(),
         }
     }
 }
@@ -227,6 +251,12 @@ impl From<VideoLinkError> for DomainCode {
 impl From<WebLinkError> for DomainCode {
     fn from(code: WebLinkError) -> Self {
         Self::WebLink(code)
+    }
+}
+
+impl From<RuntimeError> for DomainCode {
+    fn from(code: RuntimeError) -> Self {
+        Self::Runtime(code)
     }
 }
 

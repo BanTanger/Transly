@@ -997,9 +997,8 @@ pub struct InputSpeechRef {
 pub struct TransportError {
     pub code: TransportCode,
     pub retryable: bool,
-    /// An additive closed domain code (``VL_*`` for video links, ``WEB_*`` for
-    /// web links) carried by a classified capability failure; ``null`` for pure
-    /// transport faults.
+    /// An additive closed domain code (``VL_*`` / ``WEB_*`` / ``RT_*``) carried
+    /// by a classified capability failure; ``null`` for pure transport faults.
     #[serde(deserialize_with = "crate::values::required_nullable")]
     pub domain_code: Option<DomainCode>,
     /// The missing component's stable name (a Python module, an external binary,

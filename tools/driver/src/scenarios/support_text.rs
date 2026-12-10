@@ -167,8 +167,8 @@ pub fn engine_launch(launch: &Launch) -> Result<EngineLaunch, String> {
     }
 }
 
-/// The real route file is a canonical `ProviderProfile` with `kind=cloud` and
-/// `protocol=anthropic-messages`. The key is not part of the file.
+/// The real route file is a canonical `ProviderProfile` with `kind=cloud` and a
+/// model-turn protocol the mock can answer. The key is not part of the file.
 pub fn load_provider_profile(path: &Path) -> Result<ProviderProfile, String> {
     let text = fs::read_to_string(path)
         .map_err(|error| format!("read --provider-profile {}: {error}", path.display()))?;
@@ -180,8 +180,14 @@ pub fn load_provider_profile(path: &Path) -> Result<ProviderProfile, String> {
     if profile.kind != ProviderKind::Cloud {
         return Err("--provider-profile must be a cloud profile".to_owned());
     }
-    if profile.protocol != transly_core::Protocol::AnthropicMessages {
-        return Err("--provider-profile protocol must be anthropic-messages".to_owned());
+    if !matches!(
+        profile.protocol,
+        transly_core::Protocol::AnthropicMessages
+            | transly_core::Protocol::OpenaiChat
+            | transly_core::Protocol::OpenaiResponses
+            | transly_core::Protocol::GeminiNative
+    ) {
+        return Err("--provider-profile needs a model-turn protocol".to_owned());
     }
     if !profile.enabled {
         return Err("--provider-profile must be enabled".to_owned());
@@ -281,6 +287,8 @@ impl Host {
             workspace: None,
             worker: true,
             resources: None,
+            models_root: None,
+            model_installer: None,
         };
         let inner = JobHost::open(config).map_err(|error| format!("open job host: {error:?}"))?;
         let events = inner.subscribe();

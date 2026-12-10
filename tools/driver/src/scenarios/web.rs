@@ -398,12 +398,15 @@ fn check_blocked(
     supervisor: &EngineSupervisor,
     workspace: &Path,
 ) -> Result<(), String> {
-    // Private DNS is a classified pause, never a fabricated body.
+    // Private DNS is a deterministic refusal with its own copy, never a
+    // fabricated body and never a retryable "engine not ready" pause.
     let job_id = id();
     write_manifest(workspace, &job_id, "https://private.test/article", "private")?;
     match dispatch_stage(dispatcher, supervisor, &job_id, "https://private.test/article", Stage::ResolveLink, OutputFormat::None) {
         Ok(()) => return Err("a private DNS target must be refused".to_owned()),
-        Err(failure) if failure.code == ErrorCode::ModelUnavailable => {}
+        Err(failure)
+            if failure.code == ErrorCode::InvalidArgument
+                && failure.message_key == "stage.web_private_target" => {}
         Err(failure) => return Err(format!("private target classified as {} ({})", failure.message_key, failure.code.as_str())),
     }
 

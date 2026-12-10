@@ -109,6 +109,18 @@
       "args": "transly_app::model_operations::OfflineInspectRequest",
       "data": "transly_runtime::model_install::import::InspectionSummary",
       "event": "models://progress"
+    },
+    {
+      "name": "models_load",
+      "implementation": "transly_app::model_operations::invoke",
+      "args": "transly_app::model_operations::AssetArgs",
+      "data": "transly_app::model_operations::ModelActivation"
+    },
+    {
+      "name": "models_unload",
+      "implementation": "transly_app::model_operations::invoke",
+      "args": "transly_app::model_operations::AssetArgs",
+      "data": "transly_app::model_operations::ModelActivation"
     }
   ]
 }

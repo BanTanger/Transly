@@ -14,9 +14,12 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use tauri::Emitter;
+
 use transly_core::ErrorCode;
 use transly_runtime::engine::PROTOCOL_VERSION;
 
+use crate::app_paths::bundle_path;
 use crate::package_check::{
     check_package, hash_artifact, parse_package_manifest, CurrentPackage, PackageAction,
 };
@@ -31,6 +34,17 @@ use super::{
 const MANIFEST_LIMIT: u64 = 1024 * 1024;
 const CONNECT_SECONDS: u64 = 15;
 const DOWNLOAD_BUFFER: usize = 64 * 1024;
+/// A stalled reply must not leave the install dialog busy forever. The manifest
+/// is small; the archive gets a floor of roughly 100 KB/s.
+const MANIFEST_TIMEOUT_SECONDS: u64 = 60;
+const DOWNLOAD_TIMEOUT_SECONDS: u64 = 30 * 60;
+/// One progress event per this many received bytes, so a 180 MB archive costs a
+/// few hundred small messages instead of one per socket read.
+const PROGRESS_STEP: u64 = 1024 * 1024;
+/// The install progress event the WebView renders. The literal is repeated on
+/// the frontend (as `transly:settings-changed` is), because the event carries no
+/// generated contract.
+const PROGRESS_EVENT: &str = "transly:update-progress";
 
 /// One release asset pair for this platform.
 struct Selected<'a> {
@@ -40,6 +54,12 @@ struct Selected<'a> {
 
 /// The install outcome, already shaped as the WebView envelope.
 pub(super) fn run(host: &UiHost, app: &tauri::AppHandle, token: &str) -> Value {
+    // What the running copy is decides whether an in-place replace is possible
+    // at all. Doing it first keeps a read-only (translocated) or development
+    // copy from spending a download and a backup on an install it must refuse.
+    if let Some(key) = install_block() {
+        return blocked(key);
+    }
     let feed = GithubFeed::default();
     let release = match feed.latest(token) {
         Ok(release) => release,
@@ -73,6 +93,7 @@ pub(super) fn run(host: &UiHost, app: &tauri::AppHandle, token: &str) -> Value {
         return failure(ErrorCode::SourceUnavailable, "update.download_failed", true);
     };
 
+    report_progress(app, "manifest", 0, 0);
     let manifest_bytes = match download_manifest(&client, token, selected.manifest) {
         Ok(bytes) => bytes,
         Err(_) => {
@@ -100,9 +121,24 @@ pub(super) fn run(host: &UiHost, app: &tauri::AppHandle, token: &str) -> Value {
         return failure(ErrorCode::StorageError, "update.download_failed", true);
     }
     let archive = directory.join(&selected.package.name);
-    if download_asset(&client, token, selected.package, &archive).is_err() {
-        return failure(ErrorCode::SourceUnavailable, "update.download_failed", true);
+    // A retry after a refused or interrupted install reuses the archive it
+    // already fetched, but only when its bytes still match the manifest.
+    if !reusable_archive(&archive, manifest.artifact_sha256.as_deref()) {
+        let total = selected.package.size;
+        let mut reported = 0u64;
+        report_progress(app, "download", 0, total);
+        if download_asset(&client, token, selected.package, &archive, |received| {
+            if received - reported >= PROGRESS_STEP || (total > 0 && received == total) {
+                reported = received;
+                report_progress(app, "download", received, total);
+            }
+        })
+        .is_err()
+        {
+            return failure(ErrorCode::SourceUnavailable, "update.download_failed", true);
+        }
     }
+    report_progress(app, "verify", 0, 0);
     let Ok(actual) = hash_artifact(&archive) else {
         let _ = fs::remove_file(&archive);
         return failure(ErrorCode::StorageError, "update.download_failed", true);
@@ -113,6 +149,7 @@ pub(super) fn run(host: &UiHost, app: &tauri::AppHandle, token: &str) -> Value {
         return incompatible(&verified);
     }
 
+    report_progress(app, "backup", 0, 0);
     let backup = match host.backup_before_install() {
         Ok(report) => report,
         Err(error) => {
@@ -128,8 +165,9 @@ pub(super) fn run(host: &UiHost, app: &tauri::AppHandle, token: &str) -> Value {
         }
     };
 
+    report_progress(app, "install", 0, 0);
     if let Err(key) = install_platform(&updates, &archive, &version) {
-        return failure(ErrorCode::InternalError, key, false);
+        return blocked(key);
     }
 
     schedule_exit(app.clone());
@@ -139,6 +177,25 @@ pub(super) fn run(host: &UiHost, app: &tauri::AppHandle, token: &str) -> Value {
         "backup": backup.name,
         "restarting": true,
     }))
+}
+
+/// One refused install, whatever the reason: the remedy is always the manual
+/// replacement on the Releases page.
+fn blocked(key: &'static str) -> Value {
+    let code = if key == "update.install_unsupported" {
+        ErrorCode::InternalError
+    } else {
+        ErrorCode::PermissionDenied
+    };
+    failure(code, key, false)
+}
+
+fn report_progress(app: &tauri::AppHandle, stage: &str, received: u64, total: u64) {
+    let _ = app.emit(PROGRESS_EVENT, progress(stage, received, total));
+}
+
+fn progress(stage: &str, received: u64, total: u64) -> Value {
+    json!({ "stage": stage, "received": received, "total": total })
 }
 
 fn incompatible(report: &crate::package_check::PackageCheckReport) -> Value {
@@ -212,9 +269,11 @@ fn get_asset(
     client: &reqwest::blocking::Client,
     token: &str,
     asset: &ReleaseAsset,
+    timeout: Duration,
 ) -> Result<reqwest::blocking::Response, ()> {
     let response = client
         .get(&asset.api_url)
+        .timeout(timeout)
         .header("Accept", "application/octet-stream")
         .header("X-GitHub-Api-Version", "2022-11-28")
         .bearer_auth(token)
@@ -231,7 +290,7 @@ fn download_manifest(
     token: &str,
     asset: &ReleaseAsset,
 ) -> Result<Vec<u8>, ()> {
-    let response = get_asset(client, token, asset)?;
+    let response = get_asset(client, token, asset, Duration::from_secs(MANIFEST_TIMEOUT_SECONDS))?;
     let mut bytes = Vec::new();
     response
         .take(MANIFEST_LIMIT + 1)
@@ -243,16 +302,33 @@ fn download_manifest(
     Ok(bytes)
 }
 
+/// A previously downloaded archive is reusable only when its bytes still match
+/// the release manifest, so a retry never re-downloads and never trusts a
+/// partial or replaced file.
+fn reusable_archive(path: &Path, expected: Option<&str>) -> bool {
+    let Some(expected) = expected else {
+        return false;
+    };
+    path.is_file() && hash_artifact(path).is_ok_and(|actual| actual == expected)
+}
+
 /// Stream one asset to `destination` through a `.part` file, so an interrupted
 /// download is never mistaken for a complete archive. The digest is verified by
-/// the caller against the release manifest.
+/// the caller against the release manifest. `report` receives the bytes written
+/// so far after every read.
 fn download_asset(
     client: &reqwest::blocking::Client,
     token: &str,
     asset: &ReleaseAsset,
     destination: &Path,
+    mut report: impl FnMut(u64),
 ) -> Result<(), ()> {
-    let mut response = get_asset(client, token, asset)?;
+    let mut response = get_asset(
+        client,
+        token,
+        asset,
+        Duration::from_secs(DOWNLOAD_TIMEOUT_SECONDS),
+    )?;
     let mut part = destination.as_os_str().to_owned();
     part.push(".part");
     let part = PathBuf::from(part);
@@ -275,6 +351,7 @@ fn download_asset(
             return Err(());
         }
         written += read as u64;
+        report(written);
         if asset.size > 0 && written > asset.size {
             let _ = fs::remove_file(&part);
             return Err(());
@@ -294,13 +371,59 @@ fn download_asset(
     })
 }
 
-/// The first ancestor that is an app bundle. `None` for a development build,
-/// which has no bundle to replace.
-fn bundle_path(executable: &Path) -> Option<PathBuf> {
-    executable
-        .ancestors()
-        .find(|path| path.extension().is_some_and(|extension| extension == "app"))
-        .map(Path::to_path_buf)
+/// A quarantined app opened from Downloads runs from a read-only
+/// `AppTranslocation` mount, so nothing can replace it in place. The path is the
+/// only reliable signal; `writable_directory` would refuse it too, but the user
+/// needs the actual remedy.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn translocated(bundle: &Path) -> bool {
+    bundle
+        .components()
+        .any(|component| component.as_os_str() == "AppTranslocation")
+}
+
+/// Why this running copy cannot be replaced in place, if it cannot. `None`
+/// means the install can proceed. Reads the filesystem only, so both the check
+/// and the install can call it before spending a download.
+#[cfg(target_os = "macos")]
+pub(super) fn install_block() -> Option<&'static str> {
+    let Ok(executable) = std::env::current_exe() else {
+        return Some("update.install_unsupported");
+    };
+    let Some(app) = bundle_path(&executable) else {
+        return Some("update.install_unsupported");
+    };
+    if translocated(&app) {
+        return Some("update.translocated");
+    }
+    let Some(parent) = app.parent() else {
+        return Some("update.install_unsupported");
+    };
+    if writable_directory(parent) {
+        None
+    } else {
+        Some("update.install_permission")
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn install_block() -> Option<&'static str> {
+    let Ok(executable) = std::env::current_exe() else {
+        return Some("update.install_unsupported");
+    };
+    let Some(parent) = executable.parent() else {
+        return Some("update.install_unsupported");
+    };
+    if writable_directory(parent) {
+        None
+    } else {
+        Some("update.install_permission")
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub(super) fn install_block() -> Option<&'static str> {
+    Some("update.install_unsupported")
 }
 
 /// Whatever is needed to replace one installed app.
@@ -435,7 +558,7 @@ fn schedule_exit(app: tauri::AppHandle) {
     });
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn writable_directory(directory: &Path) -> bool {
     let probe = directory.join(format!(".transly-update-probe-{}", std::process::id()));
     match File::create(&probe) {
@@ -504,13 +627,54 @@ mod tests {
     }
 
     #[test]
-    fn bundle_path_walks_up_to_the_app_ancestor() {
-        let exe = Path::new("/Applications/Transly.app/Contents/MacOS/transly-app");
-        assert_eq!(
-            bundle_path(exe).as_deref(),
-            Some(Path::new("/Applications/Transly.app"))
-        );
-        assert!(bundle_path(Path::new("/tmp/target/debug/transly-app")).is_none());
+    fn a_translocated_bundle_is_recognised() {
+        assert!(translocated(Path::new(
+            "/private/var/folders/lq/T/AppTranslocation/F426/d/Transly 2.app"
+        )));
+        assert!(!translocated(Path::new("/Applications/Transly.app")));
+        assert!(!translocated(Path::new(
+            "/Users/zz/Downloads/Transly.app"
+        )));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_directory_is_not_writable() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert!(writable_directory(dir.path()));
+
+        let mut permissions = fs::metadata(dir.path()).expect("metadata").permissions();
+        permissions.set_mode(0o555);
+        fs::set_permissions(dir.path(), permissions).expect("chmod");
+        assert!(!writable_directory(dir.path()));
+    }
+
+    #[test]
+    fn a_matching_archive_is_reused_and_a_mismatch_is_not() {
+        // SHA-256 of `abc`.
+        const SHA_ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let archive = dir.path().join("Transly_0.2.0_aarch64.app.zip");
+        fs::write(&archive, b"abc").expect("write");
+
+        assert!(reusable_archive(&archive, Some(SHA_ABC)));
+        assert!(!reusable_archive(&archive, Some("00")));
+        // Without a recorded hash the file cannot be trusted.
+        assert!(!reusable_archive(&archive, None));
+        assert!(!reusable_archive(&dir.path().join("missing.zip"), Some(SHA_ABC)));
+    }
+
+    #[test]
+    fn download_progress_carries_the_stage_and_the_byte_counts() {
+        let download = progress("download", 2048, 4096);
+        assert_eq!(download["stage"], "download");
+        assert_eq!(download["received"], 2048);
+        assert_eq!(download["total"], 4096);
+
+        let backup = progress("backup", 0, 0);
+        assert_eq!(backup["stage"], "backup");
     }
 
     #[cfg(target_os = "macos")]

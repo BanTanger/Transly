@@ -7,6 +7,8 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import { createIpc } from "../ipc/adapter";
+import { createActivityLog } from "./activity";
+import { createDiagnosticsClient } from "../ipc/diagnostics-client";
 import { DIRECT_COMMANDS } from "../ipc/command-routes.generated";
 import { createDesktopClient } from "../ipc/desktop-client";
 import { createGlossaryClient } from "../ipc/glossary-client";
@@ -83,7 +85,16 @@ export async function startHost(
   registry = new MountRegistry(),
 ): Promise<HostHandle> {
   const transport = tauriTransport();
-  const ipc = createIpc(transport);
+  const windowLabel = currentWindowLabel();
+  // Every click and the commands it runs share an activity id. The sink is a
+  // fire-and-forget Tauri command: a failed write never changes the action.
+  const activity = createActivityLog((event) => {
+    void invokeCommand("log_ui_event", { event }).catch(() => {
+      /* diagnostics are best effort */
+    });
+  }, windowLabel);
+  const ipc = createIpc(transport, activity);
+  const diagnostics = createDiagnosticsClient(transport);
   const settings = createSettingsClient(transport);
   const desktop = createDesktopClient(transport);
   const models = createModelsClient(transport);
@@ -104,7 +115,6 @@ export async function startHost(
   } catch {
     status = "unavailable";
   }
-  const windowLabel = currentWindowLabel();
   // Launcher-only: the element the speech feature builds its surface inside.
   let speechSlot: HTMLElement | null = null;
   if (windowLabel === PREFERENCES_LABEL) {
@@ -176,12 +186,18 @@ export async function startHost(
     speechRoot: speechSlot ?? undefined,
     edits,
     update: updateClient,
+    diagnostics,
+    activity,
   };
   registry.mountAll(context);
+  const disposeClicks = activity.bindClicks(document);
   return {
     registry,
     status,
     windowLabel,
-    unmount: () => registry.unmountAll(),
+    unmount: () => {
+      disposeClicks();
+      registry.unmountAll();
+    },
   };
 }

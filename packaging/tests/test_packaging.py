@@ -346,11 +346,16 @@ class BuildLockTests(unittest.TestCase):
         "numpy",
         "onnxruntime",
         "pillow",
-        "playwright",
         "sherpa-onnx",
         "trafilatura",
         "yt-dlp",
     )
+
+    # The SPA renderer drives the installed Chrome/Edge over the DevTools
+    # Protocol. Playwright's Python client would drag its ~150 MB Node driver
+    # into the sidecar even when it reuses the system browser, so neither the
+    # declaration nor a pin may come back.
+    EXCLUDED_RUNTIMES = ("playwright", "greenlet", "pyee")
 
     @staticmethod
     def requirements() -> list[str]:
@@ -438,6 +443,21 @@ class BuildLockTests(unittest.TestCase):
                     f"{name}=={version} is outside {declared[name]}",
                 )
 
+    def test_the_bundled_automation_driver_stays_out(self) -> None:
+        """A browser driver is ~150 MB of the sidecar and buys nothing.
+
+        The renderer launches the installed Chrome/Edge over the DevTools
+        Protocol, so a Playwright pin (and its greenlet/pyee closure) is either
+        dead weight or a second renderer nobody uses.
+        """
+
+        pins = self.pins()
+        declared = self.declared_runtime_dependencies()
+        for name in self.EXCLUDED_RUNTIMES:
+            with self.subTest(dependency=name):
+                self.assertNotIn(name, pins, f"{name} must not be pinned in requirements-build.lock")
+                self.assertNotIn(name, declared, f"{name} must not be declared by engine/pyproject.toml")
+
 
 class BuildSidecarTests(unittest.TestCase):
     """The packaged sidecar must collect every lazily imported native runtime.
@@ -485,11 +505,232 @@ class BuildSidecarTests(unittest.TestCase):
         def values(flag: str) -> list[str]:
             return [argv[index + 1] for index, arg in enumerate(argv) if arg == flag]
 
-        self.assertIn("sherpa_onnx", values("--collect-all"))
+        self.assertIn("sherpa_onnx", values("--collect-submodules"))
+        self.assertIn("sherpa_onnx", values("--collect-binaries"))
+        # `--collect-all` would ship `sherpa_onnx/*.py` beside the frozen copy.
+        self.assertNotIn("sherpa_onnx", values("--collect-all"))
         self.assertNotIn("onnxruntime", values("--collect-all"))
         self.assertIn("onnxruntime", values("--hidden-import"))
         self.assertIn("onnxruntime.capi._pybind_state", values("--hidden-import"))
         self.assertIn("onnxruntime", values("--collect-binaries"))
+
+
+class BundleWeightTests(unittest.TestCase):
+    """Weight is gated: the two ways 0.1.17 grew have their own failure text."""
+
+    @staticmethod
+    def weight(resources: Path, *, budget: int = audit.RESOURCE_BUDGET_BYTES) -> audit.Report:
+        report = audit.Report()
+        audit.check_bundle_weight(resources, report, budget=budget)
+        return report
+
+    def test_a_plain_tree_is_within_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            resources = Path(directory)
+            (resources / "sidecar").mkdir()
+            (resources / "sidecar" / "transly-engine").write_bytes(b"binary")
+            report = self.weight(resources)
+            self.assertEqual(report.failures, [])
+            self.assertTrue(any("within budget" in note for note in report.notes))
+
+    def test_a_tree_over_the_ceiling_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            resources = Path(directory)
+            (resources / "payload.bin").write_bytes(b"x" * 2048)
+            report = self.weight(resources, budget=1024)
+            self.assertTrue(any("ceiling" in failure for failure in report.failures))
+
+    def test_a_bundled_automation_driver_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            resources = Path(directory)
+            (resources / "sidecar" / "playwright" / "driver").mkdir(parents=True)
+            report = self.weight(resources)
+            self.assertTrue(
+                any("browser-automation driver" in failure for failure in report.failures)
+            )
+
+    def test_a_library_shipped_twice_fails(self) -> None:
+        # Tauri dereferenced PyInstaller's symlink, so a 29 MB dylib shipped
+        # twice. Identical bytes are the only reliable signal.
+        with tempfile.TemporaryDirectory() as directory:
+            resources = Path(directory)
+            (resources / "sidecar" / "lib").mkdir(parents=True)
+            payload = b"d" * (audit.DUPLICATE_LIBRARY_MIN_BYTES + 1)
+            (resources / "libonnxruntime.dylib").write_bytes(payload)
+            (resources / "sidecar" / "lib" / "libonnxruntime.dylib").write_bytes(payload)
+            report = self.weight(resources)
+            self.assertTrue(
+                any("packaged 2 times" in failure for failure in report.failures)
+            )
+
+    def test_a_link_is_not_a_duplicate(self) -> None:
+        # The fix is a symlink, so the check must count disk copies, not targets.
+        with tempfile.TemporaryDirectory() as directory:
+            resources = Path(directory)
+            (resources / "sidecar" / "lib").mkdir(parents=True)
+            target = resources / "sidecar" / "lib" / "libonnxruntime.dylib"
+            target.write_bytes(b"d" * (audit.DUPLICATE_LIBRARY_MIN_BYTES + 1))
+            (resources / "libonnxruntime.dylib").symlink_to("sidecar/lib/libonnxruntime.dylib")
+            report = self.weight(resources)
+            self.assertEqual(report.failures, [])
+
+
+class BuildVenvSyncTests(unittest.TestCase):
+    """`.venv-build` outlives the lock, so a removed pin must leave the venv.
+
+    The installed Playwright copy survived its removal from the lock and
+    PyInstaller collected it again: 154 MB of browser driver back in the
+    sidecar the lock no longer declares.
+    """
+
+    def test_only_unlocked_distributions_are_stale(self) -> None:
+        stale = packager.stale_distributions(
+            ["pip", "setuptools", "wheel", "Playwright", "greenlet", "PyInstaller_Hooks_Contrib"],
+            {"pyinstaller-hooks-contrib", "trafilatura"},
+        )
+        self.assertEqual(stale, ["greenlet", "playwright"])
+
+    def test_a_lock_name_matches_its_installed_spelling(self) -> None:
+        # The lock writes `sherpa-onnx`/`pyinstaller-hooks-contrib`; pip reports
+        # the same distributions and they must not be uninstalled as stale.
+        self.assertEqual(
+            packager.stale_distributions(
+                ["sherpa_onnx", "PyInstaller-hooks-contrib"],
+                packager.locked_names(ROOT / "engine" / "requirements-build.lock"),
+            ),
+            [],
+        )
+
+    def test_the_build_lock_lists_the_runtimes_the_sidecar_needs(self) -> None:
+        names = packager.locked_names(ROOT / "engine" / "requirements-build.lock")
+        for name in ("pyinstaller", "sherpa-onnx", "onnxruntime", "trafilatura"):
+            with self.subTest(dependency=name):
+                self.assertIn(name, names)
+
+
+def tauri_copy(staged: Path, resources: Path) -> None:
+    """Reproduce `tauri-bundler`'s resource copy over a staged tree.
+
+    Its walk copies each regular file and each link-to-file by content, and
+    skips a link-to-directory outright because it reports the entry as a
+    directory and never descends into it. Every restore test starts from this
+    copy instead of a hand-built tree, so the case Tauri actually produces is
+    the case under test.
+    """
+
+    for root, directories, files in os.walk(staged, followlinks=False):
+        source_root = Path(root)
+        target_root = resources / source_root.relative_to(staged)
+        target_root.mkdir(parents=True, exist_ok=True)
+        for name in directories + files:
+            source = source_root / name
+            if source.is_symlink():
+                if source.is_dir():
+                    continue
+                (target_root / name).write_bytes(source.read_bytes())
+            elif source.is_file():
+                shutil.copyfile(source, target_root / name)
+
+
+class ResourceSymlinkTests(unittest.TestCase):
+    """Tauri copies a resource by content, so a dylib link ships as a second copy.
+
+    PyInstaller keeps one copy of each collected dylib and links it at the
+    onedir root; the packaged app carried both the file and its dereferenced
+    duplicate. Restoring the link is what removes the duplicate. The same copy
+    drops a link-to-directory, which left the framework's top-level link
+    dangling in the 0.1.27 macOS package.
+    """
+
+    def test_a_dereferenced_link_is_restored(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            staged = Path(directory) / "staged"
+            (staged / "pkg" / "lib").mkdir(parents=True)
+            (staged / "pkg" / "lib" / "libx.dylib").write_bytes(b"dylib-bytes")
+            (staged / "libx.dylib").symlink_to("pkg/lib/libx.dylib")
+
+            resources = Path(directory) / "app"
+            (resources / "pkg" / "lib").mkdir(parents=True)
+            (resources / "pkg" / "lib" / "libx.dylib").write_bytes(b"dylib-bytes")
+            (resources / "libx.dylib").write_bytes(b"dylib-bytes")
+
+            restored = packager.restore_resource_symlinks(staged, resources)
+
+            self.assertEqual(restored, 1)
+            self.assertTrue((resources / "libx.dylib").is_symlink())
+            self.assertEqual(os.readlink(resources / "libx.dylib"), "pkg/lib/libx.dylib")
+            self.assertEqual((resources / "libx.dylib").read_bytes(), b"dylib-bytes")
+
+    def test_a_package_without_resource_symlinks_is_untouched(self) -> None:
+        # Windows packages are a directory whose files PyInstaller copies; there
+        # is no link to restore and nothing may be rewritten.
+        with tempfile.TemporaryDirectory() as directory:
+            staged = Path(directory) / "staged"
+            staged.mkdir()
+            (staged / "libx.dll").write_bytes(b"dll-bytes")
+            resources = Path(directory) / "app"
+            resources.mkdir()
+            (resources / "libx.dll").write_bytes(b"dll-bytes")
+
+            self.assertEqual(packager.restore_resource_symlinks(staged, resources), 0)
+            self.assertFalse((resources / "libx.dll").is_symlink())
+
+
+    def test_a_link_the_copy_cannot_resolve_keeps_its_content(self) -> None:
+        # An absolute link into the build venv: the staged tree has the target,
+        # the package does not carry it, so the copied bytes are the only copy
+        # and a link would dangle.
+        with tempfile.TemporaryDirectory() as directory:
+            staged = Path(directory) / "staged"
+            staged.mkdir()
+            outside = Path(directory) / "outside"
+            outside.write_bytes(b"outside-bytes")
+            (staged / "libx.dylib").symlink_to(outside)
+
+            resources = Path(directory) / "app"
+            resources.mkdir()
+            (resources / "libx.dylib").write_bytes(b"outside-bytes")
+
+            self.assertEqual(packager.restore_resource_symlinks(staged, resources), 0)
+            self.assertFalse((resources / "libx.dylib").is_symlink())
+            self.assertEqual((resources / "libx.dylib").read_bytes(), b"outside-bytes")
+
+    def test_a_directory_link_the_copy_skipped_is_restored(self) -> None:
+        # PyInstaller's framework layout links `Versions/Current` at the version
+        # directory and the top-level `Python` link at `Versions/Current/Python`.
+        # Tauri's walk drops the directory link, so restoring the top-level link
+        # alone produced a dangling `Python.framework/Python` that aborted
+        # `xattr -cr` in the 0.1.27 macOS release build.
+        with tempfile.TemporaryDirectory() as directory:
+            staged = Path(directory) / "staged"
+            framework = staged / "_internal" / "Python.framework"
+            (framework / "Versions" / "3.12").mkdir(parents=True)
+            (framework / "Versions" / "3.12" / "Python").write_bytes(b"framework-bytes")
+            (framework / "Versions" / "Current").symlink_to("3.12")
+            (framework / "Python").symlink_to("Versions/Current/Python")
+
+            resources = Path(directory) / "app"
+            tauri_copy(staged, resources)
+            copied = resources / "_internal" / "Python.framework"
+            self.assertFalse((copied / "Versions" / "Current").exists())
+            self.assertFalse((copied / "Python").is_symlink())
+
+            restored = packager.restore_resource_symlinks(staged, resources)
+
+            self.assertEqual(restored, 2)
+            self.assertTrue((copied / "Versions" / "Current").is_symlink())
+            self.assertTrue((copied / "Python").is_symlink())
+            self.assertEqual((copied / "Python").read_bytes(), b"framework-bytes")
+            packager.verify_resource_links(resources)
+
+    def test_a_package_whose_link_dangles_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            resources = Path(directory) / "app"
+            resources.mkdir()
+            (resources / "Python").symlink_to("Versions/Current/Python")
+
+            with self.assertRaises(build.BuildError):
+                packager.verify_resource_links(resources)
 
 
 class ManifestTests(unittest.TestCase):

@@ -192,23 +192,31 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
     }
 }
 
-/// The check result the WebView renders.
-pub fn evaluate(current: &str, release: &LatestRelease) -> Value {
+/// The check result the WebView renders. `install_block` says why this running
+/// copy cannot replace itself; the surfaces offer the manual replacement
+/// instead of a button that would fail after a full download.
+pub fn evaluate(
+    current: &str,
+    release: &LatestRelease,
+    install_block: Option<&'static str>,
+) -> Value {
     json!({
         "current_version": current,
         "latest_version": release.tag.trim_start_matches('v'),
         "update_available": is_newer(&release.tag, current),
+        "installable": install_block.is_none(),
+        "install_block": install_block,
         "release_url": release.url,
         "published_at": release.published_at,
         "notes": release.notes,
     })
 }
 
-fn envelope(data: Value) -> Value {
+pub(crate) fn envelope(data: Value) -> Value {
     json!({ "schema_version": 1, "ok": true, "data": data })
 }
 
-fn failure(code: ErrorCode, message_key: &'static str, retryable: bool) -> Value {
+pub(crate) fn failure(code: ErrorCode, message_key: &'static str, retryable: bool) -> Value {
     json!({
         "schema_version": 1,
         "ok": false,
@@ -229,21 +237,26 @@ fn secret_unavailable() -> Value {
 }
 
 /// Read the token from the OS store and ask the feed. Never logs the token and
-/// never returns it.
-fn check(store: &dyn SecretStore, feed: &dyn ReleaseFeed) -> Value {
+/// never returns it. `install_block` is carried so the one reply tells the
+/// WebView whether this copy can replace itself at all.
+fn check(
+    store: &dyn SecretStore,
+    feed: &dyn ReleaseFeed,
+    install_block: Option<&'static str>,
+) -> Value {
     let reference = SecretRef::update_token();
     let token = match store.get(&reference) {
         Ok(Some(token)) if !token.trim().is_empty() => token,
         Ok(_) => return token_missing(),
         Err(_) => return secret_unavailable(),
     };
-    check_with(feed, &token)
+    check_with(feed, &token, install_block)
 }
 
 /// The mapping seam: one place where a feed answer becomes a WebView reply.
-pub fn check_with(feed: &dyn ReleaseFeed, token: &str) -> Value {
+pub fn check_with(feed: &dyn ReleaseFeed, token: &str, install_block: Option<&'static str>) -> Value {
     match feed.latest(token) {
-        Ok(release) => envelope(evaluate(CURRENT_VERSION, &release)),
+        Ok(release) => envelope(evaluate(CURRENT_VERSION, &release, install_block)),
         Err(FeedError::TokenInvalid) => {
             failure(ErrorCode::PermissionDenied, "update.token_invalid", false)
         }
@@ -312,9 +325,15 @@ pub async fn update_check(state: State<'_, UiHost>) -> Result<Value, ApiError> {
         return Ok(failure(ErrorCode::InternalError, "error.host_unavailable", true));
     };
     Ok(
-        tauri::async_runtime::spawn_blocking(move || check(store.as_ref(), &GithubFeed::default()))
-            .await
-            .unwrap_or_else(|_| failure(ErrorCode::InternalError, "update.check_failed", true)),
+        tauri::async_runtime::spawn_blocking(move || {
+            check(
+                store.as_ref(),
+                &GithubFeed::default(),
+                install::install_block(),
+            )
+        })
+        .await
+        .unwrap_or_else(|_| failure(ErrorCode::InternalError, "update.check_failed", true)),
     )
 }
 
@@ -427,7 +446,7 @@ mod tests {
 
     #[test]
     fn evaluates_a_newer_release() {
-        let reply = evaluate("0.1.1", &release("v0.1.2"));
+        let reply = evaluate("0.1.1", &release("v0.1.2"), None);
         assert_eq!(reply["current_version"], "0.1.1");
         assert_eq!(reply["latest_version"], "0.1.2");
         assert_eq!(reply["update_available"], true);
@@ -440,15 +459,27 @@ mod tests {
 
     #[test]
     fn same_version_is_not_an_update() {
-        let reply = evaluate("0.1.2", &release("v0.1.2"));
+        let reply = evaluate("0.1.2", &release("v0.1.2"), None);
         assert_eq!(reply["update_available"], false);
+    }
+
+    #[test]
+    fn a_copy_that_cannot_replace_itself_reports_why() {
+        let reply = evaluate("0.1.1", &release("v0.1.2"), Some("update.translocated"));
+        assert_eq!(reply["update_available"], true);
+        assert_eq!(reply["installable"], false);
+        assert_eq!(reply["install_block"], "update.translocated");
+
+        let installable = evaluate("0.1.1", &release("v0.1.2"), None);
+        assert_eq!(installable["installable"], true);
+        assert_eq!(installable["install_block"], serde_json::Value::Null);
     }
 
     #[test]
     fn a_missing_token_never_reaches_the_feed() {
         let store = transly_runtime::secrets::MemorySecretStore::new();
         let feed = FakeFeed::new(Ok(release("v9.9.9")));
-        let reply = check(&store, &feed);
+        let reply = check(&store, &feed, None);
         assert_eq!(reply["error"]["message_key"], "update.token_missing");
         assert!(feed.tokens.borrow().is_empty());
     }
@@ -460,22 +491,22 @@ mod tests {
             .set(&SecretRef::update_token(), "ghp_read_only")
             .expect("set");
         let feed = FakeFeed::new(Ok(release("v99.0.0")));
-        let reply = check(&store, &feed);
+        let reply = check(&store, &feed, None);
         assert_eq!(reply["data"]["update_available"], true);
         assert_eq!(*feed.tokens.borrow(), vec!["ghp_read_only".to_owned()]);
     }
 
     #[test]
     fn maps_every_feed_failure_to_one_remedy() {
-        let invalid = check_with(&FakeFeed::new(Err(FeedError::TokenInvalid)), "t");
+        let invalid = check_with(&FakeFeed::new(Err(FeedError::TokenInvalid)), "t", None);
         assert_eq!(invalid["error"]["code"], "PERMISSION_DENIED");
         assert_eq!(invalid["error"]["message_key"], "update.token_invalid");
 
-        let none = check_with(&FakeFeed::new(Err(FeedError::NoRelease)), "t");
+        let none = check_with(&FakeFeed::new(Err(FeedError::NoRelease)), "t", None);
         assert_eq!(none["error"]["code"], "NOT_FOUND");
         assert_eq!(none["error"]["message_key"], "update.no_release");
 
-        let network = check_with(&FakeFeed::new(Err(FeedError::Network)), "t");
+        let network = check_with(&FakeFeed::new(Err(FeedError::Network)), "t", None);
         assert_eq!(network["error"]["code"], "SOURCE_UNAVAILABLE");
         assert_eq!(network["error"]["message_key"], "update.network");
         assert_eq!(network["error"]["retryable"], true);
@@ -519,7 +550,7 @@ mod tests {
             .expect("set");
         let feed = FakeFeed::new(Ok(release("v0.1.2")));
         assert_eq!(
-            check(&store, &feed)["error"]["message_key"],
+            check(&store, &feed, None)["error"]["message_key"],
             "update.token_missing"
         );
         assert!(feed.tokens.borrow().is_empty());
@@ -535,7 +566,7 @@ mod tests {
             Some(path.clone()),
         );
         let feed = FakeFeed::new(Ok(release("v9.9.9")));
-        let reply = check(&store, &feed);
+        let reply = check(&store, &feed, None);
         assert_eq!(reply["data"]["update_available"], true, "{reply}");
         assert_eq!(*feed.tokens.borrow(), vec!["ghp_file".to_owned()]);
 
@@ -548,7 +579,7 @@ mod tests {
             Some(path),
         );
         let feed = FakeFeed::new(Ok(release("v9.9.9")));
-        let reply = check(&restarted, &feed);
+        let reply = check(&restarted, &feed, None);
         assert_eq!(reply["data"]["update_available"], true, "{reply}");
         assert_eq!(*feed.tokens.borrow(), vec!["ghp_saved".to_owned()]);
     }

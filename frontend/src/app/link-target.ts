@@ -1,19 +1,20 @@
 /**
  * One rule for what a pasted string is.
  *
- * The home composer accepts text, a web page link and a video link. A Job
- * fixes its pipeline at creation, so the composer must classify before it
- * calls a creator: a plain word stays text, a video-site link or a URL that
- * names one media file opens the `video_link` pipeline
- * (download/probe/subtitles/ASR), and every other http(s) URL is a web page
- * for `web_link`.
+ * The home composer accepts text, a web page link, a video link and a direct
+ * image link. A Job fixes its pipeline at creation, so the composer must
+ * classify before it calls a creator: a plain word stays text, a video-site
+ * link or a URL that names one media file opens the `video_link` pipeline
+ * (download/probe/subtitles/ASR), a URL that names one image file opens the
+ * image/OCR pipeline via `create_image_job`, and every other http(s) URL is a
+ * web page for `web_link`.
  *
  * The host list is deliberately short: only sites whose canonical URL is a
  * single video. A news site, a tweet or a forum post may embed a video, but
  * sending those to `video_link` would fail where the page extractor works.
  */
 
-export type LinkTarget = "text" | "web" | "video";
+export type LinkTarget = "text" | "web" | "video" | "image";
 
 /** Sites where a pasted link is a video, matched on the host and its subdomains. */
 const VIDEO_HOSTS: readonly string[] = [
@@ -57,9 +58,26 @@ export function linkTargetOf(input: string): LinkTarget {
     return "text";
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return "text";
+  // Image before video: a CDN path ending in .png must not fall through to web,
+  // and media containers (mp4/…) stay on the video pipeline below.
+  if (isImageUrl(url)) return "image";
   if (isVideoHost(url.hostname.toLowerCase()) || isMediaUrl(url)) return "video";
   return "web";
 }
+
+/** Image containers a direct link can serve; a page never ends with one. */
+const IMAGE_EXTENSIONS: readonly string[] = [
+  "png",
+  "jpg",
+  "jpeg",
+  "webp",
+  "bmp",
+  "tif",
+  "tiff",
+  "gif",
+  "heic",
+  "heif",
+];
 
 /** Media containers a direct link can serve; a page never ends with one. */
 const MEDIA_EXTENSIONS: readonly string[] = [
@@ -89,9 +107,23 @@ const MEDIA_EXTENSIONS: readonly string[] = [
   "aif",
 ];
 
-function hasMediaExtension(value: string): boolean {
+function hasExtension(value: string, extensions: readonly string[]): boolean {
   const lower = value.toLowerCase();
-  return MEDIA_EXTENSIONS.some((extension) => lower.endsWith(`.${extension}`));
+  return extensions.some((extension) => lower.endsWith(`.${extension}`));
+}
+
+/**
+ * `true` when the URL names one image file rather than a page.
+ *
+ * Same shapes as media URLs: path (`/shots/a.png`) or a CDN script that puts
+ * the name in a parameter. The extension must be the last suffix.
+ */
+function isImageUrl(url: URL): boolean {
+  if (hasExtension(url.pathname, IMAGE_EXTENSIONS)) return true;
+  for (const value of url.searchParams.values()) {
+    if (hasExtension(value, IMAGE_EXTENSIONS)) return true;
+  }
+  return false;
 }
 
 /**
@@ -105,9 +137,9 @@ function hasMediaExtension(value: string): boolean {
  * lives there.
  */
 function isMediaUrl(url: URL): boolean {
-  if (hasMediaExtension(url.pathname)) return true;
+  if (hasExtension(url.pathname, MEDIA_EXTENSIONS)) return true;
   for (const value of url.searchParams.values()) {
-    if (hasMediaExtension(value)) return true;
+    if (hasExtension(value, MEDIA_EXTENSIONS)) return true;
   }
   return false;
 }

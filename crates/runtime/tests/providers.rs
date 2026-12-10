@@ -164,3 +164,245 @@ fn secret_never_appears_in_debug_serde_or_errors() {
         assert!(!format!("{error:?}").contains(secret));
     }
 }
+
+// ---------------------------------------------------------------------------
+// BYOK wire contract: every cloud protocol the settings surface can save must
+// have a real adapter, and each adapter must send the shape its provider reads.
+// ---------------------------------------------------------------------------
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::sync::mpsc;
+use std::thread;
+
+use transly_core::{ContextMode, Id, Lang, Quality};
+use transly_runtime::llm::{
+    translate, Backend, CancelToken, NoObserver, ProviderGate, TranslationRequest,
+    TranslationSegment,
+};
+
+struct Captured {
+    request_line: String,
+    headers: String,
+    body: String,
+}
+
+fn loopback_reply(reply: String) -> (u16, mpsc::Receiver<Captured>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let port = listener.local_addr().expect("address").port();
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept");
+        let mut raw = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let read = stream.read(&mut chunk).expect("read");
+            if read == 0 {
+                break;
+            }
+            raw.extend_from_slice(&chunk[..read]);
+            if let Some(header_end) = find_headers_end(&raw) {
+                let headers = String::from_utf8_lossy(&raw[..header_end]).to_string();
+                let length = content_length(&headers).unwrap_or(0);
+                if raw.len() >= header_end + 4 + length {
+                    break;
+                }
+            }
+        }
+        let header_end = find_headers_end(&raw).unwrap_or(raw.len());
+        let headers = String::from_utf8_lossy(&raw[..header_end]).to_string();
+        let body = String::from_utf8_lossy(&raw[header_end.min(raw.len())..])
+            .trim_start_matches("\r\n")
+            .to_owned();
+        let request_line = headers.lines().next().unwrap_or_default().to_owned();
+        let _ = sender.send(Captured {
+            request_line,
+            headers,
+            body,
+        });
+        let response = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+            reply.len()
+        );
+        stream.write_all(response.as_bytes()).expect("write");
+    });
+    (port, receiver)
+}
+
+fn find_headers_end(raw: &[u8]) -> Option<usize> {
+    raw.windows(4).position(|window| window == b"\r\n\r\n")
+}
+
+fn content_length(headers: &str) -> Option<usize> {
+    headers.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        if name.eq_ignore_ascii_case("content-length") {
+            value.trim().parse().ok()
+        } else {
+            None
+        }
+    })
+}
+
+fn request() -> TranslationRequest {
+    TranslationRequest {
+        job_id: Id::try_from("01a259d4-bff4-7050-be4f-f3bf06ba8683".to_owned()).expect("job id"),
+        generation: 1,
+        source_lang: Lang::try_from("ja".to_owned()).expect("source"),
+        target_lang: Lang::try_from("zh-Hans".to_owned()).expect("target"),
+        quality: Quality::Standard,
+        context_mode: ContextMode::SentenceWindow,
+        segments: vec![TranslationSegment {
+            segment_id: Id::try_from("01a259d4-bff4-7050-be4f-f3bf06ba8684".to_owned())
+                .expect("segment id"),
+            source_text: "今日は晴れです。".to_owned(),
+            source_revision: 1,
+            context: Vec::new(),
+        }],
+        glossary: Vec::new(),
+    }
+}
+
+fn byok_profile(protocol: Protocol, base: &str, auth: AuthStyle) -> ProviderProfile {
+    let mut profile = profile(protocol);
+    profile.base_url = Some(base.to_owned());
+    profile.auth_style = auth;
+    profile
+}
+
+/// The settings surface offers these four protocols. Every one must pass the
+/// Job gate, so a preset can never be saved as a route the runtime refuses.
+#[test]
+fn every_preset_protocol_passes_the_job_route() {
+    for protocol in Protocol::ALL {
+        if *protocol == Protocol::LlamaServer {
+            continue;
+        }
+        let profile = profile(*protocol);
+        let gate = ProviderGate {
+            cloud_enabled: true,
+            selected_profile_id: profile.id.clone(),
+        };
+        assert!(
+            transly_runtime::llm::ensure_route(&profile, &gate).is_ok(),
+            "{protocol:?} must have a route"
+        );
+    }
+}
+
+#[test]
+fn openai_chat_sends_a_chat_completion_and_reads_its_json_content() {
+    let reply = format!(
+        r#"{{"choices":[{{"message":{{"content":"{{\"translations\":[{{\"id\":\"01a259d4-bff4-7050-be4f-f3bf06ba8684\",\"text\":\"译文\"}}]}}"}}}}],"usage":{{"prompt_tokens":11,"completion_tokens":7}}}}"#
+    );
+    let (port, captured) = loopback_reply(reply);
+    let profile = byok_profile(
+        Protocol::OpenaiChat,
+        &format!("http://127.0.0.1:{port}/v1"),
+        AuthStyle::Bearer,
+    );
+    let credential = ProviderCredential::new("sk-chat".to_owned());
+    let request = request();
+    let gate = ProviderGate {
+        cloud_enabled: true,
+        selected_profile_id: profile.id.clone(),
+    };
+    let batch = translate(
+        &profile,
+        &gate,
+        Backend::Cloud {
+            credential: Some(&credential),
+        },
+        &request,
+        &CancelToken::new(),
+        &mut NoObserver,
+    )
+    .expect("chat translation");
+    assert_eq!(batch.segments[0].text, "译文");
+    let captured = captured.recv().expect("captured request");
+    assert!(captured.request_line.starts_with("POST /v1/chat/completions "));
+    assert!(
+        captured
+            .headers
+            .to_ascii_lowercase()
+            .contains("authorization: bearer sk-chat"),
+        "{}",
+        captured.headers
+    );
+    assert!(captured.body.contains("\"response_format\":{\"type\":\"json_object\"}"));
+    assert!(captured.body.contains("\"model\":\"m\""));
+}
+
+#[test]
+fn openai_responses_sends_the_responses_shape() {
+    let reply = r#"{"output":[{"type":"message","content":[{"type":"output_text","text":"{\"translations\":[{\"id\":\"01a259d4-bff4-7050-be4f-f3bf06ba8684\",\"text\":\"译文\"}]}"}]}],"usage":{"input_tokens":3,"output_tokens":4}}"#;
+    let (port, captured) = loopback_reply(reply.to_owned());
+    let profile = byok_profile(
+        Protocol::OpenaiResponses,
+        &format!("http://127.0.0.1:{port}/v1"),
+        AuthStyle::Bearer,
+    );
+    let credential = ProviderCredential::new("sk-responses".to_owned());
+    let request = request();
+    let gate = ProviderGate {
+        cloud_enabled: true,
+        selected_profile_id: profile.id.clone(),
+    };
+    let batch = translate(
+        &profile,
+        &gate,
+        Backend::Cloud {
+            credential: Some(&credential),
+        },
+        &request,
+        &CancelToken::new(),
+        &mut NoObserver,
+    )
+    .expect("responses translation");
+    assert_eq!(batch.segments[0].text, "译文");
+    let captured = captured.recv().expect("captured request");
+    assert!(captured.request_line.starts_with("POST /v1/responses "));
+    assert!(captured.body.contains("\"input_text\""));
+    assert!(captured.body.contains("\"json_object\""));
+}
+
+#[test]
+fn gemini_native_sends_the_key_and_disables_thinking() {
+    let reply = r#"{"candidates":[{"content":{"parts":[{"text":"{\"translations\":[{\"id\":\"01a259d4-bff4-7050-be4f-f3bf06ba8684\",\"text\":\"译文\"}]}"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":6}}"#;
+    let (port, captured) = loopback_reply(reply.to_owned());
+    let mut profile = byok_profile(
+        Protocol::GeminiNative,
+        &format!("http://127.0.0.1:{port}/v1beta"),
+        AuthStyle::QueryKey,
+    );
+    profile.models.translate =
+        Some(transly_core::Label::try_from("gemini-2.5-flash".to_owned()).expect("model"));
+    let credential = ProviderCredential::new("gemini-key".to_owned());
+    let request = request();
+    let gate = ProviderGate {
+        cloud_enabled: true,
+        selected_profile_id: profile.id.clone(),
+    };
+    let batch = translate(
+        &profile,
+        &gate,
+        Backend::Cloud {
+            credential: Some(&credential),
+        },
+        &request,
+        &CancelToken::new(),
+        &mut NoObserver,
+    )
+    .expect("gemini translation");
+    assert_eq!(batch.segments[0].text, "译文");
+    let captured = captured.recv().expect("captured request");
+    assert!(
+        captured
+            .request_line
+            .starts_with("POST /v1beta/models/gemini-2.5-flash:generateContent?key=gemini-key "),
+        "{}",
+        captured.request_line
+    );
+    assert!(captured.body.contains("\"thinkingBudget\":0"));
+    assert!(captured.body.contains("\"responseMimeType\":\"application/json\""));
+}

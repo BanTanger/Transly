@@ -32,7 +32,10 @@ import { DocumentStore } from "../../app/store/document-store";
 import { newId } from "../../ipc/ids";
 import { IpcCallError, unwrap } from "../../ipc/envelope";
 import type { SourceClient, SourceFailure } from "../../ipc/source-client";
+import type { DiagnosticsClient, LogEntry, LogPage } from "../../ipc/diagnostics-client";
+import type { ActivityLog } from "../../app/activity";
 import type { UpdateReport } from "../../ipc/update-client";
+import { progressText, watchUpdateProgress } from "../../ipc/update-client";
 import type { Subscription } from "../../ipc/subscription";
 import type {
   DocumentKind,
@@ -70,9 +73,13 @@ import { renderMarkdown } from "../../app/markdown";
  */
 export interface LauncherMountContext extends MountContext {
   readonly overlays?: readonly OverlaySpec[];
+  /** Diagnostic log read/reveal. A build without it shows an actionable note. */
+  readonly diagnostics?: DiagnosticsClient;
+  /** The click/command audit log, used to find the action behind a Job. */
+  readonly activity?: ActivityLog;
 }
 
-type ModeId = "subtitle" | "audio" | "link" | "speech" | "screen" | "video";
+type ModeId = "subtitle" | "audio" | "link" | "image" | "speech" | "screen" | "video";
 
 /** `view` decides home vs workspace; only one is ever visible. */
 type View = "home" | "workspace";
@@ -89,6 +96,7 @@ const MODES: readonly ModeSpec[] = [
   { id: "subtitle", label: "字幕" },
   { id: "audio", label: "音频" },
   { id: "link", label: "链接" },
+  { id: "image", label: "图片" },
   { id: "speech", label: "语音" },
   { id: "screen", label: "屏幕" },
   { id: "video", label: "视频" },
@@ -103,6 +111,7 @@ const MODE_PIPELINE: Record<ModeId, Pipeline> = {
   subtitle: "subtitle",
   audio: "audio",
   link: "web_link",
+  image: "capture",
   speech: "speech",
   screen: "capture",
   video: "video_link",
@@ -145,9 +154,9 @@ const KIND_MODE: Partial<Record<DocumentKind, ModeId>> = {
   web: "link",
   speech: "speech",
   video: "video",
-  image: "screen",
-  comic: "screen",
-  pdf: "screen",
+  image: "image",
+  comic: "image",
+  pdf: "image",
   text: "link",
 };
 
@@ -164,6 +173,8 @@ const ICON_PATHS = {
     '<rect x="6" y="2.4" width="4" height="7" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 008.4 0M8 12v1.8"/>',
   screen:
     '<rect x="1.8" y="2.8" width="12.4" height="9" rx="1.6"/><path d="M5.6 14h4.8M8 11.8V14"/>',
+  image:
+    '<rect x="1.8" y="3" width="12.4" height="10" rx="1.6"/><circle cx="5.6" cy="6.4" r="1.2"/><path d="M2.4 12.2l3.4-3.4 2.2 2.2 2.8-3.6 2.8 4.8"/>',
   video: '<rect x="1.8" y="3.4" width="9.2" height="9.2" rx="2"/><path d="M11 7l3.2-1.8v5.6L11 9z"/>',
   pause: '<path d="M6 3.5v9M10 3.5v9"/>',
   play: '<path d="M5.5 3.2l7.2 4.8-7.2 4.8z"/>',
@@ -187,6 +198,7 @@ const MODE_ICON_NAME: Record<ModeId, IconName> = {
   subtitle: "captions",
   audio: "audio",
   link: "link",
+  image: "image",
   speech: "speech",
   screen: "screen",
   video: "video",
@@ -202,6 +214,7 @@ const BACKED_BY_SOURCES: ReadonlySet<ModeId> = new Set<ModeId>([
   "subtitle",
   "audio",
   "link",
+  "image",
   "screen",
   "video",
 ]);
@@ -230,7 +243,7 @@ const FEATURE_GROUPS: readonly { readonly title: string; readonly items: readonl
       { label: "网页链接", detail: "抓取正文并翻译。", status: "ready" },
       { label: "语音", detail: "系统声音或麦克风转写。", status: "ready" },
       { label: "截图 OCR", detail: "框选屏幕区域，识别文字后翻译。", status: "ready" },
-      { label: "图片 / 漫画 OCR", detail: "本地图片或漫画页面，识别后翻译。", status: "ready" },
+      { label: "图片 / 漫画 OCR", detail: "本地图片、图片链接或漫画页面，识别后翻译。", status: "ready" },
       { label: "PDF", detail: "页面渲染、OCR，再翻译。", status: "ready" },
     ],
   },
@@ -368,6 +381,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const { root, ipc, settings } = context;
   const sources: SourceClient | undefined = context.sources;
   const edits = context.edits;
+  const diagnostics = context.diagnostics;
+  const activityLog = context.activity;
   const disposers: Unmount[] = [];
   root.textContent = "";
   root.dataset["feature"] = "launcher";
@@ -423,11 +438,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   headerActions.append(barButton, historyButton, railToggle, settingsButton);
   header.append(titlebarLabel, headerActions);
 
-  // --- home surface: centered hero + composer, six modes, task list, hints ---
+  // --- home surface: centered hero + composer, seven modes, task list, hints ---
   const homeView = element("div", "launcher-home");
   const hero = element("div", "launcher-hero");
   const heading = element("h1", "launcher-title", "要翻什么？");
-  const lede = element("p", "launcher-lede", "粘贴链接、拖入文件，或直接说一句话。");
+  const lede = element("p", "launcher-lede", "粘贴链接、拖入文件或图片，或直接说一句话。");
   hero.append(heading, lede);
 
   // Composer: one 62px line — a decorative "+", the input, and the ⌘↵ submit.
@@ -460,7 +475,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     element("span", "launcher-drop-hint-detail", "SRT · 音频 · 视频 · 图片 · PDF · 链接 · 文本"),
   );
 
-  // --- six mode chips, one row ---
+  // --- seven mode chips, one row ---
   const modes = element("div", "launcher-modes");
   modes.setAttribute("role", "group");
   modes.setAttribute("aria-label", "输入来源");
@@ -494,7 +509,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   tasksHead.append(element("h2", "launcher-tasks-title", "翻译任务"), tasksCount);
   const homeList = element("ul", "launcher-task-list");
   homeList.setAttribute("data-testid", "home-task-list");
-  const homeEmpty = element("p", "launcher-tasks-empty", "还没有翻译任务。");
+  const homeEmpty = element(
+    "p",
+    "launcher-tasks-empty",
+    "还没有翻译任务。粘贴链接、拖入文件，或点「图片」做 OCR。",
+  );
   homeTasks.append(tasksHead, homeList, homeEmpty);
 
   /** One optional file source: picking a path never starts a Job by itself. */
@@ -516,7 +535,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
 
   const pendingPath: Partial<Record<ModeId, string>> = {};
-  let pendingScreen: { kind: "image" | "pdf"; path: string } | null = null;
+  /** Local image or PDF chosen in 图片 mode; URL field clears this. */
+  let pendingImage: { kind: "image" | "pdf"; path: string } | null = null;
 
   // --- mode panels (one open at a time in the workspace center) ---
   const subtitlePanel = element("section", "launcher-mode-panel");
@@ -636,6 +656,48 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     );
   }
 
+  const imagePanel = element("section", "launcher-mode-panel");
+  imagePanel.dataset["mode"] = "image";
+  imagePanel.setAttribute("data-testid", "mode-panel-image");
+  imagePanel.hidden = true;
+  const imageUrl = element("input", "launcher-input-field launcher-url");
+  imageUrl.type = "url";
+  imageUrl.placeholder = "粘贴图片链接（.png / .jpg / .webp …）";
+  imageUrl.setAttribute("data-testid", "image-url");
+  imageUrl.setAttribute("aria-label", "图片链接");
+  const imagePick = element("button", "launcher-ghost", "选择本地图片");
+  imagePick.type = "button";
+  imagePick.setAttribute("data-testid", "image-pick");
+  const imagePdfPick = element("button", "launcher-ghost", "选择 PDF");
+  imagePdfPick.type = "button";
+  imagePdfPick.setAttribute("data-testid", "image-pdf-pick");
+  const imageSourceEmpty = "尚未选择本地文件（也可只粘贴图片链接）";
+  const imageSource = element("span", "launcher-image-source", imageSourceEmpty);
+  imageSource.setAttribute("data-testid", "image-source");
+  imageSource.dataset["filled"] = "false";
+  const imagePickRow = element("div", "launcher-row");
+  imagePickRow.append(imagePick, imagePdfPick, imageSource);
+  const imageError = element("p", "launcher-error");
+  imageError.hidden = true;
+  imageError.setAttribute("data-testid", "image-error");
+  const imageRun = element("button", "launcher-primary", "开始识别");
+  imageRun.type = "button";
+  imageRun.setAttribute("data-testid", "image-run");
+  const imageActions = element("div", "launcher-row");
+  imageActions.append(imageRun);
+  imagePanel.append(
+    element("h2", "launcher-section-title", "图片 / 漫画"),
+    element(
+      "p",
+      "launcher-note",
+      "本地图片、图片链接或 PDF：先 OCR 再翻译。缺模型时打开设置 → 模型与运行，按「图片 / 漫画 OCR」清单安装。",
+    ),
+    imageUrl,
+    imagePickRow,
+    imageError,
+    imageActions,
+  );
+
   const screenPanel = element("section", "launcher-mode-panel");
   screenPanel.dataset["mode"] = "screen";
   screenPanel.setAttribute("data-testid", "mode-panel-screen");
@@ -646,30 +708,19 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const screenSelection = element("button", "launcher-ghost", "划词翻译");
   screenSelection.type = "button";
   screenSelection.setAttribute("data-testid", "screen-selection");
-  const screenImage = element("button", "launcher-ghost", "图片/漫画");
-  screenImage.type = "button";
-  screenImage.setAttribute("data-testid", "screen-image");
-  const screenPdf = element("button", "launcher-ghost", "PDF");
-  screenPdf.type = "button";
-  screenPdf.setAttribute("data-testid", "screen-pdf");
   const screenActions = element("div", "launcher-row");
-  screenActions.append(screenShot, screenSelection, screenImage, screenPdf);
+  screenActions.append(screenShot, screenSelection);
   const screenStatus = element("p", "launcher-status");
   screenStatus.setAttribute("data-testid", "screen-status");
   screenStatus.setAttribute("role", "status");
-  const screenRun = element("button", "launcher-primary", "开始翻译");
-  screenRun.type = "button";
-  screenRun.setAttribute("data-testid", "screen-run");
-  screenRun.disabled = true;
   screenPanel.append(
-    element("h2", "launcher-section-title", "屏幕 / 截图 OCR"),
+    element("h2", "launcher-section-title", "屏幕"),
     element(
       "p",
       "launcher-note",
-      "截图翻译读取框选区域并做 OCR；图片/漫画同样先识别文字；PDF 走页面渲染。",
+      "截图翻译读取框选区域并做 OCR；划词翻译读取选中文字。图片与 PDF 请用「图片」模式。",
     ),
     screenActions,
-    screenRun,
     screenStatus,
   );
 
@@ -677,6 +728,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     subtitlePanel,
     audioPanel,
     linkPanel,
+    imagePanel,
     videoPanel,
     speechPanel,
     screenPanel,
@@ -717,10 +769,40 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const jobErrorDetail = element("div", "launcher-job-error-detail");
   jobErrorDetail.setAttribute("data-testid", "job-error-detail");
   jobErrorDetail.hidden = true;
+  // The failed-job log viewer. It opens from the detail card and asks Rust for
+  // the current Job's entries plus the action that created it, so the chain
+  // reads click → command → stage → outcome.
+  const jobLogs = element("section", "launcher-job-logs");
+  jobLogs.setAttribute("data-testid", "job-logs");
+  jobLogs.hidden = true;
+  const jobLogsHead = element("div", "launcher-job-logs-head");
+  const jobLogsTitle = element("h3", "launcher-job-logs-title", "执行日志");
+  const jobLogsMeta = element("span", "launcher-job-logs-meta");
+  jobLogsMeta.setAttribute("data-testid", "job-logs-meta");
+  jobLogsHead.append(jobLogsTitle, jobLogsMeta);
+  const jobLogsList = element("ol", "launcher-job-logs-list");
+  jobLogsList.setAttribute("data-testid", "job-logs-list");
+  const jobLogsEmpty = element("p", "launcher-job-logs-empty", "本次运行还没有写入日志。");
+  jobLogsEmpty.setAttribute("data-testid", "job-logs-empty");
+  const jobLogsActions = element("div", "launcher-job-logs-actions");
+  const jobLogsCopy = element("button", "launcher-ghost", "复制日志");
+  jobLogsCopy.type = "button";
+  jobLogsCopy.dataset["action"] = "copy";
+  jobLogsCopy.setAttribute("data-testid", "job-logs-copy");
+  const jobLogsReveal = element("button", "launcher-ghost", "打开日志目录");
+  jobLogsReveal.type = "button";
+  jobLogsReveal.dataset["action"] = "reveal";
+  jobLogsReveal.setAttribute("data-testid", "job-logs-reveal");
+  const jobLogsRefresh = element("button", "launcher-ghost", "刷新");
+  jobLogsRefresh.type = "button";
+  jobLogsRefresh.dataset["action"] = "refresh";
+  jobLogsRefresh.setAttribute("data-testid", "job-logs-refresh");
+  jobLogsActions.append(jobLogsCopy, jobLogsReveal, jobLogsRefresh);
+  jobLogs.append(jobLogsHead, jobLogsList, jobLogsEmpty, jobLogsActions);
   const cancelButton = element("button", "launcher-ghost", "暂停");
   cancelButton.type = "button";
   cancelButton.setAttribute("data-testid", "job-cancel");
-  jobCard.append(jobHead, jobElapsed, jobBar, jobError, jobErrorDetail, cancelButton);
+  jobCard.append(jobHead, jobElapsed, jobBar, jobError, jobErrorDetail, jobLogs, cancelButton);
 
   const documentRoot = element("div", "launcher-document");
   documentRoot.hidden = true;
@@ -740,6 +822,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     subtitlePanel,
     audioPanel,
     linkPanel,
+    imagePanel,
     videoPanel,
     speechPanel,
     screenPanel,
@@ -944,7 +1027,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
   overlaySections.forEach((section) => shell.append(section));
 
-  // A local feature sheet: the six modes are visible on the home surface, but
+  // A local feature sheet: the seven modes are visible on the home surface, but
   // implemented backend capabilities without an entry point need one honest
   // place. Cmd+P opens it; it never pretends a gap is wired.
   const featuresSection = element("section", "launcher-overlay launcher-features");
@@ -1026,6 +1109,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   let rightRailCollapsed = false;
   let leftRailCollapsed = false;
   let jobErrorOpen = false;
+  let jobLogsOpen = false;
+  let jobLogsLoading = false;
+  let jobLogsPage: LogPage | null = null;
+  let jobLogsError: string | null = null;
   let center: Center = "empty";
   let activeJob: { id: string; cancelRequested: boolean } | null = null;
   let jobProjection: JobProjection | null = null;
@@ -1035,6 +1122,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   let documentUnmount: Unmount | null = null;
   let disposed = false;
   let updateBusy = false;
+  let updateInstallable = true;
+  let stopUpdateProgress: (() => void) | null = null;
 
   function closeUpdatePrompt(): void {
     updateManualButton.hidden = true;
@@ -1050,20 +1139,24 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     const notesEmpty = notes.trim() === "";
     updateNotesLabel.hidden = notesEmpty;
     updateNotes.hidden = notesEmpty;
-    updateStatus.textContent = "";
-    updateStatus.dataset["state"] = "idle";
-    updateInstallButton.disabled = false;
-    updateInstallButton.textContent = "立即更新";
-    updateManualButton.hidden = true;
+    updateInstallable = report.installable;
+    const blocked = !report.installable && report.install_block !== null;
+    updateStatus.textContent = blocked
+      ? messageText(report.install_block ?? "", "")
+      : "";
+    updateStatus.dataset["state"] = blocked ? "error" : "idle";
+    updateInstallButton.disabled = !report.installable;
+    updateInstallButton.textContent = report.installable ? "立即更新" : "无法自动更新";
+    updateManualButton.hidden = !blocked;
     updateManualButton.disabled = false;
     updateLaterButton.disabled = false;
     updateScrim.hidden = false;
     updateDialog.hidden = false;
-    updateInstallButton.focus();
+    if (report.installable) updateInstallButton.focus();
   }
 
   async function installFromPrompt(): Promise<void> {
-    if (updateBusy || disposed) return;
+    if (updateBusy || disposed || !updateInstallable) return;
     const update = context.update;
     if (update === undefined) return;
     updateBusy = true;
@@ -1072,6 +1165,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     updateLaterButton.disabled = true;
     updateStatus.textContent = "正在下载并校验安装包…";
     updateStatus.dataset["state"] = "busy";
+    stopUpdateProgress = watchUpdateProgress((progress) => {
+      if (disposed || !updateBusy) return;
+      updateStatus.textContent = progressText(progress);
+      updateStatus.dataset["state"] = "busy";
+    });
     try {
       const report = await update.install();
       if (disposed) return;
@@ -1088,6 +1186,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       updateManualButton.disabled = false;
       updateLaterButton.disabled = false;
       updateBusy = false;
+    } finally {
+      stopUpdateProgress?.();
+      stopUpdateProgress = null;
     }
   }
   let videoPath: string | null = null;
@@ -1516,11 +1617,176 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobBar.setAttribute("aria-valuemax", String(total));
   }
 
-  function renderJobErrorDetail(error: JobProjection["error"]): void {
+  function logTime(entry: LogEntry): string {
+    if (entry.timestamp === undefined) return "—";
+    return new Date(entry.timestamp * 1000).toLocaleTimeString("zh-CN", { hour12: false });
+  }
+
+  function logLabel(entry: LogEntry): string {
+    const subject = entry.action ?? entry.command ?? entry.stage ?? entry.component ?? "";
+    return [entry.code ?? "log", subject].filter((part) => part !== "").join(" · ");
+  }
+
+  function logDetail(entry: LogEntry): string {
+    const parts: string[] = [];
+    if (entry.outcome !== undefined) parts.push(`结果 ${entry.outcome}`);
+    if (entry.error_code !== undefined) parts.push(`错误码 ${entry.error_code}`);
+    if (entry.missing_component !== undefined) parts.push(`缺失组件 ${entry.missing_component}`);
+    if (entry.duration_ms !== undefined) parts.push(`${entry.duration_ms} ms`);
+    if (entry.generation !== undefined) parts.push(`第 ${entry.generation} 代`);
+    return parts.join(" · ");
+  }
+
+  function logLine(entry: LogEntry): string {
+    const detail = logDetail(entry);
+    return [logTime(entry), entry.level ?? "info", logLabel(entry), detail]
+      .filter((part) => part !== "")
+      .join(" | ");
+  }
+
+  function renderJobLogs(): void {
+    jobLogs.hidden = !jobLogsOpen;
+    if (!jobLogsOpen) return;
+    const entries = jobLogsPage?.entries ?? [];
+    jobLogsMeta.textContent = jobLogsLoading
+      ? "读取中…"
+      : (jobLogsError ??
+        (diagnostics === undefined
+          ? "此构建没有安装诊断日志。"
+          : `${entries.length} 条${jobLogsPage?.truncated === true ? " · 已截断" : ""}`));
+    if (jobLogsPage !== null && jobLogsPage.log_dir !== "") {
+      jobLogsMeta.title = jobLogsPage.log_dir;
+    }
+    jobLogsList.replaceChildren();
+    for (const entry of entries) {
+      const row = element("li", "launcher-log-row");
+      row.dataset["level"] = entry.level ?? "info";
+      row.append(
+        element("time", "launcher-log-time", logTime(entry)),
+        element("span", "launcher-log-label", logLabel(entry)),
+        element("span", "launcher-log-detail", logDetail(entry)),
+      );
+      jobLogsList.append(row);
+    }
+    jobLogsEmpty.hidden =
+      jobLogsLoading || (entries.length > 0 && jobLogsError === null);
+    jobLogsEmpty.textContent =
+      jobLogsError ??
+      (diagnostics === undefined ? "此构建没有安装诊断日志。" : "本次运行还没有写入日志。");
+    jobLogsCopy.disabled = entries.length === 0;
+    jobLogsReveal.disabled = diagnostics === undefined;
+    jobLogsRefresh.disabled = jobLogsLoading || diagnostics === undefined;
+  }
+
+  async function loadJobLogs(): Promise<void> {
+    const projection = jobProjection;
+    if (projection === null) return;
+    jobLogsOpen = true;
+    if (diagnostics === undefined) {
+      jobLogsPage = null;
+      jobLogsError = "此构建没有安装诊断日志。";
+      renderJobLogs();
+      return;
+    }
+    jobLogsLoading = true;
+    jobLogsError = null;
+    renderJobLogs();
+    try {
+      // The action that created the Job is the first half of the chain; the
+      // Rust filter returns lines matching either id.
+      const activityId = activityLog?.activityForJob(projection.id);
+      const page = await diagnostics.read({
+        jobId: projection.id,
+        activityId,
+        limit: 200,
+      });
+      if (disposed) return;
+      jobLogsPage = page;
+      jobLogsError = page.entries.length === 0 && page.log_dir === "" ? "日志目录还没有创建。" : null;
+    } catch (error) {
+      if (disposed) return;
+      jobLogsPage = null;
+      jobLogsError = `读取日志失败：${errorText(error)}`;
+    } finally {
+      jobLogsLoading = false;
+      if (!disposed) renderJobLogs();
+    }
+  }
+
+  async function copyText(text: string): Promise<boolean> {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // A WebView without the async clipboard API (or without permission)
+      // falls back to the selection command that has always worked.
+    }
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.append(area);
+    area.select();
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    }
+    area.remove();
+    return copied;
+  }
+
+  async function copyJobLogs(): Promise<void> {
+    const entries = jobLogsPage?.entries ?? [];
+    if (entries.length === 0) return;
+    const copied = await copyText(entries.map(logLine).join("\n"));
+    jobLogsMeta.textContent = copied ? "已复制" : "复制失败";
+  }
+
+  async function revealJobLogs(): Promise<void> {
+    if (diagnostics === undefined) return;
+    try {
+      await diagnostics.reveal();
+      jobLogsMeta.textContent = "已打开日志目录";
+    } catch (error) {
+      jobLogsMeta.textContent = `打开失败：${errorText(error)}`;
+    }
+  }
+
+  function toggleJobLogs(): void {
+    if (jobProjection === null) return;
+    jobLogsOpen = !jobLogsOpen;
+    if (!jobLogsOpen) {
+      jobLogs.hidden = true;
+      return;
+    }
+    void loadJobLogs();
+  }
+
+  function resetJobLogs(): void {
+    jobLogsOpen = false;
+    jobLogsLoading = false;
+    jobLogsPage = null;
+    jobLogsError = null;
+    jobLogs.hidden = true;
+    jobLogsList.replaceChildren();
+    jobLogsEmpty.hidden = false;
+    jobLogsEmpty.textContent = "本次运行还没有写入日志。";
+    jobLogsMeta.textContent = "";
+    jobLogsMeta.removeAttribute("title");
+  }
+
+  function renderJobErrorDetail(projection: JobProjection): void {
     jobErrorDetail.replaceChildren();
+    const error = projection.error;
     if (error === null) return;
     const message = errorLabel(error);
     const component = error.details.component;
+    // A link pipeline drops its transient input ref when the run ends, so a
+    // stage retry can never resume it; the card re-opens the import instead.
+    const reimport = projection.pipeline === "video_link";
     // A missing dependency is a deterministic install problem: only an install
     // fixes it, so the detail offers the install path and no stage retry.
     const deterministic = error.code === "DEPENDENCY_MISSING";
@@ -1531,40 +1797,58 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       ["错误说明", message],
     ];
     if (component !== null) rows.push(["缺失组件", component]);
+    if (error.domain_code !== null) rows.push(["详细原因", error.domain_code]);
     rows.push(["可自动重试", error.retryable ? "是" : "否"]);
     for (const [key, value] of rows) {
       meta.append(element("dt", undefined, key), element("dd", undefined, value));
     }
+    const reimportHint =
+      "该任务需要重新导入链接后才能继续，重新导入后会从探测媒体阶段重新开始。";
     const hint = element(
       "p",
       "launcher-job-error-hint",
-      deterministic
-        ? dependencyHint(component ?? "")
-        : "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
+      reimport
+        ? deterministic
+          ? `${reimportHint}${dependencyHint(component ?? "")}`
+          : reimportHint
+        : deterministic
+          ? dependencyHint(component ?? "")
+          : "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
     );
     const actions = element("div", "launcher-job-error-actions");
     const close = element("button", "launcher-ghost", "收起");
     close.type = "button";
     close.dataset["action"] = "close";
-    if (deterministic) {
-      // A catalog model id (never a media binary or a shipped inference
-      // runtime) is fixed by installing it, so the card opens the model
-      // manager instead of offering a stage retry that can never succeed.
-      if (component !== null && isModelComponent(component)) {
-        const openModels = element("button", "launcher-primary", "打开模型管理");
-        openModels.type = "button";
-        openModels.dataset["action"] = "open_models";
-        openModels.setAttribute("data-testid", "job-error-open-models");
-        actions.append(openModels);
-      }
-      actions.append(close);
-    } else {
+    if (reimport) {
+      const reimportButton = element("button", "launcher-primary", "重新导入");
+      reimportButton.type = "button";
+      reimportButton.dataset["action"] = "reimport";
+      reimportButton.setAttribute("data-testid", "job-error-reimport");
+      actions.append(reimportButton);
+    } else if (!deterministic) {
       const resume = element("button", "launcher-primary", "从失败阶段重试");
       resume.type = "button";
       resume.dataset["action"] = "resume";
       resume.setAttribute("data-testid", "job-error-resume");
-      actions.append(resume, close);
+      actions.append(resume);
     }
+    // A catalog model id (never a media binary or a shipped inference runtime)
+    // is fixed by installing it, so the card opens the model manager instead of
+    // offering a stage retry that can never succeed. For a video link the
+    // install path accompanies the reimport rather than replacing it.
+    if (deterministic && component !== null && isModelComponent(component)) {
+      const openModels = element("button", "launcher-primary", "打开模型管理");
+      openModels.type = "button";
+      openModels.dataset["action"] = "open_models";
+      openModels.setAttribute("data-testid", "job-error-open-models");
+      actions.append(openModels);
+    }
+    const logs = element("button", "launcher-ghost", jobLogsOpen ? "收起日志" : "查看日志");
+    logs.type = "button";
+    logs.dataset["action"] = "logs";
+    logs.setAttribute("data-testid", "job-error-logs");
+    actions.append(logs);
+    actions.append(close);
     jobErrorDetail.append(meta, hint, actions);
   }
 
@@ -1573,8 +1857,15 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       const state = effectiveState(projection.state);
       jobCard.dataset["state"] = state;
       jobStateLabel.textContent = STATE_LABELS[state] ?? state;
-      jobStep.textContent = stepLabel(projection.pipeline, projection.stage);
-      jobStage.textContent = STAGE_LABELS[projection.stage] ?? projection.stage;
+      jobStep.textContent = isTerminal(state)
+        ? ""
+        : stepLabel(projection.pipeline, projection.stage);
+      const stage = isTerminal(state)
+        ? projection.error !== null
+          ? projection.error.stage
+          : null
+        : projection.stage;
+      jobStage.textContent = stage !== null ? STAGE_LABELS[stage] ?? stage : "";
       jobProgress.textContent = formatProgress(projection.progress);
       jobElapsed.textContent = elapsedLabel(clockOf(projection), Date.now());
       cancelButton.hidden = isTerminal(state);
@@ -1584,11 +1875,13 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         jobError.textContent = `${error !== null ? errorLabel(error) : "失败"} · 查看详情`;
         jobError.setAttribute("aria-expanded", jobErrorOpen ? "true" : "false");
         jobErrorDetail.hidden = !jobErrorOpen;
-        renderJobErrorDetail(error);
+        renderJobErrorDetail(projection);
       } else {
         jobErrorOpen = false;
         jobError.hidden = true;
         jobErrorDetail.hidden = true;
+        jobLogsOpen = false;
+        jobLogs.hidden = true;
       }
       syncProgressBar(projection.progress);
     }
@@ -1675,6 +1968,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobError.hidden = true;
     jobErrorOpen = false;
     jobErrorDetail.hidden = true;
+    resetJobLogs();
     jobBar.hidden = true;
     jobStep.textContent = "";
     jobElapsed.textContent = "";
@@ -1911,9 +2205,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       const target = linkTargetOf(text);
       if (target !== "text" && sources !== undefined) {
         // A Job fixes its pipeline at creation, so a pasted link is routed
-        // here: a video site opens the video pipeline, every other http(s)
-        // URL the page pipeline. The old composer sent both to text and the
-        // "translation" came back as the link itself.
+        // here: image URLs open OCR, video sites open the video pipeline, and
+        // every other http(s) URL the page pipeline.
         const url = text.trim();
         const request = {
           client_request_id: newId(),
@@ -1921,9 +2214,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
           options: { target_lang: activeTargetLang() },
         };
         const summary =
-          target === "video"
-            ? await sources.createVideoJob({ ...request, url, media_path: null })
-            : await sources.createWebJob({ ...request, url });
+          target === "image"
+            ? await sources.createImageJob({ ...request, image_path: url })
+            : target === "video"
+              ? await sources.createVideoJob({ ...request, url, media_path: null })
+              : await sources.createWebJob({ ...request, url });
         textarea.value = "";
         await startJob(summary);
       } else {
@@ -2125,30 +2420,56 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     }
   }
 
-  async function onScreenFile(kind: "image" | "pdf"): Promise<void> {
+  function showImageError(message: string): void {
+    imageError.hidden = false;
+    imageError.textContent = message;
+  }
+
+  async function onImagePick(kind: "image" | "pdf"): Promise<void> {
     if (sources === undefined) return;
-    const label = kind === "image" ? "图片/漫画文件" : "PDF 文件";
-    screenStatus.textContent = `正在选择${label}…`;
+    const button = kind === "image" ? imagePick : imagePdfPick;
+    button.disabled = true;
     try {
       const path = await sources.pick(kind);
-      if (path === null) {
-        screenStatus.textContent = `还没有选择${label}。`;
-        return;
-      }
-      pendingScreen = { kind, path };
-      screenRun.disabled = false;
-      screenStatus.textContent = `已选择 ${fileName(path)}，确认后开始识别与翻译。`;
+      if (path === null) return;
+      pendingImage = { kind, path };
+      imageUrl.value = "";
+      imageSource.textContent = `已选择：${fileName(path)}`;
+      imageSource.dataset["filled"] = "true";
+      imageError.hidden = true;
     } catch (error) {
-      screenStatus.textContent = `未能打开文件选择：${errorText(error)}`;
+      showImageError(`未能打开文件选择：${errorText(error)}`);
+    } finally {
+      button.disabled = false;
     }
   }
 
-  async function onScreenSubmit(): Promise<void> {
-    if (sources === undefined || pendingScreen === null) return;
-    const { kind, path } = pendingScreen;
-    const label = kind === "image" ? "图片/漫画" : "PDF";
-    screenRun.disabled = true;
-    screenStatus.textContent = `正在创建${label}任务…`;
+  function onImageUrlInput(): void {
+    pendingImage = null;
+    imageSource.textContent = imageSourceEmpty;
+    imageSource.dataset["filled"] = "false";
+    imageError.hidden = true;
+  }
+
+  async function onImageRun(): Promise<void> {
+    if (sources === undefined) return;
+    const url = imageUrl.value.trim();
+    if (pendingImage === null && url === "") {
+      showImageError("粘贴图片链接，或选择本地图片 / PDF。");
+      return;
+    }
+    if (pendingImage === null) {
+      const lower = url.toLowerCase();
+      if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+        showImageError("图片链接需要以 http:// 或 https:// 开头。");
+        return;
+      }
+      if (linkTargetOf(url) !== "image") {
+        showImageError("请粘贴直接图片链接（如 .png / .jpg / .webp），网页请用「链接」模式。");
+        return;
+      }
+    }
+    imageRun.disabled = true;
     try {
       const request = {
         client_request_id: newId(),
@@ -2156,15 +2477,21 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         options: { target_lang: activeTargetLang() },
       };
       const summary =
-        kind === "image"
-          ? await sources.createImageJob({ ...request, image_path: path })
-          : await sources.createPdfJob({ ...request, pdf_path: path });
+        pendingImage === null
+          ? await sources.createImageJob({ ...request, image_path: url })
+          : pendingImage.kind === "image"
+            ? await sources.createImageJob({ ...request, image_path: pendingImage.path })
+            : await sources.createPdfJob({ ...request, pdf_path: pendingImage.path });
       await startJob(summary);
-      pendingScreen = null;
-      screenStatus.textContent = "";
+      imageUrl.value = "";
+      pendingImage = null;
+      imageSource.textContent = imageSourceEmpty;
+      imageSource.dataset["filled"] = "false";
+      imageError.hidden = true;
     } catch (error) {
-      screenStatus.textContent = `未能创建${label}任务：${errorText(error)}`;
-      screenRun.disabled = false;
+      showImageError(`未能创建图片任务：${errorText(error)}`);
+    } finally {
+      imageRun.disabled = false;
     }
   }
 
@@ -2598,11 +2925,31 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (action === "resume") {
       const job = selectedJob();
       if (job !== null) void resumeJob(job);
+    } else if (action === "reimport") {
+      const job = selectedJob();
+      if (job !== null) {
+        workspaceMode = modeOfJob(job);
+        onNewTask();
+      }
     } else if (action === "open_models") {
       void context.openPreferences();
+    } else if (action === "logs") {
+      toggleJobLogs();
     } else if (action === "close") {
       jobErrorOpen = false;
       if (jobProjection !== null) renderJobCard(jobProjection);
+    }
+  };
+  const jobLogsListener = (event: Event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const action = target.closest<HTMLElement>("[data-action]")?.dataset["action"];
+    if (action === "copy") {
+      void copyJobLogs();
+    } else if (action === "reveal") {
+      void revealJobLogs();
+    } else if (action === "refresh") {
+      void loadJobLogs();
     }
   };
   const railToggleListener = () => {
@@ -2631,9 +2978,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   };
   const screenShotListener = () => void onScreen("screenshot", "截图翻译");
   const screenSelectionListener = () => void onScreen("selection", "划词翻译");
-  const screenImageListener = () => void onScreenFile("image");
-  const screenPdfListener = () => void onScreenFile("pdf");
-  const screenRunListener = () => void onScreenSubmit();
+  const imagePickListener = () => void onImagePick("image");
+  const imagePdfPickListener = () => void onImagePick("pdf");
+  const imageRunListener = () => void onImageRun();
+  const imageUrlListener = () => onImageUrlInput();
   const subtitlePickListener = () => void onPickFile("subtitle");
   const subtitleRunListener = () => void onSubmitFileJob("subtitle");
   const audioPickListener = () => void onPickFile("audio");
@@ -2663,6 +3011,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   historyButton.addEventListener("click", historyListener);
   jobError.addEventListener("click", jobErrorListener);
   jobErrorDetail.addEventListener("click", jobErrorDetailListener);
+  jobLogs.addEventListener("click", jobLogsListener);
   railToggle.addEventListener("click", railToggleListener);
   railCollapse.addEventListener("click", railCollapseListener);
   railCollapseLeft.addEventListener("click", railLeftCollapseListener);
@@ -2682,9 +3031,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   linkUrl.addEventListener("input", linkUrlListener);
   screenShot.addEventListener("click", screenShotListener);
   screenSelection.addEventListener("click", screenSelectionListener);
-  screenImage.addEventListener("click", screenImageListener);
-  screenPdf.addEventListener("click", screenPdfListener);
-  screenRun.addEventListener("click", screenRunListener);
+  imagePick.addEventListener("click", imagePickListener);
+  imagePdfPick.addEventListener("click", imagePdfPickListener);
+  imageRun.addEventListener("click", imageRunListener);
+  imageUrl.addEventListener("input", imageUrlListener);
   subtitleFile.pick.addEventListener("click", subtitlePickListener);
   subtitleRun.addEventListener("click", subtitleRunListener);
   audioFile.pick.addEventListener("click", audioPickListener);
@@ -2716,6 +3066,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => historyButton.removeEventListener("click", historyListener),
     () => jobError.removeEventListener("click", jobErrorListener),
     () => jobErrorDetail.removeEventListener("click", jobErrorDetailListener),
+    () => jobLogs.removeEventListener("click", jobLogsListener),
     () => railToggle.removeEventListener("click", railToggleListener),
     () => railCollapse.removeEventListener("click", railCollapseListener),
     () => railCollapseLeft.removeEventListener("click", railLeftCollapseListener),
@@ -2735,9 +3086,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => linkUrl.removeEventListener("input", linkUrlListener),
     () => screenShot.removeEventListener("click", screenShotListener),
     () => screenSelection.removeEventListener("click", screenSelectionListener),
-    () => screenImage.removeEventListener("click", screenImageListener),
-    () => screenPdf.removeEventListener("click", screenPdfListener),
-    () => screenRun.removeEventListener("click", screenRunListener),
+    () => imagePick.removeEventListener("click", imagePickListener),
+    () => imagePdfPick.removeEventListener("click", imagePdfPickListener),
+    () => imageRun.removeEventListener("click", imageRunListener),
+    () => imageUrl.removeEventListener("input", imageUrlListener),
     () => subtitleFile.pick.removeEventListener("click", subtitlePickListener),
     () => subtitleRun.removeEventListener("click", subtitleRunListener),
     () => audioFile.pick.removeEventListener("click", audioPickListener),
@@ -3226,6 +3578,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   return () => {
     disposed = true;
     stopWatchdog();
+    stopUpdateProgress?.();
+    stopUpdateProgress = null;
     resetJob();
     cancelGesture(false);
     void resetBackVisual(false);

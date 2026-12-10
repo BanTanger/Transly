@@ -9,7 +9,8 @@ import {
   progressText,
   projectUiState,
 } from "../../src/features/preferences/models/projection";
-import type { ModelEntry, ModelList } from "../../src/features/preferences/models/types";
+import { projectCapabilities } from "../../src/features/preferences/models/capabilities";
+import type { ModelEntry, ModelList, ModelRole } from "../../src/features/preferences/models/types";
 
 function failure(code: string, messageKey: string): IpcCallError {
   return new IpcCallError({ code: code as never, message_key: messageKey as never, retryable: false });
@@ -22,11 +23,35 @@ const LICENSE = {
   declaration: null,
 } as const;
 
+const ROLE_BY_ID: Readonly<Record<string, ModelRole>> = {
+  "qwen3-8b-q4_k_m": "translate",
+  "qwen3-4b-q4_k_m": "translate",
+  "hunyuan-mt-7b-q4_k_m": "translate",
+  "sensevoice-small-int8": "asr",
+  "whisper-turbo-ct2": "asr",
+  "whisper-turbo-ggml": "asr",
+  "silero-vad-onnx": "asr",
+  "silero-vad-ggml": "asr",
+  "comic-text-detector-onnx": "detect",
+  "rapidocr-ppocrv5-onnx": "ocr",
+  "manga-ocr-base": "ocr",
+  "lama-onnx": "inpaint",
+};
+
+const DEPS_BY_ID: Readonly<Record<string, readonly string[]>> = {
+  "sensevoice-small-int8": ["silero-vad-onnx"],
+  "whisper-turbo-ct2": ["silero-vad-onnx"],
+  "whisper-turbo-ggml": ["silero-vad-ggml"],
+};
+
 function entry(overrides: Partial<ModelEntry> = {}): ModelEntry {
+  const catalogId = overrides.catalog_id ?? "qwen3-8b-q4_k_m";
   return {
-    catalog_id: "qwen3-8b-q4_k_m",
+    catalog_id: catalogId,
     asset_id: null,
     name: "Qwen3 8B",
+    role: ROLE_BY_ID[catalogId] ?? "translate",
+    dependencies: DEPS_BY_ID[catalogId] ?? [],
     size_bytes: 4_900_000_000,
     installed_bytes: 0,
     downloadable: true,
@@ -36,6 +61,7 @@ function entry(overrides: Partial<ModelEntry> = {}): ModelEntry {
     download_url:
       "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf",
     download_blocked: null,
+    loadable: true,
     ...overrides,
   };
 }
@@ -97,6 +123,8 @@ function fakeClient(overrides: Partial<ModelsClient> = {}): ModelsClient {
     acceptLicense: vi.fn(async () => {}),
     openDownload: vi.fn(async () => {}),
     remove: vi.fn(async () => {}),
+    load: vi.fn(async () => ({ asset_id: "asset-1", profile_id: "profile-1", state: "ready" })),
+    unload: vi.fn(async () => ({ asset_id: "asset-1", profile_id: null, state: "stopped" })),
     ...overrides,
   };
 }
@@ -175,6 +203,25 @@ describe("six-state projection", () => {
       "accept_license",
       "download",
     ]);
+  });
+
+  it("offers load and unload only when the package ships the runtime", () => {
+    const ready = entry({
+      asset_id: "asset-1",
+      installed_bytes: 10,
+      install: { phase: "installed", operation_id: "op", bytes_done: 10, bytes_total: 10, file_index: null, file_count: null, partial_retained: false, queue_position: null, error_code: null, retryable: false, seq: 1 },
+    });
+    // No runtime in this build: a load button would be dead.
+    expect(actionsFor("ready", ready, false)).toEqual(["remove"]);
+    expect(actionsFor("ready", ready, true)).toEqual(["load", "remove"]);
+    // An OCR/ASR entry is installed for another stage and is not loadable.
+    expect(actionsFor("ready", { ...ready, loadable: false }, true)).toEqual(["remove"]);
+    const running = entry({
+      asset_id: "asset-1",
+      runtime: { state: "ready", detail: null, error_code: null },
+    });
+    expect(actionsFor("running", running, true)).toEqual(["unload"]);
+    expect(actionsFor("running", running, false)).toEqual([]);
   });
 
   it("withholds every fetching action from a row this build cannot download", () => {
@@ -628,11 +675,21 @@ describe("model section", () => {
     const { container, unmount } = mount(client);
     await settled(container);
 
-    container.querySelector<HTMLButtonElement>('[data-catalog-id="broken"] [data-action="resume"]')!.click();
+    container
+      .querySelector<HTMLButtonElement>(
+        '[data-testid="model-row"][data-catalog-id="broken"] [data-action="resume"]',
+      )!
+      .click();
     await vi.waitFor(() =>
-      expect(container.querySelector('[data-catalog-id="broken"] [data-testid="model-remedy"]')).not.toBeNull(),
+      expect(
+        container.querySelector(
+          '[data-testid="model-row"][data-catalog-id="broken"] [data-testid="model-remedy"]',
+        ),
+      ).not.toBeNull(),
     );
-    const row = container.querySelector<HTMLElement>('[data-catalog-id="broken"]')!;
+    const row = container.querySelector<HTMLElement>(
+      '[data-testid="model-row"][data-catalog-id="broken"]',
+    )!;
     expect(row.querySelector('[data-testid="model-remedy"]')!.textContent).toContain("操作未完成");
     expect(container.querySelector('[data-testid="models-section"]')!.textContent).not.toContain(
       "本地模型不可用",
@@ -653,6 +710,116 @@ describe("model section", () => {
     const text = container.querySelector('[data-testid="model-remedy"]')!.textContent ?? "";
     expect(text).toContain("模型服务未连接");
     expect(text).not.toContain("本地模型不可用");
+    unmount();
+  });
+});
+
+describe("capability checklist", () => {
+  const installed = {
+    phase: "installed" as const,
+    operation_id: "op",
+    bytes_done: 1,
+    bytes_total: 1,
+    file_index: null,
+    file_count: null,
+    partial_retained: false,
+    queue_position: null,
+    error_code: null,
+    retryable: false,
+    seq: 1,
+  };
+
+  it("derives feature rows from catalog roles and dependencies", () => {
+    const features = projectCapabilities([
+      entry({ catalog_id: "qwen3-4b-q4_k_m", name: "Qwen3 4B" }),
+      entry({ catalog_id: "sensevoice-small-int8", name: "SenseVoice" }),
+      entry({ catalog_id: "silero-vad-onnx", name: "Silero" }),
+      entry({ catalog_id: "comic-text-detector-onnx", name: "Detector" }),
+      entry({ catalog_id: "rapidocr-ppocrv5-onnx", name: "PP-OCR" }),
+      entry({ catalog_id: "lama-onnx", name: "LaMa", download_blocked: "offline_package", download_url: null }),
+    ]);
+    expect(features.map((feature) => feature.id)).toEqual([
+      "translate",
+      "speech_asr",
+      "image_ocr",
+    ]);
+    expect(features.every((feature) => feature.status === "missing")).toBe(true);
+    expect(features.find((feature) => feature.id === "speech_asr")!.installCatalogId).toBe(
+      "sensevoice-small-int8",
+    );
+    expect(
+      features
+        .find((feature) => feature.id === "speech_asr")!
+        .requirements.some((requirement) => requirement.id === "ffmpeg"),
+    ).toBe(true);
+  });
+
+  it("marks speech ready only when ASR and its VAD dependency are installed", () => {
+    const missingVad = projectCapabilities([
+      entry({
+        catalog_id: "sensevoice-small-int8",
+        name: "SenseVoice",
+        installed_bytes: 10,
+        install: installed,
+      }),
+      entry({ catalog_id: "silero-vad-onnx", name: "Silero" }),
+      entry({ catalog_id: "qwen3-4b-q4_k_m", name: "Qwen3 4B" }),
+    ]);
+    expect(missingVad.find((feature) => feature.id === "speech_asr")!.status).toBe("partial");
+
+    const ready = projectCapabilities([
+      entry({
+        catalog_id: "sensevoice-small-int8",
+        name: "SenseVoice",
+        installed_bytes: 10,
+        install: installed,
+      }),
+      entry({
+        catalog_id: "silero-vad-onnx",
+        name: "Silero",
+        installed_bytes: 1,
+        install: installed,
+      }),
+      entry({
+        catalog_id: "qwen3-4b-q4_k_m",
+        name: "Qwen3 4B",
+        installed_bytes: 10,
+        install: installed,
+      }),
+    ]);
+    expect(ready.find((feature) => feature.id === "speech_asr")!.status).toBe("ready");
+    expect(ready.find((feature) => feature.id === "translate")!.status).toBe("ready");
+  });
+
+  it("renders the checklist above the model rows with an install CTA", async () => {
+    const client = fakeClient({
+      list: vi.fn(async () =>
+        list([
+          entry({ catalog_id: "qwen3-4b-q4_k_m", name: "Qwen3 4B" }),
+          entry({ catalog_id: "sensevoice-small-int8", name: "SenseVoice" }),
+          entry({ catalog_id: "silero-vad-onnx", name: "Silero" }),
+          entry({ catalog_id: "comic-text-detector-onnx", name: "Detector" }),
+          entry({ catalog_id: "rapidocr-ppocrv5-onnx", name: "PP-OCR" }),
+        ]),
+      ),
+    });
+    const { container, unmount } = mount(client);
+    await settled(container);
+
+    const panel = container.querySelector('[data-testid="models-capabilities"]');
+    expect(panel).not.toBeNull();
+    expect(panel!.textContent).toContain("功能要靠对应模型才能跑");
+    const cards = container.querySelectorAll('[data-testid="models-capability"]');
+    expect(cards.length).toBe(3);
+    const install = container.querySelector<HTMLButtonElement>(
+      '[data-action="install_capability"][data-feature="translate"]',
+    );
+    expect(install).not.toBeNull();
+    install!.click();
+    await vi.waitFor(() => expect(client.download).toHaveBeenCalled());
+    expect(client.download).toHaveBeenCalledWith(
+      expect.objectContaining({ catalog_id: "qwen3-4b-q4_k_m" }),
+    );
     unmount();
   });
 });

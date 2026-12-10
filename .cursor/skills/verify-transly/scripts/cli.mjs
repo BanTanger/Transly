@@ -90,6 +90,7 @@ function enginePython() {
 async function main() {
   const argv = process.argv.slice(2);
   let translate = "【验证】第{n}句译文";
+  let protocol = "anthropic-messages";
   let provider = true;
   let runId = new Date().toISOString().replace(/[:.]/g, "-");
   let pr = null;
@@ -102,6 +103,7 @@ async function main() {
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--translate") translate = argv[++index];
+    else if (arg === "--protocol") protocol = argv[++index];
     else if (arg === "--no-provider") provider = false;
     else if (arg === "--run") runId = argv[++index];
     else if (arg === "--pr") pr = argv[++index];
@@ -142,12 +144,16 @@ async function main() {
       mock.once("exit", (code) => fail(new Error(`mock-llm exited early (${code})`)));
     });
     const profile = profileFixture();
+    const gemini = protocol === "gemini-native";
     Object.assign(profile, {
       id: "019ba100-0000-7000-8000-000000000099",
       name: "VerifyMock",
-      protocol: "anthropic-messages",
-      base_url: `http://127.0.0.1:${port}`,
+      protocol,
+      base_url: `http://127.0.0.1:${port}${gemini ? "/v1beta" : "/v1"}`,
+      // The mock is a loopback boundary; the throwaway token still resolves so
+      // a keyed adapter can build its header or query.
       api_key_ref: null,
+      auth_style: gemini ? "query-key" : "bearer",
     });
     const profilePath = resolve(evidence, "provider-profile.json");
     writeFileSync(profilePath, `${JSON.stringify(profile, null, 2)}\n`);

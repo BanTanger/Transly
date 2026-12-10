@@ -1,106 +1,107 @@
-"""Isolated-context rendering: browser detection, channel mapping, missing browser."""
+"""Isolated-context rendering: browser detection, channel binding, missing browser."""
 
 from __future__ import annotations
 
-import sys
-import types
-
 import pytest
 
+from transly_engine.web import cdp as cdp_module
 from transly_engine.web import render as render_module
 from transly_engine.web.errors import BrowserNotFoundError
-from transly_engine.web.render import detect_supported_browser, render_spa
+from transly_engine.web.render import (
+    Browser,
+    detect_supported_browser,
+    locate_browser,
+    render_spa,
+)
 
 
-def _install_fake_playwright(monkeypatch, launched: list[str]) -> None:
-    """Replace Playwright with a launcher that records the chromium channel."""
+def _record_capture(monkeypatch, calls: list[tuple[str, str, str]]) -> None:
+    """Replace the browser driver with a recorder that reports the profile used."""
 
-    class FakePage:
-        def goto(self, url, *, wait_until, timeout):
-            self.url = url
+    def fake_capture(executable, url, *, profile_dir, timeout=None):
+        calls.append((str(executable), url, str(profile_dir)))
+        return f"<html><body><p>{url}</p></body></html>"
 
-        def content(self):
-            return f"<html><body><p>{self.url}</p></body></html>"
-
-    class FakeContext:
-        def new_page(self):
-            return FakePage()
-
-        def close(self):
-            pass
-
-    class FakeBrowser:
-        def new_context(self):
-            return FakeContext()
-
-    class FakeChromium:
-        def launch(self, *, channel, headless):
-            launched.append(channel)
-            return FakeBrowser()
-
-    class FakePlaywright:
-        chromium = FakeChromium()
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-    package = types.ModuleType("playwright")
-    module = types.ModuleType("playwright.sync_api")
-    module.sync_playwright = lambda: FakePlaywright()
-    package.sync_api = module
-    monkeypatch.setitem(sys.modules, "playwright", package)
-    monkeypatch.setitem(sys.modules, "playwright.sync_api", module)
+    monkeypatch.setattr(cdp_module, "capture", fake_capture)
 
 
 def test_missing_browser_is_classified(monkeypatch):
-    monkeypatch.setattr(render_module, "detect_supported_browser", lambda: None)
+    monkeypatch.setattr(render_module, "locate_browser", lambda _channel=None: None)
     with pytest.raises(BrowserNotFoundError):
         render_spa("https://article.test/spa")
 
 
 def test_unknown_channel_is_classified():
     # A channel that is not a supported system browser is refused before any
-    # Playwright import, so an engine without playwright still classifies.
+    # browser is launched.
     with pytest.raises(BrowserNotFoundError):
         render_spa("https://article.test/spa", channel="not-a-browser")
 
 
 def test_safari_is_classified_as_unsupported():
-    # Playwright has no system-Safari channel; accepting "safari" would launch
-    # its bundled WebKit, a different engine from the user's Safari, so it is
-    # refused instead of mislabeled.
+    # Safari exposes no DevTools endpoint, so it cannot be driven; accepting it
+    # would silently render with a different engine than the user's Safari.
     with pytest.raises(BrowserNotFoundError):
         render_spa("https://article.test/spa", channel="safari")
 
 
-def test_edge_launches_as_playwright_msedge(monkeypatch):
-    # Playwright rejects channel="edge" with `Unsupported chromium channel
-    # "edge"`; the engine's browser name must map to the "msedge" channel.
-    launched: list[str] = []
-    _install_fake_playwright(monkeypatch, launched)
-    html = render_spa("https://article.test/spa", channel="edge")
-    assert launched == ["msedge"]
+def test_explicit_channel_selects_that_browser(monkeypatch):
+    wanted: list[str | None] = []
+
+    def fake_locate(channel=None):
+        wanted.append(channel)
+        return Browser(channel="edge", executable="/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")
+
+    monkeypatch.setattr(render_module, "locate_browser", fake_locate)
+    calls: list[tuple[str, str, str]] = []
+    _record_capture(monkeypatch, calls)
+    render_spa("https://article.test/spa", channel="edge")
+    assert wanted == ["edge"]
+    assert calls[0][0].endswith("Microsoft Edge")
+
+
+def test_the_detected_browser_is_used_by_default(monkeypatch):
+    monkeypatch.setattr(
+        render_module,
+        "locate_browser",
+        lambda _channel=None: Browser(channel="chrome", executable="/usr/bin/google-chrome"),
+    )
+    calls: list[tuple[str, str, str]] = []
+    _record_capture(monkeypatch, calls)
+    html = render_spa("https://article.test/spa")
+    assert calls[0][0] == "/usr/bin/google-chrome"
     assert "article.test" in html
 
 
-def test_chrome_keeps_its_playwright_channel(monkeypatch):
-    launched: list[str] = []
-    _install_fake_playwright(monkeypatch, launched)
-    render_spa("https://article.test/spa", channel="chrome")
-    assert launched == ["chrome"]
-
-
-def test_detected_edge_launches_as_msedge(monkeypatch):
-    # The default path (no explicit channel) uses the detected browser and must
-    # apply the same mapping.
-    monkeypatch.setattr(render_module, "detect_supported_browser", lambda: "edge")
-    launched: list[str] = []
-    _install_fake_playwright(monkeypatch, launched)
+def test_the_throwaway_profile_is_removed(monkeypatch):
+    # The profile directory must not outlive the call: a leftover directory
+    # holds the rendered page's cookies and storage.
+    monkeypatch.setattr(
+        render_module,
+        "locate_browser",
+        lambda _channel=None: Browser(channel="chrome", executable="/usr/bin/google-chrome"),
+    )
+    calls: list[tuple[str, str, str]] = []
+    _record_capture(monkeypatch, calls)
     render_spa("https://article.test/spa")
-    assert launched == ["msedge"]
+    from pathlib import Path
+
+    assert not Path(calls[0][2]).exists()
+
+
+def test_a_driver_failure_is_classified(monkeypatch):
+    monkeypatch.setattr(
+        render_module,
+        "locate_browser",
+        lambda _channel=None: Browser(channel="chrome", executable="/usr/bin/google-chrome"),
+    )
+
+    def broken(*_args, **_kwargs):
+        raise cdp_module.DevToolsError("browser exited during startup")
+
+    monkeypatch.setattr(cdp_module, "capture", broken)
+    with pytest.raises(BrowserNotFoundError, match="browser exited during startup"):
+        render_spa("https://article.test/spa")
 
 
 def test_detected_browser_actually_renders_when_available():
@@ -165,11 +166,26 @@ def test_windows_path_lookup_still_wins():
     assert result == "edge"
 
 
+def test_the_resolved_executable_is_the_one_that_runs():
+    # Detection and launching must agree on the binary: the Windows install
+    # path detection names a file, and rendering must spawn that exact file.
+    browser = locate_browser(
+        "chrome",
+        system="win32",
+        which=lambda _command: None,
+        exists=lambda path: path == WINDOWS_CHROME,
+        environ={"ProgramFiles": r"C:\Program Files"},
+    )
+    assert browser == Browser(channel="chrome", executable=WINDOWS_CHROME)
+
+
 def test_macos_app_bundle_is_detected():
+    # `which chrome` finds nothing on macOS; the app bundle's binary is the
+    # executable the renderer spawns, so that is what detection resolves.
     result = detect_supported_browser(
         system="darwin",
         which=lambda _command: None,
-        exists=lambda path: path == "/Applications/Google Chrome.app",
+        exists=lambda path: path == "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         environ={},
     )
     assert result == "chrome"

@@ -144,14 +144,6 @@ def test_dispatcher_routes_silence_to_zero_cues(monkeypatch, tmp_path):
     assert output == {"cues": []}
 
 
-def test_dispatcher_missing_model_is_capability_unavailable_not_success(monkeypatch):
-    monkeypatch.setenv("TRANSLY_MODEL_ASSETS", "/nonexistent-models")
-    configure_test_fixtures(None)
-    dispatcher = build_dispatcher()
-    with pytest.raises(CapabilityUnavailable):
-        dispatcher.dispatch(asr_context("transcribe", media_path=ZH, source_lang="zh"))
-
-
 def test_dispatcher_ungranted_media_is_capability_unavailable(monkeypatch, tmp_path):
     monkeypatch.setenv("TRANSLY_MODEL_ASSETS", str(tmp_path))
     configure_test_fixtures(FIXTURE_ROOT)

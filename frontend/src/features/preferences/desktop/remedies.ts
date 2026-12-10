@@ -131,7 +131,7 @@ const TABLE: Readonly<Record<string, Remedy>> = {
   },
   [EMPTY_LIST]: {
     title: "还没有可用的模型",
-    detail: "导入一个 GGUF 权重，或下载一个内置模型；之后回到这里重新检测。",
+    detail: "翻译、语音、图片 OCR 各需要不同模型。下载一个内置模型，或导入 GGUF，再回到这里看能力清单。",
     actions: [
       { kind: "install", label: "下载内置模型" },
       { kind: "import", label: "导入 GGUF" },

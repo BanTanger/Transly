@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from typing import Callable, Mapping
 from urllib.parse import urlsplit
 
+from transly_engine.net_targets import is_fake_ip_answer
 from transly_engine.protocol.errors import JobCancelled
 from transly_engine.video.cookies.errors import VideoLinkError
 
@@ -219,15 +220,18 @@ def assert_public_target(host: str, *, resolver: Callable[[str], Sequence[str]] 
 
     ``resolver`` is injectable so tests and the fixture server can supply
     deterministic addresses without touching the network; the default resolves
-    through the system resolver.
+    through the system resolver. A name answered only by a TUN proxy's fake-IP
+    sentinel is accepted, because the proxy owns that connection (see
+    :mod:`transly_engine.net_targets`).
     """
 
     resolve = resolver if resolver is not None else _resolve_dns
     try:
-        addresses = resolve(host)
+        addresses = list(resolve(host))
     except OSError as error:
         raise MediaError(VideoLinkError.NETWORK, detail="dns lookup failed") from error
-    assert_public_addresses(addresses)
+    if not is_fake_ip_answer(host, addresses):
+        assert_public_addresses(addresses)
 
 
 def _resolve_dns(host: str) -> Sequence[str]:

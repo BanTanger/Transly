@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "surface": "host",
+  "commands": [
+    {
+      "name": "log_ui_event",
+      "implementation": "transly_app::commands::diagnostics::log_ui_event"
+    },
+    {
+      "name": "get_diagnostics_log",
+      "implementation": "transly_app::commands::diagnostics::get_diagnostics_log"
+    },
+    {
+      "name": "desktop_reveal_logs",
+      "implementation": "transly_app::commands::diagnostics::desktop_reveal_logs"
+    }
+  ]
+}

@@ -119,6 +119,57 @@ def install_build_lock(root: Path, python: Path) -> None:
             str(lock),
         ]
     )
+    sync_build_venv(lock, python)
+
+
+def locked_names(lock: Path) -> set[str]:
+    """Every distribution the lock pins, normalized the way pip reports it."""
+
+    names: set[str] = set()
+    for line in lock.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or stripped.startswith("--"):
+            continue
+        if "==" in stripped:
+            names.add(_distribution_key(stripped.split("==", 1)[0]))
+    return names
+
+
+def _distribution_key(name: str) -> str:
+    return name.strip().lower().replace("_", "-").replace(".", "-")
+
+
+# pip's own tooling is not in the lock and uninstalling it would break the next
+# install. Everything else in `.venv-build` must come from the lock.
+BUILD_VENV_KEEP = frozenset({"pip", "setuptools", "wheel"})
+
+
+def stale_distributions(installed: list[str], locked: set[str]) -> list[str]:
+    """Installed distributions the lock no longer pins, normalized and sorted."""
+
+    return sorted(
+        {_distribution_key(name) for name in installed} - locked - BUILD_VENV_KEEP
+    )
+
+
+def sync_build_venv(lock: Path, python: Path) -> list[str]:
+    """Remove distributions the lock no longer pins.
+
+    `.venv-build` outlives the lock. After the Playwright dependency left the
+    lock, the installed copy stayed in the venv and PyInstaller collected it
+    again: a 154 MB browser driver came back into the sidecar that the lock no
+    longer declares. Converging the venv to the lock keeps a removed dependency
+    removed.
+    """
+
+    listing = json.loads(
+        run([str(python), "-m", "pip", "list", "--disable-pip-version-check", "--format", "json"])
+    )
+    installed = [entry["name"] for entry in listing if isinstance(entry, dict) and "name" in entry]
+    stale = stale_distributions(installed, locked_names(lock))
+    if stale:
+        run([str(python), "-m", "pip", "uninstall", "--disable-pip-version-check", "-y", *stale])
+    return stale
 
 
 def engine_hidden_imports(root: Path) -> list[str]:
@@ -174,7 +225,16 @@ def build_sidecar(root: Path, python: Path) -> Path:
             # The ASR adapter imports sherpa-onnx lazily, so static analysis
             # cannot see it. Without its native libraries the packaged engine
             # pauses on every transcription while the dev engine passes.
-            "--collect-all",
+            # Collect the modules, libraries and data separately rather than
+            # with ``--collect-all``: that flag defaults to
+            # ``include_py_files=True`` and copies every ``sherpa_onnx/*.py``
+            # beside the copy already frozen into the PYZ archive, which the
+            # audit rejects (``check_forbidden``: any ``.py`` under ``sidecar/``).
+            "--collect-submodules",
+            "sherpa_onnx",
+            "--collect-binaries",
+            "sherpa_onnx",
+            "--collect-data",
             "sherpa_onnx",
             # ``engine/transly_engine/ocr/detect.py`` imports onnxruntime lazily
             # (``_import("onnxruntime")``), so static analysis misses it; without
@@ -347,6 +407,80 @@ def find_package(root: Path, platform_name: str, version: str) -> Path:
     )
 
 
+def restore_resource_symlinks(staged: Path, app_resources: Path) -> int:
+    """Re-create the resource symlinks Tauri's copy turned into content or dropped.
+
+    Tauri walks the staged tree and copies each entry by content, which splits
+    two ways for a link:
+
+    - A link whose target is a file is copied as the target's bytes, so each
+      collected dylib ships twice. In the 0.1.17 macOS package that was ~45 MB
+      per build, including a second 29 MB `libonnxruntime.dylib`.
+    - A link whose target is a directory is skipped outright, because the walk
+      reports it as a directory and never descends. That is how
+      `Python.framework/Versions/Current` vanished from the 0.1.27 macOS package
+      while the top-level `Python` link still pointed through it: the restored
+      link dangled, and `xattr -cr` aborted the build on it.
+
+    A link is therefore only restored when the path it resolves to also exists
+    in the copy, and directory links are restored too, deepest first, so the
+    link a nested link resolves through is already there. Anything else keeps
+    the copy's content, never a link that cannot resolve. It must run before
+    signing: the signature covers every resource entry.
+    """
+
+    if not app_resources.is_dir():
+        return 0
+    staged_root = staged.resolve()
+    links = [path for path in staged_root.rglob("*") if path.is_symlink()]
+    restored = 0
+    for link in sorted(links, key=lambda path: len(path.parts), reverse=True):
+        resolved = link.resolve()
+        if not resolved.exists():
+            continue
+        try:
+            relative = resolved.relative_to(staged_root)
+        except ValueError:
+            # Points outside the staged tree: the copy holds the content, and a
+            # link to a path the package does not carry would not resolve.
+            continue
+        if not (app_resources / relative).exists():
+            continue
+        copied = app_resources / link.relative_to(staged_root)
+        target = os.readlink(link)
+        if os.path.isabs(target):
+            # An absolute link would point into the staging directory the
+            # package is built from; keep it inside the copy.
+            target = os.path.relpath(resolved, copied.parent)
+        if copied.is_symlink() and os.readlink(copied) == target:
+            continue
+        if copied.is_dir() and not copied.is_symlink():
+            shutil.rmtree(copied)
+        elif copied.is_symlink() or copied.exists():
+            copied.unlink()
+        copied.parent.mkdir(parents=True, exist_ok=True)
+        copied.symlink_to(target)
+        restored += 1
+    verify_resource_links(app_resources)
+    return restored
+
+
+def verify_resource_links(app_resources: Path) -> None:
+    """Refuse a package whose resource link points at nothing.
+
+    A dangling link survives `codesign` and surfaces at `xattr -cr` or at the
+    first load, far from the copy that caused it. The packager is the only
+    place that can say which link and what it expected.
+    """
+
+    for path in sorted(app_resources.rglob("*")):
+        if path.is_symlink() and not path.exists():
+            raise build.BuildError(
+                f"resource link {path.relative_to(app_resources)} points at "
+                f"{os.readlink(path)}, which the package does not contain"
+            )
+
+
 def ad_hoc_sign(app: Path) -> None:
     run(["xattr", "-cr", str(app)])
     resources = app / "Contents" / "Resources"
@@ -488,6 +622,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         tauri_build(ROOT, platform_name)
         package = find_package(ROOT, platform_name, document["version"])
+        restore_resource_symlinks(resources, package / "Contents" / "Resources")
         if platform_name == "darwin":
             align_app_minimum_os(package, document)
             if not args.no_sign:

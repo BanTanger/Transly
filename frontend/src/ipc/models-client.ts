@@ -37,6 +37,12 @@ export interface DownloadRequest {
   readonly license: { readonly text_sha256: string; readonly declaration: LicenseDeclaration } | null;
 }
 
+export interface ModelActivation {
+  readonly asset_id: string | null;
+  readonly profile_id: string | null;
+  readonly state: string;
+}
+
 export interface ModelsClient {
   list(): Promise<ModelListResult>;
   /** Reopen the settings surface: read the snapshot before any subscription. */
@@ -53,6 +59,10 @@ export interface ModelsClient {
     declaration: LicenseDeclaration,
   ): Promise<void>;
   remove(assetId: string): Promise<void>;
+  /** Register the model as the default local provider and start llama-server. */
+  load(assetId: string): Promise<ModelActivation>;
+  /** Stop and reap the loaded llama-server; a Job holding it reports busy. */
+  unload(assetId: string): Promise<ModelActivation>;
 }
 
 async function read<T>(
@@ -109,6 +119,10 @@ export function createModelsClient(transport: IpcTransport): ModelsClient {
         declaration,
       });
     },
+    load: (assetId) =>
+      read<ModelActivation>(transport, "models_load", { asset_id: assetId }),
+    unload: (assetId) =>
+      read<ModelActivation>(transport, "models_unload", { asset_id: assetId }),
     remove: async (assetId) => {
       const plan = await read<{ confirmation_token: string }>(
         transport,

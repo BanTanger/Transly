@@ -12,7 +12,7 @@
 | 模型与程序分发 | 权重不进安装包；清单、许可证和运行时随包。Python onedir、llama-server 与相邻库作为完整资源目录 | 模型体积大；拆散 onedir 会破坏运行时 | `research/13-runtime.md` §6.1；`research/14-packaging.md` §1、§2 |
 | 后端 | macOS Metal 优先；Windows 内置 Vulkan 与 CPU，可选下载 CUDA 或 ROCm；探测用将要启动的二进制 | 不把驱动存在误判为后端可用 | `research/13-runtime.md` §3.1、§3.2 |
 | 生命周期 | 一模型一进程，LLM 同时最多一个；GPU 重任务单租约；900 秒空闲后退出模型进程 | 进程退出确定释放权重、KV 和分配器 | `research/13-runtime.md` §2.2、§4.3、§7.3 |
-| 故障恢复 | 普通崩溃五分钟最多自动重启两次；OOM 按固定链降级，缺权重则暂停；不重放已开始的流 | 防止重启风暴和重复结果 | `research/13-runtime.md` §5、§8；[推断] 精确预算 |
+| 故障恢复 | 普通崩溃五分钟最多自动重启两次；OOM 按固定链降级；缺目录权重由 Job 按该目录 id 自动安装后重试，不转云端、不偷换模型；不重放已开始的流 | 防止重启风暴和重复结果 | `research/13-runtime.md` §5、§8；[推断] 精确预算 |
 | 离线导入 | 允许文件选择器手动指定完整 GGUF 分片，先预检，二次确认后复制托管；不执行任意模板或启动参数 | 允许自建模型，但不把路径与外部内容当作可信程序 | `research/13-runtime.md` §6.2、§6.4；[推断] 边界收紧 |
 
 ## 契约
@@ -22,16 +22,29 @@
 本文件服从 `15-data-model.md`。`Asset.id`、`Job.id`、`ProviderProfile.id` 是 UUIDv7 字符串。模型安装包登记为一个 `Asset(kind=model, document_id=null)`，多个分片仍属于同一个 Asset。`manifest.id` 是目录条目键，不是业务实体 ID。`ProviderProfile(kind=local).model_ref` 引用已校验 Asset.id。Settings 通过 ProviderProfile 选择模型，不直接引用目录条目。
 
 ```text
+macOS：<含 Transly.app 的目录>/Transly-models/
+  installed/<asset_id>/manifest.json
+  installed/<asset_id>/files/<清单内相对路径>
+  installed/<asset_id>/receipt.json
+  staging/<operation_id>/manifest.json
+  staging/<operation_id>/files/<file_key>.part
+  staging/<operation_id>/resume.json
+  quarantine/<operation_id>/<file_key>.bad
+  trash/<operation_id>/
+  locks/
+
+Windows：<安装目录>/models/             # transly-app.exe 所在目录
+  installed/<asset_id>/manifest.json
+  installed/<asset_id>/files/<清单内相对路径>
+  installed/<asset_id>/receipt.json
+  staging/<operation_id>/manifest.json
+  staging/<operation_id>/files/<file_key>.part
+  staging/<operation_id>/resume.json
+  quarantine/<operation_id>/<file_key>.bad
+  trash/<operation_id>/
+  locks/
+
 appLocalDataDir(com.transly.app)/
-  models/
-    installed/<asset_id>/manifest.json
-    installed/<asset_id>/files/<清单内相对路径>
-    installed/<asset_id>/receipt.json
-    staging/<operation_id>/manifest.json
-    staging/<operation_id>/files/<file_key>.part
-    staging/<operation_id>/resume.json
-    quarantine/<operation_id>/<file_key>.bad
-    trash/<operation_id>/
   runtime/<runtime_build>/<backend>/     # 仅可选、已校验运行时包
 
 resource_dir()/catalog/models.json       # 随应用只读、无远程热更新
@@ -41,7 +54,9 @@ resource_dir()/runtime/whisper/<backend>/
 resource_dir()/sidecar/transly-engine/   # PyInstaller onedir
 ```
 
-PID、socket、port、GPU 租约不存数据库。进程注册只写用户私有临时目录，内容包含 PID、启动时间、可执行文件摘要、父会话 token，不能仅凭 PID 杀进程。Windows 使用 Kill-on-close Job Object。macOS 由同一 Rust 可执行文件的无 WebView guard 持有父生命管道，EOF 后 TERM 模型进程组，2秒未退出则KILL；进程组本身不保证父进程被SIGKILL后的清理。具体 containment 遵循 `20-desktop-integration.md`。模型根目录默认不在安装目录，不随卸载应用主动删除。
+PID、socket、port、GPU 租约不存数据库。进程注册只写用户私有临时目录，内容包含 PID、启动时间、可执行文件摘要、父会话 token，不能仅凭 PID 杀进程。Windows 使用 Kill-on-close Job Object。macOS 由同一 Rust 可执行文件的无 WebView guard 持有父生命管道，EOF 后 TERM 模型进程组，2秒未退出则KILL；进程组本身不保证父进程被SIGKILL后的清理。具体 containment 遵循 `20-desktop-integration.md`。
+
+模型根目录跟随用户选择的安装位置。模型不放进 macOS App bundle，应用内更新替换 bundle 时保留同级模型目录。安装位置不可写时（App Translocation、root 所有的 `/Applications`、只读磁盘），以及未打包或开发运行时，回退到 `<data_root>/models`。变更后首次启动时，若安装位置根目录的 `installed/` 中没有模型，而旧 `<data_root>/models` 中有已安装模型，则将旧目录树 rename 到安装位置根目录。若 rename 被拒绝（跨卷、ENOTDIR 等），本次会话继续使用旧根目录，不隐藏已有模型。用户把应用移到另一个位置后，模型根随之改到新位置，旧目录及其中的权重不自动搬迁，需要用户手动移动或重新下载。
 
 ### 2. Manifest schema
 
@@ -189,6 +204,7 @@ receipt.json v1
   installed_at: RFC3339 UTC
 ```
 
+- 缺模型自动安装（Job 发起）：Job 阶段因缺目录模型失败时，按该精确目录 id 自动安装后重试，不换模型、不回退模型族；每次运行最多自动安装三次。绝不自动接受许可（门禁条目无持久接受仍失败）；不装 `origin.kind=local` 离线包，也不装本构建不带的运行时。下载仍只归 `ModelManager`，Job 层只发起并轮询。OOM 降级链语义不变，缺权重不转云端、不偷换模型。
 - 模型分片是上游文件；HTTP 下载不再自造并行字节块。单文件一个顺序 Range 流，全应用最多两个文件并发，剩余文件排队。每个 operation 和目标 Asset 均持有独占写锁。
 - `.part` 与安装目录同卷。每收到 4MiB 或经过 1 秒，先同步数据再原子更新 resume.json。恢复时以实际长度重新对账并重算前缀哈希，不信任保存的哈希中间态。
 - 有强 ETag 才发 `Range: bytes=n-` 和 `If-Range`。206 必须验证 Content-Range 起点、总大小。200 表示忽略续传，清空该 partial 从头下载。416 先核对长度，长度等于目标则完整校验，否则从头。ETag 改变、manifest_digest 变化或无可用强校验器时，该文件从头重取。已通过 SHA-256 的其他分片不重下。
@@ -290,7 +306,7 @@ lease = {lease_id, owner_job_id, generation, resource: gpu|cpu_heavy,
 
 每个候选对同 Job 只试一次，最多五次转换，不回到已失败配置。初始档位从表中匹配处开始。FA不支持时的 f16/8K 兼容探测每个后端最多一次，不计为普通崩溃重启；仍计入五次配置转换总预算。OOM 与普通崩溃的预算独立，但总转换预算不因此增加。
 
-Qwen3 缺目标已校验 Asset 时立即暂停，不跳过缺项偷偷下载，提供“下载此档”“改选已安装4B”“停止任务”。下载必须用户发起；继续后不清零该 Job 已用预算。Hunyuan 或手动模型不被静默替换为 Qwen，最多原模型 ctx减半至4096与CPU两种本地候选，CPU须满足该模型最低配置；否则停下让用户改 ProviderProfile。OCR/ASR/inpaint OOM 每阶段只允许 GPU转CPU一次，输入保留；LaMa还沿既定tile边界重做，不缩图或取消修复掩饰成功。
+Qwen3 缺目标已校验 Asset 时不再暂停：Job 按该目录 id 自动安装后重试（不换模型族、不转云端、不偷换其他档位），失败才停下提供“下载此档”“改选已安装4B”“停止任务”。手动下载必须用户发起；自动安装不自动接受许可、不装离线包或本构建不带的运行时；继续后不清零该 Job 已用预算。Hunyuan 或手动模型不被静默替换为 Qwen，最多原模型 ctx减半至4096与CPU两种本地候选，CPU须满足该模型最低配置；否则停下让用户改 ProviderProfile。OCR/ASR/inpaint OOM 每阶段只允许 GPU转CPU一次，输入保留；LaMa还沿既定tile边界重做，不缩图或取消修复掩饰成功。
 
 只有当前请求未发出 partial 时才允许自动重试当前未提交 Segment。发出partial后则 Job interrupted，显式resume。requested ProviderProfile、revision与Job.execution_fingerprint列不变。effective params与Asset摘要按generation写Job.execution记录，Translation保存实际effective execution_fingerprint，遵循 `15-data-model.md`。UI显示“已降为4B/CPU”；已提交Translation保留各自的来源，不重写为新模型。更换模型不得改变翻译质量档和glossary内容。
 
@@ -325,6 +341,8 @@ models_cleanup(confirmation_token) -> operation_id
 models_migrate_root(authorized_directory_handle, intent_key) -> operation_id
 models_get_operation(operation_id) -> operation_snapshot
 ```
+
+默认模型根目录为 §1 的安装位置根目录；`models_migrate_root` 仅在当前会话覆盖该默认值。
 
 load 必须通过 ProviderProfile，不能绕过有效参数快照。当前有用户请求时 unload 返回 MODEL_IN_USE。清理和删除 token 绑定文件集、引用修订与空间摘要，10分钟过期；提交时引用变了就拒绝并重新展示。API没有“运行任意导入路径”。模型下载不创建虚假翻译 Job，模型 operation 是技术操作记录，不加入HistoryEntry。
 
@@ -404,14 +422,14 @@ UI state 是安装/运行两个状态机的投影，不能用六个互相独立 
 ### GPU ASR、漫画与翻译切换
 
 1. 视频有字幕时直接用字幕，不启动ASR。中文无字幕走SenseVoice CPU；其他语言走已安装turbo平台variant。 未安装 turbo 时，SenseVoice 覆盖的语言（zh/en/ja/ko/yue 与自动识别）回落到 SenseVoice；其他语言仍按缺模型暂停。
-2. GPU ASR与LLM互斥，在cue边界完成后释放ASR，再加载LLM翻译。未安装平台variant则暂停提供下载，不偷换引擎或上云。
+2. GPU ASR与LLM互斥，在cue边界完成后释放ASR，再加载LLM翻译。未安装平台variant时 Job 按该目录 id 自动安装后重试，不偷换引擎或上云；手动下载入口仍提供。
 3. 漫画先完成comic-text-detector、manga-ocr、右到左排序；默认CPU，取得GPU时同样单租约。LaMa仅在取色不可用时按tile执行。
 4. engine归还资源未确认时终止并wait，不先发LLM新租约。模型冷切换在偏好浮层显示原因，Job主进度不伪造百分比。
 
 ### 中断、损坏与恢复
 
 1. 下载崩溃后扫描staging和resume，核对manifest、文件长度、ETag；用户点继续才连网，完整成员不重取。
-2. 运行时OOM先停进程、wait，再按固定表选择一个新配置。缺权重就暂停；自动转换用尽则失败，不转云端。
+2. 运行时OOM先停进程、wait，再按固定表选择一个新配置。缺权重时 Job 按该目录 id 自动安装后重试（OOM 降级链本身不变）；自动转换用尽则失败，不转云端。
 3. 普通崩溃可以有界恢复runtime，但活动Job成为interrupted。显式resume只派发未提交Segment，旧generation结果不落盘。
 4. 启动快速检查发现文件大小变化则撤销可用性、完整校验；校验坏的Asset禁止新Profile引用与加载，已有结果仍可查看。
 5. App重新启动核对本会话进程注册和Job Object，不按模糊进程名杀其他应用。receipt与数据库对账后才重新给出可用模型列表。
@@ -427,7 +445,7 @@ UI state 是安装/运行两个状态机的投影，不能用六个互相独立 
 5. 篡改一个分片时不可出现ready；只隔离该文件并自动重下一次，再失败为CHECKSUM_MISMATCH。UI没有忽略校验按钮。
 6. 手动GGUF第一次选择不加载进程；只有预检、二次确认和复制期hash全部通过才生成Asset。预检后修改源文件、缺一个split、嵌入未知模板都不能绕过门禁。
 7. 同时提交LLM、GPU ASR和LaMa，最多一个GPU租约；engine不释放时先终止wait，不能短时双占。busy取消不把半截输出提交为Translation。
-8. 模拟OOM沿S0至S5每配置最多一次；缺Q4_K_S时暂停而不是自动下载，五次转换后确定终止。已出partial的请求不自动重放。
+8. 模拟OOM沿S0至S5每配置最多一次；缺Q4_K_S时 Job 按该目录 id 自动安装后重试，五次转换后确定终止。已出partial的请求不自动重放。
 9. 同model五分钟连续三次普通崩溃，仅出现两次自动restart，第三次failed；新Job不清熔断。重启runtime后Job仍interrupted，显式resume才执行。
 10. 对UI六种状态逐项触发进入与退出条件，启动、卸载、退避呈running子状态，不显示虚假下载百分比。重开偏好可由snapshot恢复终态，乱序seq不倒退。
 11. 队列第65个阶段收到QUEUE_FULL且Segment未丢失；同级FIFO，batch等待30秒可调度，预热不能饿死前台。

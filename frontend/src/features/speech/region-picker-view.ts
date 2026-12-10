@@ -17,6 +17,8 @@ import { mapRegionToDisplay } from "./region-mapping";
 export function mountRegionPickerView(context: SpeechMountContext): Unmount {
   const root = context.root;
   const speech = context.speech;
+  // Same transparent-shell contract as the speech bar / floating ball.
+  document.documentElement.dataset["window"] = "speech-bar-region";
   root.textContent = "";
   root.classList.add("speech-region-picker");
 
@@ -118,5 +120,6 @@ export function mountRegionPickerView(context: SpeechMountContext): Unmount {
     disposed = true;
     root.classList.remove("speech-region-picker");
     root.textContent = "";
+    delete document.documentElement.dataset["window"];
   };
 }
