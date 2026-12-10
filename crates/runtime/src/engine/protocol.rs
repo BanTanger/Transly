@@ -300,4 +300,39 @@ mod tests {
             other => panic!("expected transport error, got {other:?}"),
         }
     }
+
+    #[test]
+    fn an_image_error_frame_deserializes_its_domain_code() {
+        use transly_core::{ImageError, TransportCode};
+        // The engine's IMG_* rejection (#120) must survive the frame parse, or a
+        // refused page falls back to an unclassified transport fault.
+        let frame: EngineErrorFrame = serde_json::from_value(serde_json::json!({
+            "v": 1,
+            "kind": "error",
+            "request_id": "019ba100-0000-7000-8000-000000000003",
+            "engine_generation": 3,
+            "error": {
+                "code": "ENGINE_NOT_READY",
+                "retryable": false,
+                "domain_code": "IMG_UNSUPPORTED_FORMAT",
+                "component": null
+            }
+        }))
+        .expect("image domain codes are part of the frozen contract");
+        assert_eq!(
+            frame.error.domain_code,
+            Some(DomainCode::Image(ImageError::UnsupportedFormat))
+        );
+        match error_to_engine(&frame) {
+            EngineError::Transport { code, retryable, domain_code } => {
+                assert_eq!(code, TransportCode::EngineNotReady);
+                assert!(!retryable);
+                assert_eq!(
+                    domain_code,
+                    Some(DomainCode::Image(ImageError::UnsupportedFormat))
+                );
+            }
+            other => panic!("expected transport error, got {other:?}"),
+        }
+    }
 }

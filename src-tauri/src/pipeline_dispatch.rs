@@ -14,8 +14,8 @@
 use std::sync::Mutex;
 
 use transly_core::{
-    transport_job_error, AsrOutput, DomainCode, EmptyPayload, ErrorCode, Id, OcrOutput, Stage,
-    RuntimeError, TranslateOutput, UnitOutput, UnitPayload, VideoLinkError, WebLinkError,
+    transport_job_error, AsrOutput, DomainCode, EmptyPayload, ErrorCode, Id, ImageError, OcrOutput,
+    RuntimeError, Stage, TranslateOutput, UnitOutput, UnitPayload, VideoLinkError, WebLinkError,
 };
 use transly_runtime::engine::EngineError;
 use transly_runtime::llm::{Backend, FailureClass, LlmError};
@@ -575,6 +575,7 @@ fn domain_error_code(code: DomainCode) -> ErrorCode {
         DomainCode::VideoLink(code) => video_link_error_code(code),
         DomainCode::WebLink(code) => web_link_error_code(code),
         DomainCode::Runtime(code) => runtime_error_code(code),
+        DomainCode::Image(code) => image_error_code(code),
     }
 }
 
@@ -586,6 +587,7 @@ fn domain_message_key(code: DomainCode) -> &'static str {
         DomainCode::VideoLink(code) => video_link_message_key(code),
         DomainCode::WebLink(code) => web_link_message_key(code),
         DomainCode::Runtime(code) => runtime_message_key(code),
+        DomainCode::Image(code) => image_message_key(code),
     }
 }
 
@@ -656,6 +658,16 @@ fn web_link_message_key(code: WebLinkError) -> &'static str {
         WebLinkError::HostUnresolved => "stage.web_host_unresolved",
         WebLinkError::PrivateTarget => "stage.web_private_target",
     }
+}
+
+/// A refused image page is an input error: the user must pick another file.
+/// The engine rejects it before any stage runs, so it is never retryable.
+fn image_error_code(_code: ImageError) -> ErrorCode {
+    ErrorCode::InvalidArgument
+}
+
+fn image_message_key(_code: ImageError) -> &'static str {
+    "image.format"
 }
 
 fn runtime_error_code(code: RuntimeError) -> ErrorCode {
@@ -926,5 +938,32 @@ mod runtime_domain_tests {
         assert_eq!(failure.code, ErrorCode::LocalInferenceFailed);
         assert_eq!(failure.message_key, "stage.missing_runtime_faster_whisper");
         assert_ne!(failure.code, ErrorCode::ModelUnavailable);
+    }
+}
+
+#[cfg(test)]
+mod image_domain_tests {
+    use super::*;
+
+    #[test]
+    fn an_undecodable_page_is_an_input_rejection_that_never_retries() {
+        let failure = engine_failure(EngineError::Transport {
+            code: transly_core::TransportCode::EngineNotReady,
+            retryable: false,
+            domain_code: Some(DomainCode::Image(ImageError::UnsupportedFormat)),
+        });
+        assert_eq!(failure.code, ErrorCode::InvalidArgument);
+        assert_eq!(failure.message_key, "image.format");
+        assert!(!failure.retryable);
+        assert_eq!(
+            failure.domain_code,
+            Some(DomainCode::Image(ImageError::UnsupportedFormat))
+        );
+    }
+
+    #[test]
+    fn the_image_code_serializes_to_the_frozen_wire_value() {
+        assert_eq!(ImageError::UnsupportedFormat.as_str(), "IMG_UNSUPPORTED_FORMAT");
+        assert_eq!(DomainCode::Image(ImageError::UnsupportedFormat).domain().as_str(), "image");
     }
 }

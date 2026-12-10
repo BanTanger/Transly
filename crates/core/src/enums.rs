@@ -164,9 +164,17 @@ string_enum!(WebLinkError {
 });
 
 string_enum!(
+    /// A refused image page: the bytes are not a decodable picture, so the OCR
+    /// stages can never read a region. Distinct from ``VL_*`` / ``WEB_*`` so a
+    /// broken image never reads as a model or link problem (#120).
+    ImageError {
+    UnsupportedFormat => "IMG_UNSUPPORTED_FORMAT",
+});
+
+string_enum!(
     /// Runtime / ASR packaging pauses: missing external tools, inference runtimes,
-    /// or catalog model weights. Distinct from ``VL_*`` / ``WEB_*`` so a missing
-    /// ``ffprobe`` never reads as ``MODEL_UNAVAILABLE`` (#148/#149).
+    /// or catalog model weights. Distinct from ``VL_*`` / ``WEB_*`` / ``IMG_*``
+    /// so a missing ``ffprobe`` never reads as ``MODEL_UNAVAILABLE`` (#148/#149).
     RuntimeError {
     MissingFfmpeg => "RT_MISSING_FFMPEG",
     MissingFfprobe => "RT_MISSING_FFPROBE",
@@ -207,13 +215,15 @@ string_enum!(ErrorDomain {
     VideoLink => "video_link",
     WebLink => "web_link",
     Runtime => "runtime",
+    Image => "image",
 });
 
 /// A classified capability failure's closed domain code.
 ///
 /// Each family names one pipeline's deterministic rejections: ``VL_*`` for
-/// video-link resolution, ``WEB_*`` for web-link URL validation, and ``RT_*``
-/// for runtime/ASR packaging pauses (ffmpeg, inference deps, model weights).
+/// video-link resolution, ``WEB_*`` for web-link URL validation, ``RT_*``
+/// for runtime/ASR packaging pauses (ffmpeg, inference deps, model weights),
+/// and ``IMG_*`` for a page the image/OCR stages cannot decode.
 /// The variant fixes the `Job.error.domain` the code pairs with, so a code from
 /// one family can never be reported under another domain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -222,6 +232,7 @@ pub enum DomainCode {
     VideoLink(VideoLinkError),
     WebLink(WebLinkError),
     Runtime(RuntimeError),
+    Image(ImageError),
 }
 
 impl DomainCode {
@@ -230,6 +241,7 @@ impl DomainCode {
             Self::VideoLink(_) => ErrorDomain::VideoLink,
             Self::WebLink(_) => ErrorDomain::WebLink,
             Self::Runtime(_) => ErrorDomain::Runtime,
+            Self::Image(_) => ErrorDomain::Image,
         }
     }
 
@@ -238,6 +250,7 @@ impl DomainCode {
             Self::VideoLink(code) => code.as_str(),
             Self::WebLink(code) => code.as_str(),
             Self::Runtime(code) => code.as_str(),
+            Self::Image(code) => code.as_str(),
         }
     }
 }
@@ -257,6 +270,12 @@ impl From<WebLinkError> for DomainCode {
 impl From<RuntimeError> for DomainCode {
     fn from(code: RuntimeError) -> Self {
         Self::Runtime(code)
+    }
+}
+
+impl From<ImageError> for DomainCode {
+    fn from(code: ImageError) -> Self {
+        Self::Image(code)
     }
 }
 

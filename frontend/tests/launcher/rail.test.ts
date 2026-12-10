@@ -534,12 +534,12 @@ describe("launcher rail and view gestures", () => {
 
     await expect.poll(() => drag.handler).not.toBeNull();
     (drag.handler as unknown as (event: any) => void)({
-      payload: { type: "drop", paths: ["/tmp/notes.avif"], position: { x: 0, y: 0 } },
+      payload: { type: "drop", paths: ["/tmp/notes.zip"], position: { x: 0, y: 0 } },
     });
 
     await expect
       .poll(() => query<HTMLElement>(root, ".launcher-error").textContent)
-      .toContain("notes.avif");
+      .toContain("notes.zip");
     expect(transport.commands()).not.toContain("create_image_job");
     unmount();
   });

@@ -1042,9 +1042,12 @@ export const contractsSchema: AnySchemaObject =   {
           },
           {
             "$ref": "#/$defs/RuntimeError"
+          },
+          {
+            "$ref": "#/$defs/ImageError"
           }
         ],
-        "description": "A classified capability failure's closed domain code.\n\nEach family names one pipeline's deterministic rejections: ``VL_*`` for video-link resolution, ``WEB_*`` for web-link URL validation, and ``RT_*`` for runtime/ASR packaging pauses (ffmpeg, inference deps, model weights). The variant fixes the `Job.error.domain` the code pairs with, so a code from one family can never be reported under another domain."
+        "description": "A classified capability failure's closed domain code.\n\nEach family names one pipeline's deterministic rejections: ``VL_*`` for video-link resolution, ``WEB_*`` for web-link URL validation, ``RT_*`` for runtime/ASR packaging pauses (ffmpeg, inference deps, model weights), and ``IMG_*`` for a page the image/OCR stages cannot decode. The variant fixes the `Job.error.domain` the code pairs with, so a code from one family can never be reported under another domain."
       },
       "EffortLevel": {
         "enum": [
@@ -1636,7 +1639,8 @@ export const contractsSchema: AnySchemaObject =   {
         "enum": [
           "video_link",
           "web_link",
-          "runtime"
+          "runtime",
+          "image"
         ],
         "type": "string"
       },
@@ -1997,6 +2001,13 @@ export const contractsSchema: AnySchemaObject =   {
       },
       "Id": {
         "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?![\\s\\S])",
+        "type": "string"
+      },
+      "ImageError": {
+        "description": "A refused image page: the bytes are not a decodable picture, so the OCR stages can never read a region. Distinct from ``VL_*`` / ``WEB_*`` so a broken image never reads as a model or link problem (#120).",
+        "enum": [
+          "IMG_UNSUPPORTED_FORMAT"
+        ],
         "type": "string"
       },
       "InputAssetRef": {
@@ -2677,6 +2688,25 @@ export const contractsSchema: AnySchemaObject =   {
               "properties": {
                 "domain_code": {
                   "$ref": "#/$defs/WebLinkError"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "domain": {
+                  "const": "image"
+                }
+              },
+              "required": [
+                "domain"
+              ]
+            },
+            "then": {
+              "properties": {
+                "domain_code": {
+                  "$ref": "#/$defs/ImageError"
                 }
               }
             }
@@ -4001,7 +4031,7 @@ export const contractsSchema: AnySchemaObject =   {
         "type": "string"
       },
       "RuntimeError": {
-        "description": "Runtime / ASR packaging pauses: missing external tools, inference runtimes, or catalog model weights. Distinct from ``VL_*`` / ``WEB_*`` so a missing ``ffprobe`` never reads as ``MODEL_UNAVAILABLE`` (#148/#149).",
+        "description": "Runtime / ASR packaging pauses: missing external tools, inference runtimes, or catalog model weights. Distinct from ``VL_*`` / ``WEB_*`` / ``IMG_*`` so a missing ``ffprobe`` never reads as ``MODEL_UNAVAILABLE`` (#148/#149).",
         "enum": [
           "RT_MISSING_FFMPEG",
           "RT_MISSING_FFPROBE",
