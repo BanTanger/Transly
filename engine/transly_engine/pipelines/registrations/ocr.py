@@ -12,7 +12,11 @@ defect never reaches the worker as an unclassified ``ENGINE_CRASHED``. A detecto
 region that is not a valid normalized polygon raises ``InvalidGeometryError``;
 the handlers re-raise it as ``DispatchContractError``, the worker's explicit
 "output violates the frozen unit contract" failure, so a bad mask is a classified
-failure and never a crash no one can name. Low confidence and empty recognition
+failure and never a crash no one can name. A page the adapter cannot decode
+raises ``UnsupportedImageError``; the handlers re-raise it as
+``CapabilityFailure("IMG_UNSUPPORTED_FORMAT", retryable=False)``, a deterministic
+input rejection the worker carries across the boundary instead of a retryable
+``ENGINE_CRASHED`` that can never succeed. Low confidence and empty recognition
 keep the original image and attach a warning that the stage result returns to the
 Job; they never become an empty success.
 
@@ -36,6 +40,7 @@ from transly_engine.ocr import (
     InvalidGeometryError,
     OcrPageResult,
     MissingModelError,
+    UnsupportedImageError,
     resolve_model_assets,
     run_detect_text,
     run_ocr,
@@ -43,7 +48,11 @@ from transly_engine.ocr import (
 from transly_engine.ocr.fixtures import test_fixtures_dir
 from transly_engine.pipelines.registry import Route
 from transly_engine.protocol.components import component_of
-from transly_engine.protocol.errors import CapabilityUnavailable, DispatchContractError
+from transly_engine.protocol.errors import (
+    CapabilityFailure,
+    CapabilityUnavailable,
+    DispatchContractError,
+)
 
 __all__ = ["ROUTES", "detect_text", "ocr"]
 
@@ -119,6 +128,8 @@ def detect_text(context: Any) -> Mapping[str, Any]:
         )
     except (MissingModelError, DependencyError) as error:
         raise CapabilityUnavailable(str(error), component=component_of(error)) from error
+    except UnsupportedImageError as error:
+        raise CapabilityFailure("IMG_UNSUPPORTED_FORMAT", retryable=False) from error
     except InvalidGeometryError as error:
         raise DispatchContractError(str(error)) from error
     _write_result(context, "detect_text", _page_of_detection(output))
@@ -139,6 +150,8 @@ def ocr(context: Any) -> Mapping[str, Any]:
         )
     except (MissingModelError, DependencyError) as error:
         raise CapabilityUnavailable(str(error), component=component_of(error)) from error
+    except UnsupportedImageError as error:
+        raise CapabilityFailure("IMG_UNSUPPORTED_FORMAT", retryable=False) from error
     except InvalidGeometryError as error:
         raise DispatchContractError(str(error)) from error
     _write_result(context, "ocr", result.as_dict())

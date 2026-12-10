@@ -516,12 +516,13 @@ Job.checkpoint = {
 	volatile_input_required:bool
 }
 Job.error = null|{
-	code:ErrorCode,domain:null|"video_link"|"web_link",domain_code:string|null,
+	code:ErrorCode,domain:null|"video_link"|"web_link"|"image",domain_code:string|null,
 	stage:Stage,retryable:bool,message_key:string,
 	details:{segment_id:Id|null,asset_id:Id|null}
 }
 # domain=null 时 domain_code 必须为 null。domain="video_link" 时 domain_code 取 #18 的封闭枚举
-# VideoLinkError（VL_*）；domain="web_link" 时取 WebLinkError（WEB_*，网页链接校验拒绝）。
+# VideoLinkError（VL_*）；domain="web_link" 时取 WebLinkError（WEB_*，网页链接校验拒绝）；
+# domain="image" 时取 ImageError（IMG_*，图片无法解码）。
 # 由 core 生成同一份 Rust/Python/前端校验；未知组合拒绝，不落自由文本。
 # 用户可见文案由 domain_code 映射，code 仍表达通用类别，二者都要保留。带域码的失败不自动重试；
 # 用户修改输入（换链接、补登录）后手动重试，不做无限重试。

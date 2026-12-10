@@ -67,6 +67,7 @@ declare_contracts!(
     "WarningCode" => WarningCode,
     "VideoLinkError" => VideoLinkError,
     "WebLinkError" => WebLinkError,
+    "ImageError" => ImageError,
     "DomainCode" => DomainCode,
     "TransportCode" => TransportCode,
     "ErrorDomain" => ErrorDomain,
@@ -415,6 +416,17 @@ pub fn job_error_domain_rules() -> Value {
                 "then": {
                     "properties": {
                         "domain_code": {"$ref": "#/$defs/WebLinkError"}
+                    }
+                }
+            },
+            {
+                "if": {
+                    "properties": {"domain": {"const": "image"}},
+                    "required": ["domain"]
+                },
+                "then": {
+                    "properties": {
+                        "domain_code": {"$ref": "#/$defs/ImageError"}
                     }
                 }
             },

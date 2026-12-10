@@ -1146,6 +1146,7 @@ pub(crate) fn create_image_job(
         "bmp" => "image/bmp",
         "tif" | "tiff" => "image/tiff",
         "gif" => "image/gif",
+        "avif" => "image/avif",
         _ => "application/octet-stream",
     };
     let document = Document {
@@ -1224,13 +1225,73 @@ pub(crate) fn create_image_job(
 }
 
 
-const IMAGE_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "heic", "heif",
+/// The image extensions the image Job knows, kept only as a name hint: the
+/// page title drops one from a URL basename, and the Windows drag cursor checks
+/// a promise name against this list. The stored extension is always sniffed
+/// from the bytes, never this list.
+pub(crate) const IMAGE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "avif", "heic", "heif",
 ];
 
 fn is_http_url(raw: &str) -> bool {
     let lower = raw.to_ascii_lowercase();
     lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+/// The format a page's bytes declare, independent of its name, path, query or
+/// Content-Type. A browser stages a dragged AVIF picture as `.png` and a URL
+/// can name a JPEG `image/png`; only the magic signature decides, so the page
+/// is stored under the extension Pillow will actually decode.
+pub(crate) fn sniff_image_extension(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 8 && bytes[..8] == *b"\x89PNG\r\n\x1a\n" {
+        return Some("png");
+    }
+    if bytes.len() >= 3 && bytes[..3] == [0xFF, 0xD8, 0xFF] {
+        return Some("jpg");
+    }
+    if bytes.len() >= 6 && (bytes[..6] == *b"GIF87a" || bytes[..6] == *b"GIF89a") {
+        return Some("gif");
+    }
+    if bytes.len() >= 2 && bytes[..2] == *b"BM" {
+        return Some("bmp");
+    }
+    if bytes.len() >= 4 && (bytes[..4] == *b"II*\x00" || bytes[..4] == *b"MM\x00*") {
+        return Some("tiff");
+    }
+    if bytes.len() >= 12 && bytes[..4] == *b"RIFF" && bytes[8..12] == *b"WEBP" {
+        return Some("webp");
+    }
+    // ISO-BMFF: a four-byte big-endian size, then `ftyp`, then the major brand
+    // and the compatible-brand list. AVIF wins, then the HEIC family, then
+    // generic HEIF. A box shorter than its declared size cannot hold its brand
+    // list, so it is refused instead of reading past the buffer.
+    if bytes.len() >= 8 && bytes[4..8] == *b"ftyp" {
+        let size = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+        if size < 12 || size > bytes.len() {
+            return None;
+        }
+        let mut avif = false;
+        let mut heic = false;
+        let mut heif = false;
+        for brand in bytes[8..size].chunks_exact(4) {
+            match brand {
+                b"avif" | b"avis" => avif = true,
+                b"heic" | b"heix" | b"hevc" | b"hevx" => heic = true,
+                b"mif1" | b"msf1" | b"heif" => heif = true,
+                _ => {}
+            }
+        }
+        if avif {
+            return Some("avif");
+        }
+        if heic {
+            return Some("heic");
+        }
+        if heif {
+            return Some("heif");
+        }
+    }
+    None
 }
 
 fn image_extension_of(value: &str) -> Option<String> {
@@ -1239,26 +1300,6 @@ fn image_extension_of(value: &str) -> Option<String> {
         .iter()
         .find(|extension| lower.ends_with(&format!(".{extension}")))
         .map(|extension| (*extension).to_owned())
-}
-
-fn image_extension_from_content_type(content_type: &str) -> Option<&'static str> {
-    let mime = content_type
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
-    match mime.as_str() {
-        "image/png" => Some("png"),
-        "image/jpeg" | "image/jpg" => Some("jpg"),
-        "image/webp" => Some("webp"),
-        "image/bmp" | "image/x-ms-bmp" => Some("bmp"),
-        "image/tiff" => Some("tiff"),
-        "image/gif" => Some("gif"),
-        "image/heic" => Some("heic"),
-        "image/heif" => Some("heif"),
-        _ => None,
-    }
 }
 
 fn load_local_image_bytes(raw_path: &str) -> Result<(String, Vec<u8>), JobFailure> {
@@ -1270,12 +1311,6 @@ fn load_local_image_bytes(raw_path: &str) -> Result<(String, Vec<u8>), JobFailur
             false,
         ));
     }
-    let extension = source
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(|extension| extension.to_ascii_lowercase())
-        .filter(|extension| IMAGE_EXTENSIONS.contains(&extension.as_str()))
-        .ok_or_else(|| JobFailure::invalid("image.format"))?;
     let byte_size = std::fs::metadata(source)
         .map_err(|_| {
             JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
@@ -1284,31 +1319,23 @@ fn load_local_image_bytes(raw_path: &str) -> Result<(String, Vec<u8>), JobFailur
     if byte_size > MAX_IMAGE_BYTES {
         return Err(JobFailure::invalid("image.size"));
     }
-    // HEIC/HEIF is the iPhone default and Pillow cannot open it. macOS ships
-    // `sips`; convert once here so the OCR engine only ever sees a PNG.
-    if matches!(extension.as_str(), "heic" | "heif") {
-        return Ok(("png".to_owned(), heic_to_png_bytes(source)?));
-    }
     let bytes = std::fs::read(source).map_err(|_| {
         JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
     })?;
-    Ok((extension, bytes))
+    let extension =
+        sniff_image_extension(&bytes).ok_or_else(|| JobFailure::invalid("image.format"))?;
+    // HEIC/HEIF is the iPhone default and Pillow cannot open it. macOS ships
+    // `sips`; convert once here so the OCR engine only ever sees a PNG.
+    if matches!(extension, "heic" | "heif") {
+        return Ok(("png".to_owned(), heic_to_png_bytes(source)?));
+    }
+    Ok((extension.to_owned(), bytes))
 }
 
 fn load_remote_image_bytes(raw_url: &str) -> Result<(String, Vec<u8>), JobFailure> {
     if !is_http_url(raw_url) {
         return Err(JobFailure::invalid("image_path"));
     }
-    let path_part = raw_url.split(['?', '#']).next().unwrap_or(raw_url);
-    let path_extension = image_extension_of(path_part);
-    let query_extension = raw_url
-        .split_once('?')
-        .map(|(_, query)| query.split('#').next().unwrap_or(query))
-        .into_iter()
-        .flat_map(|query| query.split('&'))
-        .filter_map(|pair| pair.split_once('=').map(|(_, value)| value))
-        .find_map(image_extension_of);
-    let hinted = path_extension.or(query_extension);
     let client = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::limited(5))
@@ -1326,11 +1353,6 @@ fn load_remote_image_bytes(raw_url: &str) -> Result<(String, Vec<u8>), JobFailur
             true,
         ));
     }
-    let content_type = response
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
     let content_length = response.content_length();
     if content_length.is_some_and(|size| size > MAX_IMAGE_BYTES) {
         return Err(JobFailure::invalid("image.size"));
@@ -1341,15 +1363,9 @@ fn load_remote_image_bytes(raw_url: &str) -> Result<(String, Vec<u8>), JobFailur
     if bytes.len() as u64 > MAX_IMAGE_BYTES {
         return Err(JobFailure::invalid("image.size"));
     }
-    let extension = hinted
-        .or_else(|| {
-            content_type
-                .as_deref()
-                .and_then(image_extension_from_content_type)
-                .map(str::to_owned)
-        })
-        .ok_or_else(|| JobFailure::invalid("image.format"))?;
-    if matches!(extension.as_str(), "heic" | "heif") {
+    let extension =
+        sniff_image_extension(&bytes).ok_or_else(|| JobFailure::invalid("image.format"))?;
+    if matches!(extension, "heic" | "heif") {
         // Remote HEIC needs a local path for `sips`; write a short-lived file.
         let temp = std::env::temp_dir().join(format!(
             "transly-image-{}.{}",
@@ -1363,7 +1379,7 @@ fn load_remote_image_bytes(raw_url: &str) -> Result<(String, Vec<u8>), JobFailur
         let _ = std::fs::remove_file(&temp);
         return Ok(("png".to_owned(), converted?));
     }
-    Ok((extension, bytes.to_vec()))
+    Ok((extension.to_owned(), bytes.to_vec()))
 }
 
 fn load_image_bytes(raw_path: &str) -> Result<(String, Vec<u8>), JobFailure> {
@@ -2585,6 +2601,88 @@ mod tests {
         host.shutdown();
     }
 
+    /// A minimal AVIF header: an ISO-BMFF `ftyp` box whose major and compatible
+    /// brands are AVIF, the bytes a browser drag publishes on Windows.
+    const AVIF_HEADER: &[u8] = b"\x00\x00\x00\x18ftypavif\x00\x00\x00\x00avifmif1";
+
+    #[test]
+    fn an_ftyp_box_whose_last_byte_is_not_a_whole_brand_is_not_read_past() {
+        assert_eq!(sniff_image_extension(AVIF_HEADER), Some("avif"));
+        // Declared 13 bytes: the brand scan stops at the declared box end
+        // instead of slicing four bytes past it.
+        assert_eq!(
+            sniff_image_extension(b"\x00\x00\x00\x0dftypavif\x00"),
+            Some("avif")
+        );
+        // A box smaller than its own `ftyp` fields is not an image at all.
+        assert_eq!(sniff_image_extension(b"\x00\x00\x00\x0bftypavif"), None);
+    }
+
+    fn create_image_from(host: &crate::jobs::JobHost, image: &Path) -> serde_json::Value {
+        host.invoke(
+            "create_image_job",
+            serde_json::json!({
+                "client_request_id": Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap().as_str(),
+                "image_path": image.to_string_lossy(),
+                "source_lang": "ja",
+                "target_lang": "zh-Hans",
+                "options": {},
+            }),
+        )
+        .expect("create_image_job")
+    }
+
+    #[test]
+    fn an_avif_page_named_png_is_stored_as_avif() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let image = workspace.path().join("page.png");
+        std::fs::write(&image, AVIF_HEADER).expect("write avif");
+        let host = hermetic_job_host(workspace.path());
+
+        let summary: JobSummary =
+            serde_json::from_value(create_image_from(&host, &image)).expect("JobSummary");
+        let document = host
+            .host()
+            .db
+            .get_document_entity(&summary.document_id.expect("document_id"))
+            .expect("document");
+        let SourceRef::Asset(reference) = &document.source_ref else {
+            panic!("an image page is an asset");
+        };
+        let asset = host.host().db.get_asset(&reference.asset_id).expect("asset");
+        assert_eq!(asset.mime_type, "image/avif");
+        assert!(
+            asset.relative_path.ends_with("source.avif"),
+            "{}",
+            asset.relative_path
+        );
+        host.shutdown();
+    }
+
+    #[test]
+    fn bytes_that_are_not_an_image_are_refused_before_a_job_exists() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let image = workspace.path().join("page.png");
+        std::fs::write(&image, b"<html>not an image</html>").expect("write html");
+        let host = hermetic_job_host(workspace.path());
+
+        let error = host
+            .invoke(
+                "create_image_job",
+                serde_json::json!({
+                    "client_request_id": Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap().as_str(),
+                    "image_path": image.to_string_lossy(),
+                    "source_lang": "ja",
+                    "target_lang": "zh-Hans",
+                    "options": {},
+                }),
+            )
+            .expect_err("non-image bytes must be refused");
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+        assert_eq!(error.message_key.as_str(), "image.format");
+        host.shutdown();
+    }
+
     #[test]
     fn create_image_job_downloads_a_direct_image_url() {
         use std::io::{Read, Write};
@@ -2715,3 +2813,4 @@ mod tests {
         host.shutdown();
     }
 }
+

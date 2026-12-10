@@ -18,16 +18,12 @@ use std::time::{Duration, SystemTime};
 
 use tauri::{AppHandle, Manager};
 
-use crate::jobs::text::MAX_IMAGE_BYTES;
+use crate::jobs::text::{sniff_image_extension, MAX_IMAGE_BYTES};
 
 /// How long a staged drop survives after the Job copied it.
 const STAGED_TTL: Duration = Duration::from_secs(120);
 /// Anything older than this is a leftover from a run that quit mid-drop.
 const STALE_AFTER: Duration = Duration::from_secs(600);
-/// The image extensions the image Job accepts, in the order a drag may name
-/// them. A staged drop keeps the named extension so the Job's own check agrees;
-/// the default is PNG, the format a browser encodes a dragged picture as.
-const IMAGE_EXTENSIONS: [&str; 9] = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "heic"];
 
 /// A filename-safe stem, never a path. Empty when the name has no usable text.
 pub(crate) fn safe_stem(raw: &str) -> Option<String> {
@@ -42,47 +38,46 @@ pub(crate) fn safe_stem(raw: &str) -> Option<String> {
     (!cleaned.is_empty()).then(|| cleaned.to_owned())
 }
 
-/// A name the image Job accepts, as the extension it ends with.
+/// The image extension a drag's own name declares, if any.
 ///
-/// The name is untrusted: a source app can put a path, a separator or an
-/// arbitrary extension in it. Only an extension the image Job accepts counts,
-/// so a staged file can never become a non-image the Job would then mis-read.
-pub(crate) fn image_extension(name: &str) -> Option<&'static str> {
+/// The Windows drop target reads this while the drag is still hovering, before
+/// any bytes exist, so it can refuse a virtual PDF. The name is untrusted and a
+/// browser often names AVIF bytes `.png`, so this only decides whether the
+/// cursor accepts the drop; the staged extension is sniffed from the bytes.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn named_image_extension(name: &str) -> Option<&'static str> {
     let extension = name.rsplit_once('.')?.1.trim().to_ascii_lowercase();
-    IMAGE_EXTENSIONS
-        .into_iter()
+    crate::jobs::text::IMAGE_EXTENSIONS
+        .iter()
+        .copied()
         .find(|candidate| *candidate == extension.as_str())
-}
-
-/// The extension to stage under. A promise the source left unnamed is a picture
-/// a browser encoded as PNG, so it keeps the PNG extension.
-pub(crate) fn stage_extension(name: Option<&str>) -> &'static str {
-    name.and_then(image_extension).unwrap_or("png")
 }
 
 /// Write one dropped image into the app's drop directory.
 ///
-/// `None` when the bytes are too large for the image Job, when the cache
-/// directory is unavailable, or when the file cannot be written. The caller
-/// answers the drop as unreadable in that case.
+/// The staged extension is sniffed from the bytes, never the drag's name: a
+/// browser promises a dragged picture as `.png` even when the bytes are AVIF.
+/// `None` when the bytes are too large for the image Job, when the bytes are
+/// not a decodable image, when the cache directory is unavailable, or when the
+/// file cannot be written. The caller answers the drop as unreadable in that
+/// case.
 pub(crate) fn stage<R: tauri::Runtime>(
     app: &AppHandle<R>,
     stem: Option<String>,
-    extension: &'static str,
     bytes: &[u8],
 ) -> Option<PathBuf> {
     let dir = app.path().app_cache_dir().ok()?.join("drops");
-    stage_at(&dir, stem, extension, bytes, MAX_IMAGE_BYTES)
+    stage_at(&dir, stem, bytes, MAX_IMAGE_BYTES)
 }
 
 /// Write one dropped image into `dir` and return its staged path.
 pub(crate) fn stage_at(
     dir: &std::path::Path,
     stem: Option<String>,
-    extension: &'static str,
     bytes: &[u8],
     max_bytes: u64,
 ) -> Option<PathBuf> {
+    let extension = sniff_image_extension(bytes)?;
     if bytes.len() as u64 > max_bytes {
         return None;
     }
@@ -126,7 +121,7 @@ fn sweep(dir: &std::path::Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::{image_extension, safe_stem, stage_extension};
+    use super::{named_image_extension, safe_stem, stage_at};
 
     #[test]
     fn keeps_a_readable_stem_and_never_a_path() {
@@ -137,19 +132,33 @@ mod tests {
     }
 
     #[test]
-    fn stages_only_an_extension_the_image_job_accepts() {
-        assert_eq!(stage_extension(Some("photo.JPG")), "jpg");
-        assert_eq!(stage_extension(Some("漫画.png")), "png");
-        assert_eq!(stage_extension(Some("payload.exe")), "png");
-        assert_eq!(stage_extension(Some("../evil")), "png");
-        assert_eq!(stage_extension(None), "png");
+    fn stages_avif_bytes_under_avif_and_refuses_unknown_bytes() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let avif = b"\x00\x00\x00\x18ftypavif\x00\x00\x00\x00avifmif1";
+        let path = stage_at(dir.path(), Some("page".to_owned()), avif, 1024).expect("staged avif");
+        assert_eq!(
+            path.file_name().and_then(|name| name.to_str()),
+            Some("page.avif")
+        );
+        assert_eq!(std::fs::read(&path).expect("staged bytes"), avif);
+        assert!(
+            stage_at(dir.path(), Some("html".to_owned()), b"<html>not an image</html>", 1024)
+                .is_none()
+        );
     }
 
     #[test]
-    fn a_named_drag_is_a_picture_only_when_the_job_accepts_the_type() {
-        assert_eq!(image_extension("photo.PNG"), Some("png"));
-        assert_eq!(image_extension("page.jpeg"), Some("jpeg"));
-        assert_eq!(image_extension("attach.pdf"), None);
-        assert_eq!(image_extension("no-extension"), None);
+    fn a_drop_over_the_limit_is_not_staged() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let png = b"\x89PNG\r\n\x1a\n" as &[u8];
+        assert!(stage_at(dir.path(), None, png, png.len() as u64 - 1).is_none());
+    }
+
+    #[test]
+    fn a_drag_name_hints_the_image_extension_only() {
+        assert_eq!(named_image_extension("photo.PNG"), Some("png"));
+        assert_eq!(named_image_extension("page.avif"), Some("avif"));
+        assert_eq!(named_image_extension("attach.pdf"), None);
+        assert_eq!(named_image_extension("no-extension"), None);
     }
 }

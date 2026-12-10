@@ -108,7 +108,7 @@ JSONL event：
 stdio：UTF-8，每帧一个JSON对象+LF，单帧最大1MiB，无ANSI/原始日志
 stdout：仅协议；第三方库原始stdout禁止写进该流
 stderr：仅可分类诊断输入，Rust不直接落盘原文
-domain_code是`TransportError`上的可选封闭域码：`video_link` 用 `VL_*`，`web_link` 用 `WEB_*`（链接校验拒绝）。
+domain_code是`TransportError`上的可选封闭域码：`video_link` 用 `VL_*`，`web_link` 用 `WEB_*`（链接校验拒绝），`image` 用 `IMG_*`（图片无法解码）。
 带域码的 `ENGINE_NOT_READY` 不是模型缺失；Rust 按域码映射 `Job.error.code` 与 `message_key`，并保持 `retryable=false`
 （用户修改输入后手动重试），只有无域码的 `ENGINE_NOT_READY` 才映射为 `MODEL_UNAVAILABLE`。
 engine_generation是进程代次，generation是canonical Job代次，二者独立

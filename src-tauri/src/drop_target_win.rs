@@ -230,14 +230,7 @@ impl WinDropTarget {
             Some(DropData::Paths(dropped)) => paths = dropped,
             Some(DropData::Image { name, bytes }) => {
                 let stem = name.as_deref().and_then(drop_stage::safe_stem);
-                let extension = drop_stage::stage_extension(name.as_deref());
-                if let Some(path) = drop_stage::stage_at(
-                    &self.drops_dir,
-                    stem,
-                    extension,
-                    &bytes,
-                    self.max_bytes,
-                ) {
+                if let Some(path) = drop_stage::stage_at(&self.drops_dir, stem, &bytes, self.max_bytes) {
                     paths.push(path);
                 }
             }
@@ -343,10 +336,11 @@ unsafe fn classify(data: Option<&IDataObject>) -> bool {
 ///
 /// An unnamed promise is how a browser drags a page picture. A named promise is
 /// accepted only for an image extension, so a virtual PDF never becomes a
-/// staged `.png`.
+/// staged image. The staged extension is sniffed from the bytes, never this
+/// name; the name only decides whether the drag cursor accepts the drop.
 unsafe fn promise_is_image(data: &IDataObject) -> bool {
     match unsafe { read_promised_name(data) } {
-        Some(name) => drop_stage::image_extension(&name).is_some(),
+        Some(name) => drop_stage::named_image_extension(&name).is_some(),
         None => true,
     }
 }
@@ -941,24 +935,20 @@ mod tests {
     }
 
     #[test]
-    fn a_named_promise_stages_the_bytes_under_the_named_extension() {
+    fn a_named_promise_stages_the_bytes_under_their_sniffed_extension() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let path = drop_stage::stage_at(
-            dir.path(),
-            Some("photo".to_owned()),
-            "jpg",
-            b"jpeg-bytes",
-            1024,
-        )
-        .expect("staged");
+        let jpeg = b"\xff\xd8\xff\xe0";
+        let path = drop_stage::stage_at(dir.path(), Some("photo".to_owned()), jpeg, 1024)
+            .expect("staged");
         assert_eq!(path.file_name().and_then(|name| name.to_str()), Some("photo.jpg"));
-        assert_eq!(std::fs::read(&path).expect("staged bytes"), b"jpeg-bytes");
+        assert_eq!(std::fs::read(&path).expect("staged bytes"), jpeg);
     }
 
     #[test]
     fn a_promise_over_the_limit_is_not_staged() {
         let dir = tempfile::tempdir().expect("temp dir");
-        assert!(drop_stage::stage_at(dir.path(), None, "png", b"12345", 4).is_none());
+        let png = b"\x89PNG\r\n\x1a\n";
+        assert!(drop_stage::stage_at(dir.path(), None, png, png.len() as u64 - 1).is_none());
     }
 
     #[test]

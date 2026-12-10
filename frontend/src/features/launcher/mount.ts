@@ -144,6 +144,7 @@ const DROP_KIND: Readonly<Record<string, DroppedKind>> = {
   tif: "image",
   tiff: "image",
   gif: "image",
+  avif: "image",
   heic: "image",
   heif: "image",
   pdf: "pdf",

@@ -75,6 +75,7 @@ const IMAGE_EXTENSIONS: readonly string[] = [
   "tif",
   "tiff",
   "gif",
+  "avif",
   "heic",
   "heif",
 ];

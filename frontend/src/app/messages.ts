@@ -81,6 +81,7 @@ const MESSAGE_TEXT: Readonly<Record<string, string>> = {
   "input_ref.video": "视频链接无效，请粘贴以 http(s):// 开头的视频链接",
   "input_ref.web": "网页链接无效，请粘贴以 http(s):// 开头的网页链接",
   "input_ref.unsupported": "不支持的任务输入类型",
+  "image.format": "这张图片无法解码，可能文件损坏或格式不受支持。请换一张 PNG、JPEG、WebP、GIF、BMP、TIFF 或 AVIF 图片。",
   "error.provider_missing_secret": "该服务需要 API 密钥，请在设置中填写",
   "error.cloud_credential_rejected": "API 密钥无效或已过期，请在设置中更新",
   "error.invalid_argument": "请求参数无效",

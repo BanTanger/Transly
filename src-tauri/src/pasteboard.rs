@@ -106,7 +106,7 @@ pub fn stage_drag_png<R: tauri::Runtime>(
 ) -> Option<std::path::PathBuf> {
     let bytes = drag_png()?;
     let stem = drag_name().and_then(|name| crate::drop_stage::safe_stem(&name));
-    crate::drop_stage::stage(app, stem, "png", &bytes)
+    crate::drop_stage::stage(app, stem, &bytes)
 }
 
 
