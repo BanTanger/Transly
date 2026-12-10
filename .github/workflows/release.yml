@@ -169,10 +169,13 @@ jobs:
           $expanded = Join-Path $env:RUNNER_TEMP "llama"
           $url = "https://github.com/ggml-org/llama.cpp/releases/download/$tag/llama-$tag-bin-win-vulkan-x64.zip"
           Invoke-WebRequest -Uri $url -OutFile $archive
+          if (Test-Path $expanded) { Remove-Item -Recurse -Force $expanded }
           Expand-Archive -Path $archive -DestinationPath $expanded -Force
           $runtime = "staging/llama/vulkan"
-          New-Item -ItemType Directory -Force -Path $runtime | Out-Null
-          Copy-Item -Path (Join-Path $expanded "*") -Destination $runtime -Recurse -Force
+          # Only llama-server and its DLL closure ship; the archive's other
+          # llama-*.exe tools are 75 MB no code path spawns.
+          python scripts/stage-llama-runtime.py --source $expanded --destination $runtime --max-bytes 100663296
+          # The Windows archive carries no licence, so the notice is fetched.
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/ggml-org/llama.cpp/$tag/LICENSE" -OutFile (Join-Path $runtime "LICENSE")
           if (-not (Test-Path (Join-Path $runtime "llama-server.exe"))) {
             throw "llama-server.exe was not staged"
@@ -281,11 +284,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p staging/llama/metal
           archive="$RUNNER_TEMP/llama.tar.gz"
           curl -fsSL -o "$archive" "https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_CPP_TAG/llama-$LLAMA_CPP_TAG-bin-macos-arm64.tar.gz"
+          rm -rf "$RUNNER_TEMP/llama-$LLAMA_CPP_TAG"
           tar xzf "$archive" -C "$RUNNER_TEMP"
-          cp -R "$RUNNER_TEMP/llama-$LLAMA_CPP_TAG/." staging/llama/metal/
+          # Only llama-server and its shared-library closure ship. The rest of the
+          # archive is llama.cpp's own CLI tools: 30 MB compressed that every
+          # update would download and nothing ever spawns.
+          python scripts/stage-llama-runtime.py \
+            --source "$RUNNER_TEMP/llama-$LLAMA_CPP_TAG" \
+            --destination staging/llama/metal \
+            --max-bytes 33554432
           test -x staging/llama/metal/llama-server
           test -f staging/llama/metal/LICENSE
 
