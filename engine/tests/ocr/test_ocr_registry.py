@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from transly_engine.ocr.errors import InvalidGeometryError
+from transly_engine.ocr.errors import InvalidGeometryError, UnsupportedImageError
 from transly_engine.ocr.fixtures import configure_test_fixtures
 from transly_engine.pipelines.dispatch import build_dispatcher
 from transly_engine.pipelines.registry import (
@@ -16,7 +16,11 @@ from transly_engine.pipelines.registry import (
     Route,
     load_builtin_registry,
 )
-from transly_engine.protocol.errors import CapabilityUnavailable, DispatchContractError
+from transly_engine.protocol.errors import (
+    CapabilityFailure,
+    CapabilityUnavailable,
+    DispatchContractError,
+)
 
 FIXTURE_ROOT = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "visual"
 
@@ -231,3 +235,20 @@ def test_missing_inference_runtime_is_capability_unavailable_with_component(monk
         with pytest.raises(CapabilityUnavailable) as raised:
             handler(page_context("ocr", image_path=PAGE))
         assert raised.value.component == "onnxruntime"
+
+
+def test_an_undecodable_page_is_a_classified_input_rejection(monkeypatch):
+    """UnsupportedImageError must never reach the worker as ENGINE_CRASHED (#120)."""
+
+    def refuse(*_args, **_kwargs):
+        raise UnsupportedImageError("page cannot be decoded")
+
+    monkeypatch.setattr("transly_engine.pipelines.registrations.ocr.run_detect_text", refuse)
+    monkeypatch.setattr("transly_engine.pipelines.registrations.ocr.run_ocr", refuse)
+    monkeypatch.setenv("TRANSLY_MODEL_ASSETS", str(Path(".")))
+    dispatcher = build_dispatcher()
+    for stage in ("detect_text", "ocr"):
+        with pytest.raises(CapabilityFailure) as raised:
+            dispatcher.dispatch(page_context(stage, image_path=PAGE))
+        assert raised.value.domain_code == "IMG_UNSUPPORTED_FORMAT"
+        assert raised.value.retryable is False

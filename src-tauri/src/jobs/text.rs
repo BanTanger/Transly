@@ -2585,6 +2585,75 @@ mod tests {
         host.shutdown();
     }
 
+    /// A minimal AVIF header: an ISO-BMFF `ftyp` box whose major and compatible
+    /// brands are AVIF, the bytes a browser drag publishes on Windows.
+    const AVIF_HEADER: &[u8] = b"\x00\x00\x00\x18ftypavif\x00\x00\x00\x00avifmif1";
+
+    fn create_image_from(host: &crate::jobs::JobHost, image: &Path) -> serde_json::Value {
+        host.invoke(
+            "create_image_job",
+            serde_json::json!({
+                "client_request_id": Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap().as_str(),
+                "image_path": image.to_string_lossy(),
+                "source_lang": "ja",
+                "target_lang": "zh-Hans",
+                "options": {},
+            }),
+        )
+        .expect("create_image_job")
+    }
+
+    #[test]
+    fn an_avif_page_named_png_is_stored_as_avif() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let image = workspace.path().join("page.png");
+        std::fs::write(&image, AVIF_HEADER).expect("write avif");
+        let host = hermetic_job_host(workspace.path());
+
+        let summary: JobSummary =
+            serde_json::from_value(create_image_from(&host, &image)).expect("JobSummary");
+        let document = host
+            .host()
+            .db
+            .get_document_entity(&summary.document_id.expect("document_id"))
+            .expect("document");
+        let SourceRef::Asset(reference) = &document.source_ref else {
+            panic!("an image page is an asset");
+        };
+        let asset = host.host().db.get_asset(&reference.asset_id).expect("asset");
+        assert_eq!(asset.mime_type, "image/avif");
+        assert!(
+            asset.relative_path.ends_with("source.avif"),
+            "{}",
+            asset.relative_path
+        );
+        host.shutdown();
+    }
+
+    #[test]
+    fn bytes_that_are_not_an_image_are_refused_before_a_job_exists() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let image = workspace.path().join("page.png");
+        std::fs::write(&image, b"<html>not an image</html>").expect("write html");
+        let host = hermetic_job_host(workspace.path());
+
+        let error = host
+            .invoke(
+                "create_image_job",
+                serde_json::json!({
+                    "client_request_id": Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap().as_str(),
+                    "image_path": image.to_string_lossy(),
+                    "source_lang": "ja",
+                    "target_lang": "zh-Hans",
+                    "options": {},
+                }),
+            )
+            .expect_err("non-image bytes must be refused");
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+        assert_eq!(error.message_key.as_str(), "image.format");
+        host.shutdown();
+    }
+
     #[test]
     fn create_image_job_downloads_a_direct_image_url() {
         use std::io::{Read, Write};
@@ -2715,3 +2784,4 @@ mod tests {
         host.shutdown();
     }
 }
+

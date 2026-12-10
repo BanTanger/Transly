@@ -7,8 +7,14 @@ import json
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
-from transly_engine.ocr.errors import DependencyError, MissingModelError
+from transly_engine.ocr.detect import page_size
+from transly_engine.ocr.errors import (
+    DependencyError,
+    MissingModelError,
+    UnsupportedImageError,
+)
 from transly_engine.ocr.locator import (
     EXTRACTOR_VERSION,
     durable_source_locator,
@@ -223,3 +229,24 @@ def test_rapid_ocr_catalog_layout_does_not_require_a_key_file(tmp_path):
     )
     with pytest.raises(DependencyError):
         recognizer.recognize(Path("page.png"), region)
+
+
+def test_page_size_reads_every_decodable_page_not_only_png(tmp_path):
+    """A page is any image Pillow opens; the PNG-only probe rejected AVIF (#120)."""
+
+    for suffix, image_format in (
+        ("png", "PNG"),
+        ("jpg", "JPEG"),
+        ("webp", "WEBP"),
+        ("avif", "AVIF"),
+    ):
+        page = tmp_path / f"page.{suffix}"
+        Image.new("RGB", (1280, 1817), (248, 248, 248)).save(page, format=image_format)
+        assert page_size(page) == (1280, 1817), suffix
+
+
+def test_page_size_classifies_bytes_it_cannot_decode(tmp_path):
+    page = tmp_path / "page.png"
+    page.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 48)
+    with pytest.raises(UnsupportedImageError):
+        page_size(page)
