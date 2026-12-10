@@ -32,8 +32,10 @@ import type {
   SegmentPage,
   SegmentSummary,
   TextRef,
+  ProviderProfile,
 } from "../../generated/types";
 import { mountQuickResult, type QuickSurfaceView } from "../../components/quick-result/result";
+import { engineLabel } from "../../components/job-progress";
 
 import "./quick-result.css";
 
@@ -62,6 +64,8 @@ interface FeatureState {
   progress: QuickSurfaceView["progress"];
   /** Snapshot-carried Job fields; an event patches progress but carries neither. */
   jobBase: { readonly createdAt: string; readonly pipeline: string } | null;
+  /** The profile the Job pinned; the engine line names it once loaded. */
+  providerProfileId: string | null;
   warnings: QuickSurfaceView["warnings"][number][];
   blockedCount: number;
   error: QuickSurfaceView["error"];
@@ -79,6 +83,7 @@ function initialState(): FeatureState {
     imageUrl: null,
     progress: null,
     jobBase: null,
+    providerProfileId: null,
     warnings: [],
     blockedCount: 0,
     error: null,
@@ -197,6 +202,8 @@ export function mountQuickResultFeature(context: QuickResultMountContext): Unmou
   let trackedJob: string | null = null;
   let hydratedJob: string | null = null;
   let mounted = true;
+  /** `null` until the one provider list call answers. */
+  let providers: readonly ProviderProfile[] | null = null;
 
   const surface = mountQuickResult({
     root,
@@ -216,9 +223,35 @@ export function mountQuickResultFeature(context: QuickResultMountContext): Unmou
     },
   });
 
+  void (async () => {
+    try {
+      const list = await context.providers.list();
+      if (!mounted) return;
+      providers = list.items;
+    } catch {
+      if (!mounted) return;
+      providers = [];
+    }
+    render();
+  })();
+
+  function engineOf(): string {
+    if (state.progress === null) return "";
+    const profile =
+      state.providerProfileId === null || providers === null
+        ? null
+        : providers.find((item) => item.id === state.providerProfileId) ?? null;
+    return engineLabel({
+      profileId: state.providerProfileId,
+      profile,
+      profilesLoaded: providers !== null,
+    });
+  }
+
   function buildView(): QuickSurfaceView {
     return {
       phase: state.phase,
+      engine: engineOf(),
       originalText: state.originalText,
       translationText: state.translationText,
       imageUrl: state.imageUrl,
@@ -267,6 +300,7 @@ export function mountQuickResultFeature(context: QuickResultMountContext): Unmou
     state.phase = phaseOfJob(summary);
     state.canCancel = !TERMINAL_STATES.has(summary.state);
     state.jobBase = { createdAt: summary.created_at, pipeline: summary.pipeline };
+    state.providerProfileId = summary.provider_profile_id;
     state.progress = {
       state: summary.state,
       stage: summary.stage,

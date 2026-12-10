@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   elapsedLabel,
+  engineLabel,
   formatElapsed,
   formatProgress,
   pipelineStep,
@@ -116,5 +117,37 @@ describe("pipeline step", () => {
     expect(stepLabel("subtitle", "ocr_hardsub")).toBe("");
     // A pipeline this build does not know is not a 0/0 claim either.
     expect(pipelineStep("plugin_pipeline", "translate")).toBeNull();
+  });
+});
+
+describe("engine label", () => {
+  const local = {
+    kind: "local",
+    models: { translate: "qwen3-4b-q4_k_m" },
+    name: "本地翻译 · qwen3-4b-q4_k_m",
+  };
+  const cloud = {
+    kind: "cloud",
+    models: { translate: "deepseek-chat" },
+    name: "DeepSeek",
+  };
+
+  it("names the local model and the cloud service", () => {
+    expect(
+      engineLabel({ profileId: "p1", profile: local, profilesLoaded: true }),
+    ).toBe("本地模型 · qwen3-4b-q4_k_m");
+    expect(
+      engineLabel({ profileId: "p2", profile: cloud, profilesLoaded: true }),
+    ).toBe("云端服务 · DeepSeek（deepseek-chat）");
+  });
+
+  it("never invents an engine before the profile list or for an unknown id", () => {
+    expect(engineLabel({ profileId: "p1", profile: null, profilesLoaded: false })).toBe("");
+    expect(engineLabel({ profileId: "p1", profile: null, profilesLoaded: true })).toBe(
+      "翻译引擎不可用",
+    );
+    expect(engineLabel({ profileId: null, profile: null, profilesLoaded: true })).toBe(
+      "翻译引擎未指定",
+    );
   });
 });

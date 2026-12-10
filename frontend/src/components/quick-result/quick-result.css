@@ -55,6 +55,53 @@
   font-variant-numeric: tabular-nums;
 }
 
+.quick-result-engine {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+.quick-result-bar {
+  height: var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--sunk);
+  overflow: hidden;
+}
+
+.quick-result-bar > span {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform var(--dur-enter) var(--ease-out);
+}
+
+.quick-result-bar[data-indeterminate="true"] > span {
+  width: 35%;
+  transform: none;
+  animation: quick-result-indeterminate 1.2s var(--ease-out) infinite;
+}
+
+@keyframes quick-result-indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quick-result-bar[data-indeterminate="true"] > span {
+    width: 100%;
+    animation: none;
+    opacity: 0.45;
+  }
+}
+
 .quick-result-error {
   display: flex;
   flex-wrap: wrap;

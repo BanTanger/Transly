@@ -515,7 +515,7 @@ describe("model section", () => {
 
     const row = container.querySelector<HTMLElement>('[data-testid="model-row"]')!;
     expect(row.textContent).toContain(
-      "该模型需要的运行组件未随本版本发布，下载后也无法运行",
+      "该模型需要的运行组件不在本版本安装包内，无法运行；可以移除以释放空间",
     );
     expect(row.querySelector('[data-action="download"]')).toBeNull();
     unmount();

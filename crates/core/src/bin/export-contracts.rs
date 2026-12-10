@@ -1738,6 +1738,7 @@ impl Sample {
         JobSummary {
             id: self.ids(3),
             document_id: Some(self.ids(1)),
+            provider_profile_id: Some(self.ids(4)),
             pipeline: Pipeline::Subtitle,
             state: JobState::Running,
             stage: Stage::Translate,

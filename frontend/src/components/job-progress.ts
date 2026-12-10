@@ -85,6 +85,39 @@ export function stepLabel(pipeline: string, stage: string): string {
 /** A Job that has shown no event for this long says so instead of hanging silently. */
 export const STALL_AFTER_MS = 60_000;
 
+/**
+ * The facts the launcher and the quick-result surface need to name the engine a
+ * Job uses. `profileId` comes from the Job snapshot; `profile` is the matching
+ * provider row and `profilesLoaded` says whether the list request has answered.
+ */
+export interface EngineFacts {
+  readonly profileId: string | null;
+  readonly profile: {
+    readonly kind: string;
+    readonly name: string;
+    readonly models: { readonly translate: string | null };
+  } | null;
+  readonly profilesLoaded: boolean;
+}
+
+/**
+ * `本地模型 · qwen3-8b-q4_k_m` or `云端服务 · DeepSeek`. A Job without a
+ * pinned profile (a render-only PDF pass) says so; an id that no longer resolves
+ * is named as unavailable instead of pretending the translation was local.
+ */
+export function engineLabel(facts: EngineFacts): string {
+  if (facts.profileId === null) return "翻译引擎未指定";
+  if (!facts.profilesLoaded) return "";
+  if (facts.profile === null) return "翻译引擎不可用";
+  if (facts.profile.kind === "local") {
+    return `本地模型 · ${facts.profile.models.translate ?? facts.profile.name}`;
+  }
+  const model = facts.profile.models.translate;
+  return model !== null && model !== facts.profile.name
+    ? `云端服务 · ${facts.profile.name}（${model}）`
+    : `云端服务 · ${facts.profile.name}`;
+}
+
 export interface JobClock {
   readonly createdAt: string;
   readonly updatedAt: string;

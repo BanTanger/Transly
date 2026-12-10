@@ -76,7 +76,7 @@ const DOWNLOAD_BLOCKED_NOTE: Readonly<
   Record<NonNullable<ModelEntry["download_blocked"]>, string>
 > = {
   offline_package: "该模型只随离线包发布，本版本不能直接下载",
-  runtime_missing: "该模型需要的运行组件未随本版本发布，下载后也无法运行",
+  runtime_missing: "该模型需要的运行组件不在本版本安装包内，无法运行；可以移除以释放空间",
 };
 
 export function mountModelsSection(

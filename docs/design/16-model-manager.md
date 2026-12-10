@@ -160,7 +160,7 @@ Schema 之外的安装入口必须执行以下交叉校验，失败为 `MANIFEST
 3. `aggregate_sha256 = SHA256(UTF8(按 path 字节序排序后，每文件拼接 path + NUL + 十进制 size_bytes + NUL + sha256 + LF))`。Asset.sha256 存此值，receipt 另存单文件原始 SHA-256；来源校验始终比较原始文件摘要，不能混用。
 4. 远程 catalog 必须固定不可变 revision，HF 使用完整 commit SHA，不接受 `main`、`latest`；镜像与原站使用同一 file SHA-256。远程成员的 `sources` 至少一个且仅 HTTPS；local 导入为空。local revision 为导入内容 aggregate_sha256。离线 manifest 不含用户原路径。
 5. `role=translate` 只接受 `llama.cpp + gguf`，模板必须为 bundled 或 embedded_verified，有非空 ID、摘要和 ctx 上限；摘要必须等于 `catalog/templates/<template_id>.jinja` 已审核模板字节的 SHA-256，bundled 表示随包发送这些字节，embedded_verified 表示模型内嵌的模板与已审核字节一致；Qwen 关闭 thinking。其他角色模板 mode=none、ID/hash=null、thinking=not_applicable、ctx=0。
-6. runtime、format、architecture、quant 组合必须出现在随包兼容表。无 Python `trust_remote_code`，不加载下载来的 `.py`，不接受手动 pickle checkpoint。catalog 中需转换的模型在受控构建中转换并固定摘要，用户机器不做转换。
+6. runtime、format、architecture、quant 组合必须出现在随包兼容表。无 Python `trust_remote_code`，不加载下载来的 `.py`，不接受手动 pickle checkpoint。catalog 中需转换的模型在受控构建中转换并固定摘要，用户机器不做转换。模型列表只投影本构建带运行时的条目；已安装但运行时缺失的条目保留，供用户删除并回收空间。
 7. `minimum_hardware` 至少有一个当前平台可满足条目；CPU 的 device_budget_bytes=0。物理最低值与当前可用预算都要满足。dependencies 是其他 manifest.id，构建时检查存在且无环，包含 VAD 等辅助权重；下载该条目时安装器为每个尚未完整安装的依赖先建一个独立 operation（intent 为 `dependency:<id>`，重复点击不重启已运行的依赖），全部 `Completed` 后才开始下载本条目，依赖失败则以 `DEPENDENCY_MISSING` 点名该依赖；运行时不会自行发起下载。
 
 ### 3. 内置清单与硬件最低值
@@ -374,7 +374,7 @@ load 必须通过 ProviderProfile，不能绕过有效参数快照。当前有�
 
 ### 10. UI 状态进入与退出
 
-模型管理放在现有720×520偏好浮层“模型与运行”区域，列表呈现内置条目、已安装体积、硬件推荐与导入按钮，不加市场页面或首页卡片墙。模型与后端细节仅在偏好浮层，主页任务卡显示“准备本地翻译”，不塞模型名称和技术百分比。视觉沿用 Transly token，不在本票新增样式。
+模型管理放在现有720×520偏好浮层“模型与运行”区域，列表呈现内置条目、已安装体积、硬件推荐与导入按钮，不加市场页面或首页卡片墙。列表只投影本构建带运行时的条目；已安装但运行时缺失的条目保留，显示无法运行并提供移除。主页任务卡显示本次引擎来源（`本地模型` / `云端服务` 与配置名）和阶段进度，不展示模型技术参数或价格。视觉沿用 Transly token，不在本票新增样式。
 
 UI state 是安装/运行两个状态机的投影，不能用六个互相独立 boolean。优先级为阻断失败、活跃下载/校验、活跃运行、就绪、未下载。就绪的Asset修复校验时必须先停止runtime，不能一边验证一边改写运行文件。
 

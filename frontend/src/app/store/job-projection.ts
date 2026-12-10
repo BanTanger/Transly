@@ -26,6 +26,8 @@ export interface JobProjection {
   readonly stage: Stage;
   readonly progress: Progress;
   readonly pipeline: Pipeline;
+  /** The provider profile the Job pinned; an event never changes it. */
+  readonly providerProfileId: Id | null;
   readonly warnings: readonly Warning[];
   readonly warningsCount: number;
   readonly error: JobError | null;
@@ -43,6 +45,7 @@ export interface JobProjection {
 export interface JobSnapshotFields {
   readonly createdAt: Time;
   readonly pipeline: Pipeline;
+  readonly providerProfileId: Id | null;
 }
 
 const TERMINAL_STATES: ReadonlySet<JobState> = new Set<JobState>([
@@ -67,6 +70,7 @@ export function projectJobSnapshot(summary: JobSummary): JobProjection {
     stage: summary.stage,
     progress: copyProgress(summary.progress),
     pipeline: summary.pipeline,
+    providerProfileId: summary.provider_profile_id,
     warnings: [],
     warningsCount: summary.warnings_count,
     error: summary.error,
@@ -85,6 +89,7 @@ export function projectJobEvent(event: JobEvent, base: JobSnapshotFields): JobPr
     stage: event.stage,
     progress: copyProgress(event.progress),
     pipeline: base.pipeline,
+    providerProfileId: base.providerProfileId,
     warnings: [...event.warnings],
     warningsCount: event.warnings_count,
     error: event.error,

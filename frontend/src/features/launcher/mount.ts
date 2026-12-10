@@ -27,7 +27,7 @@ import type { OverlaySpec } from "../../app/launcher-overlays";
 import type { JobProjection } from "../../app/store/job-projection";
 import { applyJobEvent, projectJobSnapshot } from "../../app/store/job-projection";
 import type { JobClock } from "../../components/job-progress";
-import { elapsedLabel, formatProgress, stepLabel } from "../../components/job-progress";
+import { elapsedLabel, engineLabel, formatProgress, stepLabel } from "../../components/job-progress";
 import { DocumentStore } from "../../app/store/document-store";
 import { newId } from "../../ipc/ids";
 import { IpcCallError, unwrap } from "../../ipc/envelope";
@@ -45,6 +45,7 @@ import type {
   JobState,
   JobSummary,
   Pipeline,
+  ProviderProfile,
   Settings,
 } from "../../generated/types";
 import { mountDocumentView } from "../../components/document/doc-view";
@@ -763,12 +764,20 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const jobElapsed = element("p", "launcher-job-elapsed");
   jobElapsed.setAttribute("data-testid", "job-elapsed");
   jobElapsed.setAttribute("role", "timer");
+  const jobEngine = element("p", "launcher-job-engine");
+  jobEngine.setAttribute("data-testid", "job-engine");
+  jobEngine.hidden = true;
   const jobBar = element("div", "launcher-job-bar");
   jobBar.setAttribute("role", "progressbar");
   jobBar.setAttribute("aria-valuemin", "0");
   const jobFill = element("span");
   jobBar.append(jobFill);
   jobBar.hidden = true;
+  const jobLogsToggle = element("button", "launcher-ghost launcher-job-logs-toggle", "执行日志");
+  jobLogsToggle.type = "button";
+  jobLogsToggle.dataset["action"] = "toggle_logs";
+  jobLogsToggle.setAttribute("data-testid", "job-logs-toggle");
+  jobLogsToggle.hidden = true;
   const jobError = element("button", "launcher-error launcher-job-error");
   jobError.type = "button";
   jobError.setAttribute("data-testid", "job-error");
@@ -809,7 +818,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const cancelButton = element("button", "launcher-ghost", "暂停");
   cancelButton.type = "button";
   cancelButton.setAttribute("data-testid", "job-cancel");
-  jobCard.append(jobHead, jobElapsed, jobBar, jobError, jobErrorDetail, jobLogs, cancelButton);
+  jobCard.append(jobHead, jobElapsed, jobEngine, jobBar, jobLogsToggle, jobError, jobErrorDetail, jobLogs, cancelButton);
 
   const documentRoot = element("div", "launcher-document");
   documentRoot.hidden = true;
@@ -1120,6 +1129,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   let jobLogsLoading = false;
   let jobLogsPage: LogPage | null = null;
   let jobLogsError: string | null = null;
+  /** The stage whose start/finish lines the open pane already shows. */
+  let jobLogsStage: string | null = null;
+  /** Provider rows for naming the engine; `null` until the one list call lands. */
+  let providerProfiles: readonly ProviderProfile[] | null = null;
   let center: Center = "empty";
   let activeJob: { id: string; cancelRequested: boolean } | null = null;
   let jobProjection: JobProjection | null = null;
@@ -1609,19 +1622,68 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     render();
   }
 
-  function syncProgressBar(progress: JobProjection["progress"]): void {
+  /**
+   * One provider list call names the engine for every Job this window shows.
+   * A failure is not fatal: the card keeps the rest of its progress and hides
+   * the engine line rather than claiming a local or cloud run it cannot prove.
+   */
+  async function loadProviderProfiles(): Promise<void> {
+    try {
+      const list = await context.providers.list();
+      if (disposed) return;
+      providerProfiles = list.items;
+    } catch {
+      if (disposed) return;
+      providerProfiles = [];
+    }
+    if (jobProjection !== null) renderJobCard(jobProjection);
+  }
+
+  function engineOf(profileId: string | null): string {
+    const profile =
+      profileId === null || providerProfiles === null
+        ? null
+        : providerProfiles.find((item) => item.id === profileId) ?? null;
+    return engineLabel({
+      profileId,
+      profile,
+      profilesLoaded: providerProfiles !== null,
+    });
+  }
+
+  /**
+   * The bar is the always-visible sign of life. A known total fills it by
+   * ratio; an unknown total (`progress.total === null` on early stages) keeps
+   * the same bar moving as an indeterminate track instead of hiding it and
+   * leaving only the elapsed time.
+   */
+  function syncProgressBar(progress: JobProjection["progress"], active: boolean): void {
     const total = progress.total;
-    if (total === null || total <= 0) {
-      jobBar.hidden = true;
-      jobFill.style.transform = "scaleX(0)";
-      jobBar.removeAttribute("aria-valuenow");
+    if (total !== null && total > 0) {
+      const ratio = Math.min(1, Math.max(0, progress.completed / total));
+      jobBar.hidden = false;
+      jobBar.removeAttribute("data-indeterminate");
+      jobFill.style.transform = `scaleX(${ratio})`;
+      jobBar.setAttribute("aria-valuenow", String(progress.completed));
+      jobBar.setAttribute("aria-valuemax", String(total));
+      jobBar.setAttribute(
+        "aria-valuetext",
+        `${Math.round(ratio * 100)}%，${formatProgress(progress)}`,
+      );
       return;
     }
-    const ratio = Math.min(1, Math.max(0, progress.completed / total));
-    jobBar.hidden = false;
-    jobFill.style.transform = `scaleX(${ratio})`;
-    jobBar.setAttribute("aria-valuenow", String(progress.completed));
-    jobBar.setAttribute("aria-valuemax", String(total));
+    jobFill.style.transform = "scaleX(0)";
+    jobBar.removeAttribute("aria-valuenow");
+    jobBar.removeAttribute("aria-valuemax");
+    if (active) {
+      jobBar.hidden = false;
+      jobBar.setAttribute("data-indeterminate", "true");
+      jobBar.setAttribute("aria-valuetext", "正在执行，进度未知");
+    } else {
+      jobBar.hidden = true;
+      jobBar.removeAttribute("data-indeterminate");
+      jobBar.removeAttribute("aria-valuetext");
+    }
   }
 
   function logTime(entry: LogEntry): string {
@@ -1630,7 +1692,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
 
   function logLabel(entry: LogEntry): string {
-    const subject = entry.action ?? entry.command ?? entry.stage ?? entry.component ?? "";
+    const stage =
+      entry.stage === undefined ? undefined : STAGE_LABELS[entry.stage] ?? entry.stage;
+    const subject = entry.action ?? entry.command ?? stage ?? entry.component ?? "";
     return [entry.code ?? "log", subject].filter((part) => part !== "").join(" · ");
   }
 
@@ -1716,7 +1780,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       jobLogsError = `读取日志失败：${errorText(error)}`;
     } finally {
       jobLogsLoading = false;
-      if (!disposed) renderJobLogs();
+      if (!disposed) {
+        renderJobLogs();
+        // Newest stage lines are the ones the user is waiting for.
+        jobLogsList.scrollTop = jobLogsList.scrollHeight;
+      }
     }
   }
 
@@ -1765,11 +1833,21 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   function toggleJobLogs(): void {
     if (jobProjection === null) return;
     jobLogsOpen = !jobLogsOpen;
+    jobLogsToggle.textContent = jobLogsOpen ? "收起日志" : "执行日志";
+    jobLogsToggle.setAttribute("aria-expanded", jobLogsOpen ? "true" : "false");
     if (!jobLogsOpen) {
       jobLogs.hidden = true;
       return;
     }
     void loadJobLogs();
+    renderJobErrorDetailIfFailed();
+  }
+
+  /** The failed card carries its own copy of the log toggle. */
+  function renderJobErrorDetailIfFailed(): void {
+    if (jobProjection !== null && effectiveState(jobProjection.state) === "failed") {
+      renderJobErrorDetail(jobProjection);
+    }
   }
 
   function resetJobLogs(): void {
@@ -1777,7 +1855,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobLogsLoading = false;
     jobLogsPage = null;
     jobLogsError = null;
+    jobLogsStage = null;
     jobLogs.hidden = true;
+    jobLogsToggle.textContent = "执行日志";
+    jobLogsToggle.setAttribute("aria-expanded", "false");
     jobLogsList.replaceChildren();
     jobLogsEmpty.hidden = false;
     jobLogsEmpty.textContent = "本次运行还没有写入日志。";
@@ -1882,37 +1963,51 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
 
   function renderJobCard(projection: JobProjection | null): void {
-    if (projection !== null && activeJob !== null) {
-      const state = effectiveState(projection.state);
-      jobCard.dataset["state"] = state;
-      jobStateLabel.textContent = STATE_LABELS[state] ?? state;
-      jobStep.textContent = isTerminal(state)
-        ? ""
-        : stepLabel(projection.pipeline, projection.stage);
-      const stage = isTerminal(state)
-        ? projection.error !== null
-          ? projection.error.stage
-          : null
-        : projection.stage;
-      jobStage.textContent = stage !== null ? STAGE_LABELS[stage] ?? stage : "";
-      jobProgress.textContent = formatProgress(projection.progress);
-      jobElapsed.textContent = elapsedLabel(clockOf(projection), Date.now());
-      cancelButton.hidden = isTerminal(state);
-      if (state === "failed") {
-        const error = projection.error;
-        jobError.hidden = false;
-        jobError.textContent = `${error !== null ? errorLabel(error) : "失败"} · 查看详情`;
-        jobError.setAttribute("aria-expanded", jobErrorOpen ? "true" : "false");
-        jobErrorDetail.hidden = !jobErrorOpen;
-        renderJobErrorDetail(projection);
-      } else {
-        jobErrorOpen = false;
-        jobError.hidden = true;
-        jobErrorDetail.hidden = true;
-        jobLogsOpen = false;
-        jobLogs.hidden = true;
-      }
-      syncProgressBar(projection.progress);
+    if (projection === null || activeJob === null) {
+      jobEngine.hidden = true;
+      jobLogsToggle.hidden = true;
+      return;
+    }
+    const state = effectiveState(projection.state);
+    const terminal = isTerminal(state);
+    jobCard.dataset["state"] = state;
+    jobStateLabel.textContent = STATE_LABELS[state] ?? state;
+    jobStep.textContent = terminal ? "" : stepLabel(projection.pipeline, projection.stage);
+    const stage = terminal
+      ? projection.error !== null
+        ? projection.error.stage
+        : null
+      : projection.stage;
+    jobStage.textContent = stage !== null ? STAGE_LABELS[stage] ?? stage : "";
+    jobProgress.textContent = formatProgress(projection.progress);
+    const engine = engineOf(projection.providerProfileId);
+    jobEngine.textContent = engine;
+    jobEngine.hidden = engine === "";
+    jobElapsed.textContent = elapsedLabel(clockOf(projection), Date.now());
+    cancelButton.hidden = terminal;
+    jobLogsToggle.hidden = diagnostics === undefined && state !== "failed";
+    jobLogsToggle.textContent = jobLogsOpen ? "收起日志" : "执行日志";
+    jobLogsToggle.setAttribute("aria-expanded", jobLogsOpen ? "true" : "false");
+    if (state === "failed") {
+      const error = projection.error;
+      jobError.hidden = false;
+      jobError.textContent = `${error !== null ? errorLabel(error) : "失败"} · 查看详情`;
+      jobError.setAttribute("aria-expanded", jobErrorOpen ? "true" : "false");
+      jobErrorDetail.hidden = !jobErrorOpen;
+      renderJobErrorDetail(projection);
+    } else {
+      jobErrorOpen = false;
+      jobError.hidden = true;
+      jobErrorDetail.hidden = true;
+    }
+    syncProgressBar(projection.progress, !terminal);
+    // Logs are stage-level, so a stage or terminal-state change is exactly when
+    // the open pane has something new. No timer: every read is earned by an
+    // event.
+    const logKey = `${projection.stage}|${state}`;
+    if (jobLogsOpen && !jobLogsLoading && jobLogsStage !== logKey) {
+      jobLogsStage = logKey;
+      void loadJobLogs();
     }
   }
 
@@ -1999,6 +2094,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobErrorDetail.hidden = true;
     resetJobLogs();
     jobBar.hidden = true;
+    jobBar.removeAttribute("data-indeterminate");
+    jobEngine.hidden = true;
+    jobEngine.textContent = "";
     jobStep.textContent = "";
     jobElapsed.textContent = "";
     cancelButton.disabled = false;
@@ -2063,6 +2161,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     view = "workspace";
     jobError.hidden = true;
     jobErrorOpen = false;
+    // The log pane is the running Job's own explanation; open it whenever the
+    // build can read diagnostics. `renderJobCard` fills it on the first patch.
+    jobLogsOpen = diagnostics !== undefined;
+    jobLogsPage = null;
+    jobLogsError = null;
+    jobLogsStage = null;
     handleJobProjection(projectJobSnapshot(summary));
     void refreshJobs();
     if (summary.document_id !== null) {
@@ -2962,6 +3066,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobErrorOpen = !jobErrorOpen;
     renderJobCard(jobProjection);
   };
+  const jobLogsToggleListener = () => toggleJobLogs();
   const jobErrorDetailListener = (event: Event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
@@ -3056,6 +3161,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   barButton.addEventListener("click", barListener);
   historyButton.addEventListener("click", historyListener);
   jobError.addEventListener("click", jobErrorListener);
+  jobLogsToggle.addEventListener("click", jobLogsToggleListener);
   jobErrorDetail.addEventListener("click", jobErrorDetailListener);
   jobLogs.addEventListener("click", jobLogsListener);
   railToggle.addEventListener("click", railToggleListener);
@@ -3113,6 +3219,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     () => jobError.removeEventListener("click", jobErrorListener),
     () => jobErrorDetail.removeEventListener("click", jobErrorDetailListener),
     () => jobLogs.removeEventListener("click", jobLogsListener),
+    () => jobLogsToggle.removeEventListener("click", jobLogsToggleListener),
     () => railToggle.removeEventListener("click", railToggleListener),
     () => railCollapse.removeEventListener("click", railCollapseListener),
     () => railCollapseLeft.removeEventListener("click", railLeftCollapseListener),
@@ -3610,6 +3717,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const onFocus = (): void => {
     void refreshSettings();
     void refreshJobs();
+    void loadProviderProfiles();
   };
   window.addEventListener("focus", onFocus);
   disposers.push(() => window.removeEventListener("focus", onFocus));
@@ -3665,6 +3773,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   void refreshSettings();
   void refreshJobs();
+  void loadProviderProfiles();
 
   return () => {
     disposed = true;
