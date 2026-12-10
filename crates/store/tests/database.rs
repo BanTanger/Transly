@@ -1024,6 +1024,73 @@ fn job_warnings_paginate_and_bind_event_seq() {
 }
 
 #[test]
+fn a_job_error_persisted_before_component_still_loads() {
+    let (_directory, database) = open();
+    let document = document("legacy-error");
+    let document_id = document.id.clone();
+    database.insert_document(document).expect("document");
+
+    let mut job = job(&document_id);
+    job.state = JobState::Failed;
+    job.stage = Stage::Cleanup;
+    job.terminal_outcome = Some(TerminalOutcome::Failed);
+    job.finished_at = Some(time());
+    job.error = Some(JobError {
+        code: ErrorCode::DependencyMissing,
+        domain: None,
+        domain_code: None,
+        stage: Stage::Translate,
+        retryable: false,
+        message_key: label("error.dependency_missing"),
+        details: JobErrorDetails {
+            segment_id: Some(id()),
+            asset_id: None,
+            component: None,
+        },
+    });
+
+    // A row written by a build before `component` existed: `details` carries
+    // `segment_id`/`asset_id` but no `component` key. Serialize the typed error
+    // and strip the key so the stored bytes match the legacy shape exactly.
+    let legacy_error_json = {
+        let mut value = serde_json::to_value(job.error.as_ref().expect("error set"))
+            .expect("serialize error");
+        value["details"]
+            .as_object_mut()
+            .expect("details object")
+            .remove("component");
+        serde_json::to_string(&value).expect("legacy error json")
+    };
+
+    let job_id = job.id.clone();
+    database.insert_job(job).expect("insert job");
+    let id_for_sql = job_id.clone();
+    database
+        .write(move |tx| {
+            tx.connection().execute(
+                "UPDATE job SET error_json = ?1, options_json = json_remove(options_json, '$.source_lang') WHERE id = ?2",
+                rusqlite::params![legacy_error_json, id_for_sql.as_str()],
+            )?;
+            Ok(())
+        })
+        .expect("rewrite error_json to the legacy shape");
+
+    // `list_jobs` reads every page through `get_job`; the legacy row must load
+    // with `component` defaulted to `None` rather than fail the whole page.
+    let summary = database.get_job(&job_id).expect("legacy job loads");
+    let error = summary.error.expect("failed job keeps its error");
+    assert_eq!(error.details.component, None, "missing component defaults to None");
+
+    let entity = database.get_job_entity(&job_id).expect("legacy entity loads");
+    assert_eq!(entity.options.source_lang, None);
+    assert_eq!(
+        entity.error.expect("error").details.component,
+        None,
+        "missing component defaults to None on the entity"
+    );
+}
+
+#[test]
 fn pagination_cursors_and_revisions_stay_consistent() {
     let (_directory, database) = open();
     let document = document("paging");
