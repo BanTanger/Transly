@@ -62,7 +62,11 @@ pub struct BuildManifest {
     pub readable_schema_min: u32,
     pub readable_schema_max: u32,
     pub engine_version: String,
-    pub llama_build: String,
+    /// `None` for a release package, which ships no llama.cpp runtime (issue
+    /// #121) and links to the pinned release from the model settings instead.
+    pub llama_build: Option<String>,
+    /// Empty for that same runtime-less release; the smoke profile names the
+    /// backends it staged.
     pub backend_names: Vec<String>,
 }
 
@@ -177,12 +181,11 @@ fn read_manifest(path: &Path) -> Result<BuildManifest, BootstrapError> {
             "schema readable range is inconsistent".to_owned(),
         ));
     }
-    if manifest.backend_names.is_empty()
-        || manifest.build_id.is_empty()
+    if manifest.build_id.is_empty()
         || manifest.version.is_empty()
         || manifest.engine_version.is_empty()
         || manifest.minimum_os.is_empty()
-        || manifest.llama_build.is_empty()
+        || manifest.llama_build.as_deref() == Some("")
     {
         return Err(BootstrapError::InvalidManifest(
             "one or more required manifest fields are empty".to_owned(),
@@ -212,14 +215,14 @@ fn read_manifest(path: &Path) -> Result<BuildManifest, BootstrapError> {
         }
     }
     let fields = [
-        &manifest.product,
-        &manifest.version,
-        &manifest.build_id,
-        &manifest.platform,
-        &manifest.arch,
-        &manifest.minimum_os,
-        &manifest.engine_version,
-        &manifest.llama_build,
+        manifest.product.as_str(),
+        manifest.version.as_str(),
+        manifest.build_id.as_str(),
+        manifest.platform.as_str(),
+        manifest.arch.as_str(),
+        manifest.minimum_os.as_str(),
+        manifest.engine_version.as_str(),
+        manifest.llama_build.as_deref().unwrap_or_default(),
     ];
     let has_path = fields.iter().any(|value| contains_local_path(value))
         || manifest
@@ -586,6 +589,20 @@ mod tests {
         let layout = PackageLayout::resolve(root.path()).expect("layout");
         assert_eq!(layout.manifest().protocol_version, PROTOCOL_VERSION);
         assert_eq!(layout.manifest().backend_names, vec!["metal".to_owned()]);
+    }
+
+    #[test]
+    fn resolves_a_release_manifest_without_a_bundled_runtime() {
+        let (platform, arch) = host();
+        let mut document = manifest(PROTOCOL_VERSION, platform, arch);
+        // A release package ships no llama.cpp runtime (issue #121): the
+        // packaged manifest carries null and an empty backend list.
+        document["llama_build"] = serde_json::Value::Null;
+        document["backend_names"] = serde_json::json!([]);
+        let root = fixture(&document);
+        let layout = PackageLayout::resolve(root.path()).expect("runtime-less release");
+        assert_eq!(layout.manifest().llama_build, None);
+        assert!(layout.manifest().backend_names.is_empty());
     }
 
     #[test]

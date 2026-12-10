@@ -444,6 +444,43 @@ mod tests {
     }
 
     #[test]
+    fn accepts_a_release_manifest_without_a_bundled_runtime() {
+        // The shape every runtime-less release carries since issue #121:
+        // `llama_build` and `runtime_provenance` are null, `backend_names` is
+        // empty. It must parse and still compare as a compatible update.
+        let document = r#"{
+            "product": "Transly",
+            "version": "0.1.35",
+            "build_id": "9f9784b5b2f7-release",
+            "profile": "release",
+            "platform": "darwin",
+            "arch": "aarch64",
+            "source_commit": "9f9784b5b2f739b6cf547ded65c9b2bcc8a5d68a",
+            "source_dirty": false,
+            "minimum_os": "13.0",
+            "minimum_os_measured": "14.0.0",
+            "protocol_version": 1,
+            "data_schema_version": 5,
+            "readable_schema_min": 5,
+            "readable_schema_max": 5,
+            "engine_version": "0.1.35",
+            "llama_build": null,
+            "backend_names": [],
+            "runtime_provenance": null,
+            "artifact_name": "Transly_0.1.35_aarch64.app.zip",
+            "artifact_sha256": "b929f0ba1193b26963e15a05a924278c22526603a258a306194355055a50f81a",
+            "manifest_digest": "sha256:6278ac00ee5f27070e8f52636c8092c9cf4153f2fcf1b03c36d673cb636d88ce"
+        }"#;
+        let manifest =
+            parse_package_manifest(document.as_bytes()).expect("runtime-less release manifest");
+        assert_eq!(manifest.manifest.llama_build, None);
+        let running = CurrentPackage::development("0.1.34", "darwin", "aarch64", 1, 5);
+        let report = check_package(&running, &manifest, None);
+        assert!(report.compatible, "{report:?}");
+        assert_eq!(report.action, PackageAction::Replace);
+    }
+
+    #[test]
     fn rejects_wrong_arch() {
         let report = check(r#"{"arch":"x86_64"}"#);
         assert!(!report.compatible);
