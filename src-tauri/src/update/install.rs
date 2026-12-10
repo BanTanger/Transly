@@ -100,12 +100,21 @@ pub(super) fn run(host: &UiHost, app: &tauri::AppHandle, token: &str) -> Value {
             return failure(ErrorCode::SourceUnavailable, "update.download_failed", true)
         }
     };
-    let Ok(manifest) = parse_package_manifest(&manifest_bytes) else {
-        return failure(
-            ErrorCode::InvalidArgument,
-            "update.incompatible_package",
-            false,
-        );
+    let manifest = match parse_package_manifest(&manifest_bytes) {
+        Ok(manifest) => manifest,
+        // The generic key cannot name a malformed manifest; carry the serde
+        // error (and a check's failed rows below) so the dialog says why.
+        Err(error) => {
+            let mut reply = failure(
+                ErrorCode::InvalidArgument,
+                "update.incompatible_package",
+                false,
+            );
+            if let Some(entry) = reply.get_mut("error") {
+                entry["detail"] = Value::String(format!("manifest: {error}"));
+            }
+            return reply;
+        }
     };
     // The candidate must be strictly newer and readable against the live
     // database. A rebuild or downgrade is not an update.

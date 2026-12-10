@@ -398,7 +398,9 @@ def check_manifest(
         "readable_schema_min": int,
         "readable_schema_max": int,
         "engine_version": str,
-        "llama_build": str,
+        # A release package ships no llama.cpp runtime (issue #121), so the
+        # packaged manifest carries null here; the smoke profile carries a build.
+        "llama_build": (str, type(None)),
         "backend_names": list,
     }
     for field, kind in required.items():
