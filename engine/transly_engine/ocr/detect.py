@@ -16,7 +16,6 @@ order are exercised without weights. The seam is enabled only by the explicit
 from __future__ import annotations
 
 import json
-import struct
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -73,19 +72,30 @@ class Detector(Protocol):
         """Return normalized regions for one page."""
 
 
-def page_size(image_path: Path) -> tuple[int, int]:
-    """Read a PNG width/height header; the one geometry probe the adapter makes."""
+def decode_page(image_path: Path) -> tuple[int, int, Any]:
+    """Decode a page to RGB with Pillow; the one page read the adapter makes.
+
+    The detector decodes through Pillow, so the adapter accepts exactly what
+    Pillow decodes: PNG, JPEG, WebP, GIF, BMP, TIFF and AVIF, instead of a
+    header probe that only understood PNG (#120). A page Pillow cannot decode is
+    a classified ``UnsupportedImageError``. The exception type depends on the
+    codec (``OSError``, ``RuntimeError`` for an AVIF frame Pillow refuses, and
+    ``ValueError`` in some plugins), so the read is classified as a unit, as
+    ``image.pipeline.load_page`` does for the typeset stages.
+    """
 
     if not image_path.is_file():
         raise UnsupportedImageError(f"image is not a file: {image_path}")
-    with image_path.open("rb") as handle:
-        header = handle.read(33)
-    if len(header) < 33 or header[:8] != b"\x89PNG\r\n\x1a\n":
-        raise UnsupportedImageError("only PNG pages are supported by the adapter")
-    width, height = struct.unpack(">II", header[16:24])
+    pillow = _import("PIL.Image")
+    try:
+        with pillow.open(image_path) as handle:
+            width, height = handle.size
+            rgb = handle.convert("RGB")
+    except Exception as error:  # noqa: BLE001 - decode failures are classified
+        raise UnsupportedImageError(f"page cannot be decoded: {image_path}") from error
     if width <= 0 or height <= 0:
-        raise UnsupportedImageError("PNG page has invalid dimensions")
-    return width, height
+        raise UnsupportedImageError("page has invalid dimensions")
+    return width, height, rgb
 
 
 def load_detector_fixture(path: Path) -> dict[str, Any]:
@@ -111,11 +121,10 @@ class OnnxComicDetector:
         self._assets = assets
 
     def detect(self, image_path: Path) -> DetectorOutput:
+        width, height, rgb = decode_page(image_path)
         self._assets.require_detector()
-        width, height = page_size(image_path)
         np = _import("numpy")
         ort = _import("onnxruntime")
-        pillow = _import("PIL.Image")
 
         model_path = (
             self._assets.files_dir(self._assets.detector)
@@ -124,8 +133,6 @@ class OnnxComicDetector:
         session = ort.InferenceSession(
             str(model_path), providers=["CPUExecutionProvider"]
         )
-        with pillow.open(image_path) as handle:
-            rgb = handle.convert("RGB")
         tensor = _comic_preprocess(np, rgb)
         input_name = session.get_inputs()[0].name
         output = session.run(None, {input_name: tensor})

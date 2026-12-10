@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
-from transly_engine.ocr.detect import page_size
+from transly_engine.ocr.detect import decode_page
 from transly_engine.ocr.errors import (
     DependencyError,
     MissingModelError,
@@ -231,22 +232,43 @@ def test_rapid_ocr_catalog_layout_does_not_require_a_key_file(tmp_path):
         recognizer.recognize(Path("page.png"), region)
 
 
-def test_page_size_reads_every_decodable_page_not_only_png(tmp_path):
-    """A page is any image Pillow opens; the PNG-only probe rejected AVIF (#120)."""
+def test_a_page_decodes_in_every_format_pillow_supports(tmp_path):
+    """A page is any image Pillow decodes; the PNG-only probe rejected AVIF (#120)."""
 
     for suffix, image_format in (
         ("png", "PNG"),
         ("jpg", "JPEG"),
         ("webp", "WEBP"),
+        ("gif", "GIF"),
+        ("bmp", "BMP"),
+        ("tiff", "TIFF"),
         ("avif", "AVIF"),
     ):
         page = tmp_path / f"page.{suffix}"
         Image.new("RGB", (1280, 1817), (248, 248, 248)).save(page, format=image_format)
-        assert page_size(page) == (1280, 1817), suffix
+        width, height, rgb = decode_page(page)
+        assert (width, height) == (1280, 1817), suffix
+        assert rgb.size == (1280, 1817), suffix
 
 
-def test_page_size_classifies_bytes_it_cannot_decode(tmp_path):
+def test_a_page_whose_pixels_cannot_be_decoded_is_classified(tmp_path):
+    """A readable header is not a page: the pixels must decode too.
+
+    Pillow reports a decode failure after a successful open (a truncated file
+    raises ``OSError``, an AVIF frame it refuses raises ``RuntimeError``), so the
+    read is classified as a unit instead of leaking a crash from ``detect``.
+    """
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 48), (9, 9, 9)).save(buf, format="PNG")
+    page = tmp_path / "page.png"
+    page.write_bytes(buf.getvalue()[:48])
+    with pytest.raises(UnsupportedImageError):
+        decode_page(page)
+
+
+def test_bytes_that_are_not_an_image_are_classified(tmp_path):
     page = tmp_path / "page.png"
     page.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 48)
     with pytest.raises(UnsupportedImageError):
-        page_size(page)
+        decode_page(page)
