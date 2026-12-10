@@ -64,7 +64,7 @@ describe("quick-result component", () => {
 
     expect(query<HTMLElement>('[data-testid="quick-result-phase"]').textContent).toBe("处理中");
     const progress = query<HTMLElement>('[data-testid="quick-result-progress"]');
-    expect(progress.textContent?.startsWith("进行中 · 第 5/8 步 · 翻译中 · 2/8 段 · 已用 ")).toBe(
+    expect(progress.textContent?.startsWith("进行中 · 第 5/8 步 · 翻译中 · 2/8 段 · 25% · 已用 ")).toBe(
       true,
     );
     expect(query<HTMLElement>('[data-testid="quick-result-original"]').hidden).toBe(false);

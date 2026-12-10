@@ -2022,7 +2022,7 @@ impl Sample {
             payload: EngineProgressPayload {
                 stage: Stage::Ocr,
                 completed: 2,
-                total: 8,
+                total: Some(8),
             },
         }
     }

@@ -441,6 +441,7 @@ fn dispatch_render_pages(
         input_refs: call.input_refs.to_vec(),
         options: call.options.clone(),
         deadline: RENDER_PAGES_DEADLINE,
+        progress: call.progress,
     })
     .map_err(failure)
 }
@@ -480,6 +481,7 @@ fn dispatch_video(
         input_refs: call.input_refs.to_vec(),
         options: call.options.clone(),
         deadline: VIDEO_DEADLINE,
+        progress: call.progress,
     })
     .map_err(failure)
 }

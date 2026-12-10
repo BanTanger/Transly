@@ -23,16 +23,91 @@ export function progressUnitLabel(unit: string): string {
   return UNIT_LABELS[unit] ?? "";
 }
 
+/** `12.4 / 87.6 MiB`: a byte count with one decimal, never a raw 14-digit integer. */
+function formatBytes(bytes: number): string {
+  const value = Math.max(0, bytes);
+  if (value >= 1024 * 1024) {
+    const mib = value / (1024 * 1024);
+    const shown = mib >= 100 ? mib.toFixed(0) : mib.toFixed(1).replace(/\.0$/, "");
+    return `${shown} MiB`;
+  }
+  if (value >= 1024) return `${(value / 1024).toFixed(0)} KiB`;
+  return `${Math.round(value)} B`;
+}
+
 /** `128/640 段`: the unit is part of the number, not a separate label. */
 export function formatProgress(progress: {
   readonly completed: number;
   readonly total: number | null;
   readonly unit: string;
 }): string {
+  if (progress.unit === "byte") {
+    const written = formatBytes(progress.completed);
+    return progress.total === null
+      ? written
+      : `${written} / ${formatBytes(progress.total)}`;
+  }
   const count =
     progress.total === null ? String(progress.completed) : `${progress.completed}/${progress.total}`;
   const unit = progressUnitLabel(progress.unit);
   return unit === "" ? count : `${count} ${unit}`;
+}
+
+/** Whole percents, or `null` while the total is unknown. */
+export function progressPercent(progress: {
+  readonly completed: number;
+  readonly total: number | null;
+}): number | null {
+  if (progress.total === null || progress.total <= 0) return null;
+  return Math.min(100, Math.max(0, Math.round((progress.completed / progress.total) * 100)));
+}
+
+/** `12.4 / 87.6 MiB · 14% · 预计剩余 00:41`; the ETA drops out when unknown. */
+export function progressSummary(
+  progress: {
+    readonly completed: number;
+    readonly total: number | null;
+    readonly unit: string;
+  },
+  etaSeconds: number | null = null,
+): string {
+  const base = formatProgress(progress);
+  const percent = progressPercent(progress);
+  const parts = [base];
+  if (percent !== null) parts.push(`${percent}%`);
+  if (etaSeconds !== null && percent !== null && percent < 100) {
+    parts.push(`预计剩余 ${formatElapsed(etaSeconds * 1000)}`);
+  }
+  return parts.join(" · ");
+}
+
+export interface ProgressSample {
+  readonly at: number;
+  readonly completed: number;
+}
+
+/**
+ * Seconds left, from the bytes-per-second over the last window.
+ *
+ * `null` until the window spans at least 5 s of real movement: a two-sample
+ * burst right after a stage starts extrapolates nonsense. The caller trims
+ * `samples` to a short history so a stall lowers the rate instead of hiding it.
+ */
+export function estimatedRemainingSeconds(
+  samples: readonly ProgressSample[],
+  total: number | null,
+  now: number,
+): number | null {
+  if (total === null || total <= 0 || samples.length < 2) return null;
+  const first = samples[0]!;
+  const last = samples[samples.length - 1]!;
+  const span = (last.at - first.at) / 1000;
+  const gained = last.completed - first.completed;
+  if (span < 5 || gained <= 0) return null;
+  const remaining = total - last.completed;
+  if (remaining <= 0) return 0;
+  void now;
+  return Math.ceil(remaining / (gained / span));
 }
 
 function pad(value: number): string {
@@ -80,6 +155,57 @@ export function pipelineStep(pipeline: string, stage: string): PipelineStep | nu
 export function stepLabel(pipeline: string, stage: string): string {
   const step = pipelineStep(pipeline, stage);
   return step === null ? "" : `第 ${step.index}/${step.total} 步`;
+}
+
+export type StepStatus = "done" | "active" | "pending" | "failed";
+
+export interface PipelineStepEntry {
+  readonly stage: string;
+  readonly status: StepStatus;
+  readonly index: number;
+}
+
+/**
+ * The legal path the Job is actually walking, as one entry per step.
+ *
+ * `seen` holds the stages this window has observed, in order. The path whose
+ * prefix matches `seen` the longest is the one that ran; that beats the
+ * shortest-path guess, which would hide a subtitle branch the Job already
+ * tried before falling through to audio. With no history the shortest path
+ * containing the current stage is used, exactly like `stepLabel`.
+ */
+export function pipelineStages(
+  pipeline: string,
+  stage: string,
+  seen: readonly string[] = [],
+): readonly PipelineStepEntry[] | null {
+  const paths = stagePaths[pipeline];
+  if (paths === undefined) return null;
+  let chosen: readonly string[] | null = null;
+  let bestPrefix = -1;
+  for (const path of paths) {
+    const current = path.indexOf(stage);
+    if (current < 0) continue;
+    let prefix = 0;
+    while (
+      prefix < seen.length &&
+      prefix < path.length &&
+      path[prefix] === seen[prefix]
+    ) {
+      prefix += 1;
+    }
+    if (prefix > bestPrefix || (prefix === bestPrefix && path.length < (chosen?.length ?? Infinity))) {
+      chosen = path;
+      bestPrefix = prefix;
+    }
+  }
+  if (chosen === null) return null;
+  const current = chosen.indexOf(stage);
+  return chosen.map((entryStage, index) => ({
+    stage: entryStage,
+    index: index + 1,
+    status: index < current ? "done" : index === current ? "active" : "pending",
+  }));
 }
 
 /** A Job that has shown no event for this long says so instead of hanging silently. */

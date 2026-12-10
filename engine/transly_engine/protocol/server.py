@@ -54,6 +54,8 @@ _ENGINE_STATES = frozenset({"ready", "busy", "stopping"})
 _EOF_EXIT_DEADLINE_MS = 3000
 _MAX_SHUTDOWN_MS = 60_000
 _COMPLETED_LIMIT = 128
+_PROGRESS_INTERVAL_SECONDS = 0.1
+"""Minimum gap between two progress events for one running unit."""
 _RELEASE_WAIT_SECONDS = 1.5
 """How long a release may wait for active dispatch to drain.
 
@@ -126,6 +128,7 @@ class EngineServer:
         self._lock = threading.Lock()
         self._jobs: dict[tuple[str, int], JobHandle] = {}
         self._request_index: dict[str, tuple[str, int]] = {}
+        self._progress_seq: dict[tuple[str, int], int] = {}
         self._completed: OrderedDict[str, tuple[str, Mapping[str, Any]]] = OrderedDict()
         self._lifecycle_queue: queue.Queue[Callable[[], None] | None] = queue.Queue()
         self._lifecycle_thread: threading.Thread | None = None
@@ -151,8 +154,58 @@ class EngineServer:
             validate("EngineResponse", frame)
         elif kind == "error":
             validate("EngineErrorFrame", frame)
+        elif kind == "event":
+            validate("EngineEvent", frame)
         else:
             raise ValueError("unsupported outbound frame kind")
+
+    def _progress_sink(
+        self, job_id: str, generation: int, stage: str
+    ) -> Callable[[int, int | None], None]:
+        """One throttled ``job.progress`` writer for one running unit.
+
+        The host merges progress to at most one event per 100ms (design
+        15-data-model §2.9); the final event of a known total is never dropped.
+        A frame that cannot be written only loses a progress tick, so it never
+        fails the Job.
+        """
+
+        def sink(completed: int, total: int | None) -> None:
+            nonlocal last_at
+            now = time.monotonic()
+            final = total is not None and completed >= total
+            if not final and now - last_at < _PROGRESS_INTERVAL_SECONDS:
+                return
+            last_at = now
+            if total is not None and completed > total:
+                # A server that under-declares Content-Length must not make the
+                # frozen contract's `completed <= total` invariant false.
+                total = completed
+            with self._lock:
+                key = (job_id, generation)
+                sequence = self._progress_seq.get(key, 0) + 1
+                self._progress_seq[key] = sequence
+            frame = {
+                "v": 1,
+                "kind": "event",
+                "engine_generation": self._generation,
+                "job_id": job_id,
+                "generation": generation,
+                "source_seq": sequence,
+                "type": "job.progress",
+                "payload": {
+                    "stage": stage,
+                    "completed": max(0, completed),
+                    "total": total,
+                },
+            }
+            try:
+                self._writer.write(frame)
+            except (BrokenPipeError, OSError, ValueError):
+                return
+
+        last_at = 0.0
+        return sink
 
     def _write_state(self, request_id: str | None, state: str) -> None:
         if state not in _ENGINE_STATES:
@@ -568,6 +621,9 @@ class EngineServer:
             input_refs=tuple(params["input_refs"]),
             options=params["options"],
             cancel=CancelToken(),
+            report_progress=self._progress_sink(
+                params["job_id"], params["generation"], unit["stage"]
+            ),
         )
         handle = JobHandle(
             context=context,

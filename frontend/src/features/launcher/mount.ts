@@ -27,7 +27,19 @@ import type { OverlaySpec } from "../../app/launcher-overlays";
 import type { JobProjection } from "../../app/store/job-projection";
 import { applyJobEvent, projectJobSnapshot } from "../../app/store/job-projection";
 import type { JobClock } from "../../components/job-progress";
-import { elapsedLabel, engineLabel, formatProgress, stepLabel } from "../../components/job-progress";
+import {
+  elapsedLabel,
+  engineLabel,
+  estimatedRemainingSeconds,
+  formatProgress,
+  pipelineStages,
+  progressPercent,
+  progressSummary,
+  stepLabel,
+  type PipelineStepEntry,
+  type ProgressSample,
+  type StepStatus,
+} from "../../components/job-progress";
 import { DocumentStore } from "../../app/store/document-store";
 import { newId } from "../../ipc/ids";
 import { IpcCallError, unwrap } from "../../ipc/envelope";
@@ -759,6 +771,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const jobProgress = element("span", "launcher-job-count");
   jobProgress.setAttribute("data-testid", "job-progress");
   jobHead.append(jobStateLabel, jobStep, jobStage, jobProgress);
+  // One line per step of the legal path the Job walks: the user asked to see
+  // which step is running and how far through it is, not just a stage name.
+  const jobSteps = element("ol", "launcher-job-steps");
+  jobSteps.setAttribute("data-testid", "job-steps");
+  jobSteps.hidden = true;
   // The one line that moves without an event: a local interval repaints this
   // text node alone. `role="timer"` is a live region with `aria-live="off"`, so
   // a per-second tick never interrupts a screen reader.
@@ -819,7 +836,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const cancelButton = element("button", "launcher-ghost", "暂停");
   cancelButton.type = "button";
   cancelButton.setAttribute("data-testid", "job-cancel");
-  jobCard.append(jobHead, jobElapsed, jobEngine, jobBar, jobLogsToggle, jobError, jobErrorDetail, jobLogs, cancelButton);
+  jobCard.append(jobHead, jobSteps, jobElapsed, jobEngine, jobBar, jobLogsToggle, jobError, jobErrorDetail, jobLogs, cancelButton);
 
   const documentRoot = element("div", "launcher-document");
   documentRoot.hidden = true;
@@ -1137,6 +1154,15 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   let center: Center = "empty";
   let activeJob: { id: string; cancelRequested: boolean } | null = null;
   let jobProjection: JobProjection | null = null;
+  /** Stages observed for this Job, in order; picks the legal path the Job ran. */
+  let seenStages: string[] = [];
+  /** Byte samples for the download ETA; one stage's worth, trimmed to 10 s. */
+  let progressSamples: ProgressSample[] = [];
+  /** The stage/unit the samples belong to, so a switch resets them. */
+  let progressSampleKey = "";
+  /** When the byte count last moved; a quiet download says so without events. */
+  let lastByteChangeAt: number | null = null;
+  let lastByteCompleted: number | null = null;
   let jobStore: DocumentStore | null = null;
   let storeUnsubscribe: (() => void) | null = null;
   let jobSubscription: Subscription | null = null;
@@ -1263,6 +1289,87 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   function isTerminal(state: JobState): boolean {
     return state === "succeeded" || state === "failed" || state === "cancelled";
+  }
+
+
+  const STEP_STATUS_LABELS: Readonly<Record<StepStatus, string>> = {
+    done: "完成",
+    active: "进行中",
+    pending: "待执行",
+    failed: "失败",
+  };
+
+  /**
+   * Feed one byte-progress sample. A stage or unit change starts a new window so
+   * the ETA never mixes a subtitle download with the audio download after it.
+   */
+  function sampleByteProgress(projection: JobProjection, now: number): void {
+    const key = `${projection.stage}|${projection.progress.unit}`;
+    if (key !== progressSampleKey) {
+      progressSampleKey = key;
+      progressSamples = [];
+      lastByteChangeAt = null;
+      lastByteCompleted = null;
+    }
+    if (projection.progress.unit !== "byte") return;
+    const completed = projection.progress.completed;
+    if (lastByteCompleted === completed) return;
+    lastByteCompleted = completed;
+    lastByteChangeAt = now;
+    progressSamples.push({ at: now, completed });
+    while (progressSamples.length > 2 && now - (progressSamples[0]?.at ?? now) > 10_000) {
+      progressSamples.shift();
+    }
+  }
+
+  /** `已用 02:14 · 已 12 秒无新字节` while a download's byte count is frozen. */
+  function elapsedText(projection: JobProjection): string {
+    const clock = clockOf(projection);
+    const base = elapsedLabel(clock, Date.now());
+    if (clock.terminal || projection.progress.unit !== "byte" || lastByteChangeAt === null) {
+      return base;
+    }
+    const idle = Math.floor((Date.now() - lastByteChangeAt) / 1000);
+    return idle >= 10 ? `${base} · 已 ${idle} 秒无新字节` : base;
+  }
+
+  /**
+   * One row per step of the legal path: completed steps, the running step with
+   * its live percentage, and the steps still ahead. A failed or cancelled Job
+   * keeps the list so the user can see where it stopped.
+   */
+  function renderStepList(projection: JobProjection, terminal: boolean, state: JobState): void {
+    const entries: readonly PipelineStepEntry[] | null = pipelineStages(
+      projection.pipeline,
+      projection.stage,
+      seenStages,
+    );
+    if (entries === null) {
+      jobSteps.hidden = true;
+      jobSteps.replaceChildren();
+      return;
+    }
+    const percent = progressPercent(projection.progress);
+    jobSteps.hidden = false;
+    jobSteps.replaceChildren(
+      ...entries.map((entry) => {
+        let status: StepStatus = entry.status;
+        if (terminal) {
+          if (entry.status === "active") {
+            status = state === "succeeded" ? "done" : "failed";
+          }
+        }
+        const item = element("li", `launcher-job-step-entry is-${status}`);
+        item.setAttribute("data-stage", entry.stage);
+        item.setAttribute("data-status", status);
+        if (status === "active") item.setAttribute("aria-current", "step");
+        const name = STAGE_LABELS[entry.stage] ?? entry.stage;
+        const label = STEP_STATUS_LABELS[status];
+        const share = status === "active" && percent !== null ? ` ${percent}%` : "";
+        item.textContent = `${entry.index}. ${name} · ${label}${share}`;
+        return item;
+      }),
+    );
   }
 
   /** A terminal Job freezes its elapsed line; a live one keeps counting. */
@@ -1967,6 +2074,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (projection === null || activeJob === null) {
       jobEngine.hidden = true;
       jobLogsToggle.hidden = true;
+      jobSteps.hidden = true;
+      jobSteps.replaceChildren();
       return;
     }
     const state = effectiveState(projection.state);
@@ -1980,11 +2089,24 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         : null
       : projection.stage;
     jobStage.textContent = stage !== null ? STAGE_LABELS[stage] ?? stage : "";
-    jobProgress.textContent = formatProgress(projection.progress);
+    // The observed stage order decides which legal path ran; a repeated stage
+    // (the source-language wait) is not recorded twice.
+    if (seenStages[seenStages.length - 1] !== projection.stage) {
+      seenStages.push(projection.stage);
+      if (seenStages.length > 64) seenStages = seenStages.slice(-64);
+    }
+    const now = Date.now();
+    sampleByteProgress(projection, now);
+    const eta =
+      projection.progress.unit === "byte"
+        ? estimatedRemainingSeconds(progressSamples, projection.progress.total, now)
+        : null;
+    jobProgress.textContent = progressSummary(projection.progress, eta);
+    renderStepList(projection, terminal, state);
     const engine = engineOf(projection.providerProfileId);
     jobEngine.textContent = engine;
     jobEngine.hidden = engine === "";
-    jobElapsed.textContent = elapsedLabel(clockOf(projection), Date.now());
+    jobElapsed.textContent = elapsedText(projection);
     cancelButton.hidden = terminal;
     jobLogsToggle.hidden = diagnostics === undefined && state !== "failed";
     jobLogsToggle.textContent = jobLogsOpen ? "收起日志" : "执行日志";
@@ -2090,6 +2212,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     closeJobStore();
     activeJob = null;
     jobProjection = null;
+    seenStages = [];
+    progressSamples = [];
+    progressSampleKey = "";
+    lastByteChangeAt = null;
+    lastByteCompleted = null;
     jobError.hidden = true;
     jobErrorOpen = false;
     jobErrorDetail.hidden = true;
@@ -2156,6 +2283,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     closeJobStore();
     jobs = [summary, ...jobs.filter((job) => job.id !== summary.id)];
     activeJob = { id: summary.id, cancelRequested: false };
+    seenStages = [summary.stage];
+    progressSamples = [];
+    progressSampleKey = "";
+    lastByteChangeAt = null;
+    lastByteCompleted = null;
     workspaceJobId = summary.id;
     workspaceMode = modeOfJob(summary);
     center = "job";
@@ -3739,7 +3871,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (disposed || jobProjection === null || center !== "job") return;
     const clock = clockOf(jobProjection);
     if (clock.terminal) return;
-    const next = elapsedLabel(clock, Date.now());
+    const next = elapsedText(jobProjection);
     if (next !== "" && jobElapsed.textContent !== next) jobElapsed.textContent = next;
   }, 1000);
   disposers.push(() => window.clearInterval(elapsedTimer));

@@ -28,6 +28,7 @@ from transly_engine.pdf import (
 )
 from transly_engine.pdf.fixtures import test_fixtures_dir, write_ocr_fixture
 from transly_engine.pipelines.registry import Route
+from transly_engine.protocol.components import component_of
 from transly_engine.protocol.errors import CapabilityUnavailable
 
 __all__ = ["ROUTES", "render_pages"]
@@ -126,11 +127,14 @@ def render_pages(context: Any) -> Mapping[str, Any]:
             translations=_translations(manifest),
             model_assets_root=_model_assets_root(),
             ocr_fixture=_ocr_fixture(),
+            progress=getattr(context, "report_progress", None),
         )
-    except MissingModelError as error:
-        raise CapabilityUnavailable(str(error)) from error
-    except DependencyError as error:
-        raise CapabilityUnavailable(str(error)) from error
+    except (MissingModelError, DependencyError) as error:
+        # OCR weights and the inference runtime are installable, so the
+        # component crosses the boundary for the worker's auto-install retry.
+        raise CapabilityUnavailable(
+            str(error), component=component_of(error)
+        ) from error
     except UnsupportedPdfError as error:
         raise CapabilityUnavailable(str(error)) from error
     _write_result(context, result.as_dict())

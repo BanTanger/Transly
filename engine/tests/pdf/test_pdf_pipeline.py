@@ -280,3 +280,14 @@ def test_shifted_mediabox_matches_rendered_ink(fixtures_dir: Path, rotation, cro
     # The stored centroid must land on the rendered ink within ~2 PDF points.
     assert (x0 + x1) / 2 * page.upright_width == pytest.approx(ink_x, abs=2.0)
     assert (y0 + y1) / 2 * page.upright_height == pytest.approx(ink_y, abs=2.0)
+
+
+def test_render_pages_reports_page_progress(fixtures_dir: Path):
+    pdf_path = build_cross_page_pdf(fixtures_dir / "cross.pdf")
+    seen: list[tuple[int, int]] = []
+    run_render_pages(
+        pdf_path,
+        fixtures_dir / "cross-out",
+        progress=lambda completed, total: seen.append((completed, total)),
+    )
+    assert seen == [(0, 2), (1, 2), (2, 2)]
