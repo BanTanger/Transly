@@ -9,11 +9,8 @@
 //! over-long string before a socket exists. The batch is all-or-nothing: a
 //! failed or malformed answer returns an error and no partial text.
 
-use std::sync::mpsc;
-use std::thread;
 use std::time::{Duration, Instant};
 
-use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use transly_core::{
@@ -22,7 +19,7 @@ use transly_core::{
 };
 use url::Url;
 
-use crate::llm::cloud::{await_reply, build_client, perform, remote_host, Reply};
+use crate::llm::cloud::{build_client, remote_host, send_with_retries};
 use crate::llm::error::{InvalidOutput, LlmError, Origin};
 use crate::llm::provider::{push_header, ProviderCredential};
 use crate::llm::request::{
@@ -180,6 +177,7 @@ pub(crate) fn translate(
 
     let timeout = Duration::from_millis(u64::from(profile.transport.timeout_ms.max(1)))
         .min(MAX_REQUEST_TIMEOUT);
+    let deadline = Instant::now() + timeout;
     let client = build_client(timeout)?;
     let mut segments = Vec::with_capacity(request.segments.len());
     for chunk in chunks(&request.segments, max_segments, max_chars) {
@@ -196,13 +194,14 @@ pub(crate) fn translate(
             }
         }
         let body = request_body(protocol, request, chunk)?;
-        let reply = round_trip(
+        let reply = send_with_retries(
             &client,
             method.clone(),
             request_url,
             headers.clone(),
             body,
-            timeout,
+            deadline,
+            profile.transport.max_retries,
             cancel,
         )?;
         // 401 is a bad or missing key — but only where a key exists. The
@@ -543,48 +542,17 @@ fn chunks(
     chunks
 }
 
-/// One request on its own worker thread, so a cancellation or a deadline can
-/// abandon a stalled socket. Mirrors the Anthropic adapter.
-fn round_trip(
-    client: &Client,
-    method: reqwest::Method,
-    url: Url,
-    headers: Vec<(&'static str, String)>,
-    body: Vec<u8>,
-    timeout: Duration,
-    cancel: &CancelToken,
-) -> Result<Reply, LlmError> {
-    let deadline = Instant::now() + timeout;
-    let client = client.clone();
-    let worker_cancel = cancel.clone();
-    let (sender, receiver) = mpsc::channel();
-    let worker = thread::Builder::new()
-        .name("transly-cloud-mt-request".to_owned())
-        .spawn(move || {
-            let outcome = perform(&client, method, url, &headers, &body, deadline, &worker_cancel);
-            let _ = sender.send(outcome);
-        })
-        .map_err(|_| LlmError::Runtime("cloud worker"))?;
-    let reply = match await_reply(&receiver, cancel, deadline) {
-        Ok(reply) => reply?,
-        Err(error) => {
-            drop(worker);
-            return Err(error);
-        }
-    };
-    drop(worker);
-    Ok(reply)
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
     use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+    use std::thread;
 
     use serde_json::json;
     use transly_core::{ContextMode, Id, Quality};
 
     use super::*;
+    use crate::llm::error::TransportFailure;
 
     const PROFILE_ID: &str = "019ba100-0000-7000-8000-000000000001";
     const JOB_ID: &str = "019ba100-0000-7000-8000-0000000000ff";
@@ -1251,5 +1219,93 @@ mod tests {
         assert_ne!(google, azure);
         assert!(google.to_string().starts_with("sha256:"));
         assert_eq!(google, template_sha256(Protocol::GoogleTranslate));
+    }
+
+    #[test]
+    fn a_http_status_is_not_replayed_despite_a_retry_budget() {
+        let fixture = Fixture::start(vec![(401, String::new())]);
+        let mut profile = provider_profile(Protocol::MicrosoftEdge, &fixture.base(), None);
+        profile.transport.max_retries = 2;
+        let request = translation_request("ja", "zh-Hans", &["a"]);
+        let error = translate(&profile, None, &request, &CancelToken::new()).expect_err("401");
+        assert!(matches!(error, LlmError::CloudStatus(401)), "{error:?}");
+        assert_eq!(fixture.join().len(), 1, "an HTTP status is deterministic, not replayed");
+    }
+
+    #[test]
+    fn a_connection_refused_is_classified_and_not_a_generic_failure() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("loopback listener");
+        let address = listener.local_addr().expect("local addr");
+        drop(listener); // closed port: every attempt is refused
+
+        let mut profile =
+            provider_profile(Protocol::MicrosoftEdge, &format!("http://{address}"), None);
+        profile.transport.max_retries = 2;
+        let request = translation_request("ja", "zh-Hans", &["a"]);
+        let error = translate(&profile, None, &request, &CancelToken::new()).expect_err("refused");
+        assert!(
+            matches!(
+                error,
+                LlmError::Transport {
+                    origin: Origin::Cloud,
+                    failure: TransportFailure::ConnectionRefused,
+                }
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_transient_mid_stream_failure_is_retried_up_to_max_retries() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("loopback listener");
+        let address = listener.local_addr().expect("local addr");
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counter = attempts.clone();
+        let server = thread::spawn(move || {
+            for round in 0..3 {
+                let (mut stream, _) = listener.accept().expect("accept");
+                counter.fetch_add(1, Ordering::SeqCst);
+                read_request(&mut stream);
+                if round < 2 {
+                    // A 200 status line declaring more bytes than are sent, then
+                    // a close: the client's body read fails with an unexpected
+                    // EOF, which maps to a transient `Transport` and a retry.
+                    let head = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort";
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.flush();
+                    let _ = stream.shutdown(Shutdown::Both);
+                } else {
+                    let body = google_response(&["你好".to_owned()]);
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len(),
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                    let _ = stream.shutdown(Shutdown::Both);
+                }
+            }
+        });
+
+        let mut profile = provider_profile(
+            Protocol::GoogleTranslate,
+            &format!("http://{address}/language/translate/v2"),
+            None,
+        );
+        profile.transport.max_retries = 2;
+        let credential = ProviderCredential::new("AIza-test-key");
+        let request = translation_request("ja", "zh-Hans", &["こんにちは"]);
+        let batch = translate(&profile, Some(&credential), &request, &CancelToken::new())
+            .expect("the third attempt succeeds");
+        server.join().expect("server");
+        assert_eq!(batch.segments[0].text, "你好");
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            3,
+            "one initial attempt plus max_retries retries"
+        );
     }
 }

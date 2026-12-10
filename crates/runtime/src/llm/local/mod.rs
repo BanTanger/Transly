@@ -186,6 +186,45 @@ pub struct LocalLlmRuntime {
     lifecycle: Lifecycle,
 }
 
+/// The strict reply contract for one local request: one item per segment, in
+/// the requested order, with that segment's id fixed by `const`. The pinned
+/// llama-server compiles this to a grammar; `items: false` is rejected by its
+/// schema converter, so minItems/maxItems carry the length instead.
+fn translation_schema(request: &TranslationRequest) -> Option<serde_json::Value> {
+    if request.segments.is_empty() {
+        return None;
+    }
+    let prefix: Vec<serde_json::Value> = request
+        .segments
+        .iter()
+        .map(|segment| {
+            json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "text"],
+                "properties": {
+                    "id": { "const": segment.segment_id.as_str() },
+                    "text": { "type": "string" },
+                },
+            })
+        })
+        .collect();
+    let count = request.segments.len();
+    Some(json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["translations"],
+        "properties": {
+            "translations": {
+                "type": "array",
+                "prefixItems": prefix,
+                "minItems": count,
+                "maxItems": count,
+            },
+        },
+    }))
+}
+
 impl LocalLlmRuntime {
     /// Start the guarded (Unix) or Job-contained (Windows) llama-server and wait
     /// for `/health` 200 plus a `/props` match. On any failure the child is
@@ -300,7 +339,21 @@ impl LocalLlmRuntime {
         body.insert("max_tokens".into(), json!(profile.defaults.max_tokens));
         body.insert("stream".into(), json!(true));
         body.insert("stream_options".into(), json!({ "include_usage": true }));
-        if profile.capabilities.json_object {
+        if profile.capabilities.json_schema {
+            // Pin the exact id of every requested segment position. A grammar
+            // built from enum + length still permits duplicate ids, so each
+            // position carries its own `const` id via `prefixItems`, and
+            // minItems == maxItems == N makes a missing or extra item impossible.
+            if let Some(schema) = translation_schema(request) {
+                body.insert(
+                    "response_format".into(),
+                    json!({
+                        "type": "json_schema",
+                        "json_schema": { "name": "translations", "strict": true, "schema": schema },
+                    }),
+                );
+            }
+        } else if profile.capabilities.json_object {
             body.insert("response_format".into(), json!({ "type": "json_object" }));
         }
         if profile.capabilities.thinking_toggle && !profile.defaults.thinking {
@@ -810,6 +863,65 @@ mod tests {
         let generated = session_nonce("");
         assert_eq!(generated.len(), 8);
         assert!(generated.chars().all(|character| character.is_ascii_alphanumeric()));
+    }
+
+    fn request_with_ids(count: usize) -> TranslationRequest {
+        let segments = (0..count)
+            .map(|_| crate::llm::request::TranslationSegment {
+                segment_id: transly_core::Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap(),
+                source_text: "hello".to_owned(),
+                source_revision: 1,
+                context: Vec::new(),
+            })
+            .collect();
+        TranslationRequest {
+            job_id: transly_core::Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap(),
+            generation: 1,
+            source_lang: transly_core::Lang::try_from("en".to_owned()).unwrap(),
+            target_lang: transly_core::Lang::try_from("zh-Hans".to_owned()).unwrap(),
+            quality: transly_core::Quality::Standard,
+            context_mode: transly_core::ContextMode::SentenceWindow,
+            segments,
+            glossary: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_one_segment_request_schema_pins_only_that_id() {
+        let request = request_with_ids(1);
+        let schema = translation_schema(&request).expect("schema");
+        let translations = &schema["properties"]["translations"];
+        let prefix = translations["prefixItems"].as_array().expect("prefixItems");
+        assert_eq!(prefix.len(), 1);
+        assert_eq!(
+            prefix[0]["properties"]["id"]["const"].as_str(),
+            Some(request.segments[0].segment_id.as_str())
+        );
+        assert_eq!(translations["minItems"], serde_json::json!(1));
+        assert_eq!(translations["maxItems"], serde_json::json!(1));
+    }
+
+    #[test]
+    fn the_schema_pins_every_requested_id_at_its_own_position() {
+        let request = request_with_ids(3);
+        let schema = translation_schema(&request).expect("schema");
+        let translations = &schema["properties"]["translations"];
+        let prefix = translations["prefixItems"]
+            .as_array()
+            .expect("prefixItems");
+        assert_eq!(prefix.len(), 3);
+        let mut ids = std::collections::BTreeSet::new();
+        for (position, entry) in prefix.iter().enumerate() {
+            let id = entry["properties"]["id"]["const"]
+                .as_str()
+                .expect("const id");
+            assert_eq!(id, request.segments[position].segment_id.as_str());
+            assert!(ids.insert(id.to_owned()), "duplicate const id in schema");
+            assert_eq!(entry["additionalProperties"], serde_json::json!(false));
+        }
+        assert_eq!(translations["minItems"], serde_json::json!(3));
+        assert_eq!(translations["maxItems"], serde_json::json!(3));
+        assert_eq!(schema["additionalProperties"], serde_json::json!(false));
     }
 
     #[cfg(windows)]
