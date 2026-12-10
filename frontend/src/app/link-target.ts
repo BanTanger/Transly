@@ -79,6 +79,18 @@ const IMAGE_EXTENSIONS: readonly string[] = [
   "heif",
 ];
 
+/** Add HTTPS to a single video-link token without an absolute URL scheme. */
+export function normalizeVideoLink(input: string): string {
+  const trimmed = input.trim();
+  if (trimmed === "" || /\s/.test(trimmed)) return trimmed;
+  try {
+    new URL(trimmed);
+    return trimmed;
+  } catch {
+    return `https://${trimmed}`;
+  }
+}
+
 /** Media containers a direct link can serve; a page never ends with one. */
 const MEDIA_EXTENSIONS: readonly string[] = [
   "mp4",

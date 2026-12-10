@@ -22,7 +22,7 @@
 
 import type { FeatureMount, MountContext, Unmount } from "../../app/mount-contract";
 import { applyTheme, watchTheme } from "../../app/theme";
-import { linkTargetOf } from "../../app/link-target";
+import { linkTargetOf, normalizeVideoLink } from "../../app/link-target";
 import type { OverlaySpec } from "../../app/launcher-overlays";
 import type { JobProjection } from "../../app/store/job-projection";
 import { applyJobEvent, projectJobSnapshot } from "../../app/store/job-projection";
@@ -2374,7 +2374,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   async function onVideoRun(): Promise<void> {
     if (sources === undefined) return;
-    const url = videoUrl.value.trim();
+    const url = normalizeVideoLink(videoUrl.value);
     if (videoPath === null && url === "") {
       showVideoError("粘贴视频链接，或选择一个本地视频文件。");
       return;
