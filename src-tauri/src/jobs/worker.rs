@@ -4136,7 +4136,7 @@ mod tests {
             job.stage = Stage::Translate;
             let run_missing = |host: &Arc<Host>, job: &mut Job| {
                 ModelRetries::new().run(host, job, |_, _| {
-                    Err(job_failure_from_stage(
+                    Err::<(), _>(job_failure_from_stage(
                         StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
                             .missing_component(label(catalog_id)),
                         Stage::Translate,
@@ -4179,7 +4179,7 @@ mod tests {
             job.stage = Stage::Translate;
             let failure = ModelRetries::new()
                 .run(host.host(), &mut job, |_, _| {
-                    Err(job_failure_from_stage(
+                    Err::<(), _>(job_failure_from_stage(
                         StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
                             .missing_component(label(catalog_id)),
                         Stage::Translate,
