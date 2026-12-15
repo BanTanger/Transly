@@ -1,0 +1,5 @@
+{"event": "command", "scenario": "job-recovery", "command": "cargo run -q -p transly-driver -- scenario job-recovery --provider-profile repo/verification/verify-transly/cli/job-recovery/provider-profile.json --python repo/engine/.venv/bin/python --faults all"}
+{"event": "model_call", "scenario": "job-recovery", "path": "/v1/messages", "protocol": "anthropic-messages", "segments": 2, "answered": 2}
+{"event": "model_call", "scenario": "job-recovery", "path": "/v1/messages", "protocol": "anthropic-messages", "segments": 2, "answered": 2}
+{"event": "driver_summary", "scenario": "job-recovery", "line": "job-recovery: ok segments=2 translations=2 jobs=3 release_conflicts=2 model_calls_since_reopen=0"}
+{"event": "result", "scenario": "job-recovery", "exit": 0, "verdict": "PASS", "head": "c863e8029027f845641056860e4cdbe0e8e3d1a5", "model_calls": 2, "evidence": "verification/verify-transly/cli/job-recovery", "raw_log": "driver/final-c863e80/job-recovery.log"}

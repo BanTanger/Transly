@@ -1,0 +1,101 @@
+{
+  "skill": "verify-transly",
+  "path": "cli",
+  "scenario": "final-proof (7 scenarios)",
+  "verdict": "PASS",
+  "exitCode": 0,
+  "at": "2026-12-15T05:25:35+00:00",
+  "head": "c863e8029027f845641056860e4cdbe0e8e3d1a5",
+  "tree": "bdb8b6d5d6ba82a935edbb0763ad4ea1d3feec17",
+  "worktree": {
+    "changedFiles": 0,
+    "untracked": 0,
+    "diffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "strayProcessesAfter": 0
+  },
+  "environment": {
+    "PYTHONPATH": "repo/engine",
+    "TRANSLY_TEST_PYTHON": "repo/engine/.venv/bin/python",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0"
+  },
+  "scenarios": [
+    {
+      "scenario": "text-roundtrip",
+      "verdict": "PASS",
+      "exit": 0,
+      "driver": "text-roundtrip: segments=4 translations=4 jobs=4 model_calls=4 outcomes={\"cancelled\": 1, \"completed\": 1, \"started\": 2}",
+      "model_calls": 4,
+      "evidence": "verification/verify-transly/cli/text-roundtrip",
+      "raw_log": "driver/final-c863e80/text-roundtrip.log"
+    },
+    {
+      "scenario": "job-recovery",
+      "verdict": "PASS",
+      "exit": 0,
+      "driver": "job-recovery: ok segments=2 translations=2 jobs=3 release_conflicts=2 model_calls_since_reopen=0",
+      "model_calls": 2,
+      "evidence": "verification/verify-transly/cli/job-recovery",
+      "raw_log": "driver/final-c863e80/job-recovery.log"
+    },
+    {
+      "scenario": "cloud-consent",
+      "verdict": "PASS",
+      "exit": 0,
+      "driver": "cloud-consent: ok (secret never observed in results, summaries or the data root)",
+      "model_calls": 0,
+      "evidence": "verification/verify-transly/cli/cloud-consent",
+      "raw_log": "driver/final-c863e80/cloud-consent.log"
+    },
+    {
+      "scenario": "model-import",
+      "verdict": "PASS",
+      "exit": 0,
+      "driver": "model-import: ok",
+      "model_calls": 0,
+      "evidence": "verification/verify-transly/cli/model-import",
+      "raw_log": "driver/final-c863e80/model-import.log"
+    },
+    {
+      "scenario": "video",
+      "verdict": "PASS",
+      "exit": 0,
+      "driver": "video: 7 fault cases routed through the probe",
+      "model_calls": 0,
+      "evidence": "verification/verify-transly/cli/video",
+      "raw_log": "driver/final-c863e80/video.log"
+    },
+    {
+      "scenario": "hardsub-merge",
+      "verdict": "PASS",
+      "exit": 0,
+      "driver": "hardsub-merge: dual-track merge through the frozen dispatcher",
+      "model_calls": 0,
+      "evidence": "verification/verify-transly/cli/hardsub-merge",
+      "raw_log": "driver/final-c863e80/hardsub-merge.log"
+    },
+    {
+      "scenario": "engine-lifecycle",
+      "verdict": "PASS",
+      "exit": 0,
+      "driver": "engine-lifecycle: release_gpu=accepted ping=ready generation=1",
+      "model_calls": 0,
+      "evidence": "verification/verify-transly/cli/engine-lifecycle",
+      "raw_log": "driver/final-c863e80/engine-lifecycle.log"
+    }
+  ],
+  "lines": [
+    "head=c863e8029027f845641056860e4cdbe0e8e3d1a5",
+    "scenarios=7 pass=7 fail=0",
+    "worktree=clean (0 changed, 0 untracked)",
+    "engine=real Python engine, model boundary=loopback mock only",
+    "text-roundtrip PASS exit=0 evidence=verification/verify-transly/cli/text-roundtrip | text-roundtrip: segments=4 translations=4 jobs=4 model_calls=4 outcomes={\"cancelled\": 1, \"completed\": 1, \"started\": 2}",
+    "job-recovery PASS exit=0 evidence=verification/verify-transly/cli/job-recovery | job-recovery: ok segments=2 translations=2 jobs=3 release_conflicts=2 model_calls_since_reopen=0",
+    "cloud-consent PASS exit=0 evidence=verification/verify-transly/cli/cloud-consent | cloud-consent: ok (secret never observed in results, summaries or the data root)",
+    "model-import PASS exit=0 evidence=verification/verify-transly/cli/model-import | model-import: ok",
+    "video PASS exit=0 evidence=verification/verify-transly/cli/video | video: 7 fault cases routed through the probe",
+    "hardsub-merge PASS exit=0 evidence=verification/verify-transly/cli/hardsub-merge | hardsub-merge: dual-track merge through the frozen dispatcher",
+    "engine-lifecycle PASS exit=0 evidence=verification/verify-transly/cli/engine-lifecycle | engine-lifecycle: release_gpu=accepted ping=ready generation=1"
+  ]
+}

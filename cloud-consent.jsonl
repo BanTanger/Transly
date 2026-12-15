@@ -1,0 +1,3 @@
+{"event": "command", "scenario": "cloud-consent", "command": "cargo run -q -p transly-driver -- scenario cloud-consent --provider 019ba100-0000-7000-8000-000000000099 --assert-secret-boundaries"}
+{"event": "driver_summary", "scenario": "cloud-consent", "line": "cloud-consent: ok (secret never observed in results, summaries or the data root)"}
+{"event": "result", "scenario": "cloud-consent", "exit": 0, "verdict": "PASS", "head": "c863e8029027f845641056860e4cdbe0e8e3d1a5", "model_calls": 0, "evidence": "verification/verify-transly/cli/cloud-consent", "raw_log": "driver/final-c863e80/cloud-consent.log"}

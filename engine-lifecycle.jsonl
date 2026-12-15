@@ -1,0 +1,4 @@
+{"event": "command", "scenario": "engine-lifecycle", "command": "cargo run -q -p transly-driver -- scenario engine-lifecycle --faults all"}
+{"event": "driver_summary", "scenario": "engine-lifecycle", "line": "engine-lifecycle: release_gpu=accepted ping=ready generation=1"}
+{"event": "driver_summary", "scenario": "engine-lifecycle", "line": "engine-lifecycle: ok (faults=all)"}
+{"event": "result", "scenario": "engine-lifecycle", "exit": 0, "verdict": "PASS", "head": "c863e8029027f845641056860e4cdbe0e8e3d1a5", "model_calls": 0, "evidence": "verification/verify-transly/cli/engine-lifecycle", "raw_log": "driver/final-c863e80/engine-lifecycle.log"}

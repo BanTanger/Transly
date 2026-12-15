@@ -1,0 +1,3 @@
+{"event": "command", "scenario": "model-import", "command": "cargo run -q -p transly-driver -- scenario model-import"}
+{"event": "driver_summary", "scenario": "model-import", "line": "model-import: ok"}
+{"event": "result", "scenario": "model-import", "exit": 0, "verdict": "PASS", "head": "c863e8029027f845641056860e4cdbe0e8e3d1a5", "model_calls": 0, "evidence": "verification/verify-transly/cli/model-import", "raw_log": "driver/final-c863e80/model-import.log"}

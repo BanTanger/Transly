@@ -1,0 +1,7 @@
+{"event": "command", "scenario": "text-roundtrip", "command": "cargo run -q -p transly-driver -- scenario text-roundtrip --provider-profile repo/verification/verify-transly/cli/text-roundtrip/provider-profile.json --python repo/engine/.venv/bin/python"}
+{"event": "model_call", "scenario": "text-roundtrip", "path": "/v1/messages", "protocol": "anthropic-messages", "segments": 4, "answered": 4}
+{"event": "model_call", "scenario": "text-roundtrip", "path": "/v1/messages", "protocol": "anthropic-messages", "segments": 3, "answered": 3}
+{"event": "model_call", "scenario": "text-roundtrip", "path": "/v1/messages", "protocol": "anthropic-messages", "segments": 2, "answered": 2}
+{"event": "model_call", "scenario": "text-roundtrip", "path": "/v1/messages", "protocol": "anthropic-messages", "segments": 2, "answered": 2}
+{"event": "driver_summary", "scenario": "text-roundtrip", "line": "text-roundtrip: segments=4 translations=4 jobs=4 model_calls=4 outcomes={\"cancelled\": 1, \"completed\": 1, \"started\": 2}"}
+{"event": "result", "scenario": "text-roundtrip", "exit": 0, "verdict": "PASS", "head": "c863e8029027f845641056860e4cdbe0e8e3d1a5", "model_calls": 4, "evidence": "verification/verify-transly/cli/text-roundtrip", "raw_log": "driver/final-c863e80/text-roundtrip.log"}
