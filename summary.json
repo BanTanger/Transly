@@ -1,0 +1,168 @@
+{
+  "head": "f7166b90ab065946af240e3f438e42c3a58334ab",
+  "scenario": "text-roundtrip, job-recovery, engine-lifecycle, video, cloud-consent, ocr",
+  "verdict": "PASS",
+  "exitCode": 0,
+  "branch": "fix/transly-remaining-w22qmkqx",
+  "clean_checkout": true,
+  "platform": "Darwin 25.3.0 arm64",
+  "method": "verify-transly headless CLI (cli.mjs wrapper or the documented driver command) against the real JobHost, store and Python engine; the loopback model server is the only external boundary",
+  "environment_exports": [
+    "PYTHONPATH=<repo>/engine",
+    "TRANSLY_TEST_PYTHON=<repo>/engine/.venv/bin/python",
+    "CARGO_PROFILE_DEV_DEBUG=0",
+    "CARGO_PROFILE_TEST_DEBUG=0",
+    "CARGO_INCREMENTAL=0"
+  ],
+  "scenario_inventory": {
+    "command": "cargo run --locked -q -p transly-driver -- list",
+    "exitCode": 0,
+    "scenarioCount": 28,
+    "note": "every scenario named in this proof appears in that inventory"
+  },
+  "overall_verdict": "PASS",
+  "scenarios": [
+    {
+      "scenario": "text-roundtrip",
+      "verdict": "PASS",
+      "exitCode": 0,
+      "jsonl": "text-roundtrip.jsonl",
+      "startedAt": "2026-12-15T12:34:04Z",
+      "endedAt": "2026-12-15T12:34:06Z",
+      "observation": "text-roundtrip: segments=4 translations=4 jobs=4 model_calls=4 outcomes={\"cancelled\": 1, \"completed\": 1, \"started\": 2}"
+    },
+    {
+      "scenario": "job-recovery",
+      "verdict": "PASS",
+      "exitCode": 0,
+      "jsonl": "job-recovery.jsonl",
+      "startedAt": "2026-12-15T12:34:06Z",
+      "endedAt": "2026-12-15T12:34:08Z",
+      "observation": "job-recovery: ok segments=2 translations=2 jobs=3 release_conflicts=2 model_calls_since_reopen=0"
+    },
+    {
+      "scenario": "engine-lifecycle",
+      "verdict": "PASS",
+      "exitCode": 0,
+      "jsonl": "engine-lifecycle.jsonl",
+      "startedAt": "2026-12-15T12:34:08Z",
+      "endedAt": "2026-12-15T12:34:13Z",
+      "observation": "engine-lifecycle: release_gpu=accepted ping=ready pid=<pid> generation=1"
+    },
+    {
+      "scenario": "video",
+      "verdict": "PASS",
+      "exitCode": 0,
+      "jsonl": "video.jsonl",
+      "startedAt": "2026-12-15T12:34:13Z",
+      "endedAt": "2026-12-15T12:34:15Z",
+      "observation": "video: 7 fault cases routed through the probe"
+    },
+    {
+      "scenario": "cloud-consent",
+      "verdict": "PASS",
+      "exitCode": 0,
+      "jsonl": "cloud-consent.jsonl",
+      "startedAt": "2026-12-15T12:34:15Z",
+      "endedAt": "2026-12-15T12:34:16Z",
+      "observation": "cloud-consent: ok (secret never observed in results, summaries or the data root)"
+    },
+    {
+      "scenario": "ocr",
+      "verdict": "PASS",
+      "exitCode": 0,
+      "jsonl": "ocr.jsonl",
+      "startedAt": "2026-12-15T12:34:16Z",
+      "endedAt": "2026-12-15T12:34:17Z",
+      "observation": "ocr: RTL order, normalized geometry and missing-model pause verified"
+    }
+  ],
+  "job_recovery_rerun": {
+    "verdict": "PASS",
+    "attempts": 20,
+    "passes": 20,
+    "failures": 0,
+    "sequentialPasses": 12,
+    "concurrentPasses": 8,
+    "failureLines": [],
+    "note": "20 probe executions plus the primary run: every execution of the acceptance command at this head passed",
+    "prior_finding_context": "at the previous head the same command was intermittent ('ended failed instead of cancelled' at 81ad422; 'cancelled Job persisted a Translation before the late result' at 978d8c9). The held-reply fixture in f7166b9 removes that ordering from the scenario, and it did not recur in 21 executions here; this is bounded evidence, not a sustained load test."
+  },
+  "store_state": {
+    "text_roundtrip": {
+      "jobs": [
+        {
+          "state": "succeeded",
+          "generation": 1,
+          "stage": "cleanup",
+          "cancelRequested": 0,
+          "terminalOutcome": "succeeded"
+        },
+        {
+          "state": "succeeded",
+          "generation": 1,
+          "stage": "cleanup",
+          "cancelRequested": 0,
+          "terminalOutcome": "succeeded"
+        },
+        {
+          "state": "succeeded",
+          "generation": 1,
+          "stage": "cleanup",
+          "cancelRequested": 0,
+          "terminalOutcome": "succeeded"
+        },
+        {
+          "state": "cancelled",
+          "generation": 1,
+          "stage": "cleanup",
+          "cancelRequested": 1,
+          "terminalOutcome": "cancelled"
+        }
+      ],
+      "documents": 3,
+      "segments": 9,
+      "translations": 10,
+      "supersededTranslationVersions": 4
+    },
+    "job_recovery": {
+      "jobs": [
+        {
+          "state": "succeeded",
+          "generation": 1,
+          "stage": "cleanup",
+          "cancelRequested": 0,
+          "terminalOutcome": "succeeded"
+        },
+        {
+          "state": "succeeded",
+          "generation": 2,
+          "stage": "cleanup",
+          "cancelRequested": 0,
+          "terminalOutcome": "succeeded"
+        },
+        {
+          "state": "cancelled",
+          "generation": 1,
+          "stage": "cleanup",
+          "cancelRequested": 1,
+          "terminalOutcome": "cancelled"
+        }
+      ],
+      "documents": 2,
+      "segments": 4,
+      "translations": 2
+    }
+  },
+  "limits": [
+    "headless CLI only: no window, no pixels, no accessibility tree, no Windows host",
+    "the external model API is the loopback stand-in, so provider behaviour is proven at the adapter boundary only",
+    "engine-lifecycle and video print aggregate lines; per-case outcomes are implied by the driver's fail-fast order",
+    "video runs against the local fixture server and the frozen dispatcher, not a public site or real ASR weights",
+    "OCR without --model-assets exercises routing, geometry, order and the classified missing-detector pause, not real recognition",
+    "cloud-consent is hermetic (in-memory secret store, temp data root); it does not exercise the OS keychain",
+    "no GUI journey, packaging audit or publication was performed"
+  ],
+  "sanitization": "local paths, home directories, loopback URLs, ports, engine pids, provider ids, job and segment UUIDs, provider tokens and database files removed; only counts, verdicts, classified codes and the driver's terminal-state lines retained",
+  "generated_at": "2026-12-15T12:37:00Z"
+}

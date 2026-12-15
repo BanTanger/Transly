@@ -1,0 +1,51 @@
+{
+  "skill": "verify-transly",
+  "runId": "transly-f7166b9-42696f0bb137",
+  "verdict": "PASS",
+  "sha": "f7166b90ab065946af240e3f438e42c3a58334ab",
+  "repo": "BanTanger/Transly",
+  "branch": "evidence/transly-f7166b9-42696f0bb137",
+  "at": "2026-12-15T12:41:36.444Z",
+  "localPath": "/tmp/transly-f7166b9-42696f0bb137",
+  "target": {
+    "type": "pr",
+    "number": 156
+  },
+  "files": [
+    {
+      "rel": "summary.json",
+      "size": 6220
+    },
+    {
+      "rel": "cloud-consent.jsonl",
+      "size": 985
+    },
+    {
+      "rel": "engine-lifecycle.jsonl",
+      "size": 1386
+    },
+    {
+      "rel": "issue-coverage.jsonl",
+      "size": 11607
+    },
+    {
+      "rel": "job-recovery.jsonl",
+      "size": 3462
+    },
+    {
+      "rel": "ocr.jsonl",
+      "size": 1315
+    },
+    {
+      "rel": "text-roundtrip.jsonl",
+      "size": 2695
+    },
+    {
+      "rel": "video.jsonl",
+      "size": 1121
+    }
+  ],
+  "skipped": [
+    "head.json"
+  ]
+}
