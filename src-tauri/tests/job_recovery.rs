@@ -1,8 +1,106 @@
+use std::path::PathBuf;
+use std::sync::{mpsc, Arc};
+use std::time::Duration;
+
 use serde_json::json;
-use transly_app::jobs::{JobHost, JobHostConfig};
-use transly_core::{ErrorCode, JobState, JobSummary};
+use transly_app::jobs::{JobHost, JobHostConfig, JobHostEvent, StageCall, StageDispatch, StageFailure};
+use transly_app::PipelineDispatcher;
+use transly_core::{
+    ErrorCode, JobState, JobSummary, Stage, TerminalOutcome, TranslateOutput, TranslateOutputSegment,
+    UnitOutput,
+};
 use transly_runtime::engine::EngineLaunch;
 use transly_store::Database;
+
+// Run with engine/.venv or TRANSLY_TEST_PYTHON set to the engine interpreter:
+// cargo test --locked -p transly-app --test job_recovery persisted_cancel_wins -- --nocapture
+#[test]
+fn persisted_cancel_wins_over_a_completed_translation() {
+    const TIMEOUT: Duration = Duration::from_secs(30);
+
+    struct HoldTranslation(mpsc::Sender<mpsc::Sender<()>>);
+
+    impl StageDispatch for HoldTranslation {
+        fn dispatch(&self, call: StageCall<'_>) -> Result<UnitOutput, StageFailure> {
+            if call.stage != Stage::Translate {
+                return PipelineDispatcher::builtin().dispatch(call);
+            }
+            let request = call.translation.expect("translation request").request;
+            let segments = request.segments.iter().map(|segment| TranslateOutputSegment {
+                segment_id: segment.segment_id.clone(),
+                text: "你好".to_owned(),
+            }).collect();
+            // The provider has succeeded, but the worker cannot commit its output yet.
+            let (release, resume) = mpsc::channel();
+            self.0.send(release).unwrap();
+            resume.recv_timeout(TIMEOUT).expect("release translation");
+            Ok(UnitOutput::Translate(TranslateOutput { segments }))
+        }
+    }
+
+    let engine = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("engine");
+    let python = std::env::var_os("TRANSLY_TEST_PYTHON").map(PathBuf::from).or_else(|| {
+        let venv = engine.join(".venv/bin/python");
+        venv.is_file().then_some(venv)
+    });
+    let Some(python) = python else {
+        eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
+        return;
+    };
+    let entry = engine.join("entry.py");
+    let launch = EngineLaunch::new(python)
+        .arg(&entry)
+        .cwd(&engine)
+        .env("PYTHONPATH", &engine)
+        .resource(&entry);
+    let root = tempfile::tempdir().unwrap();
+    let (ready, completed) = mpsc::channel();
+    let host = JobHost::open(
+        JobHostConfig::new(root.path(), launch)
+            .with_cloud_enabled(true)
+            .with_dispatcher(Arc::new(HoldTranslation(ready))),
+    ).unwrap();
+    let db = Database::open(root.path()).unwrap();
+    let created = host.invoke("create_text_job", json!({
+        "client_request_id": uuid::Uuid::now_v7().to_string(),
+        "text": "Hello.", "source_lang": "en", "options": { "target_lang": "zh-Hans" }
+    })).unwrap();
+    let job: JobSummary = serde_json::from_value(created).unwrap();
+    let release = completed.recv_timeout(TIMEOUT).expect("translation ready to commit");
+    let events = host.subscribe();
+    host.invoke("cancel_job", json!({ "job_id": job.id })).unwrap();
+    let cancelling = db.get_job_entity(&job.id).unwrap();
+    assert_eq!(cancelling.state, JobState::Cancelling);
+    assert_eq!(cancelling.stage, Stage::Translate);
+    assert_eq!(cancelling.generation, job.generation);
+    assert!(cancelling.cancel_requested);
+
+    release.send(()).unwrap();
+    let terminal = loop {
+        if let JobHostEvent::Job(event) = events.recv_timeout(TIMEOUT).expect("terminal job event") {
+            if event.job_id == job.id && event.state.is_terminal() {
+                break event;
+            }
+        }
+    };
+    host.shutdown();
+    let finished = db.get_job_entity(&job.id).unwrap();
+    assert_eq!(finished.state, JobState::Cancelled, "{:?}", finished.error);
+    assert_eq!(finished.terminal_outcome, Some(TerminalOutcome::Cancelled));
+    assert!(finished.cancel_requested);
+    assert!(finished.error.is_none());
+    assert_eq!(finished.generation, job.generation);
+    assert!(finished.event_seq > cancelling.event_seq);
+    assert_eq!(terminal.state, finished.state);
+    assert_eq!(terminal.event_seq, finished.event_seq);
+    let page = db.list_segments(job.document_id.as_ref().unwrap(), None, 10, None).unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert!(page.items[0].selected_translation.is_none());
+    let count: i64 = db.read(|conn| {
+        Ok(conn.query_row("SELECT COUNT(*) FROM translation WHERE job_id = ?1", [job.id.as_str()], |row| row.get(0))?)
+    }).unwrap();
+    assert_eq!(count, 0, "late translation was committed");
+}
 
 #[test]
 fn restarting_twice_interrupts_only_queued_jobs_that_lost_their_input() {

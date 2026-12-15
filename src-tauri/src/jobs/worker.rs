@@ -84,10 +84,7 @@ pub(crate) fn run(host: &Arc<Host>) {
         job.state = JobState::Running;
         job.event_seq = job.event_seq.saturating_add(1);
         job.updated_at = now();
-        if persist(host, &job).is_err() {
-            if job.pipeline == Pipeline::VideoLink {
-                release_video_source(host, &job.id);
-            }
+        if !persist_transition(host, &job) {
             continue;
         }
         let entry_stage = job.stage;
@@ -3335,7 +3332,10 @@ fn persist_translations(
     host.db
         .write(move |tx| {
             let current = tx.job(&job_id)?.ok_or(StoreError::NotFound("job"))?;
-            if current.generation != generation || current.cancel_requested {
+            if current.generation != generation
+                || current.cancel_requested
+                || current.state != JobState::Running
+            {
                 return Err(StoreError::RevisionConflict);
             }
             for (translation_id, text, source) in items {
@@ -3433,22 +3433,29 @@ pub(crate) fn interrupt(host: &Host, job: &mut Job, failure: JobFailure) {
     job.error = Some(job_error(&failure));
     job.updated_at = now();
     job.event_seq = job.event_seq.saturating_add(1);
-    let _ = persist(host, job);
-    host.forget_token(&job.id);
+    if persist_transition(host, job) {
+        host.forget_token(&job.id);
+    }
 }
 
 pub(crate) fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>) {
-    if job.pipeline == Pipeline::VideoLink {
-        if job.state != JobState::Running && video_source_stage(job.stage)
-            && job.error.as_ref().is_some_and(|error| error.details.model_download.is_some())
-        {
-            if let (Some(supervisor), Some(input)) = (&host.supervisor, host.video_ref(&job.id)) {
-                let mut observer = HostObserver::new(host, job);
-                let _ = run_video_stage(host, job, supervisor, &[input], &mut observer, Stage::Cleanup);
-            }
+    if job.pipeline == Pipeline::VideoLink
+        && job.state != JobState::Running
+        && video_source_stage(job.stage)
+        && job.error.as_ref().is_some_and(|error| error.details.model_download.is_some())
+    {
+        if let (Some(supervisor), Some(input)) = (&host.supervisor, host.video_ref(&job.id)) {
+            let mut observer = HostObserver::new(host, job);
+            let _ = run_video_stage(host, job, supervisor, &[input], &mut observer, Stage::Cleanup);
         }
-        release_video_source(host, &job.id);
     }
+    set_terminal(job, state, error.as_ref());
+    if persist_transition(host, job) {
+        cleanup_finished(host, job, error.as_ref());
+    }
+}
+
+fn set_terminal(job: &mut Job, state: JobState, error: Option<&JobFailure>) {
     let at = now();
     job.state = state;
     job.stage = Stage::Cleanup;
@@ -3464,12 +3471,17 @@ pub(crate) fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<
         JobState::Cancelled => Some(TerminalOutcome::Cancelled),
         _ => None,
     };
-    job.error = error.as_ref().map(job_error);
-    log_job_finished(&job, state, error.as_ref());
-    if let Some(failure) = error.as_ref() {
+    job.error = error.map(job_error);
+}
+
+fn cleanup_finished(host: &Host, job: &Job, error: Option<&JobFailure>) {
+    if job.pipeline == Pipeline::VideoLink {
+        release_video_source(host, &job.id);
+    }
+    log_job_finished(job, job.state, error);
+    if let Some(failure) = error {
         log_missing_component(&job.id, failure);
     }
-    let _ = persist(host, job);
     host.forget_token(&job.id);
     // An unsaved recording is deleted with its Job generation; an explicit
     // `retain_recording` already promoted the Asset to `persistent`, so it is
@@ -3599,6 +3611,31 @@ fn public_event(job: &Job) -> transly_core::JobEvent {
         error: job.error.clone(),
         updated_at: job.updated_at.clone(),
     }
+}
+
+/// A rejected start, interruption or finish must not strand a pending cancellation.
+fn persist_transition(host: &Host, job: &Job) -> bool {
+    match persist(host, job) {
+        Ok(()) => return true,
+        Err(error) if error.code == ErrorCode::RevisionConflict => {}
+        Err(_) => return false,
+    }
+    let id = job.id.clone();
+    let generation = job.generation;
+    let cancelled = host.db.write(move |tx| {
+        let mut current = tx.job(&id)?.ok_or(StoreError::NotFound("job"))?;
+        if current.generation != generation || current.state != JobState::Cancelling || !current.cancel_requested {
+            return Err(StoreError::RevisionConflict);
+        }
+        set_terminal(&mut current, JobState::Cancelled, None);
+        tx.update_job(&current, generation)?;
+        Ok(current)
+    });
+    if let Ok(current) = cancelled {
+        let _ = host.publish(JobHostEvent::Job(public_event(&current)));
+        cleanup_finished(host, &current, None);
+    }
+    false
 }
 
 fn persist(host: &Host, job: &Job) -> Result<(), JobFailure> {

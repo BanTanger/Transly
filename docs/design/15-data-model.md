@@ -583,6 +583,7 @@ succeeded|cancelled -> 无后继                       # 重新处理创建新 J
 5. ASR 按已提交音频边界续跑，并带 overlap_ms 重读。以源音频绝对毫秒和稳定 chunk locator 去重，重叠区只替换未提交尾部，不重复插句。
 6. 一个单元的 Translation、cue、Asset 元数据和 checkpoint 在同一个 SQLite 事务中提交。未提交的流式结果永不写入成功版本。输出先写同目录 `.part`、flush/fsync、rename，再提交记录；崩溃产生的未引用文件可识别并在重启清理。
 7. `cancel_job` 重复调用返回同一 Job。取消先阻止新单元，再取消 HTTP/sidecar 请求。已提交内容保留，未提交结果丢弃；无法中断的模型请求可等其返回但不得提交。取消不等于删除 Document。
+   同一代任务的取消请求一旦落库，工作线程不能用旧快照覆盖它，即使两次写入的 `event_seq` 相同。只有库中仍为 `cancelling` 且 `cancel_requested=1` 时，工作线程才按库中记录递增 `event_seq`，以 `cancelled` 收尾，不写入错误。旧代结果不能改写新一代或已结束的任务。没有取消请求时，源文版本冲突仍报 `REVISION_CONFLICT`。
 8. 导出只引用其快照中的 Translation ID。正式导出文件未原子提交前不能显示 succeeded。应用外目标目录由 Rust 文件授权句柄控制，绝不把任意路径交给 Python 或 WebView。
 
 GPU 租约由 #16 的 Rust supervisor 管理。Job 只进入 waiting_resource，不持久化 lease ID 或占用标志。阶段切换先释放旧租约，再申请新模型，不允许 ASR、OCR、翻译各自认为自己占有 GPU。
