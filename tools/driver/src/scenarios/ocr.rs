@@ -282,9 +282,9 @@ fn execute(config: &Config) -> Result<(), String> {
     let result = read_json(&workspace.join(format!("ocr-{job_id}.json")))?;
     assert_rtl_order(&result)?;
 
-    // --- missing manga model is a classified pause, never a fake success ----
+    // --- missing detector model is a classified pause, never a fake success ----
     // A fresh engine without the fixture seam and without model assets must
-    // classify the missing weight instead of returning an empty translation.
+    // classify the missing detector weight instead of returning an empty translation.
     let missing_supervisor = EngineSupervisor::start(
         engine_launch(
             config,
@@ -323,16 +323,16 @@ fn execute(config: &Config) -> Result<(), String> {
             message_key: "stage.dependency_missing",
             component: Some(component),
             ..
-        }) if component.as_str() == "manga-ocr-base" => {}
+        }) if component.as_str() == "comic-text-detector-onnx" => {}
         Err(StageFailure { component, code, message_key, .. }) => {
             return Err(format!(
-                "missing manga model must be a classified pause for manga-ocr-base, got {} ({}) with component {}",
+                "missing detector model must be a classified pause for comic-text-detector-onnx, got {} ({}) with component {}",
                 message_key,
                 code.as_str(),
                 component.as_ref().map(Label::as_str).unwrap_or("none")
             ))
         }
-        Ok(_) => return Err("missing manga model produced a successful result".to_owned()),
+        Ok(_) => return Err("missing detector model produced a successful result".to_owned()),
     }
 
     supervisor
