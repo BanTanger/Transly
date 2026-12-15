@@ -104,7 +104,8 @@ pub struct LocalRuntimeSpec {
     pub gpu_layers: i32,
     /// Random per-run key. Not a security boundary; the UDS/Job is.
     pub api_key: ProviderCredential,
-    /// Parent of the private per-run socket directory (Unix).
+    /// Preferred parent of the private per-run socket directory (Unix). Long
+    /// paths use a private directory under `/tmp` to fit macOS `sun_path`.
     pub socket_root: PathBuf,
     /// Server session nonce recorded in the containment identity.
     pub session_nonce: String,
@@ -177,7 +178,8 @@ pub struct LocalLlmRuntime {
     client: reqwest::blocking::Client,
     diagnostics: DiagnosticsHandle,
     readers: Vec<JoinHandle<()>>,
-    socket_dir: Option<PathBuf>,
+    #[cfg(unix)]
+    socket_dir: Option<SocketDir>,
     alias: String,
     model_path: PathBuf,
     ctx_size: u32,
@@ -325,7 +327,7 @@ impl LocalLlmRuntime {
             thinking: false,
             effort: EffortLevel::None,
         };
-        let rendered = prompt::build(request);
+        let rendered = prompt::build_local(request, &self.alias);
         let mut body = serde_json::Map::new();
         body.insert("model".into(), json!(self.alias));
         body.insert(
@@ -439,10 +441,8 @@ impl LocalLlmRuntime {
             client::health(&self.client, &client::base_url(&self.endpoint)),
             HealthState::Ready | HealthState::Loading
         );
-        if let Some(dir) = self.socket_dir.take() {
-            let _ = std::fs::remove_file(dir.join("llama.sock"));
-            let _ = std::fs::remove_dir_all(&dir);
-        }
+        #[cfg(unix)]
+        drop(self.socket_dir.take());
         for reader in self.readers.drain(..) {
             let _ = reader.join();
         }
@@ -576,25 +576,61 @@ struct GuardEvent {
 }
 
 #[cfg(unix)]
+struct SocketDir(PathBuf);
+
+#[cfg(unix)]
+impl SocketDir {
+    const FILE: &'static str = "llama.sock";
+
+    fn create(root: &Path) -> Result<Self, LlmError> {
+        use std::os::unix::fs::DirBuilderExt;
+
+        if !root.is_absolute() {
+            return Err(LlmError::Guard("socket path"));
+        }
+        let name = format!("transly-llm-{}", uuid::Uuid::now_v7().simple());
+        let path_bytes = root.as_os_str().len() + 1 + name.len() + 1 + Self::FILE.len();
+        let parent = if path_bytes > launch::MAX_SOCKET_PATH_BYTES {
+            // macOS TMPDIR can itself be too long for a Unix socket.
+            Path::new("/tmp")
+        } else {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(root)
+                .map_err(|_| LlmError::Local(LocalFailure::InvalidEndpoint))?;
+            root
+        };
+        let dir = parent.join(name);
+        // Never reuse an existing directory or unlink another run's socket.
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&dir)
+            .map_err(|_| LlmError::Local(LocalFailure::InvalidEndpoint))?;
+        Ok(Self(dir))
+    }
+
+    fn socket_path(&self) -> PathBuf {
+        self.0.join(Self::FILE)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for SocketDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[cfg(unix)]
 fn platform_spawn(spec: &LocalRuntimeSpec) -> Result<LocalLlmRuntime, LlmError> {
     use std::io::Write;
-    use std::os::unix::fs::DirBuilderExt;
 
     if !spec.supervisor_exe.is_absolute() || !spec.supervisor_exe.is_file() {
         return Err(LlmError::Local(LocalFailure::Spawn));
     }
     let nonce = session_nonce(&spec.session_nonce);
-    let dir = spec.socket_root.join(format!("transly-llm-{nonce}"));
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true).mode(0o700);
-    builder
-        .create(&dir)
-        .map_err(|_| LlmError::Local(LocalFailure::InvalidEndpoint))?;
-    let socket = dir.join("llama.sock");
-    if socket.exists() {
-        std::fs::remove_file(&socket)
-            .map_err(|_| LlmError::Local(LocalFailure::InvalidEndpoint))?;
-    }
+    let dir = SocketDir::create(&spec.socket_root)?;
     let launch = LlamaLaunch {
         executable: launch::validate_executable(&spec.executable)?,
         model_path: launch::validate_model(&spec.model_path)?,
@@ -604,15 +640,10 @@ fn platform_spawn(spec: &LocalRuntimeSpec) -> Result<LocalLlmRuntime, LlmError> 
         kv_type_v: spec.kv_type_v,
         gpu_layers: spec.gpu_layers,
         api_key: spec.api_key.secret().to_owned(),
-        endpoint: LocalEndpoint::UnixSocket(socket),
+        endpoint: LocalEndpoint::UnixSocket(dir.socket_path()),
     };
-    let descriptor = match launch.check().and_then(|()| launch.descriptor()) {
-        Ok(descriptor) => descriptor,
-        Err(error) => {
-            let _ = std::fs::remove_dir_all(&dir);
-            return Err(error);
-        }
-    };
+    launch.check()?;
+    let descriptor = launch.descriptor()?;
     let prepared = containment::prepare().map_err(|_| LlmError::Local(LocalFailure::Spawn))?;
     let mut command = Command::new(&spec.supervisor_exe);
     command.arg(crate::llm::guard::GUARD_FLAG);
@@ -630,24 +661,18 @@ fn platform_spawn(spec: &LocalRuntimeSpec) -> Result<LocalLlmRuntime, LlmError> 
         None => {
             let _ = child.kill();
             let _ = child.wait();
-            let _ = std::fs::remove_dir_all(&dir);
             return Err(LlmError::Local(LocalFailure::Spawn));
         }
     };
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let mut containment = match prepared.adopt(child, &session) {
-        Ok(containment) => containment,
-        Err(_) => {
-            let _ = std::fs::remove_dir_all(&dir);
-            return Err(LlmError::Local(LocalFailure::Spawn));
-        }
-    };
+    let mut containment = prepared
+        .adopt(child, &session)
+        .map_err(|_| LlmError::Local(LocalFailure::Spawn))?;
     let line = match serde_json::to_string(&descriptor) {
         Ok(line) => line,
         Err(_) => {
             containment.terminate(Duration::from_secs(2));
-            let _ = std::fs::remove_dir_all(&dir);
             return Err(LlmError::Runtime("descriptor encoding"));
         }
     };
@@ -656,7 +681,6 @@ fn platform_spawn(spec: &LocalRuntimeSpec) -> Result<LocalLlmRuntime, LlmError> 
         .is_err()
     {
         containment.terminate(Duration::from_secs(2));
-        let _ = std::fs::remove_dir_all(&dir);
         return Err(LlmError::Local(LocalFailure::Spawn));
     }
 
@@ -669,7 +693,6 @@ fn platform_spawn(spec: &LocalRuntimeSpec) -> Result<LocalLlmRuntime, LlmError> 
         Ok(reader) => reader,
         Err(error) => {
             containment.terminate(Duration::from_secs(2));
-            let _ = std::fs::remove_dir_all(&dir);
             return Err(error);
         }
     };
@@ -799,7 +822,6 @@ fn platform_spawn(spec: &LocalRuntimeSpec) -> Result<LocalLlmRuntime, LlmError> 
         client,
         diagnostics,
         readers,
-        socket_dir: None,
         alias: launch.alias,
         model_path: launch.model_path,
         ctx_size: launch.ctx_size,
@@ -857,6 +879,29 @@ fn parse_listening_port(line: &str) -> Option<u16> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn long_data_root_gets_private_bindable_sockets_and_independent_cleanup() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixListener;
+
+        let data = tempfile::tempdir().unwrap();
+        let root = data.path().join("Library/Application Support/com.transly.app/transly/llm-sockets");
+        let first = SocketDir::create(&root).unwrap();
+        let second = SocketDir::create(&root).unwrap();
+        let socket = first.socket_path();
+        let parent = socket.parent().unwrap();
+        assert!(socket.as_os_str().len() <= 100);
+        assert_eq!(parent.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+        let listener = UnixListener::bind(&socket).unwrap();
+        let other = UnixListener::bind(second.socket_path()).unwrap();
+        drop(listener);
+        drop(first);
+        assert!(!parent.exists());
+        assert!(second.socket_path().exists());
+        drop(other);
+    }
+
     #[test]
     fn session_nonce_is_filesystem_safe() {
         assert_eq!(session_nonce("../a-b_c-1234"), "abc1234");
@@ -884,6 +929,65 @@ mod tests {
             segments,
             glossary: Vec::new(),
         }
+    }
+
+    #[test]
+    fn local_qwen_keeps_each_source_under_its_own_id_without_sentence_neighbours() {
+        let mut request = request_with_ids(2);
+        request.segments[0].source_text = "Read the atlas.".into();
+        request.segments[1].source_text = "Check the context:\nPage 12.".into();
+        for (index, neighbour) in [(0, 1), (1, 0)] {
+            let other = &request.segments[neighbour];
+            let context = crate::llm::ContextSegment {
+                segment_id: other.segment_id.clone(),
+                source_text: other.source_text.clone(),
+                source_revision: other.source_revision,
+            };
+            request.segments[index].context.push(context);
+        }
+        request.glossary.push(crate::llm::GlossaryEntry {
+            source: "atlas".into(),
+            target: "地图集".into(),
+            match_mode: transly_core::MatchMode::Word,
+            case_sensitive: true,
+            note: "reference book".into(),
+        });
+
+        let alias = "qwen3-4b-q4_k_m";
+        let local = prompt::build_local(&request, alias);
+        let cloud = prompt::build(&request);
+        assert!(cloud.user.contains("context:\n- Read the atlas.\nsource:"));
+        assert_eq!(prompt::build_local(&request, "hunyuan-mt-7b-q4_k_m").user, cloud.user);
+        request.context_mode = transly_core::ContextMode::ComicPage;
+        assert_eq!(prompt::build_local(&request, alias).user, cloud.user);
+
+        request.context_mode = transly_core::ContextMode::SentenceWindow;
+        for segment in &mut request.segments {
+            segment.context.clear();
+        }
+        let plain = prompt::build(&request);
+        assert_eq!(local.system, plain.system);
+        assert_eq!(local.user, plain.user);
+        assert!(local.user.contains("atlas => 地图集 (word, case-sensitive) note: reference book"));
+        assert!(local.user.contains(&format!(
+            "=== {} ===\nsource:\nRead the atlas.\n=== {} ===\nsource:\nCheck the context:\nPage 12.\n",
+            request.segments[0].segment_id.as_str(),
+            request.segments[1].segment_id.as_str(),
+        )));
+    }
+
+    #[test]
+    fn hunyuan_placeholder_or_missing_second_id_cannot_be_committed() {
+        let request = request_with_ids(2);
+        let schema = translation_schema(&request).expect("translation schema");
+        let translations = &schema["properties"]["translations"];
+        assert_eq!(translations["minItems"], 2);
+        for (index, segment) in request.segments.iter().enumerate() {
+            assert_eq!(translations["prefixItems"][index]["properties"]["id"]["const"],
+                segment.segment_id.as_str());
+        }
+        let placeholder = r#"{"translations":[{"id":"seg-1","text":"译文"}]}"#;
+        assert!(json_out::parse(placeholder, &request, Origin::Local).is_err());
     }
 
     #[test]

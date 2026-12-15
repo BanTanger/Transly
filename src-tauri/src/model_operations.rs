@@ -49,7 +49,7 @@ use transly_core::{
 };
 use transly_runtime::catalog::{
     Arch, Backend, Catalog, CpuFeature, FileKind, HardwareSnapshot, LicenseDeclaration, Manifest,
-    ManifestError, OriginKind, Os, RuntimeKind,
+    ManifestError, Os, RuntimeKind,
 };
 use transly_runtime::model_install::check_license;
 use transly_runtime::model_install::error::ModelError;
@@ -298,27 +298,8 @@ impl ModelOperations {
     }
 }
 
-/// The staged `llama-server` under `runtime/llama/<backend>/`, if one is
-/// present. The installer no longer bundles it, so a user-downloaded runtime
-/// under the models root is found too; a development tree may stage one under
-/// the packaged resources. Whichever appears first in sorted backend order wins.
 fn staged_llama_server(resources: Option<&Path>, models_root: &Path) -> Option<LlamaBinary> {
-    let executable = if cfg!(windows) {
-        "llama-server.exe"
-    } else {
-        "llama-server"
-    };
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Some(resources) = resources {
-        roots.push(resources.join("runtime").join("llama"));
-    }
-    roots.push(models_root.join("runtime").join("llama"));
-    roots
-        .iter()
-        .flat_map(|root| std::fs::read_dir(root).into_iter().flatten().flatten())
-        .map(|entry| entry.path().join(executable))
-        .find(|candidate| candidate.is_file())
-        .map(LlamaBinary::new)
+    crate::local_runtime::resolve_server(models_root, resources, "auto").map(LlamaBinary::new)
 }
 
 /// Probe this host once for the admission gate. A package without a runtime
@@ -566,7 +547,7 @@ pub struct RuntimeView<'a> {
 impl RuntimeView<'_> {
     fn projection(&self, asset_id: Option<&Id>) -> Option<RuntimeProjection> {
         let asset_id = asset_id?;
-        if self.local_asset != Some(asset_id) {
+        if self.local_asset != Some(asset_id) && self.loaded_asset != Some(asset_id) {
             return None;
         }
         let state = if self.loaded_asset == Some(asset_id) {
@@ -594,11 +575,15 @@ pub fn models_list(
     runtime: RuntimeView<'_>,
 ) -> Result<ModelListResult, ModelError> {
     let root = operations.manager().models_root();
+    let bound: Vec<Id> = provider_profiles(database)?.into_iter()
+        .filter(|profile| profile.kind == ProviderKind::Local)
+        .filter_map(|profile| profile.model_ref)
+        .collect();
     let installed_models: Vec<InstalledModel> = operations
         .manager()
         .installed()
         .into_iter()
-        .filter(|model| model.complete)
+        .filter(|model| catalog_receipt_matches(operations, model))
         .collect();
     let mut asset_by_catalog: BTreeMap<String, Id> = BTreeMap::new();
     for model in &installed_models {
@@ -627,14 +612,12 @@ pub fn models_list(
     for manifest in operations.manager().catalog().manifests() {
         let installed_bytes = installed.get(&manifest.id).copied().unwrap_or(0);
         let asset_id = asset_by_catalog.get(&manifest.id).cloned();
+        let blocked = download_blocked(manifest);
         // A row whose runtime this build does not ship has no executable path,
         // so offering its weights would only install something that can never
         // run. An already installed copy stays visible so the user can remove
         // it and reclaim the space.
-        if download_blocked(manifest) == Some("runtime_missing")
-            && asset_id.is_none()
-            && installed_bytes == 0
-        {
+        if blocked == Some("runtime_missing") && asset_id.is_none() && installed_bytes == 0 {
             continue;
         }
         let install = operations_by_catalog
@@ -649,18 +632,17 @@ pub fn models_list(
             dependencies: manifest.dependencies.clone(),
             size_bytes: manifest.size_bytes,
             installed_bytes,
-            downloadable: is_downloadable(manifest),
+            downloadable: blocked.is_none(),
             license: project_license(manifest, database),
             install,
-            runtime: runtime.projection(asset_id.as_ref()),
-            download_url: if manifest.origin.kind == OriginKind::Local {
-                None
-            } else {
-                first_weights_source(manifest).ok().map(str::to_owned)
-            },
-            download_blocked: download_blocked(manifest),
-            loadable: manifest.role == transly_runtime::catalog::Role::Translate
-                && manifest.format == transly_runtime::catalog::Format::Gguf,
+            runtime: runtime.projection(asset_id.as_ref()).or_else(|| {
+                asset_id.as_ref().filter(|id| bound.contains(id)).map(|_| RuntimeProjection {
+                    state: "stopped".to_owned(), detail: None, error_code: None,
+                })
+            }),
+            download_url: first_weights_source(manifest).ok().map(str::to_owned),
+            download_blocked: blocked,
+            loadable: asset_id.is_some() && translation_manifest(manifest),
         });
     }
     Ok(ModelListResult {
@@ -671,6 +653,70 @@ pub fn models_list(
             runtime_download_url: runtime_download_url(),
         },
     })
+}
+
+fn translation_manifest(manifest: &Manifest) -> bool {
+    manifest.role == transly_runtime::catalog::Role::Translate
+        && manifest.runtime == RuntimeKind::LlamaCpp
+        && manifest.format == transly_runtime::catalog::Format::Gguf
+}
+
+fn catalog_receipt_matches(operations: &ModelOperations, model: &InstalledModel) -> bool {
+    let Some(manifest) = operations.manager().catalog().get(&model.catalog_id) else {
+        return false;
+    };
+    let receipt = &model.receipt;
+    model.complete
+        && manifest.aggregate_sha256 == receipt.aggregate_sha256
+        && manifest.files.len() == receipt.file_hashes.len()
+        && manifest.files.iter().all(|member| {
+            receipt.file_hashes.iter().any(|file| {
+                file.path == member.path
+                    && file.size_bytes == member.size_bytes
+                    && file.sha256 == member.sha256
+            })
+        })
+}
+
+pub(crate) fn verify_local_asset(
+    operations: &ModelOperations,
+    database: &Database,
+    asset: &Asset,
+) -> Result<(), ModelError> {
+    let mismatch = || ModelError::ChecksumMismatch { member: asset.id.to_string() };
+    let model = asset.metadata.model.as_ref().ok_or_else(mismatch)?;
+    let manifest = operations.manager().catalog().require(model.catalog_id.as_str())?;
+    if !translation_manifest(manifest) || !model.verified || asset.kind != AssetKind::Model
+        || asset.sha256.as_ref() != Some(&manifest.aggregate_sha256)
+    {
+        return Err(mismatch());
+    }
+    if manifest.license.requires_acceptance {
+        check_license(manifest, Some(&persisted_acceptance(database, manifest)?))?;
+    }
+    let uuid = parse_asset_id(asset.id.as_str())?;
+    let installed = operations.manager().installed().into_iter()
+        .find(|entry| entry.asset_id == uuid && entry.catalog_id == manifest.id)
+        .ok_or_else(mismatch)?;
+    if !catalog_receipt_matches(operations, &installed)
+        || installed.receipt.manifest_digest != model.manifest_hash
+        || model.files.len() != manifest.files.len()
+    {
+        return Err(mismatch());
+    }
+    let root = operations.manager().models_root();
+    let files = root.join(&installed.relative_path).join("files");
+    let managed = root.canonicalize().map_err(|_| mismatch())?;
+    for (expected, stored) in manifest.files.iter().zip(&model.files) {
+        let path = files.join(&expected.path);
+        if stored.path != expected.path || stored.sha256 != expected.sha256
+            || !path.canonicalize().is_ok_and(|path| path.starts_with(&managed))
+            || transly_runtime::model_install::sha256_file(&path)? != expected.sha256
+        {
+            return Err(ModelError::ChecksumMismatch { member: expected.path.clone() });
+        }
+    }
+    Ok(())
 }
 
 /// `models_load`: make one installed GGUF the selected local provider and start
@@ -685,12 +731,13 @@ pub fn models_load(
     host: &Host,
     args: AssetArgs,
 ) -> Result<ModelActivation, ApiError> {
+    let _transition = host.local_transition()?;
     let uuid = parse_asset_id(&args.asset_id).map_err(model_error_to_api)?;
     let installed = operations
         .manager()
         .installed()
         .into_iter()
-        .find(|model| model.asset_id == uuid && model.complete)
+        .find(|model| model.asset_id == uuid && catalog_receipt_matches(operations, model))
         .ok_or_else(|| {
             api_error(
                 ErrorCode::ModelUnavailable,
@@ -698,6 +745,15 @@ pub fn models_load(
                 false,
             )
         })?;
+    let manifest = operations.manager().catalog().require(&installed.catalog_id)
+        .map_err(|error| model_error_to_api(error.into()))?;
+    if !translation_manifest(manifest) {
+        return Err(api_error(ErrorCode::ModelUnavailable, "error.model_unavailable", false));
+    }
+    if manifest.license.requires_acceptance {
+        let record = persisted_acceptance(database, manifest).map_err(model_error_to_api)?;
+        check_license(manifest, Some(&record)).map_err(model_error_to_api)?;
+    }
     let asset_id = register_installed_asset(
         database,
         &operations.manager().models_root(),
@@ -712,14 +768,25 @@ pub fn models_load(
             false,
         )
     })?;
-    let (profile, changed) = resolve_local_profile(database, &asset).map_err(model_error_to_api)?;
-    host.load_local_runtime(&profile, &asset)
+    let (mut profile, changed) = resolve_local_profile(database, &asset).map_err(model_error_to_api)?;
+    if changed {
+        if let Some(runtime) = profile.runtime.as_mut() {
+            let server = crate::local_runtime::resolve_server(
+                &operations.manager().models_root(), operations.resources.as_deref(), "auto",
+            );
+            if server.as_deref().and_then(Path::parent).and_then(Path::file_name)
+                == Some(std::ffi::OsStr::new("cpu"))
+            {
+                runtime.ctx_size = 4096;
+                runtime.kv_type_k = KvCacheType::F16;
+                runtime.kv_type_v = KvCacheType::F16;
+                runtime.gpu_layers = 0;
+            }
+        }
+    }
+    host.load_local_runtime(&profile, &asset, true)
         .map_err(|error| JobFailure::from(error).to_api())?;
-    let already_selected = local_default_id(database)
-        .map_err(model_error_to_api)?
-        .as_ref()
-        == Some(&profile.id);
-    if changed || !already_selected {
+    if changed || local_default_id(database).map_err(model_error_to_api)?.as_ref() != Some(&profile.id) {
         if let Err(error) = persist_local_profile(database, &profile) {
             // Never leave a running process that the settings do not name.
             let _ = host.unload_local_runtime();
@@ -742,9 +809,12 @@ pub fn models_unload(
     host: &Host,
     args: AssetArgs,
 ) -> Result<ModelActivation, ApiError> {
+    let _transition = host.local_transition()?;
     let uuid = parse_asset_id(&args.asset_id).map_err(model_error_to_api)?;
-    host.unload_local_runtime()
-        .map_err(|error| JobFailure::from(error).to_api())?;
+    if host.local_loaded_asset().as_ref().is_some_and(|id| id.as_str() == args.asset_id) {
+        host.unload_local_runtime()
+            .map_err(|error| JobFailure::from(error).to_api())?;
+    }
     unbind_local_profile(database, &uuid).map_err(model_error_to_api)?;
     Ok(ModelActivation {
         asset_id: Some(args.asset_id),
@@ -818,19 +888,13 @@ fn persist_local_profile(database: &Database, profile: &ProviderProfile) -> Resu
     let now = crate::jobs::util::now();
     database
         .write(move |tx| {
-            // Re-loading an enabled profile must not delete and re-insert it:
-            // Job history points at this id. Only a disabled row needs the
-            // replace, and a missing one needs the insert.
-            match tx.provider_profile(&select.id)? {
-                Some(previous) if previous.enabled => {}
-                Some(_) => {
-                    tx.connection().execute(
-                        "DELETE FROM provider_profile WHERE id = ?1",
-                        [select.id.as_str()],
-                    )?;
-                    tx.insert_provider_profile(&select)?;
-                }
-                None => tx.insert_provider_profile(&select)?,
+            if tx.provider_profile(&select.id)?.is_some() {
+                tx.connection().execute(
+                    "UPDATE provider_profile SET enabled = 1, updated_at = ?2 WHERE id = ?1",
+                    [select.id.as_str(), now.as_str()],
+                )?;
+            } else {
+                tx.insert_provider_profile(&select)?;
             }
             let current = transly_store::fetch::settings(tx.connection())?;
             let (revision, value) = match current {
@@ -919,7 +983,7 @@ fn local_profile(asset: &Asset, id: Id, now: Time) -> Result<ProviderProfile, Mo
         capabilities: ProviderCapabilities {
             stream: true,
             json_object: true,
-            json_schema: false,
+            json_schema: true,
             thinking_toggle: true,
             effort_levels: Vec::new(),
             vision: false,
@@ -963,7 +1027,7 @@ fn local_profile(asset: &Asset, id: Id, now: Time) -> Result<ProviderProfile, Mo
             kv_type_v: KvCacheType::Q8_0,
             gpu_layers: -1,
             parallel: 1,
-            runtime_version: Label::try_from("bundled".to_owned())
+            runtime_version: Label::try_from("llama.cpp-b8360".to_owned())
                 .map_err(|_| ModelError::Worker("runtime version".to_owned()))?,
         }),
         created_at: now.clone(),
@@ -1014,19 +1078,6 @@ fn runtime_download_url() -> Option<&'static str> {
     }
 }
 
-/// Whether `models_download` can fetch this entry at all.
-///
-/// A `local` origin manifest names no member source by design (§3: controlled
-/// builds and offline packages), so a download click could only ever end in
-/// `SOURCE_NOT_FOUND`. The row must not offer that action at all.
-fn is_downloadable(manifest: &Manifest) -> bool {
-    !manifest.files.is_empty()
-        && manifest
-            .files
-            .iter()
-            .all(|file| !file.sources.is_empty())
-}
-
 #[derive(Serialize)]
 pub struct ModelEntryProjection {
     pub catalog_id: String,
@@ -1044,22 +1095,19 @@ pub struct ModelEntryProjection {
     pub runtime: Option<RuntimeProjection>,
     /// The first pinned weights URL; `null` when this build pins no source.
     pub download_url: Option<String>,
-    /// `offline_package`; `null` when a download can run.
+    /// `offline_package` or `runtime_missing`; `null` when a download can run.
     pub download_blocked: Option<&'static str>,
     /// A translate-role GGUF the local llama-server can load.
     pub loadable: bool,
 }
 
 /// Why this build cannot fetch an entry, or `None` when a download can run.
-/// A local built-in package has no remote source, and a manifest whose runtime
-/// this build does not ship would install weights nothing can execute. A
-/// restricted license still downloads after its own acceptance gate.
 fn download_blocked(manifest: &Manifest) -> Option<&'static str> {
-    if manifest.origin.kind == OriginKind::Local {
-        return Some("offline_package");
-    }
     if !PACKAGED_RUNTIMES.contains(&manifest.runtime) {
         return Some("runtime_missing");
+    }
+    if manifest.files.is_empty() || manifest.files.iter().any(|file| file.sources.is_empty()) {
+        return Some("offline_package");
     }
     None
 }
@@ -1609,9 +1657,6 @@ pub fn auto_install_blocked(
     if let Some(reason) = download_blocked(manifest) {
         return Some(reason);
     }
-    if !is_downloadable(manifest) {
-        return Some("not_downloadable");
-    }
     if manifest.license.requires_acceptance && persisted_acceptance(database, manifest).is_err() {
         return Some("license_required");
     }
@@ -2010,7 +2055,7 @@ mod tests {
         // the user places under the models root is the only one found.
         let dir = tempfile::tempdir().expect("temp root");
         let models_root = dir.path().join("models");
-        let backend = models_root.join("runtime").join("llama").join("metal");
+        let backend = models_root.join("runtime").join("llama").join("cpu");
         std::fs::create_dir_all(&backend).expect("runtime dir");
         let executable = if cfg!(windows) {
             "llama-server.exe"
@@ -2126,14 +2171,18 @@ mod tests {
         // The engine can execute this one, it has no license gate, and its
         // origin is remote: a Job may install it.
         assert_eq!(auto_install_blocked(&operations, &db, "silero-vad-onnx"), None);
-        // A local/offline package has no remote source.
+        assert_eq!(auto_install_blocked(&operations, &db, "lama-onnx"), None);
         assert_eq!(
-            auto_install_blocked(&operations, &db, "lama-onnx"),
-            Some("offline_package")
+            auto_install_blocked(&operations, &db, "manga-ocr-base"),
+            Some("runtime_missing")
         );
         // A gated entry without a persisted acceptance is never auto-accepted.
         assert_eq!(
             auto_install_blocked(&operations, &db, "comic-text-detector-onnx"),
+            Some("license_required")
+        );
+        assert_eq!(
+            auto_install_blocked(&operations, &db, "hunyuan-mt-7b-q4_k_m"),
             Some("license_required")
         );
         // A runtime this build does not ship would install unusable weights.
@@ -2197,8 +2246,11 @@ mod tests {
         assert_eq!(blocked("sensevoice-small-int8"), None);
         // llama.cpp is the bundled `llama-server` sidecar.
         assert_eq!(blocked("qwen3-4b-q4_k_m"), None);
-        // The local origin reason still wins over the runtime check.
-        assert_eq!(blocked("lama-onnx"), Some("offline_package"));
+        assert_eq!(blocked("lama-onnx"), None);
+        let catalog = Catalog::embedded().expect("catalog");
+        let mut incomplete = catalog.require("lama-onnx").expect("LaMA").clone();
+        incomplete.files[1].sources.clear();
+        assert_eq!(download_blocked(&incomplete), Some("offline_package"));
     }
 
     #[test]

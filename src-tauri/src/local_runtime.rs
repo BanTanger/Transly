@@ -1,12 +1,6 @@
 //! The product's `LocalRuntimeFactory`: turn the selected local profile and its
 //! verified model asset into a started `llama-server`.
 //!
-//! The paths are the ones `16-model-manager.md` §1 freezes. The executable is
-//! `resources/runtime/llama/<backend>/llama-server`; the weights live under the
-//! data root's `models/installed/<asset id>`; the guard is this same
-//! executable, which takes the `--supervise-llama` branch before Tauri starts.
-//! Nothing here downloads, converts or guesses: a missing piece is a typed
-//! `MissingExecutable` / `MissingModel` the Job reports.
 
 use std::path::{Path, PathBuf};
 
@@ -47,7 +41,10 @@ pub fn launch_spec(
         .model
         .as_ref()
         .ok_or(LlmError::Local(LocalFailure::MissingModel))?;
-    if metadata.format != ModelFormat::Gguf {
+    if !metadata.verified
+        || metadata.role != transly_core::ModelRole::Translate
+        || metadata.format != ModelFormat::Gguf
+    {
         // llama-server reads GGUF only. An ONNX or CT2 model belongs to another
         // stage and must not be offered as a translation runtime.
         return Err(LlmError::Local(LocalFailure::MissingModel));
@@ -64,8 +61,8 @@ pub fn launch_spec(
     let files_root = installed.join("files");
     let weights = weights_member(&metadata.files, &files_root)
         .ok_or(LlmError::Local(LocalFailure::MissingModel))?;
-    let backend = backend_directory(resources, runtime.backend.as_str())?;
-    let executable = backend.join(llama_executable());
+    let executable = resolve_server(models_root, Some(resources), runtime.backend.as_str())
+        .ok_or(LlmError::Local(LocalFailure::MissingExecutable))?;
     let alias = profile
         .models
         .translate
@@ -116,18 +113,11 @@ fn weights_member(files: &[transly_core::ModelFile], installed: &Path) -> Option
         .map(|path| (*path).to_owned())
 }
 
-/// The packaged runtime directory for the requested backend. `auto` picks the
-/// first backend this package actually ships for the host.
-fn backend_directory(resources: &Path, declared: &str) -> Result<PathBuf, LlmError> {
-    let root = resources.join("runtime").join("llama");
-    let executable = llama_executable();
-    if declared != "auto" {
-        let directory = root.join(declared);
-        if directory.join(executable).is_file() {
-            return Ok(directory);
-        }
-        return Err(LlmError::Local(LocalFailure::MissingExecutable));
-    }
+pub(crate) fn resolve_server(
+    models_root: &Path,
+    resources: Option<&Path>,
+    declared: &str,
+) -> Option<PathBuf> {
     let preferred: &[&str] = if cfg!(target_os = "macos") {
         &["metal", "cpu"]
     } else if cfg!(windows) {
@@ -135,11 +125,19 @@ fn backend_directory(resources: &Path, declared: &str) -> Result<PathBuf, LlmErr
     } else {
         &["cuda", "vulkan", "rocm", "metal", "cpu"]
     };
-    preferred
-        .iter()
-        .map(|backend| root.join(backend))
-        .find(|directory| directory.join(executable).is_file())
-        .ok_or(LlmError::Local(LocalFailure::MissingExecutable))
+    for root in std::iter::once(models_root).chain(resources) {
+        let directory = root.join("runtime").join("llama");
+        for &backend in preferred {
+            if declared != "auto" && backend != declared {
+                continue;
+            }
+            let executable = directory.join(backend).join(llama_executable());
+            if executable.is_file() {
+                return Some(executable);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -236,14 +234,14 @@ mod tests {
     const ASSET: &str = "01a259d4-bff4-7050-be4f-f3bf06ba8683";
 
     #[test]
-    fn resolves_the_packaged_runtime_and_the_installed_weights() {
+    fn resolves_the_user_installed_runtime_and_the_installed_weights() {
         let root = tempfile::tempdir().expect("root");
         let data_root = root.path().join("data");
         let resources = root.path().join("resources");
         let installed = data_root.join("models").join("installed").join(ASSET);
         std::fs::create_dir_all(installed.join("files")).expect("installed");
         std::fs::write(installed.join("files/model.gguf"), b"gguf").expect("weights");
-        let backend = resources.join("runtime").join("llama").join("metal");
+        let backend = data_root.join("models/runtime/llama/cpu");
         std::fs::create_dir_all(&backend).expect("backend");
         std::fs::write(backend.join(llama_executable()), b"binary").expect("binary");
 
@@ -267,7 +265,7 @@ mod tests {
         std::fs::create_dir_all(installed.join("files")).expect("installed");
         std::fs::write(installed.join("files/model-00002-of-00002.gguf"), b"2").expect("second");
         std::fs::write(installed.join("files/model-00001-of-00002.gguf"), b"1").expect("first");
-        let backend = resources.join("runtime").join("llama").join("metal");
+        let backend = resources.join("runtime").join("llama").join("cpu");
         std::fs::create_dir_all(&backend).expect("backend");
         std::fs::write(backend.join(llama_executable()), b"binary").expect("binary");
 
@@ -303,7 +301,7 @@ mod tests {
             LlmError::Local(LocalFailure::MissingExecutable)
         ));
 
-        let backend = resources.join("runtime").join("llama").join("metal");
+        let backend = resources.join("runtime").join("llama").join("cpu");
         std::fs::create_dir_all(&backend).expect("backend");
         std::fs::write(backend.join(llama_executable()), b"binary").expect("binary");
         std::fs::remove_file(installed.join("files/model.gguf")).expect("remove");

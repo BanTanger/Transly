@@ -153,22 +153,15 @@ fn every_published_manifest_matches_its_own_digests() {
         assert_eq!(license.sha256, manifest.license.text_sha256);
         assert!(manifest.entrypoint_file().is_some());
         for member in &manifest.files {
-            if manifest.origin.kind == OriginKind::Local {
-                assert!(
-                    member.sources.is_empty(),
-                    "{}:{} local members must not declare a source",
-                    manifest.id,
-                    member.path
-                );
-            } else {
+            if manifest.origin.kind != OriginKind::Local {
                 assert!(!member.sources.is_empty(), "{}:{} sources", manifest.id, member.path);
-                assert!(
-                    member.https_sources().all(|source| source.starts_with("https://")),
-                    "{}:{} non-HTTPS source",
-                    manifest.id,
-                    member.path
-                );
             }
+            assert!(
+                member.sources.iter().all(|source| source.starts_with("https://")),
+                "{}:{} non-HTTPS source",
+                manifest.id,
+                member.path
+            );
         }
     }
 }
@@ -318,6 +311,17 @@ fn floating_revisions_and_unpinned_sources_are_rejected() {
         reject(manifest),
         ManifestError::UnpinnedSource { .. }
     ));
+
+    for url in [
+        "https://github.com/BanTanger/Transly/releases/latest/download/model.onnx",
+        "https://github.com/BanTanger/Transly/releases/download/latest/model.onnx",
+        "https://github.com/BanTanger/Transly/releases/download/models-v1/",
+        "http://github.com/BanTanger/Transly/releases/download/models-v1/model.onnx",
+    ] {
+        let mut manifest = entry("lama-onnx");
+        manifest.files[0].sources = vec![url.into()];
+        assert!(matches!(reject(manifest), ManifestError::UnpinnedSource { .. }));
+    }
 }
 
 #[test]
@@ -609,14 +613,22 @@ fn local_offline_package_carries_the_aggregate_revision() {
 }
 
 #[test]
-fn lama_offline_package_admits_on_cpu() {
+fn hosted_lama_package_admits_on_cpu() {
     let catalog = catalog();
     let manifest = catalog
         .require("lama-onnx")
         .expect("the converted inpainting package is published");
     assert_eq!(manifest.origin.kind, OriginKind::Local);
     assert_eq!(manifest.entrypoint, "model.onnx");
-    assert!(manifest.files.iter().all(|member| member.sources.is_empty()));
+    for member in &manifest.files {
+        assert_eq!(
+            member.sources,
+            [format!(
+                "https://github.com/BanTanger/Transly/releases/download/models-v1/lama-onnx-{}",
+                member.path
+            )]
+        );
+    }
     let admission = admit(manifest, catalog, &cpu_snapshot(8 * GIB, 3 * GIB), None)
         .expect("LaMa admits on its CPU row");
     assert_eq!(admission.matched.backend, Backend::Cpu);

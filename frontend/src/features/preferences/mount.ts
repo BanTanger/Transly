@@ -460,6 +460,19 @@ export function mountPreferences(context: MountContext): Unmount {
     }
   }
 
+  function openTarget(): void {
+    const target = window.localStorage.getItem("transly.preferences.target");
+    if (target !== "providers" && target !== "models") return;
+    if (current === null) return;
+    window.localStorage.removeItem("transly.preferences.target");
+    active = target === "providers" ? "language" : "general";
+    render();
+    const slot = target === "providers" ? providerSlot : modelsSlot;
+    slot.scrollIntoView?.({ block: "start" });
+  }
+  window.addEventListener("storage", openTarget);
+  disposers.push(() => window.removeEventListener("storage", openTarget));
+
   render();
   void client
     .get()
@@ -468,6 +481,7 @@ export function mountPreferences(context: MountContext): Unmount {
       current = value;
       applyTheme(value.theme);
       render();
+      openTarget();
     })
     .catch(() => {
       if (disposed) return;

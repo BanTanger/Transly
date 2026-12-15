@@ -92,7 +92,7 @@ export interface ModelEntry {
 }
 
 export interface ModelCapabilities {
-  /** Runtime load/unload commands are delivered; false until T09 lands. */
+  /** A supported llama-server was found under the configured model root. */
   readonly runtime: boolean;
   /** Native GGUF picker is delivered. */
   readonly import: boolean;

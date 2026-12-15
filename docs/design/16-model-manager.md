@@ -158,7 +158,7 @@ Schema 之外的安装入口必须执行以下交叉校验，失败为 `MANIFEST
 1. `path` 是可打印 ASCII 相对路径，以 `/` 分隔。拒绝绝对路径、盘符、反斜杠、空段、`.`、`..`、NUL、非 ASCII 字符、Windows 保留名、符号链接、大小写折叠后重复路径。非 ASCII 路径在不同文件系统上的归一化与折叠规则不一致，构建器与运行时无法给出一致判定，因此直接拒绝；限定 ASCII 后，折叠重复即 ASCII 小写后重复。所有文件必须仍处于 staging 根内。
 2. `size_bytes = sum(files.size_bytes)`。`entrypoint` 和 `license.text_path` 必须引用已有成员。许可证摘要必须与成员一致。非分片文件的 index/count 都是 1。GGUF 分片的 index 必须完整覆盖 1..count，模型名、架构、量化与 GGUF split 元数据必须一致，不拼接分片为一个大文件。
 3. `aggregate_sha256 = SHA256(UTF8(按 path 字节序排序后，每文件拼接 path + NUL + 十进制 size_bytes + NUL + sha256 + LF))`。Asset.sha256 存此值，receipt 另存单文件原始 SHA-256；来源校验始终比较原始文件摘要，不能混用。
-4. 远程 catalog 必须固定不可变 revision，HF 使用完整 commit SHA，不接受 `main`、`latest`；镜像与原站使用同一 file SHA-256。远程成员的 `sources` 至少一个且仅 HTTPS；local 导入为空。local revision 为导入内容 aggregate_sha256。离线 manifest 不含用户原路径。
+4. 远程成员至少有一个固定的 HTTPS 来源。HF 使用完整 commit SHA，GitHub release 资产使用明确的 tag，不接受 `main`、`latest`。镜像与原站使用同一文件 SHA-256。`local` 记录受控构建或本地导入，revision 为内容的 aggregate_sha256。受控构建可托管，本地导入的 `sources` 为空。离线 manifest 不含用户原路径。
 5. `role=translate` 只接受 `llama.cpp + gguf`，模板必须为 bundled 或 embedded_verified，有非空 ID、摘要和 ctx 上限；摘要必须等于 `catalog/templates/<template_id>.jinja` 已审核模板字节的 SHA-256，bundled 表示随包发送这些字节，embedded_verified 表示模型内嵌的模板与已审核字节一致；Qwen 关闭 thinking。其他角色模板 mode=none、ID/hash=null、thinking=not_applicable、ctx=0。
 6. runtime、format、architecture、quant 组合必须出现在随包兼容表。无 Python `trust_remote_code`，不加载下载来的 `.py`，不接受手动 pickle checkpoint。catalog 中需转换的模型在受控构建中转换并固定摘要，用户机器不做转换。模型列表只投影本构建带运行时的条目；已安装但运行时缺失的条目保留，供用户删除并回收空间。
 7. `minimum_hardware` 至少有一个当前平台可满足条目；CPU 的 device_budget_bytes=0。物理最低值与当前可用预算都要满足。dependencies 是其他 manifest.id，构建时检查存在且无环，包含 VAD 等辅助权重；下载该条目时安装器为每个尚未完整安装的依赖先建一个独立 operation（intent 为 `dependency:<id>`，重复点击不重启已运行的依赖），全部 `Completed` 后才开始下载本条目，依赖失败则以 `DEPENDENCY_MISSING` 点名该依赖；运行时不会自行发起下载。
@@ -179,7 +179,7 @@ Schema 之外的安装入口必须执行以下交叉校验，失败为 `MANIFEST
 | `comic-text-detector-onnx` | detect；导出 ONNX、配置、许可，权重约 100–300MB | ONNX fp32 | 代码 GPL-3.0，权重许可按固定来源单独记录；private 自用保留许可，不对外分发此集成 | RAM 4GiB、可用 1GiB、CPU；GPU模式预算≥1GiB | none |
 | `lama-onnx` | inpaint；受控导出 ONNX、配置、许可 | ONNX fp32，真实大小从构建产物取 | LaMa Apache-2.0；不用许可未核清的漫画微调权重 | RAM 8GiB、可用 3GiB；CPU可用，GPU模式有效预算≥3GiB，输入按 tile 限制 | none |
 
-Whisper 的 CT2 与 ggml 文件不互转、不共用摘要。选定平台只下载该平台要用的 variant。中文、粤语优先 SenseVoice CPU，其余语种优先 turbo；字幕存在则不获取 ASR 租约。manga-ocr、comic-text-detector 是漫画流水线必需模型，缺任一即暂停，不用 VLM 假装具备定位能力。LaMa 只在取色不满足条件时申请。常规图片、PDF 的 RapidOCR 同样通过此 schema 登记，不能在 Python 包里首次推理时自动联网取权重。
+Whisper 的 CT2 与 ggml 文件不互转、不共用摘要。选定平台只下载该平台要用的 variant。中文、粤语优先 SenseVoice CPU，其余语种优先 turbo；字幕存在则不获取 ASR 租约。漫画使用 comic-text-detector 和 RapidOCR。当前安装包没有 transformers，`manga-ocr-base` 仅保留目录记录，不提供安装或列为可用能力。LaMA 只在取色不满足条件时申请，模型、配置和许可均来自 `models-v1` 发布包。Python 不自行联网取权重。
 
 Hunyuan-MT 需要显式接受许可才能下载、导入和启用：门禁判定基于许可文本摘要与用户声明，改写 manifest 的 `license` 字段不能绕过许可文本校验。Hunyuan 下载和离线导入都先展示完整许可、地域和用途限制。用户声明适用地域且同意后存 `{license_text_sha256, accepted_at, declaration}`，不采集地理位置。声明在受限地域则拒绝启用并推荐 Qwen3。许可文本变化使接受记录失效。手动导入不绕过此门禁；未知许可只可作为 `LicenseRef-UserProvided` 记录，由用户提供文本并声明有权自用，不冒充许可证审核结论。
 
@@ -204,7 +204,7 @@ receipt.json v1
   installed_at: RFC3339 UTC
 ```
 
-- 缺模型自动安装（Job 发起）：Job 阶段因缺目录模型失败时，按该精确目录 id 自动安装后重试，不换模型、不回退模型族；每次运行最多自动安装三次。绝不自动接受许可（门禁条目无持久接受仍失败）；不装 `origin.kind=local` 离线包，也不装本构建不带的运行时。下载仍只归 `ModelManager`，Job 层只发起并轮询。OOM 降级链语义不变，缺权重不转云端、不偷换模型。
+- 缺模型自动安装（Job 发起）：Job 阶段因缺目录模型失败时，按该精确目录 id 自动安装后重试，不换模型、不回退模型族；每次运行最多自动安装三次。绝不自动接受许可（门禁条目无持久接受仍失败）；任一成员缺下载源或本构建缺运行时则不安装。下载仍只归 `ModelManager`，Job 层只发起并轮询。OOM 降级链语义不变，缺权重不转云端、不偷换模型。
 - 模型分片是上游文件；HTTP 下载不再自造并行字节块。单文件一个顺序 Range 流，全应用最多两个文件并发，剩余文件排队。每个 operation 和目标 Asset 均持有独占写锁。
 - `.part` 与安装目录同卷。每收到 4MiB 或经过 1 秒，先同步数据再原子更新 resume.json。恢复时以实际长度重新对账并重算前缀哈希，不信任保存的哈希中间态。
 - 有强 ETag 才发 `Range: bytes=n-` 和 `If-Range`。206 必须验证 Content-Range 起点、总大小。200 表示忽略续传，清空该 partial 从头下载。416 先核对长度，长度等于目标则完整校验，否则从头。ETag 改变、manifest_digest 变化或无可用强校验器时，该文件从头重取。已通过 SHA-256 的其他分片不重下。
@@ -264,6 +264,8 @@ hardware snapshot
 | 无可用 GPU，或 GPU预算不足；RAM≥8GiB、可用≥5GiB | Qwen3-4B Q4_K_M，CPU `-ngl 0` | 4096，f16，FA off | 提示关闭其他应用释放内存；仍不足则失败 |
 
 默认不提升 Q5/Q8 权重，即使显存更多也维持 Q4_K_M 和16K；调参应另建 ProviderProfile。Vulkan 不支持 FA 或 q8 KV 时，先尝试同模型 f16 KV、ctx最多8192、FA off，重新 fit；不满足预算则走表中下一模型/量化，不开系统内存隐式回退。CPU 不强求 q8 KV。`-np 1 -b 512 -ub 256 --cache-ram 1024` 固定，ctx 是总 token 预算，prompt、上下文、glossary 与生成预留合计必须小于它。长文按句与既定 ±2 句上下文分段，不自动开32K。
+
+本地 Qwen3 在 `sentence_window` 模式下不把邻句写进提示词，避免模型把邻句的译文填到当前段。每个段落 ID 下只放该段原文，保留原有顺序和术语表。云端服务、其他本地模型和漫画整页模式仍使用原有上下文。
 
 ### 7. 运行时、GPU 租约与队列
 
@@ -331,9 +333,8 @@ models_import_inspect(paths: authorized_file_handles[]) -> inspection
 models_import_commit(inspection_id, confirmed_aggregate_sha256,
                      license_declaration|null) -> operation_id
 models_verify(model_asset_id) -> operation_id
-models_load(provider_profile_id) -> operation_id
-models_unload(model_asset_id) -> operation_id
-models_retry_runtime(model_asset_id) -> operation_id
+models_load(asset_id) -> {asset_id, profile_id, state: "ready"}
+models_unload(asset_id) -> {asset_id, profile_id: null, state: "stopped"}
 models_remove_plan(model_asset_id) -> {confirmation_token, bytes, references[]}
 models_remove(confirmation_token) -> operation_id
 models_cleanup_plan(scope: partials|quarantine|trash) -> {confirmation_token, files[], bytes}
@@ -375,6 +376,10 @@ load 必须通过 ProviderProfile，不能绕过有效参数快照。当前有�
 ### 10. UI 状态进入与退出
 
 模型管理放在现有720×520偏好浮层“模型与运行”区域，列表呈现内置条目、已安装体积、硬件推荐与导入按钮，不加市场页面或首页卡片墙。列表只投影本构建带运行时的条目；已安装但运行时缺失的条目保留，显示无法运行并提供移除。主页任务卡显示本次引擎来源（`本地模型` / `云端服务` 与配置名）和阶段进度，不展示模型技术参数或价格。视觉沿用 Transly token，不在本票新增样式。
+
+本地翻译使用单独安装的 llama.cpp。将 `llama-server` 与相邻库解压到模型根目录下的 `runtime/llama/metal/`（macOS）、`runtime/llama/vulkan/`（Windows）或 `runtime/llama/cpu/`。点“重新检测”，在已安装的翻译模型旁点“加载并设为默认”。启动前校验权重和许可。启动成功后才写入默认服务。手动再次加载可重试已熔断的模型。“卸载”释放进程并取消对应服务，不删除权重。
+
+开发验收使用已安装的 Qwen3-4B 和独立运行时。设置 `TRANSLY_TEST_PYTHON` 为能启动 engine 的 Python，运行 `cargo run -p transly-driver -- scenario local-model-job --models-root <模型目录>`。命令使用临时数据库，通过默认服务翻译两段英文，按序号核对原文和选中的译文。第一段须译出狐狸跳过狗，第二段须译出在周五前审查拉取请求。重复或对调译文均不通过。验收最后检查模型已停止、默认服务已清空。
 
 UI state 是安装/运行两个状态机的投影，不能用六个互相独立 boolean。优先级为阻断失败、活跃下载/校验、活跃运行、就绪、未下载。就绪的Asset修复校验时必须先停止runtime，不能一边验证一边改写运行文件。
 
@@ -423,7 +428,7 @@ UI state 是安装/运行两个状态机的投影，不能用六个互相独立 
 
 1. 视频有字幕时直接用字幕，不启动ASR。中文无字幕走SenseVoice CPU；其他语言走已安装turbo平台variant。 未安装 turbo 时，SenseVoice 覆盖的语言（zh/en/ja/ko/yue 与自动识别）回落到 SenseVoice；其他语言仍按缺模型暂停。
 2. GPU ASR与LLM互斥，在cue边界完成后释放ASR，再加载LLM翻译。未安装平台variant时 Job 按该目录 id 自动安装后重试，不偷换引擎或上云；手动下载入口仍提供。
-3. 漫画先完成comic-text-detector、manga-ocr、右到左排序；默认CPU，取得GPU时同样单租约。LaMa仅在取色不可用时按tile执行。
+3. 漫画先完成comic-text-detector、RapidOCR、右到左排序；默认CPU，取得GPU时同样单租约。LaMA仅在取色不可用时按tile执行。
 4. engine归还资源未确认时终止并wait，不先发LLM新租约。模型冷切换在偏好浮层显示原因，Job主进度不伪造百分比。
 
 ### 中断、损坏与恢复
@@ -463,7 +468,7 @@ UI state 是安装/运行两个状态机的投影，不能用六个互相独立 
 - [已定] 资源目录打包完整onedir与原生库，不把Python可执行文件单独丢进externalBin。依据 `research/14-packaging.md` §1、§2；签名与DR归桌面集成票。
 - [已定] Qwen许可Apache-2.0，Hunyuan有地域与用途限制；资源数字是研究估算而非此票测量。依据 `research/01-local-models.md` §三、§四、§五、§六。
 - [已定] SenseVoice CPU优先中文，turbo平台产物独立管理。依据 `research/06-asr-subtitles.md` §0.1、§1.1、§1.3、§1.4。本票不采用该分册的“本地失败云兜底”建议。
-- [已定] comic-text-detector与manga-ocr用于必需OCR，LaMa是取色失败兜底；GPL集成只用于private自用。依据 `research/03-ocr.md` §3.1、§3.2；`research/04-image-pipeline.md` §3.3、§6、§7。代码许可不自动等于权重许可。
+- [已定] comic-text-detector与RapidOCR用于必需OCR，LaMA是取色失败兜底；GPL集成只用于private自用。依据 `research/03-ocr.md` §3.1、§3.2；`research/04-image-pipeline.md` §3.3、§6、§7。代码许可不自动等于权重许可。
 - [推断] 精确最低RAM、预算阈值、900秒退出策略、队列64、30秒提级、两次重启与五次转换是实现策略，不是性能实测。依据 `research/13-runtime.md` §3.4、§4、§5、§7、§8 推导；只能通过版本化变更调整，不由运行时任意试探。
 - [推断] 手动导入采用受控模板与双阶段确认。Jev决策选择validated_manual，confidence=0.999；普通崩溃选择bounded，confidence=0.874。决策只用于这两个边界，不替代模型文件来源证据。
 - [待测] Windows CUDA/Vulkan/ROCm实际峰值、8B16K是否满足预算、Metal统一内存压力、非GGUF转换产物的最小加载与tile峰值，沿 `research/13-runtime.md` §10 执行。未通过的组合不进入发布兼容表；这不是待产品拍板，失败动作已有本地降级或明确阻断。

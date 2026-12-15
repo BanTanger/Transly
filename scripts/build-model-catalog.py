@@ -244,6 +244,14 @@ def is_pinned_url(source: str) -> bool:
         return len(parts) >= 5 and parts[2] in {"resolve", "raw"} and bool(HEX40.fullmatch(parts[3]))
     if url.hostname == "raw.githubusercontent.com":
         return len(parts) >= 4 and bool(HEX40.fullmatch(parts[2]))
+    if url.hostname == "github.com":
+        parts = url.path.removeprefix("/").split("/")
+        return (
+            len(parts) == 6
+            and all(parts)
+            and parts[2:4] == ["releases", "download"]
+            and parts[4].lower() not in FLOATING_REVISIONS
+        )
     return False
 
 
@@ -426,13 +434,11 @@ def validate_manifest(manifest: dict, evidence: dict, catalog_root: Path) -> Non
         sources = member.get("sources")
         require(isinstance(sources, list), f"{path}: sources must be an array")
         require(len(sources) == len(set(sources)), f"{path}: duplicate sources")
-        if kind == "local":
-            require(sources == [], f"{path}: local members have no remote sources")
-        else:
+        if kind != "local":
             require(sources, f"{path}: remote member needs at least one source")
-            for url in sources:
-                require(url.startswith("https://"), f"{path}: non-HTTPS source {url!r}")
-                require(is_pinned_url(url), f"{path}: unpinned source {url!r}")
+        for url in sources:
+            require(url.startswith("https://"), f"{path}: non-HTTPS source {url!r}")
+            require(is_pinned_url(url), f"{path}: unpinned source {url!r}")
         require(
             member["sha256"] == evidence["members"].get(path, {}).get("sha256"),
             f"{path}: digest does not match catalog evidence",

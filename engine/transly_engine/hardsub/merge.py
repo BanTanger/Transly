@@ -57,6 +57,7 @@ class MergeCue:
             end_ms=int(entry["end_ms"]),
             text=str(entry["text"]),
             source=str(entry.get("source", "hardsub")),
+            needs_review=bool(entry.get("needs_review", False)),
             confidence=float(entry.get("confidence", 1.0)),
             lines=tuple(lines) if isinstance(lines, list) else (),
         )
@@ -120,11 +121,11 @@ _CJK_RANGES = (
 
 
 def normalized_similarity(left: str, right: str) -> float:
-    """Character-bigram Jaccard and normalized edit distance, taking the max."""
+    """Take the higher of bigram Jaccard and edit similarity after case folding."""
 
-    a = normalize_text(left)
-    b = normalize_text(right)
-    if not a and not b:
+    a = normalize_text(left).casefold()
+    b = normalize_text(right).casefold()
+    if a == b:
         return 1.0
     if not a or not b:
         return 0.0
@@ -178,31 +179,46 @@ def estimate_offset(
     """Estimate the ASR-relative-to-OCR offset by bucket cross-correlation.
 
     A positive result means ASR is later than OCR; aligning ASR to the picture
-    therefore shifts ASR cues by ``-offset``.
+    therefore shifts ASR cues by ``-offset``. A peak alone can align unrelated
+    sparse tracks. Require a confident sentence match that overlaps at that shift.
     """
 
-    picture = _presence(ocr_cues, bucket_ms)
-    speech = _presence(asr_cues, bucket_ms)
+    picture = _bucket_cues(ocr_cues, bucket_ms)
+    speech = _bucket_cues(asr_cues, bucket_ms)
     if not picture or not speech:
         return 0
     best_shift = 0
     best_score = -1
     max_buckets = max_offset_ms // bucket_ms
     for shift in range(-max_buckets, max_buckets + 1):
-        score = len({bucket + shift for bucket in picture} & speech)
-        if score > best_score:
+        score = sum(bucket + shift in speech for bucket in picture)
+        if score > best_score or (score == best_score and abs(shift) < abs(best_shift)):
             best_score = score
             best_shift = shift
-    return best_shift * bucket_ms
+    if not best_shift:
+        return 0
+
+    offset = best_shift * bucket_ms
+    for bucket, captions in picture.items():
+        for spoken in speech.get(bucket + best_shift, ()):
+            for caption in captions:
+                if (
+                    caption.start_ms + offset < spoken.end_ms
+                    and spoken.start_ms < caption.end_ms + offset
+                    and normalize_text(caption.text)
+                    and normalized_similarity(caption.text, spoken.text) >= REVIEW_LOW
+                ):
+                    return offset
+    return 0
 
 
-def _presence(cues: Iterable[MergeCue], bucket_ms: int) -> set[int]:
-    buckets: set[int] = set()
+def _bucket_cues(cues: Iterable[MergeCue], bucket_ms: int) -> dict[int, list[MergeCue]]:
+    buckets: dict[int, list[MergeCue]] = {}
     for cue in cues:
         start = cue.start_ms // bucket_ms
         end = (cue.end_ms - 1) // bucket_ms
         for bucket in range(start, end + 1):
-            buckets.add(bucket)
+            buckets.setdefault(bucket, []).append(cue)
     return buckets
 
 
@@ -298,8 +314,8 @@ def _rule_merge(
     picture: list[MergeCue], speech: list[MergeCue], offset: int
 ) -> list[MergeCue]:
     aligned = [
-        replace(cue, start_ms=cue.start_ms - offset, end_ms=cue.end_ms - offset)
-        for cue in speech
+        replace(cue, start_ms=max(0, cue.start_ms - offset), end_ms=cue.end_ms - offset)
+        for cue in speech if cue.end_ms > offset
     ]
     consumed: set[int] = set()
     result: list[MergeCue] = []

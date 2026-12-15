@@ -13,6 +13,7 @@ from __future__ import annotations
 from .detect import DetectorOutput
 from .errors import (
     DependencyError,
+    DetectorInferenceError,
     DuplicateLocatorError,
     InvalidGeometryError,
     MissingModelError,
@@ -34,6 +35,7 @@ from .warnings import LOW_CONFIDENCE_THRESHOLD
 __all__ = [
     "DependencyError",
     "DetectedRegion",
+    "DetectorInferenceError",
     "DetectorOutput",
     "DuplicateLocatorError",
     "GeometryError",

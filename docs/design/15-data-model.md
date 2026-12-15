@@ -163,6 +163,8 @@ CREATE TABLE provider_profile (
 
 `protocol` 的 `google-web`（`https://clients5.google.com/translate_a/t`，GET）与 `microsoft-edge`（`https://edge.microsoft.com/translate/translatetext`，POST）是免密钥的机器翻译端点：`auth_style='none'`、`api_key_ref` 为 NULL，适配器不发送任何凭据。两者都是未公开的公共端点，随时可能变更或下线，因此不构成能力承诺；迁移 0005 种下这两个 profile，并在库还没有选定 provider 时把 `Google 翻译（免费）` 设为默认，已选定的保持不动。
 
+首次启动时，如果没有设置记录，也没有指定启动服务，应用按迁移 0005 的选择写入默认设置。云端翻译仍然关闭，启动时不探测网络。用户可在「设置 → 语言 → 云翻译服务」选择 Google 或 Microsoft，保存后开启云端，点击「测试连接」。测试只确认服务地址能否响应，不发送待译文本。切换服务后需重新发起翻译，失败的任务不会自动转发到其他服务。
+
 CREATE TABLE segment (
 	id TEXT PRIMARY KEY,
 	document_id TEXT NOT NULL REFERENCES document(id) ON DELETE CASCADE,
@@ -552,6 +554,8 @@ unit_key = SHA256(canonical_json({job_id,stage,stable_unit_locator,input_fingerp
 | video_link | probe_media → 文本轨 select_subtitle → download_subtitle → parse_subtitle；图形轨 extract_bitmap_subtitle → ocr_bitmap_subtitle；本地画面字幕 detect_region → sample_frames → ocr_hardsub；都无可用来源才 extract_audio → vad → transcribe。需要双路时 merge_cues。之后合流 segment → screen_keywords → translate →（可选 polish_translation）→ reflow_subtitles → export → cleanup |
 
 图片、漫画、PDF 不新增第七个功能入口。它们作为 capture 的文件输入或 web_link 的图片子任务执行。PDF 前置 ingest → render_pages，文本层提取直接 segment，扫描页 detect_text → ocr → segment；后接 screen_keywords → translate → repair_image → typeset → export → cleanup。文本层无需 repair_image 的页跳过该阶段。每个阶段是否执行由管线图决定，不用伪造进度为 100% 表示跳过。
+
+漫画文字检测将页面等比缩放、居中补边至 1024×1024。检测器读取 `seg` 掩码，先去除补边，再按有效区域的宽高将坐标归一化到原页。图片无法解码时返回 `IMG_UNSUPPORTED_FORMAT`。检测器推理失败或掩码无效时，`detect_text` 和 `ocr` 返回 `IMG_INFERENCE_FAILED`，对应 `LOCAL_INFERENCE_FAILED`，不可重试。
 
 `polish_translation` 是可选阶段，默认关闭，只在 `Job.options.polish=true` 时对已定稿 cue 执行。它只改一条 cue 的译文，条数、行数、时间码与来源标记不变；单条失败保留原译，可单条重试或还原。润色不参与 `merge_cues`，也不新建、合并或拆分 cue；跨 cue 重写是另一个用户确认的动作，不属于本阶段。
 

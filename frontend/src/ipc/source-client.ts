@@ -21,7 +21,7 @@ import { invokeCommand } from "./tauri-invoke";
 import { EnvelopeError, parseResult, unwrap } from "./envelope";
 import type { IpcTransport } from "./subscription";
 import type { RegisteredCommand } from "./command-routes.generated";
-import type { InputVideoRef, JobSummary, Lang } from "../generated/types";
+import type { BBox, InputVideoRef, JobSummary, Lang } from "../generated/types";
 
 /** File kinds the native picker knows about (`src-tauri/src/dialogs.rs`). */
 export type SourceKind = "subtitle" | "video" | "audio" | "image" | "pdf";
@@ -96,6 +96,7 @@ export interface SourceClient {
   createPdfJob(input: PdfJobInput): Promise<JobSummary>;
   createWebJob(input: WebJobInput): Promise<JobSummary>;
   createVideoJob(input: VideoJobInput): Promise<JobSummary>;
+  confirmHardsubRegion?(documentId: string, region: BBox): Promise<JobSummary>;
   startScreenCapture(kind: ScreenCaptureKind): Promise<SourceSnapshot>;
 }
 
@@ -192,6 +193,9 @@ export function createSourceClient(
         options: input.options,
       });
     },
+
+    confirmHardsubRegion: (documentId, region) =>
+      readJob(transport, "video_set_hardsub_region", { document_id: documentId, region }),
 
     async startScreenCapture(kind) {
       const snapshot = unwrap(

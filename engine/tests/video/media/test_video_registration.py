@@ -229,6 +229,12 @@ def test_dispatcher_no_subtitle_falls_back_to_audio_download(monkeypatch, tmp_pa
     job = "no-subtitle"
     dispatcher.dispatch(video_context("probe_media", url="https://fixture.test/no_subtitle", job_id=job))
     assert dispatcher.dispatch(video_context("select_subtitle", job_id=job)) == {}
+    for stage in ("download_subtitle", "parse_subtitle", "extract_bitmap_subtitle", "ocr_bitmap_subtitle"):
+        progress = []
+        context = video_context(stage, job_id=job)
+        context.report_progress = lambda completed, total: progress.append((completed, total))
+        assert dispatcher.dispatch(context) == {}
+        assert progress == [(0, 0)]
     # The audio fallback downloads audio instead of producing no audio.
     assert dispatcher.dispatch(video_context("download_audio", job_id=job)) == {}
 
@@ -325,7 +331,10 @@ def test_link_playback_reuses_the_picture_for_asr(monkeypatch, tmp_path):
 
     reset_rate_limit()
 
-    def downloader(download_url, work_dir, headers):
+    downloads = []
+
+    def downloader(download_url, work_dir, headers, filesize):
+        downloads.append((download_url, filesize))
         work_dir.mkdir(parents=True, exist_ok=True)
         target = work_dir / "remote_control.php"
         target.write_bytes(b"media")
@@ -347,6 +356,7 @@ def test_link_playback_reuses_the_picture_for_asr(monkeypatch, tmp_path):
 
     # One download, one mux; the ASR stage reads that picture instead of
     # fetching the same bytes as a separate audio track.
+    assert downloads == [(url, 4096)]
     assert job.video_path is not None and job.video_path.is_file()
     assert job.audio_path == job.video_path
     payload = json.loads((tmp_path / "probe_media-playback-reuse.json").read_text())

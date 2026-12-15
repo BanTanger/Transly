@@ -43,7 +43,7 @@ fn models_list_reaches_the_operations_and_is_registered() {
 }
 
 #[test]
-fn entries_without_a_member_source_are_not_downloadable() {
+fn the_model_list_offers_only_runnable_ocr_and_repair_models() {
     let (_root, ui) = host();
     let result = invoke_checked(&ui, "models_list", Some(json!({}))).expect("models_list");
     let items = result["items"].as_array().expect("projected items").clone();
@@ -54,11 +54,9 @@ fn entries_without_a_member_source_are_not_downloadable() {
             .cloned()
             .unwrap_or_else(|| panic!("{id} is in the bundled catalog"))
     };
-    // A `local` origin manifest is a controlled build distributed as an offline
-    // package; it names no member source, so a download could only 404.
-    for id in ["lama-onnx", "manga-ocr-base"] {
-        assert_eq!(row(id)["downloadable"], false, "{id} has no member source");
-    }
+    assert!(!items.iter().any(|item| item["catalog_id"] == "manga-ocr-base"));
+    assert_eq!(row("rapidocr-ppocrv5-onnx")["downloadable"], true);
+    assert_eq!(row("lama-onnx")["downloadable"], true);
     assert_eq!(row("qwen3-8b-q4_k_m")["downloadable"], true);
     ui.shutdown();
 }
@@ -93,11 +91,12 @@ fn rows_name_the_pinned_url_or_why_this_build_cannot_download() {
             .unwrap_or_else(|| panic!("catalog row {id}"))
     };
 
-    // An offline package pins no source, so there is no URL to show and the
-    // row says why instead of offering a download that cannot run.
-    let offline = row("lama-onnx");
-    assert_eq!(offline["download_url"], json!(null));
-    assert_eq!(offline["download_blocked"], "offline_package");
+    let lama = row("lama-onnx");
+    assert_eq!(lama["download_blocked"], json!(null));
+    assert_eq!(
+        lama["download_url"],
+        "https://github.com/BanTanger/Transly/releases/download/models-v1/lama-onnx-model.onnx"
+    );
 
     // Hunyuan carries a URL and can download once its license is accepted, so
     // no blocked reason is projected for it.
@@ -159,7 +158,7 @@ fn models_open_download_without_a_pinned_source_is_a_classified_error() {
     let error = invoke_checked(
         &ui,
         "models_open_download",
-        Some(json!({ "catalog_id": "lama-onnx" })),
+        Some(json!({ "catalog_id": "manga-ocr-base" })),
     )
     .expect_err("an offline package has no URL to open");
     assert_eq!(

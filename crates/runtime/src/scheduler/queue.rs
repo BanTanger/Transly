@@ -38,19 +38,29 @@ impl PendingEntry {
 }
 
 #[derive(Debug)]
-pub(crate) struct PendingQueue {
+pub struct PendingQueue {
     capacity: usize,
     next_sequence: u64,
     entries: Vec<PendingEntry>,
 }
 
 impl PendingQueue {
-    pub(crate) fn new(capacity: usize) -> Self {
+    pub fn new(capacity: usize) -> Self {
         Self {
             capacity,
             next_sequence: 0,
             entries: Vec::new(),
         }
+    }
+
+    pub fn pop_next(&mut self, now: Duration) -> Option<QueueRequest> {
+        let index = self.entries.iter().enumerate()
+            .min_by_key(|(_, entry)| entry.order_key(now, super::BATCH_PROMOTION))?.0;
+        Some(self.take(index).request)
+    }
+
+    pub fn cancel_pending(&mut self, id: &Id) -> bool {
+        self.remove(id).is_some()
     }
 
     pub(crate) fn capacity(&self) -> usize {
@@ -65,7 +75,7 @@ impl PendingQueue {
         self.entries.is_empty()
     }
 
-    pub(crate) fn contains(&self, request_id: &Id) -> bool {
+    pub fn contains(&self, request_id: &Id) -> bool {
         self.entries
             .iter()
             .any(|entry| entry.request.request_id == *request_id)
@@ -73,7 +83,7 @@ impl PendingQueue {
 
     /// Enqueue a request. Returns `false` when the queue is full; the caller
     /// then reports `QUEUE_FULL` without dropping anything.
-    pub(crate) fn push(&mut self, request: QueueRequest, now: Duration) -> bool {
+    pub fn push(&mut self, request: QueueRequest, now: Duration) -> bool {
         if self.entries.len() >= self.capacity {
             return false;
         }
@@ -164,5 +174,34 @@ impl PendingQueue {
             .iter()
             .map(|entry| entry.request.clone())
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(priority: Priority) -> QueueRequest {
+        let id = Id::try_from(uuid::Uuid::now_v7().to_string()).expect("id");
+        QueueRequest {
+            request_id: id.clone(), job_id: id.clone(), generation: 1,
+            priority, resource: Resource::Gpu, model_asset_id: id,
+        }
+    }
+
+    #[test]
+    fn serial_worker_honors_capacity_cancellation_and_batch_aging() {
+        let mut queue = PendingQueue::new(2);
+        let batch = request(Priority::Batch);
+        let interactive = request(Priority::Interactive);
+        let realtime = request(Priority::Realtime);
+        assert!(queue.push(batch.clone(), Duration::ZERO));
+        assert!(queue.push(interactive.clone(), Duration::from_secs(1)));
+        assert!(!queue.push(realtime.clone(), Duration::from_secs(2)));
+        assert_eq!(queue.pop_next(Duration::from_secs(3)), Some(interactive.clone()));
+        assert!(queue.push(realtime.clone(), Duration::from_secs(4)));
+        assert!(queue.cancel_pending(&realtime.request_id));
+        assert!(queue.push(interactive, Duration::from_secs(5)));
+        assert_eq!(queue.pop_next(Duration::from_secs(30)), Some(batch));
     }
 }

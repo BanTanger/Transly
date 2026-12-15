@@ -142,8 +142,8 @@ export function remedyFor(error: QuickSurfaceError | null): Remedy | null {
   if (key === "error.engine_unavailable") {
     return { label: "打开设置", message: "翻译引擎未就绪", settings: true };
   }
-  if (key === "error.provider_disabled") {
-    return { label: "打开设置", message: "未选择可用的翻译服务", settings: true };
+  if (error.code === "PROVIDER_DISABLED" || key === "error.cloud_credential_rejected") {
+    return { label: "打开设置", message: messageText(key, error.code), settings: true };
   }
   if (error.code === "DEPENDENCY_MISSING") {
     const component = error.component;

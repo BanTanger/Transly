@@ -45,6 +45,20 @@ function context(
 }
 
 describe("preferences surface", () => {
+  it("opens the requested repair section without changing consent", async () => {
+    const set = vi.fn(async (value: Settings) => value);
+    const ctx = context(async () => defaultSettings, set);
+    window.localStorage.setItem("transly.preferences.target", "providers");
+    const unmount = mountPreferences(ctx);
+    await vi.waitFor(() => expect(ctx.root.querySelector('[data-testid="cloud-toggle"]')).not.toBeNull());
+    expect(ctx.root.querySelector(".prefs-title")?.textContent).toBe("语言");
+    window.localStorage.setItem("transly.preferences.target", "models");
+    window.dispatchEvent(new Event("storage"));
+    expect(ctx.root.querySelector(".prefs-title")?.textContent).toBe("通用");
+    expect(set).not.toHaveBeenCalled();
+    unmount();
+  });
+
   it("renders five categories and six theme swatches, then unmounts cleanly", async () => {
     const ctx = context(
       async () => defaultSettings,

@@ -36,6 +36,8 @@ use crate::jobs::util::{
     canonical_digest, label, new_id, now, sha256, sha256_str,
 };
 
+mod remote_image;
+
 /// Largest accepted text capture input. Matches the frozen `SegmentUnit` bound
 /// so a create never queues a block the segment stage must reject.
 pub(crate) const MAX_TEXT_BYTES: usize = transly_core::MAX_SEGMENT_SOURCE_BYTES;
@@ -129,7 +131,7 @@ pub(crate) fn resolve_options(
         .ok_or_else(|| {
             JobFailure::new(
                 ErrorCode::ProviderDisabled,
-                "error.provider_disabled",
+                "error.provider_unselected",
                 false,
             )
         })?;
@@ -152,14 +154,21 @@ pub(crate) fn resolve_options(
         cloud_enabled: host.cloud_enabled_effective(),
         selected_profile_id: profile.id.clone(),
     };
+    if profile.kind == ProviderKind::Cloud && !gate.cloud_enabled {
+        return Err(JobFailure::new(
+            ErrorCode::ProviderDisabled,
+            "provider.cloud_disabled",
+            false,
+        ));
+    }
     ensure_route(&profile, &gate).map_err(JobFailure::from)?;
     if profile.kind == ProviderKind::Cloud
-        && profile.protocol.requires_credential()
+        && profile.protocol.requires_credential_for(profile.auth_style)
         && host.resolve_credential(&profile).is_none()
     {
         return Err(JobFailure::new(
             ErrorCode::ProviderDisabled,
-            "error.provider_disabled",
+            "error.provider_missing_secret",
             false,
         ));
     }
@@ -1084,13 +1093,25 @@ pub(crate) fn create_image_job(
     host: &Host,
     args: CreateImageJobArgs,
 ) -> Result<JobSummary, JobFailure> {
+    create_image_job_with_download(host, args, remote_image::download)
+}
+
+fn create_image_job_with_download(
+    host: &Host,
+    args: CreateImageJobArgs,
+    download: impl FnOnce(&str) -> Result<Vec<u8>, JobFailure>,
+) -> Result<JobSummary, JobFailure> {
     let raw_path = args.image_path.trim();
     if raw_path.is_empty() {
         return Err(JobFailure::invalid("image_path"));
     }
     // A pasted image URL downloads here so the OCR pipeline always reads a
     // store-owned local page; a local pick keeps the existing file path.
-    let (extension, bytes) = load_image_bytes(raw_path)?;
+    let (extension, bytes) = if is_http_url(raw_path) {
+        decode_remote_image(download(raw_path)?)?
+    } else {
+        load_local_image_bytes(raw_path)?
+    };
     let resolved = resolve_options(host, &args.options, &args.source_lang, args.target_lang.as_ref())?;
     let target_lang = resolved.options.target_lang.clone();
     let input_fingerprint =
@@ -1332,37 +1353,7 @@ fn load_local_image_bytes(raw_path: &str) -> Result<(String, Vec<u8>), JobFailur
     Ok((extension.to_owned(), bytes))
 }
 
-fn load_remote_image_bytes(raw_url: &str) -> Result<(String, Vec<u8>), JobFailure> {
-    if !is_http_url(raw_url) {
-        return Err(JobFailure::invalid("image_path"));
-    }
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .build()
-        .map_err(|_| {
-            JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", true)
-        })?;
-    let response = client.get(raw_url).send().map_err(|_| {
-        JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", true)
-    })?;
-    if !response.status().is_success() {
-        return Err(JobFailure::new(
-            ErrorCode::SourceUnavailable,
-            "error.source_unavailable",
-            true,
-        ));
-    }
-    let content_length = response.content_length();
-    if content_length.is_some_and(|size| size > MAX_IMAGE_BYTES) {
-        return Err(JobFailure::invalid("image.size"));
-    }
-    let bytes = response.bytes().map_err(|_| {
-        JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", true)
-    })?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        return Err(JobFailure::invalid("image.size"));
-    }
+fn decode_remote_image(bytes: Vec<u8>) -> Result<(String, Vec<u8>), JobFailure> {
     let extension =
         sniff_image_extension(&bytes).ok_or_else(|| JobFailure::invalid("image.format"))?;
     if matches!(extension, "heic" | "heif") {
@@ -1379,15 +1370,7 @@ fn load_remote_image_bytes(raw_url: &str) -> Result<(String, Vec<u8>), JobFailur
         let _ = std::fs::remove_file(&temp);
         return Ok(("png".to_owned(), converted?));
     }
-    Ok((extension.to_owned(), bytes.to_vec()))
-}
-
-fn load_image_bytes(raw_path: &str) -> Result<(String, Vec<u8>), JobFailure> {
-    if is_http_url(raw_path) {
-        load_remote_image_bytes(raw_path)
-    } else {
-        load_local_image_bytes(raw_path)
-    }
+    Ok((extension.to_owned(), bytes))
 }
 
 /// Document title for an image Job. A local pick keeps its file stem, as
@@ -1526,6 +1509,7 @@ pub(crate) fn create_job(host: &Host, args: CreateJobArgs) -> Result<JobSummary,
             args.source_lang,
             args.options,
             video.clone(),
+            None,
         ),
         (Pipeline::Capture, _) => create_capture_job(host, args),
         _ => Err(JobFailure::invalid("pipeline.unsupported")),
@@ -1587,6 +1571,7 @@ pub(crate) fn create_video_job(
     source_lang: Option<Lang>,
     options_args: OptionsArgs,
     video: InputVideoRef,
+    region: Option<transly_core::BBox>,
 ) -> Result<JobSummary, JobFailure> {
     // The backend re-validates the IPC input before any Job row exists: the URL
     // bound, newline and userinfo rules are enforced here, never after the Job
@@ -1673,6 +1658,9 @@ pub(crate) fn create_video_job(
         updated_at: created_at.clone(),
     };
 
+    if let Some(region) = region {
+        write_video_region(host, &job.id, &region)?;
+    }
     let client_request_id_for_tx = client_request_id.clone();
     let job_for_tx = job.clone();
     let document_for_tx = document.clone();
@@ -1693,6 +1681,19 @@ pub(crate) fn create_video_job(
     host.store_video_ref(&job.id, InputRef::Video(video));
     host.enqueue(job.id.clone());
     host.db.get_job(&job.id).map_err(JobFailure::from)
+}
+
+pub(crate) fn write_video_region(
+    host: &Host,
+    job_id: &Id,
+    region: &transly_core::BBox,
+) -> Result<(), JobFailure> {
+    let workspace = host.workspace.as_ref().ok_or_else(|| {
+        JobFailure::new(ErrorCode::InternalError, "error.workspace_unavailable", false)
+    })?;
+    let bytes = serde_json::to_vec(region).map_err(|_| JobFailure::invalid("video.region_invalid"))?;
+    std::fs::write(workspace.join(format!("region-{job_id}.json")), bytes)
+        .map_err(|_| JobFailure::new(ErrorCode::StorageError, "video.region_write_failed", false))
 }
 
 fn video_origin(video: &InputVideoRef) -> String {
@@ -2281,6 +2282,60 @@ mod tests {
         assert_eq!(video_title(&video), "BV1Wb1czGEh2");
     }
 
+    #[test]
+    fn fresh_text_job_requires_consent_then_pins_the_seeded_service() {
+        let root = tempfile::tempdir().expect("data root");
+        let host = crate::jobs::JobHost::open_hermetic(
+            crate::jobs::JobHostConfig::new(root.path().to_owned(), EngineLaunch::new("python3"))
+                .without_worker(),
+        )
+        .expect("host");
+        let host = host.host();
+        let request = || CreateTextJobArgs {
+            client_request_id: new_id(),
+            text: "hello".to_owned(),
+            source_lang: Lang::try_from("en".to_owned()).expect("language"),
+            options: OptionsArgs::default(),
+        };
+        let failure = create_text_job(host.as_ref(), request()).expect_err("no consent");
+        assert_eq!(failure.message_key, "provider.cloud_disabled");
+        let mut saved = host.db.get_settings().unwrap().expect("initial settings");
+        assert!(!saved.value.cloud_enabled);
+        saved.value.cloud_enabled = true;
+        host.db.write_settings(
+            saved.revision + 1,
+            saved.default_provider_profile_id,
+            saved.value,
+            now(),
+        ).expect("consent");
+        let summary = create_text_job(host.as_ref(), request()).expect("queued");
+        let job = host.db.get_job_entity(&summary.id).unwrap();
+        assert_eq!(
+            job.provider_profile_id.as_ref().map(Id::as_str),
+            Some("019ba100-0000-7000-8000-00000000b001")
+        );
+    }
+
+    #[test]
+    fn host_open_preserves_explicit_free_provider_and_consent() {
+        let root = tempfile::tempdir().expect("data root");
+        let microsoft = Id::try_from("019ba100-0000-7000-8000-00000000b002".to_owned()).unwrap();
+        let settings = transly_core::Settings {
+            cloud_enabled: true,
+            ..Default::default()
+        };
+        transly_store::Database::open(root.path()).unwrap()
+            .write_settings(1, Some(microsoft.clone()), settings.clone(), now()).unwrap();
+        let host = crate::jobs::JobHost::open_hermetic(
+            crate::jobs::JobHostConfig::new(root.path().to_owned(), EngineLaunch::new("python3"))
+                .without_worker(),
+        ).expect("host");
+        let saved = host.host().db.get_settings().unwrap().unwrap();
+        assert_eq!(saved.revision, 1);
+        assert_eq!(saved.default_provider_profile_id, Some(microsoft));
+        assert_eq!(saved.value, settings);
+    }
+
     /// A video Job pays for download and ASR before its translate tail runs.
     /// Without a pinned profile the tail dies with `error.provider_disabled`
     /// after that work, which is exactly what a desktop Job hit when its Job
@@ -2312,7 +2367,7 @@ mod tests {
         settings.cloud_enabled = true;
         host.host()
             .db
-            .write_settings(1, Some(profile.id.clone()), settings, now())
+            .write_settings(2, Some(profile.id.clone()), settings, now())
             .expect("settings");
 
         let video: InputVideoRef = serde_json::from_value(serde_json::json!({
@@ -2329,6 +2384,7 @@ mod tests {
             None,
             OptionsArgs::default(),
             video,
+            None,
         )
         .expect("video job");
 
@@ -2685,51 +2741,31 @@ mod tests {
 
     #[test]
     fn create_image_job_downloads_a_direct_image_url() {
-        use std::io::{Read, Write};
-        use std::net::TcpListener;
-        use std::thread;
-
-        let body = b"\x89PNG\r\n\x1a\nremote-mock";
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().expect("accept");
-            let mut buf = [0u8; 1024];
-            let _ = stream.read(&mut buf);
-            let header = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            stream.write_all(header.as_bytes()).expect("write header");
-            stream.write_all(body).expect("write body");
-        });
-
         let workspace = tempfile::tempdir().expect("workspace");
         let host = hermetic_job_host(workspace.path());
-        let url = format!("http://{addr}/shots/page.png");
-        let value = host
-            .invoke(
-                "create_image_job",
-                serde_json::json!({
-                    "client_request_id": Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap().as_str(),
-                    "image_path": url,
-                    "source_lang": "ja",
-                    "target_lang": "zh-Hans",
-                    "options": {},
-                }),
-            )
-            .expect("create_image_job from url");
-        let summary: JobSummary = serde_json::from_value(value).expect("JobSummary");
+        let url = "https://images.test/shots/page.png?width=100#top";
+        let args = CreateImageJobArgs {
+            client_request_id: Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap(),
+            image_path: url.to_owned(),
+            source_lang: Lang::try_from("ja".to_owned()).unwrap(),
+            target_lang: Some(Lang::try_from("zh-Hans".to_owned()).unwrap()),
+            options: Default::default(),
+        };
+        let summary = create_image_job_with_download(host.host(), args, |src| {
+            assert_eq!(src, url);
+            Ok(b"\x89PNG\r\n\x1a\nremote-mock".to_vec())
+        })
+        .expect("create_image_job from url");
         let document = host
             .host()
             .db
             .get_document_entity(&summary.document_id.expect("document_id"))
             .expect("document");
         assert_eq!(document.kind, DocumentKind::Image);
+        assert_eq!(document.title.as_str(), "page");
         let job = host.host().db.get_job_entity(&summary.id).expect("job");
         assert_eq!(job.stage, Stage::DetectText);
         host.shutdown();
-        server.join().expect("server");
     }
 
 

@@ -11,9 +11,10 @@ import { createHistoryClient } from "../../src/ipc/history-client";
 import { createIpc } from "../../src/ipc/adapter";
 import { createSourceClient } from "../../src/ipc/source-client";
 import type { UpdateClient } from "../../src/ipc/update-client";
+import * as updateEvents from "../../src/ipc/update-client";
 import type { DiagnosticsClient, LogEntry, LogFilter, LogPage } from "../../src/ipc/diagnostics-client";
 import type { ActivityLog } from "../../src/app/activity";
-import { IpcCallError, ok } from "../../src/ipc/envelope";
+import { failure, IpcCallError, ok } from "../../src/ipc/envelope";
 import { FakeTransport, settle } from "../ipc/fake-transport";
 import {
   CREATED_AT,
@@ -324,7 +325,9 @@ describe("launcher surface", () => {
     };
   }
 
-  it("prompts when a newer release is found and installs from the prompt", async () => {
+  it("shows download and verification progress before restarting from the update prompt", async ({ onTestFinished }) => {
+    const watch = vi.spyOn(updateEvents, "watchUpdateProgress").mockReturnValue(() => {});
+    onTestFinished(() => watch.mockRestore());
     const install = vi.fn(async () => ({
       current_version: "0.1.2",
       installed_version: "0.1.3",
@@ -351,12 +354,14 @@ describe("launcher surface", () => {
     expect(notes.textContent).not.toContain("- launcher 底部提示");
 
     query<HTMLButtonElement>(root, '[data-testid="launcher-update-install"]').click();
+    const [reportProgress] = watch.mock.calls[0]!;
+    const status = query(root, '[data-testid="launcher-update-status"]');
+    reportProgress({ stage: "download", received: 1024, total: 4096 });
+    expect(status.textContent).toBe("正在下载 25%（1 KB / 4 KB）");
+    reportProgress({ stage: "verify", received: 0, total: 0 });
+    expect(status.textContent).toBe("正在校验安装包…");
     await vi.waitFor(() => expect(install).toHaveBeenCalledTimes(1));
-    await vi.waitFor(() =>
-      expect(query(root, '[data-testid="launcher-update-status"]').textContent).toContain(
-        "正在重启",
-      ),
-    );
+    await vi.waitFor(() => expect(status.textContent).toContain("正在重启"));
   });
 
   it("dismisses the update prompt for this launch without installing", async () => {
@@ -798,6 +803,83 @@ describe("launcher surface", () => {
     unmount();
   });
 
+  it("retires a playback ETA on the timer, without another event, then resets it on fallback", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      vi.setSystemTime(new Date(CREATED_AT));
+      const snapshot = makeJobSummary({
+        document_id: null, state: "running", pipeline: "video_link", stage: "probe_media",
+        progress: { completed: 0, total: 90 * 1024 * 1024, unit: "byte" },
+      });
+      const { root, transport, unmount } = mount((t) => {
+        t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+        t.on("create_text_job", () => ok(snapshot));
+        t.on("desktop_subscribe", () => ok({ subscription_id: "sub-1", snapshot, event_seq: 0 }));
+        t.on("desktop_ack", () => ok(null));
+      });
+      query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "视频";
+      query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+      const progress = query<HTMLElement>(root, '[data-testid="job-progress"]');
+      const elapsed = query<HTMLElement>(root, '[data-testid="job-elapsed"]');
+      await expect.poll(() => query<HTMLElement>(root, '[data-testid="job-stage"]').textContent).toBe("下载视频");
+      vi.advanceTimersByTime(5_000);
+      transport.latestChannel.emit(makeJobEvent({
+        document_id: null, event_seq: 11, stage: "probe_media",
+        progress: { completed: 9 * 1024 * 1024, total: 90 * 1024 * 1024, unit: "byte" },
+      }));
+      await expect.poll(() => progress.textContent).toContain("10% · 预计剩余 00:45");
+      vi.advanceTimersByTime(10_000);
+      expect(progress.textContent).not.toContain("预计剩余");
+      expect(elapsed.textContent).toContain("已 10 秒无新字节");
+      vi.advanceTimersByTime(60_000);
+      expect(elapsed.textContent).not.toContain("无新事件");
+      transport.latestChannel.emit(makeJobEvent({
+        document_id: null, event_seq: 12, stage: "download_subtitle",
+        progress: { completed: 0, total: 0, unit: "byte" },
+      }));
+      await expect.poll(() => progress.textContent).toBe("跳过");
+      transport.latestChannel.emit(makeJobEvent({
+        document_id: null, event_seq: 13, stage: "download_audio",
+        progress: { completed: 8192, total: null, unit: "byte" },
+      }));
+      await expect.poll(() => progress.textContent).toBe("8 KiB");
+      expect(elapsed.textContent).not.toContain("无新字节");
+      expect(query<HTMLElement>(root, ".launcher-job-bar").dataset["indeterminate"]).toBe("true");
+      expect(query<HTMLElement>(root, '[data-stage="download_subtitle"]').dataset["status"]).toBe("skipped");
+      const skipped = query<HTMLElement>(root, '[data-stage="ocr_hardsub"]');
+      expect(skipped.textContent).toContain("跳过");
+      expect(skipped.textContent).not.toContain("%");
+      const step = query<HTMLElement>(root, '[data-testid="job-step"]');
+      expect(query<HTMLElement>(root, '[aria-current="step"]').textContent).toContain(step.textContent);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retains the PDF page total when the unit changes to pending translations", async () => {
+    const snapshot = makeJobSummary({
+      document_id: null, state: "running", pipeline: "capture", stage: "render_pages",
+      progress: { completed: 2, total: 12, unit: "page" },
+    });
+    const { root, transport, unmount } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () => ok(snapshot));
+      t.on("desktop_subscribe", () => ok({ subscription_id: "sub-1", snapshot, event_seq: 0 }));
+      t.on("desktop_ack", () => ok(null));
+    });
+    query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "文件";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    const progress = query<HTMLElement>(root, '[data-testid="job-progress"]');
+    await expect.poll(() => progress.textContent).toContain("第 3/12 页");
+    transport.latestChannel.emit(makeJobEvent({
+      document_id: null, event_seq: 11, stage: "translate",
+      progress: { completed: 3, total: 30, unit: "segment" },
+    }));
+    await expect.poll(() => progress.textContent).toContain("共 12 页 · 还剩 27 段待翻译");
+    unmount();
+  });
+
   it("advances the elapsed line on a local timer without re-rendering the card", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     try {
@@ -1024,6 +1106,26 @@ describe("launcher surface", () => {
     unmount();
   });
 
+  it("routes a rejected first job to cloud or local setup without resending it", async () => {
+    const openPreferences = vi.fn(async () => {});
+    const { root, transport, unmount } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () => failure("PROVIDER_DISABLED", "provider.cloud_disabled"));
+    }, { openPreferences });
+    query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "文本";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    const detail = query<HTMLElement>(root, '[data-testid="job-error-detail"]');
+    await expect.poll(() => detail.hidden).toBe(false);
+    expect(query(root, '[data-testid="job-error"]').textContent).toContain("云端翻译已关闭");
+    query<HTMLButtonElement>(detail, '[data-testid="job-error-open-settings"]').click();
+    expect(openPreferences).toHaveBeenCalledWith("providers");
+    query<HTMLButtonElement>(detail, '[data-testid="job-error-open-models"]').click();
+    expect(openPreferences).toHaveBeenCalledWith("models");
+    expect(transport.commands().filter((cmd) => cmd === "create_text_job")).toHaveLength(1);
+    expect(transport.commands()).not.toContain("settings_set");
+    unmount();
+  });
+
   it("replaces the stage retry with the settings repair for a provider failure", async () => {
     const openPreferences = vi.fn(async () => {});
     const { detail, unmount } = await mountFailedJobDetail(
@@ -1046,10 +1148,12 @@ describe("launcher surface", () => {
 
   it("keeps the retry when the provider failed for a reason settings cannot fix", async () => {
     const { detail, unmount } = await mountFailedJobDetail(
-      jobError({ code: "CLOUD_REQUEST_FAILED", message_key: "error.cloud_timeout" }),
+      jobError({ code: "CLOUD_REQUEST_FAILED", message_key: "error.cloud_timeout", retryable: true }),
     );
 
     // A timeout is transient: retrying the stage is the correct action.
+    expect(detail.textContent).toContain("翻译服务响应超时");
+    expect(detail.textContent).not.toContain("自动重试");
     expect(detail.querySelector('[data-testid="job-error-resume"]')).not.toBeNull();
     expect(detail.querySelector('[data-testid="job-error-open-settings"]')).toBeNull();
     unmount();
@@ -1124,6 +1228,8 @@ describe("launcher surface", () => {
     expect(query<HTMLElement>(harness.root, '[data-testid="job-stage"]').textContent).toBe(
       "探测媒体",
     );
+    expect(query<HTMLElement>(harness.root, '[data-stage="probe_media"]').dataset["status"]).toBe("failed");
+    expect(query<HTMLElement>(harness.root, '[data-stage="cleanup"]').dataset["status"]).toBe("pending");
     query<HTMLButtonElement>(harness.root, '[data-testid="job-error"]').click();
     const detail = query<HTMLElement>(harness.root, '[data-testid="job-error-detail"]');
     expect(detail.hidden).toBe(false);

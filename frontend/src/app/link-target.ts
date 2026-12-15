@@ -80,15 +80,22 @@ const IMAGE_EXTENSIONS: readonly string[] = [
   "heif",
 ];
 
-/** Add HTTPS to a single video-link token without an absolute URL scheme. */
+/** Only video mode accepts a bare hostname, optionally followed by a port. */
 export function normalizeVideoLink(input: string): string {
   const trimmed = input.trim();
-  if (trimmed === "" || /\s/.test(trimmed)) return trimmed;
+  if (/\s/.test(trimmed)) return trimmed;
+  const authority = trimmed.split(/[/?#]/, 1)[0] ?? "";
+  const host = authority.replace(/:\d+$/, "");
+  if (!host.includes(".")) return trimmed;
+  const label = /^[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?$/u;
+  if (!host.split(".").every((part) => label.test(part))) return trimmed;
+
+  const candidate = `https://${trimmed}`;
   try {
-    new URL(trimmed);
-    return trimmed;
+    new URL(candidate);
+    return candidate;
   } catch {
-    return `https://${trimmed}`;
+    return trimmed;
   }
 }
 

@@ -161,7 +161,8 @@ export async function startHost(
       },
     });
   }
-  const openPreferences = async (): Promise<void> => {
+  const openPreferences = async (target?: "providers" | "models"): Promise<void> => {
+    if (target) window.localStorage.setItem("transly.preferences.target", target);
     await invokeCommand("open_preferences");
   };
   // The frozen v1 context plus the T23 overlay composition. Features never

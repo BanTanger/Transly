@@ -193,9 +193,7 @@ describe("six-state projection", () => {
     const downloadingSnapshot = downloading.install!;
     expect(actionsFor("downloading", downloading)).toEqual(["pause", "cancel"]);
     expect(actionsFor("verifying", downloading)).toEqual(["cancel"]);
-    expect(actionsFor("ready", entry({ installed_bytes: 10 }))).toEqual(["remove"]);
-    // Runtime load/unload is not delivered by this ticket, so a ready or
-    // running model never offers an "unload" button.
+    expect(actionsFor("ready", entry({ installed_bytes: 10 }))).toEqual(["refresh"]);
     expect(actionsFor("running", entry({ runtime: { state: "ready", detail: null, error_code: null } }))).toEqual([]);
     expect(actionsFor("failed", entry({ install: { ...downloadingSnapshot, phase: "failed" } }))).toEqual(["retry", "open_system_settings", "refresh"]);
     const partial = entry({ install: { ...downloadingSnapshot, phase: "paused" } });
@@ -206,7 +204,7 @@ describe("six-state projection", () => {
     ]);
   });
 
-  it("offers load and unload only when the package ships the runtime", () => {
+  it("requires an installed runtime for loading but not for releasing the profile", () => {
     const ready = entry({
       asset_id: "asset-1",
       installed_bytes: 10,
@@ -222,7 +220,11 @@ describe("six-state projection", () => {
       runtime: { state: "ready", detail: null, error_code: null },
     });
     expect(actionsFor("running", running, true)).toEqual(["unload"]);
-    expect(actionsFor("running", running, false)).toEqual([]);
+    expect(actionsFor("running", running, false)).toEqual(["unload"]);
+    expect(actionsFor("ready", { ...ready, license: LICENSE }, true)).toEqual(["accept_license", "remove"]);
+    expect(actionsFor("ready", {
+      ...ready, runtime: { state: "stopped", detail: null, error_code: null },
+    }, true)).toEqual(["load", "unload"]);
   });
 
   it("withholds every fetching action from a row this build cannot download", () => {
@@ -263,6 +265,14 @@ describe("six-state projection", () => {
 });
 
 describe("model section", () => {
+  const ready = entry({
+    catalog_id: "r",
+    asset_id: "asset-1",
+    name: "Ready",
+    installed_bytes: 10,
+    install: { phase: "installed", operation_id: "op-r", bytes_done: 10, bytes_total: 10, file_index: null, file_count: null, partial_retained: false, queue_position: null, error_code: null, retryable: false, seq: 3 },
+  });
+
   it("renders six rows, one projected state each, with their real actions", async () => {
     const client = fakeClient({
       list: vi.fn(async () =>
@@ -270,7 +280,7 @@ describe("model section", () => {
           entry(),
           entry({ catalog_id: "d", name: "Downloading", install: { phase: "downloading", operation_id: "op-d", bytes_done: 50, bytes_total: 100, file_index: null, file_count: null, partial_retained: true, queue_position: null, error_code: null, retryable: true, seq: 1 } }),
           entry({ catalog_id: "v", name: "Verifying", install: { phase: "verifying", operation_id: "op-v", bytes_done: 100, bytes_total: 100, file_index: null, file_count: null, partial_retained: false, queue_position: null, error_code: null, retryable: false, seq: 2 } }),
-          entry({ catalog_id: "r", name: "Ready", installed_bytes: 10, install: { phase: "installed", operation_id: "op-r", bytes_done: 10, bytes_total: 10, file_index: null, file_count: null, partial_retained: false, queue_position: null, error_code: null, retryable: false, seq: 3 } }),
+          ready,
           entry({ catalog_id: "u", name: "Running", installed_bytes: 10, runtime: { state: "busy", detail: "busy", error_code: null } }),
           entry({ catalog_id: "f", name: "Failed", install: { phase: "failed", operation_id: "op-f", bytes_done: 5, bytes_total: 10, file_index: null, file_count: null, partial_retained: true, queue_position: null, error_code: "CHECKSUM_MISMATCH", retryable: false, seq: 4 } }),
         ]),
@@ -296,6 +306,30 @@ describe("model section", () => {
     expect(rows[3]!.querySelector('[data-action="remove"]')).not.toBeNull();
     expect(rows[3]!.querySelector('[data-action="unload"]')).toBeNull();
     expect(rows[5]!.querySelector('[data-action="retry"]')).not.toBeNull();
+    unmount();
+  });
+
+  it("refreshes an unregistered install before allowing actions on the reconciled asset", async () => {
+    const capabilities = { runtime: true, import: false, runtime_download_url: null };
+    const client = fakeClient({
+      list: vi.fn<ModelsClient["list"]>()
+        .mockResolvedValueOnce({ items: [{ ...ready, asset_id: null, loadable: false }], capabilities })
+        .mockResolvedValue({ items: [ready], capabilities }),
+    });
+    const { container, unmount } = mount(client);
+    await settled(container);
+    const action = (name: string) => container.querySelector<HTMLButtonElement>(
+      `[data-testid="model-row"][data-state="ready"] [data-action="${name}"]`,
+    );
+    expect(action("load")).toBeNull();
+    expect(action("remove")).toBeNull();
+    expect(action("unload")).toBeNull();
+    action("refresh")!.click();
+    await vi.waitFor(() => expect(action("load")).not.toBeNull());
+    expect(action("refresh")).toBeNull();
+    expect(action("remove")).not.toBeNull();
+    action("load")!.click();
+    await vi.waitFor(() => expect(client.load).toHaveBeenCalledWith("asset-1"));
     unmount();
   });
 
@@ -492,6 +526,7 @@ describe("model section", () => {
       '[data-testid="model-runtime-download"]',
     )!;
     expect(banner.textContent).toContain("本地推理组件未随安装包提供");
+    expect(banner.textContent).toContain("runtime/llama/metal/");
     banner.querySelector<HTMLButtonElement>('[data-action="open_runtime_download"]')!.click();
     await vi.waitFor(() => expect(client.openRuntimeDownload).toHaveBeenCalledTimes(1));
     unmount();
@@ -758,7 +793,7 @@ describe("capability checklist", () => {
       entry({ catalog_id: "silero-vad-onnx", name: "Silero" }),
       entry({ catalog_id: "comic-text-detector-onnx", name: "Detector" }),
       entry({ catalog_id: "rapidocr-ppocrv5-onnx", name: "PP-OCR" }),
-      entry({ catalog_id: "lama-onnx", name: "LaMa", download_blocked: "offline_package", download_url: null }),
+      entry({ catalog_id: "lama-onnx", name: "LaMA" }),
     ]);
     expect(features.map((feature) => feature.id)).toEqual([
       "translate",
@@ -774,6 +809,27 @@ describe("capability checklist", () => {
         .find((feature) => feature.id === "speech_asr")!
         .requirements.some((requirement) => requirement.id === "ffmpeg"),
     ).toBe(true);
+  });
+
+  it("offers RapidOCR and LaMA, not an installed OCR model with no runtime", () => {
+    const image = projectCapabilities([
+      entry({ catalog_id: "rapidocr-ppocrv5-onnx", name: "PP-OCR" }),
+      entry({ catalog_id: "lama-onnx", name: "LaMA" }),
+      entry({
+        catalog_id: "manga-ocr-base",
+        name: "Manga OCR",
+        installed_bytes: 10,
+        install: installed,
+        downloadable: false,
+        download_blocked: "runtime_missing",
+        download_url: null,
+      }),
+    ]).find((feature) => feature.id === "image_ocr");
+    expect(image?.installCatalogId).toBe("rapidocr-ppocrv5-onnx");
+    expect(image?.requirements.map((item) => item.installCatalogId)).toEqual([
+      "rapidocr-ppocrv5-onnx",
+      "lama-onnx",
+    ]);
   });
 
   it("marks speech ready only when ASR and its VAD dependency are installed", () => {

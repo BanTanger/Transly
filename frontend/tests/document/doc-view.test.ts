@@ -82,6 +82,7 @@ interface Harness {
   readonly store: DocumentStore;
   readonly root: HTMLElement;
   readonly saveExport: ReturnType<typeof vi.fn>;
+  readonly confirmHardsubRegion: ReturnType<typeof vi.fn>;
 }
 
 async function harness(options: {
@@ -123,8 +124,9 @@ async function harness(options: {
   await store.open();
   const root = document.createElement("div");
   const saveExport = vi.fn(async () => ({ status: "saved" as const, file_name: "样本.srt" }));
-  mountDocumentView({ root, ipc: createIpc(transport), store, saveExport });
-  return { transport, store, root, saveExport };
+  const confirmHardsubRegion = vi.fn(async () => {});
+  mountDocumentView({ root, ipc: createIpc(transport), store, saveExport, confirmHardsubRegion });
+  return { transport, store, root, saveExport, confirmHardsubRegion };
 }
 
 async function settle(): Promise<void> {
@@ -373,6 +375,24 @@ describe("document view: pinch zoom", () => {
 describe("document view: video result", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("confirms only valid video regions and reuses the displayed document", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    const { root, confirmHardsubRegion } = await harness({ summary: { kind: "video" } });
+    await settle();
+    const video = query<HTMLVideoElement>(root, '[data-testid="document-video"]');
+    video.dispatchEvent(new Event("loadedmetadata"));
+    const confirm = query<HTMLButtonElement>(root, '[data-testid="confirm-hardsub-region"]');
+    const top = query<HTMLInputElement>(root, '[aria-label="上边界"]');
+    top.value = "99";
+    confirm.click();
+    expect(confirmHardsubRegion).not.toHaveBeenCalled();
+    top.value = "65";
+    confirm.click();
+    expect(confirmHardsubRegion).toHaveBeenCalledWith(DOCUMENT_ID, {
+      x0: 0, y0: 0.65, x1: 1, y1: 0.98,
+    });
   });
 
   it("serves the picture by document id, overlays the active cue and seeks from the timeline", async () => {

@@ -101,28 +101,7 @@ impl UiHost {
     ) -> Option<(std::path::PathBuf, String)> {
         let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
         let host = guard.as_ref()?;
-        let inner = host.host();
-        let document = inner.db.get_document_entity(document_id).ok()?;
-        if document.kind != transly_core::DocumentKind::Video {
-            return None;
-        }
-        if let Ok(Some(asset)) = inner.db.video_asset_for_document(document_id) {
-            let absolute = inner.assets.absolute(&asset.relative_path).ok()?;
-            if absolute.is_file() {
-                return Some((absolute, asset.mime_type));
-            }
-        }
-        let source = match &document.source_ref {
-            transly_core::SourceRef::Video(source) => source,
-            _ => return None,
-        };
-        let path = std::path::PathBuf::from(source.origin.as_str());
-        if !path.is_absolute() || !path.is_file() {
-            return None;
-        }
-        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-        let mime = media_mime(&extension)?;
-        Some((path, mime.to_owned()))
+        document_media_file(host.host(), document_id)
     }
 
     /// Read one already-written export of the document's current revision.
@@ -472,6 +451,33 @@ fn content_type(relative_path: &str) -> &'static str {
         "pdf" => "application/pdf",
         _ => "application/octet-stream",
     }
+}
+
+pub(crate) fn document_media_file(
+    inner: &crate::jobs::host::Host,
+    document_id: &Id,
+) -> Option<(std::path::PathBuf, String)> {
+    let document = inner.db.get_document_entity(document_id).ok()?;
+    if document.kind != transly_core::DocumentKind::Video {
+        return None;
+    }
+    if let Ok(Some(asset)) = inner.db.video_asset_for_document(document_id) {
+        let absolute = inner.assets.absolute(&asset.relative_path).ok()?;
+        if absolute.is_file() {
+            return Some((absolute, asset.mime_type));
+        }
+    }
+    let source = match &document.source_ref {
+        transly_core::SourceRef::Video(source) => source,
+        _ => return None,
+    };
+    let path = std::path::PathBuf::from(source.origin.as_str());
+    if !path.is_absolute() || !path.is_file() {
+        return None;
+    }
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    let mime = media_mime(&extension)?;
+    Some((path, mime.to_owned()))
 }
 
 /// Closed picture types the result player can serve. A local grant with any

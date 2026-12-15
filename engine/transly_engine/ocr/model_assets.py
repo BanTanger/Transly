@@ -121,6 +121,10 @@ RAPID_OCR = ModelRequirement(
             "rec/inference.onnx",
             "da72dc72ca4dc220df0dfde68c1dedc31c58d3e76a25871122e5056227d50092",
         ),
+        (
+            "rec/inference.yml",
+            "5dfeb2777f6d0db8177d8128a8acfcf6e6276dc4ac73ea3bf0dc06d6a5e85d8e",
+        ),
     ),
 )
 

@@ -113,6 +113,10 @@ fn cancel_job(host: &Host, args: JobIdArgs) -> Result<JobSummary, crate::jobs::J
             .map_err(crate::jobs::JobFailure::from);
     }
     job.cancel_requested = true;
+    if job.state == JobState::Queued && host.cancel_pending_local(&args.job_id) {
+        crate::jobs::worker::finish(host, &mut job, JobState::Cancelled, None);
+        return host.db.get_job(&args.job_id).map_err(crate::jobs::JobFailure::from);
+    }
     if job.state == JobState::Queued || job.state == JobState::Running {
         job.state = JobState::Cancelling;
     }

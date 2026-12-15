@@ -16,7 +16,8 @@ failure and never a crash no one can name. A page the adapter cannot decode
 raises ``UnsupportedImageError``; the handlers re-raise it as
 ``CapabilityFailure("IMG_UNSUPPORTED_FORMAT", retryable=False)``, a deterministic
 input rejection the worker carries across the boundary instead of a retryable
-``ENGINE_CRASHED`` that can never succeed. Low confidence and empty recognition
+``ENGINE_CRASHED`` that can never succeed. Detector inference failures use
+``IMG_INFERENCE_FAILED`` with the same no-retry policy. Low confidence and empty recognition
 keep the original image and attach a warning that the stage result returns to the
 Job; they never become an empty success.
 
@@ -36,6 +37,7 @@ from typing import Any
 
 from transly_engine.ocr import (
     DependencyError,
+    DetectorInferenceError,
     DetectorOutput,
     InvalidGeometryError,
     OcrPageResult,
@@ -130,6 +132,8 @@ def detect_text(context: Any) -> Mapping[str, Any]:
         raise CapabilityUnavailable(str(error), component=component_of(error)) from error
     except UnsupportedImageError as error:
         raise CapabilityFailure("IMG_UNSUPPORTED_FORMAT", retryable=False) from error
+    except DetectorInferenceError as error:
+        raise CapabilityFailure("IMG_INFERENCE_FAILED", retryable=False) from error
     except InvalidGeometryError as error:
         raise DispatchContractError(str(error)) from error
     _write_result(context, "detect_text", _page_of_detection(output))
@@ -152,6 +156,8 @@ def ocr(context: Any) -> Mapping[str, Any]:
         raise CapabilityUnavailable(str(error), component=component_of(error)) from error
     except UnsupportedImageError as error:
         raise CapabilityFailure("IMG_UNSUPPORTED_FORMAT", retryable=False) from error
+    except DetectorInferenceError as error:
+        raise CapabilityFailure("IMG_INFERENCE_FAILED", retryable=False) from error
     except InvalidGeometryError as error:
         raise DispatchContractError(str(error)) from error
     _write_result(context, "ocr", result.as_dict())

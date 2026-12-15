@@ -11,6 +11,7 @@ type PresetId =
   | "microsoft-free"
   | "deepseek"
   | "openai"
+  | "openai-responses"
   | "anthropic"
   | "gemini"
   | "google"
@@ -51,6 +52,13 @@ const PRESETS: readonly Preset[] = [
     id: "openai",
     name: "OpenAI",
     protocol: "openai-chat",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o-mini",
+  },
+  {
+    id: "openai-responses",
+    name: "OpenAI Responses",
+    protocol: "openai-responses",
     baseUrl: "https://api.openai.com/v1",
     model: "gpt-4o-mini",
   },
@@ -133,12 +141,13 @@ function isMachineTranslation(protocol: Protocol): boolean {
 }
 
 const MT_NOTE = "机器翻译不支持术语表与质量档位。";
-const KEYLESS_MT_NOTE = "机器翻译不支持术语表与质量档位。该免费端点未公开，随时可能失效。";
+const KEYLESS_MT_NOTE = "机器翻译不支持术语表与质量档位。该免费端点未公开，随时可能失效。连接失败时可选择另一项免费服务，保存后测试连接。";
 
 /** The Chinese outcome for a typed IPC failure; never the raw code. */
 function failureText(error: unknown): string {
   if (error instanceof IpcCallError) {
-    if (error.code === "PROVIDER_DISABLED") return "云端已关闭，需在下方开启";
+    if (error.messageKey === "provider.cloud_disabled") return "云端已关闭，需在下方开启";
+    if (error.code === "PROVIDER_DISABLED") return messageText(error.messageKey, error.code);
     if (error.code === "INPUT_REQUIRED") return "请先填写 API Key";
     // A reachability probe failure carries a classified transport reason:
     // refused, DNS, timeout or an interrupted connection. HTTP status and body
@@ -158,6 +167,7 @@ function failureText(error: unknown): string {
 export function mountProviderSection(container: HTMLElement, context: MountContext): Unmount {
   let disposed = false;
   let profile: ProviderProfile | null = null;
+  let profiles: readonly ProviderProfile[] = [];
   let settings: Settings | null = null;
   let protocol: Protocol = "openai-chat";
   let authStyle: AuthStyle = "bearer";
@@ -233,7 +243,7 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
     return label;
   }
 
-  const saveButton = element("button", "providers-button", "保存");
+  const saveButton = element("button", "providers-button", "保存并设为默认");
   saveButton.type = "button";
   saveButton.dataset["testid"] = "provider-save";
 
@@ -257,7 +267,14 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
   const cloudInput = element("input", "providers-switch");
   cloudInput.type = "checkbox";
   cloudInput.dataset["testid"] = "cloud-toggle";
-  cloudLabel.append(element("span", "providers-label", "允许云端翻译"), cloudInput);
+  const cloudPermission = element("span", "providers-label", "允许云端翻译");
+  cloudLabel.append(cloudPermission, cloudInput);
+
+  function showRecipient(): void {
+    cloudPermission.textContent = profile?.kind === "cloud"
+      ? `允许云端翻译。新任务会将待译内容发送给已保存的服务「${profile.name}」。`
+      : "允许云端翻译。使用云端服务时，待译内容会发送给所选服务。";
+  }
 
   const modelRow = row("模型", modelInput);
   const authRow = row("认证方式", authSelect);
@@ -281,6 +298,11 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
     cloudLabel,
   );
 
+  function needsKey(): boolean {
+    if (protocol === "openai-chat" || protocol === "openai-responses") return authStyle !== "none";
+    return !isKeylessProtocol(protocol);
+  }
+
   /** Machine translation hides the model and auth widgets; only Azure wants a
    * region, and only machine translation shows the glossary note. The keyless
    * endpoints also hide the key widgets, since they take no secret. */
@@ -290,8 +312,8 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
     modelRow.style.display = mt ? "none" : "";
     authRow.style.display = mt ? "none" : "";
     regionRow.style.display = protocol === "azure-translator" ? "" : "none";
-    keyRow.style.display = keyless ? "none" : "";
-    clearButton.style.display = keyless ? "none" : "";
+    keyRow.style.display = needsKey() ? "" : "none";
+    clearButton.style.display = keyRow.style.display;
     mtNote.style.display = mt ? "" : "none";
     mtNote.textContent = keyless ? KEYLESS_MT_NOTE : MT_NOTE;
   }
@@ -312,23 +334,23 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
 
   /** Repaint the chips and fill the form from the preset the user picked. */
   function applyPreset(id: PresetId): void {
+    if (id === "custom" && presetId === "custom" && protocol === "openai-chat") return;
     markSelected(id);
     const preset = presetById(id);
-    if (preset.id !== "custom") {
-      protocol = preset.protocol;
-      authStyle = defaultAuthStyle(preset.protocol);
-      authSelect.value = authStyle;
-      baseUrlInput.value = preset.baseUrl;
-      modelInput.value = preset.model;
-      regionInput.value = "";
-    }
+    protocol = preset.protocol;
+    authStyle = defaultAuthStyle(protocol);
+    authSelect.value = authStyle;
+    baseUrlInput.value = preset.baseUrl;
+    modelInput.value = preset.model;
+    regionInput.value = "";
+    keyInput.value = "";
     applyProtocolUi();
     setStatus("");
   }
 
   async function save(): Promise<void> {
     const mt = isMachineTranslation(protocol);
-    const keyless = isKeylessProtocol(protocol);
+    const keyless = !needsKey();
     const baseUrl = baseUrlInput.value.trim();
     const model = modelInput.value.trim();
     const key = keyInput.value;
@@ -340,57 +362,75 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
       setStatus("请先填写模型");
       return;
     }
-    if (!keyless && key === "") {
+    if (!keyless && key.trim() === "") {
       setStatus("请先填写 API Key");
       return;
     }
     const preset = presetById(presetId);
     const region = regionInput.value.trim();
+    const existing = profiles.find((item) =>
+      (keyless || item.id === profile?.id) &&
+      item.kind === "cloud" && item.protocol === protocol && item.base_url === baseUrl,
+    );
     const input: ProviderInput = {
-      ...(profile === null ? {} : { id: profile.id }),
-      name: preset.id === "custom" ? profile?.name ?? preset.name : preset.name,
+      ...(existing === undefined ? {} : { id: existing.id }),
+      name: preset.id === "custom" && profile?.base_url === baseUrl ? profile.name : preset.name,
       protocol,
       base_url: baseUrl,
       model: mt ? model || "nmt" : model,
       auth_style: authStyle,
       ...(protocol === "azure-translator" && region !== "" ? { region } : {}),
     };
+    saveButton.disabled = true;
+    testButton.disabled = true;
     try {
       const saved = await context.providers.upsert(input);
+      if (!keyless) await context.providers.setSecret(saved.id, key);
       if (disposed) return;
       profile = saved;
-      protocol = saved.protocol;
-      if (keyless) {
-        keyInput.value = "";
-        setStatus("已保存，无需密钥");
-        return;
-      }
-      await context.providers.setSecret(saved.id, key);
-      if (disposed) return;
+      profiles = [saved, ...profiles.filter((item) => item.id !== saved.id)];
+      showRecipient();
+      if (keyInput.value !== key) return;
       keyInput.value = "";
-      setStatus("密钥已保存到系统凭据或本地配置文件");
+      if (matchesForm(saved)) {
+        setStatus(keyless ? "已保存，无需密钥" : "密钥已保存到系统凭据或本地配置文件");
+      }
     } catch (error) {
       if (disposed) return;
       setStatus(failureText(error));
+    } finally {
+      saveButton.disabled = false;
+      testButton.disabled = false;
     }
+  }
+
+  function matchesForm(saved: ProviderProfile): boolean {
+    return (
+      saved.protocol === protocol &&
+      saved.auth_style === authStyle &&
+      saved.base_url === baseUrlInput.value.trim() &&
+      keyInput.value === "" &&
+      (saved.models.translate ?? "") === modelInput.value.trim() &&
+      (saved.headers["Ocp-Apim-Subscription-Region"] ?? "") === regionInput.value.trim()
+    );
   }
 
   async function test(): Promise<void> {
     const existing = profile;
-    if (existing === null) {
+    if (existing === null || !matchesForm(existing)) {
       setStatus("请先保存配置");
       return;
     }
     try {
       const result = await context.providers.test(existing.id);
-      if (disposed) return;
+      if (disposed || profile !== existing || !matchesForm(existing)) return;
       setStatus(
         result.status !== null
           ? `服务已响应（HTTP ${result.status}），仅确认可达，尚未验证翻译`
           : "服务可达",
       );
     } catch (error) {
-      if (disposed) return;
+      if (disposed || profile !== existing || !matchesForm(existing)) return;
       setStatus(failureText(error));
     }
   }
@@ -444,8 +484,16 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
       ],
     ),
     [authSelect, "change", () => {
-      authStyle = authSelect.value as AuthStyle;
+      const selected = AUTH_STYLES.find((style) => style.value === authSelect.value);
+      if (!selected) return;
+      authStyle = selected.value;
+      if (!needsKey()) keyInput.value = "";
+      applyProtocolUi();
+      setStatus("");
     }],
+    ...[baseUrlInput, modelInput, regionInput, keyInput].map(
+      (input): [HTMLElement, string, EventListener] => [input, "input", () => setStatus("")],
+    ),
     [saveButton, "click", () => void save()],
     [testButton, "click", () => void test()],
     [clearButton, "click", () => void clear()],
@@ -472,11 +520,12 @@ export function mountProviderSection(container: HTMLElement, context: MountConte
     .list()
     .then((list) => {
       if (disposed) return;
-      const stored =
-        list.default_profile_id !== null
-          ? list.items.find((item) => item.id === list.default_profile_id) ?? null
-          : list.items[0] ?? null;
+      profiles = list.items;
+      const stored = list.items.find((item) =>
+        item.kind === "cloud" && item.id === list.default_profile_id,
+      ) ?? null;
       profile = stored;
+      showRecipient();
       if (stored === null) return;
       protocol = stored.protocol;
       authStyle = stored.auth_style;

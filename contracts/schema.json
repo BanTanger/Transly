@@ -1041,7 +1041,7 @@
           "$ref": "#/$defs/ImageError"
         }
       ],
-      "description": "A classified capability failure's closed domain code.\n\nEach family names one pipeline's deterministic rejections: ``VL_*`` for video-link resolution, ``WEB_*`` for web-link URL validation, ``RT_*`` for runtime/ASR packaging pauses (ffmpeg, inference deps, model weights), and ``IMG_*`` for a page the image/OCR stages cannot decode. The variant fixes the `Job.error.domain` the code pairs with, so a code from one family can never be reported under another domain."
+      "description": "A classified capability failure's closed domain code.\n\nEach family names one pipeline's deterministic rejections: ``VL_*`` for video-link resolution, ``WEB_*`` for web-link URL validation, ``RT_*`` for runtime/ASR packaging pauses (ffmpeg, inference deps, model weights), and ``IMG_*`` for image decoding or text detection failures. The variant fixes the `Job.error.domain` the code pairs with, so a code from one family can never be reported under another domain."
     },
     "EffortLevel": {
       "enum": [
@@ -2002,9 +2002,10 @@
       "type": "string"
     },
     "ImageError": {
-      "description": "A refused image page: the bytes are not a decodable picture, so the OCR stages can never read a region. Distinct from ``VL_*`` / ``WEB_*`` so a broken image never reads as a model or link problem (#120).",
+      "description": "Image failures distinguish unreadable bytes from a failed text detector.",
       "enum": [
-        "IMG_UNSUPPORTED_FORMAT"
+        "IMG_UNSUPPORTED_FORMAT",
+        "IMG_INFERENCE_FAILED"
       ],
       "type": "string"
     },

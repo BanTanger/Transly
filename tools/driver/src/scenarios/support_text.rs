@@ -1,10 +1,3 @@
-// Shared apparatus for the T10 text drivers.
-//
-// `tools/driver/build.rs` discovers this file like any other scenario module,
-// so it registers no scenario of its own. The text-roundtrip and job-recovery
-// drivers use it to open the real app Job service, send the same command
-// payloads the frozen WebView boundary uses, and read canonical projections.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
@@ -13,6 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use serde::Deserialize;
 use serde_json::{json, Value};
 use transly_app::jobs::{
     export_relative_path, EngineDiagnostics, JobHost, JobHostConfig, JobHostEvent,
@@ -37,7 +31,112 @@ pub const TERMINAL_TIMEOUT: Duration = Duration::from_secs(300);
 pub const MODEL_START_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub fn descriptors() -> Vec<ScenarioDescriptor> {
-    Vec::new()
+    vec![ScenarioDescriptor {
+        id: "local-model-job",
+        description: "activate an installed Qwen3-4B, translate two segments offline, then unload",
+        run: local_model_job,
+    }]
+}
+
+fn local_model_job(arguments: &[String]) -> Result<(), String> {
+    const TEXT: &str = "The quick brown fox jumps over the lazy dog.\nPlease review this pull request before Friday.";
+    let usage = "usage: transly-driver scenario local-model-job --models-root <dir>";
+    if wants_help(arguments) {
+        println!("{usage}");
+        return Ok(());
+    }
+    let [flag, root] = arguments else { return Err(usage.into()) };
+    if flag != "--models-root" || !Path::new(root).is_dir() {
+        return Err(usage.into());
+    }
+    let data = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let engine = engine_from_source(&EngineSource::Python(default_python()))?;
+    let inner = JobHost::open(JobHostConfig::new(data.path(), engine).with_models_root(root))
+        .map_err(|error| describe_error(&error))?;
+    let list = inner.invoke("models_list", json!({})).map_err(|error| describe_error(&error))?;
+    let asset = list["items"].as_array().into_iter().flatten()
+        .find(|row| row["catalog_id"] == "qwen3-4b-q4_k_m")
+        .and_then(|row| row["asset_id"].as_str())
+        .ok_or("install qwen3-4b-q4_k_m under --models-root first")?;
+    let args = json!({ "asset_id": asset });
+    let loaded = inner.invoke("models_load", args.clone()).map_err(|error| describe_error(&error))?;
+    let providers = inner.invoke("provider_list", json!({})).map_err(|error| describe_error(&error))?;
+    let profile_id = loaded["profile_id"].as_str().ok_or("models_load returned no profile ID")?;
+    let selected = providers["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["id"] == profile_id))
+        .ok_or("loaded provider missing from provider_list")?;
+    let profile = ProviderProfile::deserialize(selected).map_err(|error| error.to_string())?;
+    if profile.kind != ProviderKind::Local || profile.model_ref.as_ref().map(Id::as_str) != Some(asset) {
+        return Err("loaded provider does not select the installed local model".into());
+    }
+    if providers["default_profile_id"] != profile_id {
+        return Err("loaded provider is not the default".into());
+    }
+    let host = Host {
+        events: inner.subscribe(), inner, profile, source_lang: "en", target_lang: "zh-Hans",
+    };
+    let result = (|| {
+        let created = host.call("create_text_job", json!({
+            "client_request_id": new_client_request_id(),
+            "text": TEXT,
+            "source_lang": host.source_lang(),
+            "options": { "target_lang": host.target_lang(), "output_format": "none" },
+        }))?;
+        let job: JobSummary = serde_json::from_value(created).map_err(|error| error.to_string())?;
+        check(job.provider_profile_id.as_ref() == Some(host.profile_id()), || "Job ignored the local default".into())?;
+        let terminal = host.wait_terminal(&job.id)?;
+        require_succeeded(&terminal)?;
+        let (_, segments) = host.list_all_segments(&document_id_of(&terminal)?)?;
+        let [fox, review] = segments.as_slice() else {
+            return Err(format!("expected two segments, got {}", segments.len()));
+        };
+        for (index, (segment, source)) in segments.iter().zip(TEXT.lines()).enumerate() {
+            check(segment.ordinal as usize == index && segment.source_text.as_deref() == Some(source), || {
+                format!("expected segment {index} to contain {source:?}, got {:?} at ordinal {}", segment.source_text, segment.ordinal)
+            })?;
+        }
+        check_local_translations(&selected_text(&host, fox)?, &selected_text(&host, review)?)?;
+        let unloaded = host.call("models_unload", args)?;
+        check(unloaded["state"] == "stopped" && host.call("provider_list", json!({}))?["default_profile_id"].is_null(),
+            || "unload did not clear the local selection".into())
+    })();
+    host.shutdown();
+    result
+}
+
+fn check_local_translations(fox: &str, review: &str) -> Result<(), String> {
+    let pull_request = |text: &str| {
+        ["拉取请求", "合并请求", "Pull Request", "pull request", "PR"]
+            .iter()
+            .any(|term| text.contains(*term))
+    };
+    check(
+        fox.contains('狐') && fox.contains(['跳', '跃']) && fox.contains(['狗', '犬'])
+            && !pull_request(fox),
+        || format!("segment 0 must describe a fox jumping over a dog, got {fox:?}"),
+    )?;
+    check(
+        pull_request(review)
+            && ["审", "检查", "查看", "评阅", "检视"].iter().any(|term| review.contains(*term))
+            && ["周五", "星期五", "礼拜五"].iter().any(|day| review.contains(*day))
+            && review.contains('前')
+            && !review.contains('狐'),
+        || format!("segment 1 must request a pull request review before Friday, got {review:?}"),
+    )
+}
+
+#[test]
+fn local_model_job_rejects_duplicated_swapped_or_unrelated_translations() {
+    let fox = "快速的棕色狐狸跳过了懒狗。";
+    let review = "请在周五之前审查这个拉取请求。";
+    assert!(check_local_translations(fox, review).is_ok());
+    assert!(check_local_translations("棕狐跃过懒犬。", "请在星期五前审核此 PR。").is_ok());
+    assert!(check_local_translations(review, review).is_err());
+    assert!(check_local_translations(fox, fox).is_err());
+    assert!(check_local_translations(review, fox).is_err());
+    assert!(check_local_translations("你好。", "再见。").is_err());
+    assert!(check_local_translations(&format!("{fox}{review}"), review).is_err());
 }
 
 pub fn wants_help(arguments: &[String]) -> bool {
@@ -138,7 +237,11 @@ pub fn repo_root() -> PathBuf {
 }
 
 pub fn engine_launch(launch: &Launch) -> Result<EngineLaunch, String> {
-    match &launch.engine {
+    engine_from_source(&launch.engine)
+}
+
+fn engine_from_source(source: &EngineSource) -> Result<EngineLaunch, String> {
+    match source {
         EngineSource::Packaged(path) => {
             if !path.is_file() {
                 return Err(format!("--engine is not a file: {}", path.display()));

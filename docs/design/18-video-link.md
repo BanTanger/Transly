@@ -83,12 +83,13 @@ job.cancel { job_id: UUID, generation: uint32 } -> { accepted: true }
 
 # Python -> Rust，只允许下面这些事件字段，不传原始 extractor info_dict。
 # 字节进度走冻结的 EngineEvent（crates/core/src/ipc.rs）：kind=event，
-# type=job.progress，payload={stage, completed, total?}。total 未知时为 null，
-# 宿主只显示已下载字节，不编造百分比。宿主合并为最多每 100ms 一条 job 事件。
-job.progress {
-  job_id: UUID, generation: uint32, event_seq: uint64,
-  stage: string, bytes_done: uint64, bytes_total: uint64?
-}
+# type=job.progress，payload={stage, completed, total}，不带 URL、请求头或文件路径。
+# 总字节优先取响应 Content-Length，其次取所选格式的 filesize。两者都没有时
+# total 为 null，只显示已下载字节和不确定进度条。每 100ms 最多合并发布一次，
+# 单元返回前补发尚未送出的最后一条，未知总量也不丢失最终字节数。
+# 字幕分支没有输入时发送 completed=0、total=0，显示「跳过」，不作为下载百分比。
+# 启动器按最近 10 秒内至少 5 秒的字节变化估算剩余时间。连续 10 秒无新增字节
+# 时显示停顿秒数，不再显示 ETA。换阶段或重新开始下载时清空采样窗口。
 video_link.source_selected {
   job_id: UUID, generation: uint32, event_seq: uint64,
   source: SubtitleSource, language: BCP47?, title: string,
@@ -129,9 +130,9 @@ Job.stage 路径 =
   probe_media
     -> 文本轨：select_subtitle -> download_subtitle -> parse_subtitle
     -> 图形轨：extract_bitmap_subtitle -> ocr_bitmap_subtitle
-    -> 画面字幕：detect_region -> sample_frames -> ocr_hardsub
-    -> 音频兜底：download_audio（链接）| extract_audio（本地）-> vad -> transcribe
-  命中即停；需要双路时 -> merge_cues
+    -> 画面字幕（已下载画面或确认区域）：detect_region -> sample_frames -> ocr_hardsub
+    -> 语音：download_audio（链接）| extract_audio（本地）-> vad -> transcribe
+  文本与图形轨命中即停；画面字幕可用时 -> merge_cues
     -> segment -> screen_keywords -> translate -> reflow_subtitles -> export -> cleanup
 
 任意非终态 -> 取消请求 -> stage=cleanup -> state=cancelled
@@ -158,6 +159,8 @@ Settings.video_link.declaration_version = uint32
 
 ### 输入与会话读取边界
 
+「视频」模式提交时会给省略协议的域名补上 `https://`，保留端口、路径、查询参数和片段。已有 `http://` 或 `https://` 的链接原样提交。首页仍把省略协议的输入当作文本。
+
 1. Rust 只接受一个长度不超过 8192 字节的 `https` 或 `http` URL。拒绝换行、多 URL、URL userinfo、`file:`、shell 参数和裸主机路径。后端重复验证 IPC 输入，不信任 WebView。
 2. 拒绝显式频道、播放列表、直播和直播回放尚未结束的链接。带单个 video ID 加 playlist query 的 URL 保留视频定位，删除 `list`、`index`、`start_radio` 后解析。没有明确视频 ID 的合集链接返回 `VL_NOT_SINGLE_MEDIA`。
 3. 网络层拒绝 loopback、link-local、私有网段与本机文件协议。所有跳转和媒体下载请求同样检查目标，包括 DNS 解析后的地址。目标为公网才继续；除下文由 fake-IP 代理接管的域名外，不允许借 extractor 访问本机服务。TUN 代理的 fake-IP 模式（Clash/mihomo 默认 `198.18.0.0/15`）对任何域名都返回该网段的哨兵地址并自行完成连接：当一个域名解析出的**全部**地址都是该哨兵时按代理放行，URL 字面量写该网段、或与私网地址混答时仍然拒绝（见 `engine/transly_engine/net_targets.py`）。fake-IP 应答不携带真实目标，域名最终指向哪里由本地代理的路由规则决定（可能是 DIRECT），Transly 无法在本地复核，也不保证代理拒绝内网目标。
@@ -165,8 +168,8 @@ Settings.video_link.declaration_version = uint32
 5. browser=`none` 表示匿名解析，不读取任何 cookie 库。选择浏览器并点击“读取本机会话并解析”才读取该浏览器。失败不自动切换身份来源。
 6. Rust 不运行系统 `yt-dlp`，不拼 shell 命令，不向前端授予任意 shell 或文件系统权限。Python 随包加载锁定的 `yt_dlp`，忽略用户 CLI 配置与插件目录。
 7. 本地视频只接受单个 MP4/MKV/WebM/MOV 与原生 picker 的一次性只读 grant。拒绝目录、多文件、图片与音频文件。本地路径不读取任何浏览器会话，也不把文件授权写进 Settings。
-8. 链接路径与本地文件都做画面烧录字幕：链接的画面来自 `probe_media` 下载的播放副本，没有用户确认区域时使用下方默认带（`y0=0.72`–`0.98`），识别不到稳定文字或缺 OCR 依赖时记录 `SOURCE_FALLBACK` 后只用 ASR。不允许用“每 60 秒采样 5 秒”之类的隐藏降级绕过该边界。
-9. 画面区域由离线抽样提出候选，但必须由用户确认一次。区域归一化保存到当前 Job 内存，整片复用；区域无效、全黑或受保护内容停止，不伪造空 cue。
+8. 链接只用 `probe_media` 已下载的播放副本识别画面字幕，不为识别再次下载视频。没有播放副本、没有稳定对白或缺少 OCR 依赖时，自动识别回落到 ASR。禁止用“每 60 秒采样 5 秒”之类的隐藏降级绕过该边界。
+9. 用户确认的区域优先于链接的默认带。本地文件只使用用户确认的区域。区域归一化后在当前 Job 内整片复用。确认的区域无效、全黑或内容受保护时停止，不伪造空 cue。
 10. 双路合并先判语言，再估时间偏移，再做覆盖率诊断，最后按相似度规则合并。模型不参与合并，也不生成时间码。可选润色只改一条已定稿 cue 的译文，不新建或合并 cue。
 
 ### 不落盘的内存读取适配
@@ -421,8 +424,8 @@ audio_options = {
 3. `probe_media` 用 ffprobe 只读容器，记录时长、音轨、文本字幕轨与图形字幕轨。无音轨、无字幕轨、超时长分别成为后续分支依据，不先下载音频。链接的 `resolve_link` 在 worker 内读取指定会话或匿名解析；浏览器库非空 WAL、权限拒绝、登录墙、地域限制立即返回对应错误。
 4. 文本轨优先。`select_subtitle` 按源语言与人工优先规则选择，`download_subtitle` 只下载选中轨，`parse_subtitle` 规范化为 SubtitleCue。自动字幕在结果页明确显示“自动字幕”。单轨内容无效可试下一个候选；访问权限与网络错误不得冒充字幕缺失。
 5. 无文本轨时试图形轨。`extract_bitmap_subtitle` 用 ffmpeg 解出 PGS/VobSub/DVB 位图与 PTS，`ocr_bitmap_subtitle` 逐张识别并写 cue。位图损坏跳过该条并计数，不丢整轨。
-6. 无文本/图形轨时进入画面字幕，本地文件与链接一致。用户框选区域是主路径；链接没有确认区域时使用下方默认带，识别不到稳定文字就回落 ASR。可选自动建议只抽样 40–60 帧提供候选，必须确认，绝不自动启用。`sample_frames` 按 PTS 以 2–3 帧/秒抽帧，32×8 哈希距离 ≤3 跳帧，稳定行每秒补一帧；`ocr_hardsub` 识别、归一化文本、连续 2 帧确认后归并 cue。用户确认的区域无效、全黑或受保护内容停止。
-7. 文本、图形、画面都无有效 cue 时才走音频。链接 `download_audio` 只下载纯音频，空间预检通过后注册 `retention=job_temp` 的 Asset；本地文件 `extract_audio` 直接抽音轨。随后引擎从 PATH 探测 `ffprobe` 与 `ffmpeg`：两者都在就用 `-nostdin -vn -ac 1 -ar 16000 -c:a pcm_s16le` 生成临时 WAV，`parent_asset_id` 指向原音频；缺失任一二进制则停止该阶段，以 `DEPENDENCY_MISSING` 失败并点名缺失的二进制，附分平台安装指引（macOS `brew install ffmpeg`，Windows `winget install Gyan.FFmpeg`），不提供阶段重试，因为重试永远满足不了安装问题。不随包分发 FFmpeg：打包审计（`FFMPEG_NAMES`、`GPL_MARKERS`）把 FFmpeg/ffprobe 二进制、`libav*`/`libsw*` 与 GPL 许可证文件判为违规，许可证与发布体积都不允许。 签名媒体 URL 必须连同 extractor 给出的 `http_headers`（Referer、User-Agent 等）一起请求；裸取会被 CDN 403，不能把这种 403 归类为登录墙。
+6. 无文本或图形轨时，链接默认检查已下载画面底部 72% 到 98% 的区域。候选区域内必须出现至少两条不同的稳定对白，否则只用 ASR。用户可在视频结果页确认区域并新建识别任务。`sample_frames` 按 PTS 抽帧，对相似帧复用 OCR 结果。`ocr_hardsub` 将连续两帧确认的文字归并为 cue。
+7. 无文本或图形轨时也尝试音频转写，供画面字幕合并或单独使用。链接 `download_audio` 只下载纯音频，空间预检通过后注册 `retention=job_temp` 的 Asset；本地文件 `extract_audio` 直接抽音轨。随后引擎从 PATH 探测 `ffprobe` 与 `ffmpeg`：两者都在就用 `-nostdin -vn -ac 1 -ar 16000 -c:a pcm_s16le` 生成临时 WAV，`parent_asset_id` 指向原音频；缺失任一二进制则停止该阶段，以 `DEPENDENCY_MISSING` 失败并点名缺失的二进制，附分平台安装指引（macOS `brew install ffmpeg`，Windows `winget install Gyan.FFmpeg`），不提供阶段重试，因为重试永远满足不了安装问题。不随包分发 FFmpeg：打包审计（`FFMPEG_NAMES`、`GPL_MARKERS`）把 FFmpeg/ffprobe 二进制、`libav*`/`libsw*` 与 GPL 许可证文件判为违规，许可证与发布体积都不允许。 签名媒体 URL 必须连同 extractor 给出的 `http_headers`（Referer、User-Agent 等）一起请求；裸取会被 CDN 403，不能把这种 403 归类为登录墙。
 8. `transcribe` 把 WAV 的 Asset.id 交给本地 ASR 调度，先等待 GPU 单租约。网络下载不占 GPU 租约。ASR 完成并持久化 SubtitleCue 后释放租约。不把 WAV 通过 IPC 传输，不让 ASR 再拿浏览器 cookie。
 9. 需要双路时 `merge_cues` 先判语言，再按 1 秒桶估计时间偏移，再做覆盖率诊断，最后按相似度规则合并。同一句取 OCR 文本加 ASR 时间，`source=both`；相似度低于 0.9 标待核对。不同句双行保留。模型不参与合并，不生成时间码。可选润色只改一条已定稿 cue 的译文，不改变条数、行数或时间码。
 10. 合流后进入 `segment → screen_keywords → translate → reflow_subtitles → export → cleanup`。成功、失败、取消都进入 `cleanup`。关闭 worker 网络会话，销毁 CookieJar，结束 FFmpeg，删除所有 job_temp 字幕、音频、WAV 与空 profile 目录，清除文件授权。仅保留最终 Document、SubtitleCue、Translation、用户选择导出的结果与无凭据 HistoryEntry。
@@ -468,7 +471,7 @@ audio_options = {
 | 单条限制 | 多 URL、频道、列表、entries、多媒体合集、直播都在媒体下载前失败。video+list query 只处理该 video。连续提交第二个任务进入 queued 并显示位置，不返回 `VL_BUSY`，没有第二个下载 worker |
 | 来源顺序 | 同一文件同时有文本轨、图形轨、画面文字与音轨时，文本轨命中后不下载音频、不跑 OCR。无文本轨才试图形轨，无图形轨才试画面，三者都无有效 cue 才转写音频。每个阶段记录实际来源 |
 | 图形字幕 | PGS/VobSub/DVB 位图 fixture 逐张识别并写 PTS；损坏位图只跳过该条并计数，不丢整轨 |
-| 画面字幕 | 本地文件抽样区域、用户确认一次后整片复用；2–3 帧/秒按 PTS 抽帧，32×8 哈希距离 ≤3 跳帧，连续 2 帧确认后归并 cue。链接路径不出现画面字幕分支，播放副本不参与识别 |
+| 画面字幕 | 本地视频使用用户确认区域，链接可自动检测。每秒采样 2 帧，32×8 哈希距离 ≤3 复用识别结果，连续 2 帧确认后归并 cue。 |
 | 无音轨 | 本地文件无音轨但有文本/图形/画面字幕时继续；三者都无有效 cue 返回 `VL_NO_AUDIO_TRACK`。链接无纯音频格式返回 `VL_NO_AUDIO_FORMAT` |
 | 双路合并 | 语言不同不合并文本；偏移超过 1 秒时以画面为基准对齐 ASR 并记警告；覆盖率诊断按 80% / 10% 判定同台词、互补或不同语言。同一句相似度 ≥0.6 合一条，<0.6 双行保留，0.6–0.9 标待核对。模型调用数为零，时间码不由模型生成 |
 | 润色 | 可选润色只改一条已定稿 cue 的译文，条数、行数、时间码不变；失败只重试该条或还原原译，不触发整片合并 |
@@ -493,7 +496,7 @@ audio_options = {
 - [推断] 内存 SQLite 适配与非空 WAL 拒绝策略，是满足严格不新增 cookie 落盘约束的设计，不是上游默认能力。收紧研究 §4.4 的“无需关浏览器”：无 WAL 时可读，活跃 WAL 时必须用户退出浏览器。SQLite `deserialize`、私有目录、取消与补丁均是必须实现的能力，不能用未适配上游替代。
 - [推断] 一次性内存导入覆盖 `research/10-browser-cookies.md` §6.3 的应用目录持久 cookies.txt 建议。Jev 的该策略决策为 `memory_only`，confidence=0.998；默认浏览器决策为 `firefox`，confidence=0.970；严格内存快照策略为 `memory_snapshot`，confidence=0.998。Jev 只裁定取舍，不证明技术实现正确。
 - [已定] `research/06-asr-subtitles.md` §6.1 给出字幕选项与 json3 时间信息，§6.2 给出请求休眠、限速、重试与 cookie 泄露风险。§6.3、`research/10-browser-cookies.md` §七与§八支持单条、本地、不上传、不批量的产品限制，不能替代对具体内容使用授权的判断。
-- [已定] 本地视频、图形字幕轨、画面烧录字幕与双路合并以 `research/19-realtime-viability.md` §6 为准。链接只缓存播放画面，画面字幕仍只作用于本地文件。合并是纯规则，模型不参与时间码。
+- [已定] 链接复用播放画面，与本地视频共用识别和双路合并规则。合并是纯规则，模型不参与时间码。
 - [推断] 抽帧 2–3 帧/秒、区域哈希距离 ≤3、连续 2 帧确认、相似度 0.6 与待核对 0.9 是工程初值。24 分钟片约 600–1200 次 OCR、1.5–4 分钟 CPU 是推算，不是实测。
 - [推断] 20 秒 socket、90 秒解析、45 分钟音频、2 MiB/s 和 4 小时是确定的资源边界，不是吞吐测试结论。下载不设字节上限，磁盘余量、墙钟与停滞超时是真正的约束。首次实现可据本票直接编码；改变边界需改本文与验收，不在运行时猜测。
 - [待测] `research/10-browser-cookies.md` §九列出的打包后 Keychain 归属、Safari FDA、Windows Firefox、ABE 失败识别与多 profile/WAL 行为均需两端真机验证。尤其 `security` helper 的系统提示归属以打包产物为准，不承诺固定弹窗文字。用户可单次允许，不要求永久钥匙串授权。

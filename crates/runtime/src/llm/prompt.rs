@@ -6,7 +6,7 @@
 //! segment text) varies; the instruction skeleton never does.
 
 use sha2::{Digest as _, Sha256};
-use transly_core::{Digest, Quality};
+use transly_core::{ContextMode, Digest, Quality};
 
 use crate::llm::request::{GlossaryEntry, TranslationRequest};
 
@@ -47,9 +47,20 @@ pub(crate) struct Prompt {
 }
 
 pub(crate) fn build(request: &TranslationRequest) -> Prompt {
+    render(request, true)
+}
+
+pub(crate) fn build_local(request: &TranslationRequest, model_alias: &str) -> Prompt {
+    // Qwen3 can translate the neighbouring sentence under the current source id.
+    let omit_neighbours = request.context_mode == ContextMode::SentenceWindow
+        && model_alias.starts_with("qwen3-");
+    render(request, !omit_neighbours)
+}
+
+fn render(request: &TranslationRequest, include_context: bool) -> Prompt {
     Prompt {
         system: SYSTEM_PROMPT.to_owned(),
-        user: render_user(request),
+        user: render_user(request, include_context),
     }
 }
 
@@ -71,7 +82,7 @@ fn quality_rule(quality: Quality) -> &'static str {
     }
 }
 
-fn render_user(request: &TranslationRequest) -> String {
+fn render_user(request: &TranslationRequest, include_context: bool) -> String {
     let mut out = String::new();
     out.push_str("from ");
     out.push_str(request.source_lang.as_str());
@@ -96,7 +107,7 @@ fn render_user(request: &TranslationRequest) -> String {
         out.push_str("=== ");
         out.push_str(segment.segment_id.as_str());
         out.push_str(" ===\n");
-        if !segment.context.is_empty() {
+        if include_context && !segment.context.is_empty() {
             out.push_str("context:\n");
             for context in &segment.context {
                 out.push_str("- ");

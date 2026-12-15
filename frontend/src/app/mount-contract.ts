@@ -28,7 +28,7 @@ export interface MountContext {
   /** T24 BYOK surface; present in every window, no secret ever returns. */
   readonly providers: ProviderClient;
   /** Opens the preferences window from the launcher surface. */
-  readonly openPreferences: () => Promise<void>;
+  readonly openPreferences: (target?: "providers" | "models") => Promise<void>;
   readonly windowLabel: string;
   /** Accessible title slot for the feature's own surface. */
   readonly title: string;

@@ -35,7 +35,6 @@ import {
   pipelineStages,
   progressPercent,
   progressSummary,
-  stepLabel,
   type PipelineStepEntry,
   type ProgressSample,
   type StepStatus,
@@ -50,6 +49,7 @@ import type { UpdateReport } from "../../ipc/update-client";
 import { progressText, watchUpdateProgress } from "../../ipc/update-client";
 import type { Subscription } from "../../ipc/subscription";
 import type {
+  BBox,
   DocumentKind,
   DocumentSummary,
   JobEvent,
@@ -351,10 +351,16 @@ function icon(name: IconName, size = 16): SVGSVGElement {
 
 /** Provider failures the launcher fixes with a settings visit, not a stage retry. */
 const PROVIDER_CONFIG_KEYS: ReadonlySet<string> = new Set([
+  "provider.cloud_disabled",
+  "error.provider_unselected",
   "error.provider_disabled",
   "error.provider_missing_secret",
   "error.cloud_credential_rejected",
 ]);
+
+function isProviderSetupError(error: unknown): boolean {
+  return error instanceof IpcCallError && PROVIDER_CONFIG_KEYS.has(error.messageKey);
+}
 
 function errorLabel(error: JobError): string {
   return messageText(error.message_key, error.code);
@@ -1156,13 +1162,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   let jobProjection: JobProjection | null = null;
   /** Stages observed for this Job, in order; picks the legal path the Job ran. */
   let seenStages: string[] = [];
+  const skippedStages = new Set<string>();
+  let pageCount: number | null = null;
   /** Byte samples for the download ETA; one stage's worth, trimmed to 10 s. */
   let progressSamples: ProgressSample[] = [];
   /** The stage/unit the samples belong to, so a switch resets them. */
   let progressSampleKey = "";
-  /** When the byte count last moved; a quiet download says so without events. */
-  let lastByteChangeAt: number | null = null;
-  let lastByteCompleted: number | null = null;
   let jobStore: DocumentStore | null = null;
   let storeUnsubscribe: (() => void) | null = null;
   let jobSubscription: Subscription | null = null;
@@ -1296,6 +1301,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     done: "完成",
     active: "进行中",
     pending: "待执行",
+    skipped: "跳过",
     failed: "失败",
   };
 
@@ -1304,20 +1310,18 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
    * the ETA never mixes a subtitle download with the audio download after it.
    */
   function sampleByteProgress(projection: JobProjection, now: number): void {
-    const key = `${projection.stage}|${projection.progress.unit}`;
+    const key = `${projection.generation}|${projection.stage}|${projection.progress.unit}`;
     if (key !== progressSampleKey) {
       progressSampleKey = key;
       progressSamples = [];
-      lastByteChangeAt = null;
-      lastByteCompleted = null;
     }
     if (projection.progress.unit !== "byte") return;
     const completed = projection.progress.completed;
-    if (lastByteCompleted === completed) return;
-    lastByteCompleted = completed;
-    lastByteChangeAt = now;
+    const last = progressSamples.at(-1);
+    if (last?.completed === completed) return;
+    if (last && (completed < last.completed || now - last.at >= 10_000)) progressSamples = [];
     progressSamples.push({ at: now, completed });
-    while (progressSamples.length > 2 && now - (progressSamples[0]?.at ?? now) > 10_000) {
+    while (progressSamples.length > 1 && now - (progressSamples[0]?.at ?? now) > 10_000) {
       progressSamples.shift();
     }
   }
@@ -1325,12 +1329,30 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   /** `已用 02:14 · 已 12 秒无新字节` while a download's byte count is frozen. */
   function elapsedText(projection: JobProjection): string {
     const clock = clockOf(projection);
-    const base = elapsedLabel(clock, Date.now());
-    if (clock.terminal || projection.progress.unit !== "byte" || lastByteChangeAt === null) {
-      return base;
-    }
-    const idle = Math.floor((Date.now() - lastByteChangeAt) / 1000);
+    const now = Date.now();
+    const { unit, completed, total } = projection.progress;
+    const last = progressSamples.at(-1);
+    const base = elapsedLabel(clock, now, unit !== "byte");
+    if (clock.terminal || unit !== "byte" || !last || completed === total) return base;
+    const idle = Math.floor((now - last.at) / 1000);
     return idle >= 10 ? `${base} · 已 ${idle} 秒无新字节` : base;
+  }
+
+  function jobProgressText(projection: JobProjection, now: number): string {
+    const { stage, progress } = projection;
+    const { completed, total, unit } = progress;
+    if (skippedStages.has(stage)) return "跳过";
+    if (stage === "export" && unit === "step" && total !== null) return `已完成 ${completed}/${total} 个文件`;
+    if (unit === "byte" && !clockOf(projection).terminal) {
+      return progressSummary(progress, estimatedRemainingSeconds(progressSamples, total, now));
+    }
+    if (unit === "page" && total !== null && total > 0) {
+      return `第 ${Math.min(completed + 1, total)}/${total} 页 · ${progressPercent(progress)}%`;
+    }
+    if (stage === "translate" && unit === "segment" && total !== null && pageCount !== null) {
+      return `共 ${pageCount} 页 · 还剩 ${Math.max(0, total - completed)} 段待翻译 · ${progressSummary(progress)}`;
+    }
+    return progressSummary(progress);
   }
 
   /**
@@ -1341,9 +1363,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   function renderStepList(projection: JobProjection, terminal: boolean, state: JobState): void {
     const entries: readonly PipelineStepEntry[] | null = pipelineStages(
       projection.pipeline,
-      projection.stage,
+      projection.error?.stage ?? projection.stage,
       seenStages,
     );
+    const active = entries?.find((entry) => entry.status === "active");
+    jobStep.textContent = !terminal && active && entries ? `第 ${active.index}/${entries.length} 步` : "";
     if (entries === null) {
       jobSteps.hidden = true;
       jobSteps.replaceChildren();
@@ -1351,9 +1375,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     }
     const percent = progressPercent(projection.progress);
     jobSteps.hidden = false;
+    const previous = jobSteps.querySelector<HTMLElement>("[aria-current=step]")?.dataset["stage"];
     jobSteps.replaceChildren(
       ...entries.map((entry) => {
-        let status: StepStatus = entry.status;
+        let status: StepStatus = skippedStages.has(entry.stage) ? "skipped" : entry.status;
         if (terminal) {
           if (entry.status === "active") {
             status = state === "succeeded" ? "done" : "failed";
@@ -1363,13 +1388,18 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         item.setAttribute("data-stage", entry.stage);
         item.setAttribute("data-status", status);
         if (status === "active") item.setAttribute("aria-current", "step");
-        const name = STAGE_LABELS[entry.stage] ?? entry.stage;
+        const name = entry.stage === "probe_media" && projection.progress.unit === "byte" && status === "active"
+          ? "下载视频" : STAGE_LABELS[entry.stage] ?? entry.stage;
         const label = STEP_STATUS_LABELS[status];
         const share = status === "active" && percent !== null ? ` ${percent}%` : "";
-        item.textContent = `${entry.index}. ${name} · ${label}${share}`;
+        item.textContent = `第 ${entry.index}/${entries.length} 步 ${name} · ${label}${share}`;
         return item;
       }),
     );
+    if (previous !== active?.stage) {
+      const row = jobSteps.querySelector<HTMLElement>("[aria-current=step], .is-failed");
+      if (row) jobSteps.scrollTop = row.offsetTop - jobSteps.offsetTop - jobSteps.clientHeight / 2;
+    }
   }
 
   /** A terminal Job freezes its elapsed line; a live one keeps counting. */
@@ -1810,6 +1840,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     const parts: string[] = [];
     if (entry.outcome !== undefined) parts.push(`结果 ${entry.outcome}`);
     if (entry.error_code !== undefined) parts.push(`错误码 ${entry.error_code}`);
+    if (entry.message_key !== undefined) parts.push(messageText(entry.message_key, entry.message_key));
+    if (entry.http_status !== undefined) parts.push(`HTTP ${entry.http_status}`);
     if (entry.missing_component !== undefined) parts.push(`缺失组件 ${entry.missing_component}`);
     if (entry.duration_ms !== undefined) parts.push(`${entry.duration_ms} ms`);
     if (entry.generation !== undefined) parts.push(`第 ${entry.generation} 代`);
@@ -1977,7 +2009,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   /** The two settings fixes for a provider configuration failure. */
   function providerActionButtons(): DocumentFragment {
     const fragment = document.createDocumentFragment();
-    const openSettings = element("button", "launcher-primary", "打开设置");
+    const openSettings = element("button", "launcher-primary", "设置云端服务");
     openSettings.type = "button";
     openSettings.dataset["action"] = "open_settings";
     openSettings.setAttribute("data-testid", "job-error-open-settings");
@@ -2012,7 +2044,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     ];
     if (component !== null) rows.push(["缺失组件", component]);
     if (error.domain_code !== null) rows.push(["详细原因", error.domain_code]);
-    rows.push(["可自动重试", error.retryable ? "是" : "否"]);
     for (const [key, value] of rows) {
       meta.append(element("dt", undefined, key), element("dd", undefined, value));
     }
@@ -2028,8 +2059,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         : deterministic
           ? dependencyHint(component ?? "")
           : providerConfig
-            ? "请打开设置开启云端或选择可用的翻译服务，然后重新发起任务。"
-            : "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
+            ? "请打开设置选择翻译服务或安装本地模型，然后重新发起任务。"
+            : "手动重试会从失败阶段继续，已完成的识别和已提交的译文都会保留。",
     );
     const actions = element("div", "launcher-job-error-actions");
     const close = element("button", "launcher-ghost", "收起");
@@ -2082,26 +2113,31 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     const terminal = isTerminal(state);
     jobCard.dataset["state"] = state;
     jobStateLabel.textContent = STATE_LABELS[state] ?? state;
-    jobStep.textContent = terminal ? "" : stepLabel(projection.pipeline, projection.stage);
     const stage = terminal
       ? projection.error !== null
         ? projection.error.stage
         : null
       : projection.stage;
-    jobStage.textContent = stage !== null ? STAGE_LABELS[stage] ?? stage : "";
+    jobStage.textContent = stage === "probe_media" && !terminal && projection.progress.unit === "byte"
+      ? "下载视频" : stage !== null ? STAGE_LABELS[stage] ?? stage : "";
     // The observed stage order decides which legal path ran; a repeated stage
     // (the source-language wait) is not recorded twice.
+    if (projection.pipeline === "video_link" && [
+      "download_subtitle", "parse_subtitle", "extract_bitmap_subtitle", "ocr_bitmap_subtitle",
+    ].includes(projection.stage)) {
+      if (projection.progress.total === 0) skippedStages.add(projection.stage);
+      else skippedStages.delete(projection.stage);
+    }
     if (seenStages[seenStages.length - 1] !== projection.stage) {
       seenStages.push(projection.stage);
       if (seenStages.length > 64) seenStages = seenStages.slice(-64);
     }
     const now = Date.now();
     sampleByteProgress(projection, now);
-    const eta =
-      projection.progress.unit === "byte"
-        ? estimatedRemainingSeconds(progressSamples, projection.progress.total, now)
-        : null;
-    jobProgress.textContent = progressSummary(projection.progress, eta);
+    if (projection.progress.unit === "page" && projection.progress.total !== null) {
+      pageCount = projection.progress.total;
+    }
+    jobProgress.textContent = jobProgressText(projection, now);
     renderStepList(projection, terminal, state);
     const engine = engineOf(projection.providerProfileId);
     jobEngine.textContent = engine;
@@ -2179,6 +2215,15 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     }
   }
 
+  const confirmHardsubRegion = sources?.confirmHardsubRegion === undefined
+    ? undefined
+    : async (documentId: string, region: BBox): Promise<void> => {
+        const summary = await sources.confirmHardsubRegion?.(documentId, region);
+        if (summary === undefined || disposed || jobStore?.documentId !== documentId) return;
+        closeDocumentUnmount();
+        await startJob(summary);
+      };
+
   function openDocumentView(): void {
     if (disposed || jobStore === null) return;
     closeDocumentUnmount();
@@ -2188,6 +2233,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       store: jobStore,
       edits,
       saveExport: context.saveExport,
+      confirmHardsubRegion,
     });
     center = "document";
     render();
@@ -2213,10 +2259,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     activeJob = null;
     jobProjection = null;
     seenStages = [];
+    skippedStages.clear();
     progressSamples = [];
     progressSampleKey = "";
-    lastByteChangeAt = null;
-    lastByteCompleted = null;
+    pageCount = null;
     jobError.hidden = true;
     jobErrorOpen = false;
     jobErrorDetail.hidden = true;
@@ -2284,10 +2330,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobs = [summary, ...jobs.filter((job) => job.id !== summary.id)];
     activeJob = { id: summary.id, cancelRequested: false };
     seenStages = [summary.stage];
+    skippedStages.clear();
     progressSamples = [];
     progressSampleKey = "";
-    lastByteChangeAt = null;
-    lastByteCompleted = null;
+    pageCount = null;
     workspaceJobId = summary.id;
     workspaceMode = modeOfJob(summary);
     center = "job";
@@ -2333,7 +2379,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobError.textContent = `失败：${message}`;
     // A Job rejected at creation (no persisted row) still needs the settings
     // repair: the same two actions the persisted failure card offers.
-    if (error instanceof IpcCallError && PROVIDER_CONFIG_KEYS.has(error.messageKey)) {
+    if (isProviderSetupError(error)) {
       jobErrorDetail.replaceChildren();
       const actions = element("div", "launcher-job-error-actions");
       actions.append(providerActionButtons());
@@ -2468,6 +2514,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       }
       await startJob(summary);
     } catch (error) {
+      if (isProviderSetupError(error)) return showJobError(error);
       showDropMessage(`未能创建拖入文件的任务：${errorText(error)}`);
     }
   }
@@ -2584,8 +2631,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       file.chosen.textContent = "未选择文件";
       run.disabled = true;
     } catch (error) {
-      status.textContent = `未能创建${label}任务：${errorText(error)}`;
       run.disabled = false;
+      if (isProviderSetupError(error)) return showJobError(error);
+      status.textContent = `未能创建${label}任务：${errorText(error)}`;
     } finally {
       if (mode === "subtitle") subtitleBusy = false;
       else audioBusy = false;
@@ -2618,6 +2666,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       linkUrl.value = "";
       linkError.hidden = true;
     } catch (error) {
+      if (isProviderSetupError(error)) return showJobError(error);
       showLinkError(`未能创建链接任务：${errorText(error)}`);
     } finally {
       linkRun.disabled = false;
@@ -2675,6 +2724,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       videoSource.textContent = "";
       videoError.hidden = true;
     } catch (error) {
+      if (isProviderSetupError(error)) return showJobError(error);
       showVideoError(`未能创建视频任务：${errorText(error)}`);
     } finally {
       videoRun.disabled = false;
@@ -2770,6 +2820,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       imageSource.dataset["filled"] = "false";
       imageError.hidden = true;
     } catch (error) {
+      if (isProviderSetupError(error)) return showJobError(error);
       showImageError(`未能创建图片任务：${errorText(error)}`);
     } finally {
       imageRun.disabled = false;
@@ -3040,6 +3091,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       store,
       edits,
       saveExport: context.saveExport,
+      confirmHardsubRegion,
     });
     center = "document";
     render();
@@ -3214,9 +3266,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         onNewTask();
       }
     } else if (action === "open_models") {
-      void context.openPreferences();
+      void context.openPreferences("models");
     } else if (action === "open_settings") {
-      void context.openPreferences();
+      void context.openPreferences("providers");
     } else if (action === "logs") {
       toggleJobLogs();
     } else if (action === "close") {
@@ -3873,6 +3925,10 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (clock.terminal) return;
     const next = elapsedText(jobProjection);
     if (next !== "" && jobElapsed.textContent !== next) jobElapsed.textContent = next;
+    if (jobProjection.progress.unit === "byte") {
+      const summary = jobProgressText(jobProjection, Date.now());
+      if (jobProgress.textContent !== summary) jobProgress.textContent = summary;
+    }
   }, 1000);
   disposers.push(() => window.clearInterval(elapsedTimer));
 

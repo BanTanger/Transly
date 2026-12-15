@@ -245,7 +245,7 @@ def test_rate_limit_gate_blocks_a_second_download_within_the_cooldown(monkeypatc
     store = _store()
 
     # The first download is rate limited, which records the cooldown start.
-    def rate_limited(_url, _dir, _headers=()):
+    def rate_limited(_url, _dir, _headers, _filesize):
         raise MediaError(VideoLinkError.RATE_LIMITED, detail="429")
 
     with pytest.raises(MediaError) as exc:
@@ -266,7 +266,7 @@ def test_rate_limit_gate_resets_once_the_cooldown_elapses(monkeypatch, tmp_path)
     info = _media_info(audio_formats=(AudioFormat(url="https://fixture.test/single_manual.m4a", abr=128, filesize=4096),))
     store = _store()
 
-    def rate_limited(_url, _dir, _headers=()):
+    def rate_limited(_url, _dir, _headers, _filesize):
         raise MediaError(VideoLinkError.RATE_LIMITED, detail="429")
 
     with pytest.raises(MediaError):
@@ -320,13 +320,14 @@ def test_download_audio_forwards_the_extractor_headers(tmp_path):
     info = _media_info(audio_formats=(fmt,))
     seen: dict[str, object] = {}
 
-    def download(url, work_dir, headers):
+    def download(url, work_dir, headers, filesize):
+        seen["filesize"] = filesize
         seen["url"] = url
         seen["headers"] = headers
         return work_dir / "a.m4a"
 
     download_audio(info, tmp_path, _Cancel(), download, lambda _d: 10 ** 12)
-    assert seen == {"url": fmt.url, "headers": (("Referer", "https://site.test/v/1"),)}
+    assert seen == {"url": fmt.url, "headers": (("Referer", "https://site.test/v/1"),), "filesize": 1024}
 
 
 def test_download_video_rejects_no_picture():

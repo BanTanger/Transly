@@ -339,6 +339,13 @@ def select_subtitle(context: Any) -> Mapping[str, Any]:
     return {}
 
 
+def _no_source(context: Any) -> Mapping[str, Any]:
+    report = getattr(context, "report_progress", None)
+    if report is not None:
+        report(0, 0)
+    return {}
+
+
 def download_subtitle(context: Any) -> Mapping[str, Any]:
     """Download the selected subtitle track into the workspace.
 
@@ -348,7 +355,7 @@ def download_subtitle(context: Any) -> Mapping[str, Any]:
 
     job = _job(context)
     if job.choice is None:
-        return {}
+        return _no_source(context)
     cancel = getattr(context, "cancel", None)
     adapters = _adapters(getattr(context, "report_progress", None))
     work_dir = _workspace() / "media"
@@ -409,6 +416,8 @@ def parse_subtitle(context: Any) -> Mapping[str, Any]:
     work_dir = _workspace() / "media"
 
     candidates = list(job.candidates) or ([job.choice] if job.choice is not None else [])
+    if not candidates and job.subtitle_path is None:
+        return _no_source(context)
     start = 0
     started = time.monotonic()
     if job.subtitle_path is not None:
@@ -461,7 +470,7 @@ def extract_bitmap_subtitle(context: Any) -> Mapping[str, Any]:
     tracks = job.info.bitmap_subtitle_tracks
     if not tracks:
         job.bitmap_frames = ()
-        return {}
+        return _no_source(context)
     cancel = getattr(context, "cancel", None)
     adapters = _adapters(getattr(context, "report_progress", None))
     work_dir = _workspace() / "media"
@@ -486,7 +495,7 @@ def ocr_bitmap_subtitle(context: Any) -> Mapping[str, Any]:
     job = _job(context)
     frames = job.bitmap_frames
     if not frames:
-        return {}
+        return _no_source(context)
     try:
         cues = _ocr_bitmap_frames(frames)
     except (MissingModelError, DependencyError):
@@ -610,6 +619,9 @@ def cleanup(context: Any) -> Mapping[str, Any]:
     success while temporary media remains.
     """
 
+    from transly_engine.pipelines.registrations import hardsub
+
+    hardsub.release(context.job_id)
     _JOBS.pop(context.job_id, None)
     workspace = _workspace()
     work_dir = workspace / "media"

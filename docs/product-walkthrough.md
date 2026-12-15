@@ -205,6 +205,10 @@ PDF 保持页数、页尺寸和页序。译文放不下时，页面会标出具�
 
 默认全本地推理。BYOK 默认关闭；打开云开关也不等于这次任务一定走云，仍需明确选择供应商，并在请求前看到发送范围。
 
+在“设置 → 服务”中，OpenAI 和 DeepSeek 使用 Chat Completions。要调用 `/responses`，选“OpenAI Responses”。Gemini 使用原生 `generateContent`。要连接兼容 Chat Completions 的服务，选“自定义”，填写 Base URL 和模型名。服务不要求密钥时，选“无认证”。即使地址是本机回环地址，这类配置仍需开启云端翻译。
+
+更改服务、地址、模型或密钥后，先保存，再点“测试连接”。测试会检查任务路由和所需凭据是否已配置，再探测服务是否响应。收到 HTTP 响应不代表密钥有效或模型能完成翻译。
+
 输入 key 后，界面只显示“已配置”，key 不写入页面状态、不写入 `localStorage`、不进入日志。真实产品把 key 放进 macOS Keychain 或 Windows 凭据存储，数据库只留引用。
 
 ![BYOK 已配置状态](ui/evidence/screenshots/18b-byok.png)

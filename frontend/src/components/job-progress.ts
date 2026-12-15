@@ -99,14 +99,14 @@ export function estimatedRemainingSeconds(
   now: number,
 ): number | null {
   if (total === null || total <= 0 || samples.length < 2) return null;
-  const first = samples[0]!;
-  const last = samples[samples.length - 1]!;
-  const span = (last.at - first.at) / 1000;
+  const first = samples.find((sample) => now - sample.at <= 10_000);
+  const last = samples.at(-1);
+  if (!first || !last || now - last.at >= 10_000 || last.at - first.at < 5_000) return null;
+  const span = (now - first.at) / 1000;
   const gained = last.completed - first.completed;
-  if (span < 5 || gained <= 0) return null;
+  if (gained <= 0) return null;
   const remaining = total - last.completed;
   if (remaining <= 0) return 0;
-  void now;
   return Math.ceil(remaining / (gained / span));
 }
 
@@ -157,7 +157,7 @@ export function stepLabel(pipeline: string, stage: string): string {
   return step === null ? "" : `第 ${step.index}/${step.total} 步`;
 }
 
-export type StepStatus = "done" | "active" | "pending" | "failed";
+export type StepStatus = "done" | "active" | "pending" | "skipped" | "failed";
 
 export interface PipelineStepEntry {
   readonly stage: string;
@@ -165,15 +165,13 @@ export interface PipelineStepEntry {
   readonly index: number;
 }
 
-/**
- * The legal path the Job is actually walking, as one entry per step.
- *
- * `seen` holds the stages this window has observed, in order. The path whose
- * prefix matches `seen` the longest is the one that ran; that beats the
- * shortest-path guess, which would hide a subtitle branch the Job already
- * tried before falling through to audio. With no history the shortest path
- * containing the current stage is used, exactly like `stepLabel`.
- */
+const videoSources = [
+  "select_subtitle", "download_subtitle", "parse_subtitle",
+  "extract_bitmap_subtitle", "ocr_bitmap_subtitle",
+  "detect_region", "sample_frames", "ocr_hardsub",
+  "download_audio", "extract_audio", "vad", "transcribe", "merge_cues",
+];
+
 export function pipelineStages(
   pipeline: string,
   stage: string,
@@ -182,30 +180,35 @@ export function pipelineStages(
   const paths = stagePaths[pipeline];
   if (paths === undefined) return null;
   let chosen: readonly string[] | null = null;
-  let bestPrefix = -1;
+  let bestMatches = -1;
   for (const path of paths) {
     const current = path.indexOf(stage);
     if (current < 0) continue;
-    let prefix = 0;
-    while (
-      prefix < seen.length &&
-      prefix < path.length &&
-      path[prefix] === seen[prefix]
-    ) {
-      prefix += 1;
-    }
-    if (prefix > bestPrefix || (prefix === bestPrefix && path.length < (chosen?.length ?? Infinity))) {
+    const matches = seen.filter((entry) => path.includes(entry)).length;
+    if (matches > bestMatches || (matches === bestMatches && path.length < (chosen?.length ?? Infinity))) {
       chosen = path;
-      bestPrefix = prefix;
+      bestMatches = matches;
     }
   }
   if (chosen === null) return null;
-  const current = chosen.indexOf(stage);
-  return chosen.map((entryStage, index) => ({
-    stage: entryStage,
-    index: index + 1,
-    status: index < current ? "done" : index === current ? "active" : "pending",
-  }));
+  let stages = chosen;
+  if (pipeline === "video_link" && seen.includes("probe_media")) {
+    const tail = chosen.slice(chosen.indexOf("segment"));
+    if (!tail.includes("polish_translation")) tail.splice(tail.indexOf("translate") + 1, 0, "polish_translation");
+    const local = stage === "extract_audio" || seen.includes("extract_audio");
+    const unusedAudio = local ? "download_audio" : "extract_audio";
+    stages = ["probe_media", ...videoSources.filter((source) => source !== unusedAudio), ...tail];
+  }
+  const current = stages.indexOf(stage);
+  const firstSeen = stages.indexOf(seen[0] ?? "");
+  return stages.map((entryStage, index) => {
+    let status: StepStatus = "pending";
+    if (index === current) status = "active";
+    if (index < current) {
+      status = firstSeen >= 0 && index > firstSeen && !seen.includes(entryStage) ? "skipped" : "done";
+    }
+    return { stage: entryStage, index: index + 1, status };
+  });
 }
 
 /** A Job that has shown no event for this long says so instead of hanging silently. */
@@ -256,7 +259,7 @@ export interface JobClock {
  * minute. A terminal Job freezes at `updated_at - created_at`; an unparsable
  * timestamp shows nothing rather than a made-up duration.
  */
-export function elapsedLabel(clock: JobClock, now: number): string {
+export function elapsedLabel(clock: JobClock, now: number, showEventStall = true): string {
   const created = Date.parse(clock.createdAt);
   if (!Number.isFinite(created)) return "";
   const updated = Date.parse(clock.updatedAt);
@@ -266,7 +269,7 @@ export function elapsedLabel(clock: JobClock, now: number): string {
       : created
     : Math.max(created, now);
   const label = `已用 ${formatElapsed(end - created)}`;
-  if (!clock.terminal && Number.isFinite(updated) && now - updated > STALL_AFTER_MS) {
+  if (showEventStall && !clock.terminal && Number.isFinite(updated) && now - updated > STALL_AFTER_MS) {
     return `${label} · 60 秒无新事件`;
   }
   return label;

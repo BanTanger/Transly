@@ -94,7 +94,7 @@ MAX_AUDIO_ABR = 160
 MAX_VIDEO_HEIGHT = 1080
 
 # A downloader writes the URL's body to ``work_dir`` and returns the path.
-Downloader = Callable[[str, Path, tuple[tuple[str, str], ...]], Path]
+Downloader = Callable[[str, Path, tuple[tuple[str, str], ...], int | None], Path]
 # An ffmpeg runner executes ``args`` in ``work_dir`` and returns exit code.
 FFmpeg = Callable[[Sequence[str], Path], int]
 # A free-space probe returns the available bytes on the work directory's volume.
@@ -344,7 +344,7 @@ def download_subtitle(
     if cancel is not None and getattr(cancel, "is_set", lambda: False)():
         raise JobCancelled()
     try:
-        return downloader(choice.url, work_dir, choice.http_headers)
+        return downloader(choice.url, work_dir, choice.http_headers, None)
     except MediaError as error:
         if error.code is VideoLinkError.RATE_LIMITED:
             _mark_rate_limited(clock())
@@ -484,10 +484,10 @@ def download_video(
 
     ext = _video_target_ext(video)
     try:
-        video_path = downloader(video.url, work_dir, video.http_headers)
+        video_path = downloader(video.url, work_dir, video.http_headers, video.filesize)
         audio_path = None
         if audio is not None:
-            audio_path = downloader(audio.url, work_dir, audio.http_headers)
+            audio_path = downloader(audio.url, work_dir, audio.http_headers, audio.filesize)
     except MediaError as error:
         if error.code is VideoLinkError.RATE_LIMITED:
             _mark_rate_limited(clock())
@@ -530,11 +530,11 @@ def download_audio(
     space: FreeSpace,
     clock: Callable[[], float] = time.monotonic,
 ) -> Path:
-    """Download the best pure-audio format, guarded by the fixed budgets.
+    """Download the best pure-audio format without a fixed byte limit.
 
     No pure-audio format is ``VL_NO_AUDIO_FORMAT`` (never a video fallback).
-    Audio over 2 GiB or a media over 4 hours is ``VL_MEDIA_TOO_LARGE``. Free
-    space must cover the estimated audio plus a per-second margin plus 512 MiB.
+    Media longer than 4 hours triggers ``VL_MEDIA_TOO_LARGE``. Free space must
+    cover the estimated audio size plus 32,000 bytes per second and 512 MiB.
     """
 
     _enforce_rate_limit(clock)
@@ -550,7 +550,7 @@ def download_audio(
     if cancel is not None and getattr(cancel, "is_set", lambda: False)():
         raise JobCancelled()
     try:
-        return downloader(fmt.url, work_dir, fmt.http_headers)
+        return downloader(fmt.url, work_dir, fmt.http_headers, fmt.filesize)
     except MediaError as error:
         if error.code is VideoLinkError.RATE_LIMITED:
             _mark_rate_limited(clock())

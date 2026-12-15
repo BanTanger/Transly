@@ -146,6 +146,26 @@ fn upsert_with_the_same_id_bumps_the_revision() {
 }
 
 #[test]
+fn selecting_the_other_seed_keeps_both_profiles_and_cloud_off() {
+    let (_root, host) = host();
+    let list = || invoke_checked(&host, "provider_list", Some(json!({}))).unwrap();
+    let before = list();
+    let microsoft = "019ba100-0000-7000-8000-00000000b002";
+    invoke_checked(&host, "provider_upsert", Some(json!({
+        "id": microsoft,
+        "name": "Microsoft 翻译（免费）",
+        "protocol": "microsoft-edge",
+        "base_url": "https://edge.microsoft.com/translate/translatetext",
+        "model": "nmt",
+    }))).expect("select Microsoft");
+    let after = list();
+    assert_eq!(after["default_profile_id"], microsoft);
+    assert_eq!(after["items"], before["items"]);
+    assert_eq!(create_text_job(&host).unwrap_err().message_key.as_str(), "provider.cloud_disabled");
+    host.shutdown();
+}
+
+#[test]
 fn cloud_disabled_refuses_provider_test_and_create_text_job_before_any_socket() {
     let (_root, host) = host();
     let profile = upsert(&host, "anthropic-messages");
@@ -162,8 +182,41 @@ fn cloud_disabled_refuses_provider_test_and_create_text_job_before_any_socket() 
 
     let job_error = create_text_job(&host).expect_err("create_text_job must refuse while cloud is disabled");
     assert_eq!(job_error.code, ErrorCode::ProviderDisabled);
+    assert_eq!(job_error.message_key.as_str(), "provider.cloud_disabled");
 
     host.shutdown();
+}
+
+#[test]
+fn unauthenticated_openai_gateways_use_the_same_route_for_test_and_job() {
+    for protocol in ["openai-chat", "openai-responses"] {
+        let (_root, host) = host();
+        let profile = invoke_checked(
+            &host,
+            "provider_upsert",
+            Some(json!({
+                "name": "loopback",
+                "protocol": protocol,
+                "base_url": "http://127.0.0.1:8080/v1",
+                "model": "local",
+                "auth_style": "none",
+            })),
+        )
+        .expect("save compatible endpoint");
+        assert_eq!(profile["api_key_ref"], Value::Null);
+        let test = || invoke_checked(
+            &host,
+            "provider_test",
+            Some(json!({ "profile_id": profile["id"] })),
+        );
+        assert_eq!(test().unwrap_err().code, ErrorCode::ProviderDisabled);
+        set_cloud_enabled(&host, true);
+        let route = test().expect("no key required");
+        assert_eq!(route["auth_style"], "none");
+        assert_eq!(route["has_secret"], false);
+        create_text_job(&host).expect("the job accepts the tested route");
+        host.shutdown();
+    }
 }
 
 #[test]
@@ -209,6 +262,7 @@ fn cloud_enabled_without_a_secret_only_refuses_on_the_missing_secret() {
     // socket. It must not fall back to local or report a cloud request failure.
     let job_error = create_text_job(&host).expect_err("create_text_job must refuse without a key");
     assert_eq!(job_error.code, ErrorCode::ProviderDisabled);
+    assert_eq!(job_error.message_key.as_str(), "error.provider_missing_secret");
 
     host.shutdown();
 }

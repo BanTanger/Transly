@@ -207,6 +207,8 @@ describe("byte progress", () => {
     ];
     // 1 MB/s over the window, 15 MB left → 15 s.
     expect(estimatedRemainingSeconds(samples, 20_000_000, base + 5_000)).toBe(15);
+    expect(estimatedRemainingSeconds(samples, 20_000_000, base + 6_000)).toBe(18);
+    expect(estimatedRemainingSeconds(samples, 20_000_000, base + 15_000)).toBeNull();
     expect(estimatedRemainingSeconds(samples, null, base + 5_000)).toBeNull();
     // No byte movement is not a rate.
     expect(
@@ -242,6 +244,12 @@ describe("step list", () => {
     expect(list[2]?.index).toBe(3);
   });
 
+  it("keeps page stages when the first snapshot starts after ingest", () => {
+    const entries = pipelineStages("capture", "translate", ["render_pages", "segment", "screen_keywords", "translate"]);
+    expect(entries?.find((entry) => entry.stage === "render_pages")?.status).toBe("done");
+    expect(entries?.find((entry) => entry.stage === "translate")?.status).toBe("active");
+  });
+
   it("uses the observed prefix to keep a branch the Job already ran", () => {
     // The bitmap branch precedes the audio fallback; the shortest path for
     // `download_audio` alone would not contain it.
@@ -252,8 +260,11 @@ describe("step list", () => {
       "download_audio",
     ];
     const entries = pipelineStages("video_link", "download_audio", seen) ?? [];
-    expect(entries.map((entry) => entry.stage).slice(0, 4)).toEqual(seen);
-    expect(entries[3]?.status).toBe("active");
+    expect(entries.filter((entry) => entry.status === "done").map((entry) => entry.stage)).toEqual(seen.slice(0, 3));
+    expect(entries.find((entry) => entry.stage === "download_audio")?.status).toBe("active");
+    expect(entries.find((entry) => entry.stage === "parse_subtitle")?.status).toBe("skipped");
+    expect(entries.find((entry) => entry.stage === "ocr_hardsub")?.status).toBe("skipped");
+    expect(entries.find((entry) => entry.stage === "transcribe")?.status).toBe("pending");
   });
 
   it("returns nothing for a stage outside every legal path", () => {

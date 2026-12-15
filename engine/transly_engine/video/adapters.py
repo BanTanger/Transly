@@ -18,6 +18,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -44,6 +45,7 @@ from transly_engine.video.worker import (
     MIN_FREE_SPACE,
     SOCKET_TIMEOUT_SECONDS,
     STALL_TIMEOUT_SECONDS,
+    Downloader,
 )
 
 __all__ = [
@@ -81,15 +83,18 @@ class DependencyError(Exception):
         self.dependency = dependency
 
 
-# Host media tools are not bundled with the desktop package. A Finder-launched
-# app gets a minimal PATH, so a Homebrew or /usr/local install would otherwise be
-# invisible even though the same tool works in a terminal. Probe those two fixed
-# locations after PATH; a missing tool is still a classified pause, never a
-# fabricated success.
+# Prefer an engine-local executable in a frozen runtime. Standard desktop
+# distributions rely on the host tools, including Finder's reduced PATH.
 _HOST_TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
 
 
 def _which(name: str) -> str | None:
+    bundled = getattr(sys, "_MEIPASS", None)
+    if bundled:
+        executable = name + ".exe" if os.name == "nt" else name
+        candidate = Path(bundled) / executable
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
     found = shutil.which(name)
     if found is not None:
         return found
@@ -144,6 +149,8 @@ def real_prober() -> Callable[[str], Mapping]:
                     ffprobe,
                     "-v",
                     "error",
+                    "-protocol_whitelist",
+                    "file,pipe",
                     "-show_streams",
                     "-show_format",
                     "-of",
@@ -220,7 +227,7 @@ def stream_video_frames(
     frame_size: int,
     timeout: float = AUDIO_TIMEOUT_SECONDS,
 ) -> Iterator[bytes]:
-    """Yield raw RGB frames as ``ffmpeg`` decodes them.
+    """Yield fixed-size raw frames as ``ffmpeg`` decodes a local file.
 
     Frames are read from the child's stdout one at a time so a long source never
     becomes a multi-gigabyte buffer: the caller hashes and encodes a frame
@@ -236,7 +243,7 @@ def stream_video_frames(
     if ffmpeg is None:
         raise DependencyError("ffmpeg")
     process = subprocess.Popen(
-        [ffmpeg, "-nostdin", "-loglevel", "error", *args],
+        [ffmpeg, "-nostdin", "-loglevel", "error", "-protocol_whitelist", "file,pipe", *args],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
@@ -295,13 +302,13 @@ def _download_name(url: str) -> str:
 
 def real_downloader(
     progress: Callable[[int, int | None], None] | None = None,
-) -> Callable[[str, Path], Path]:
+) -> Downloader:
     """Download one signed media URL, guarded by the fixed budgets.
 
     A private/loopback target is refused before any request; the socket timeout
     is 20 s, a 60 s stall (no bytes) aborts, and the 128 MiB free-space floor is
     re-checked every 8 MiB. There is no byte cap. ``progress`` receives
-    ``(bytes_written, content_length_or_None)`` after every chunk; the caller
+    ``(bytes_written, content_length_or_filesize_or_None)`` after every chunk; the caller
     bounds how often that turns into a job event.
     """
 
@@ -309,6 +316,7 @@ def real_downloader(
         url: str,
         work_dir: Path,
         http_headers: tuple[tuple[str, str], ...] = (),
+        filesize: int | None = None,
     ) -> Path:
         host = _host(url)
         if host is None:
@@ -323,18 +331,24 @@ def real_downloader(
         written = 0
         started = time.monotonic()
         last_byte_at = started
+        next_space_check = FREE_SPACE_CHECK_STRIDE
         try:
             with urllib.request.urlopen(request, timeout=SOCKET_TIMEOUT_SECONDS) as response:
                 total = _content_length(response)
+                if total is None and filesize is not None and filesize > 0:
+                    total = filesize
                 with open(target, "wb") as out:
                     if progress is not None:
                         progress(0, total)
                     while True:
-                        chunk = response.read(1024 * 1024)
+                        # read() waits for the whole buffer even on a slow, moving stream.
+                        chunk = response.read1(1024 * 1024)
                         if not chunk:
                             break
                         out.write(chunk)
                         written += len(chunk)
+                        if total is not None and written > total:
+                            total = None
                         now = time.monotonic()
                         if now - started > AUDIO_TIMEOUT_SECONDS:
                             raise MediaError(VideoLinkError.TIMEOUT, detail="download wall clock exceeded")
@@ -343,8 +357,10 @@ def real_downloader(
                         last_byte_at = now
                         if progress is not None:
                             progress(written, total)
-                        if written % FREE_SPACE_CHECK_STRIDE == 0 and shutil.disk_usage(work_dir).free < MIN_FREE_SPACE:
-                            raise MediaError(VideoLinkError.DISK_FULL, detail="insufficient free space mid-download")
+                        if written >= next_space_check:
+                            next_space_check += FREE_SPACE_CHECK_STRIDE
+                            if shutil.disk_usage(work_dir).free < MIN_FREE_SPACE:
+                                raise MediaError(VideoLinkError.DISK_FULL, detail="insufficient free space mid-download")
         except urllib.error.HTTPError as error:
             if error.code in (401, 403):
                 raise MediaError(VideoLinkError.LOGIN_REQUIRED, detail="download requires login") from error

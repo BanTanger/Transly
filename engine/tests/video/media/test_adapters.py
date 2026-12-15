@@ -343,7 +343,7 @@ def test_real_downloader_reports_content_length_and_final_byte_count(monkeypatch
     try:
         url = _direct_link(server)
         path = adapters.real_downloader(lambda completed, total: seen.append((completed, total)))(
-            url, tmp_path
+            url, tmp_path, filesize=1
         )
     finally:
         server.shutdown()
@@ -355,7 +355,8 @@ def test_real_downloader_reports_content_length_and_final_byte_count(monkeypatch
     assert [completed for completed, _total in seen] == sorted(completed for completed, _total in seen)
 
 
-def test_real_downloader_reports_no_total_when_the_server_hides_the_length(monkeypatch, tmp_path):
+@pytest.mark.parametrize("filesize", [None, 0, 4096])
+def test_real_downloader_without_content_length(monkeypatch, tmp_path, filesize):
     body = b"y" * 4096
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -377,7 +378,7 @@ def test_real_downloader_reports_no_total_when_the_server_hides_the_length(monke
     try:
         host, port = server.server_address[:2]
         path = adapters.real_downloader(lambda completed, total: seen.append((completed, total)))(
-            f"http://{host}:{port}/movie.mp4", tmp_path
+            f"http://{host}:{port}/movie.mp4", tmp_path, filesize=filesize
         )
     finally:
         server.shutdown()
@@ -385,5 +386,5 @@ def test_real_downloader_reports_no_total_when_the_server_hides_the_length(monke
 
     assert path.read_bytes() == body
     assert seen, "the downloader never reported progress"
-    assert all(total is None for _completed, total in seen)
+    assert all(total == (filesize or None) for _completed, total in seen)
     assert seen[-1][0] == len(body)

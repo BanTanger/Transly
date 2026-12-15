@@ -38,6 +38,8 @@ export interface LogEntry {
   readonly target_kind?: string;
   readonly target_id?: string;
   readonly error_code?: string;
+  readonly message_key?: string;
+  readonly http_status?: number;
 }
 
 export interface LogPage {

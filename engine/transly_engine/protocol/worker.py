@@ -43,6 +43,7 @@ class JobHandle:
     unit_request: Mapping[str, Any]
     fingerprint: str
     started_at: float | None = None
+    flush_progress: Callable[[], None] | None = None
 
     @property
     def job_id(self) -> str:
@@ -223,6 +224,8 @@ class WorkerExecutor:
             response = self._crashed(handle)
         finally:
             if response is not None:
+                if handle.flush_progress is not None:
+                    handle.flush_progress()
                 self._write(handle, response)
             self._on_finished(handle, response)
             with self._idle:

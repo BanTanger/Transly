@@ -210,6 +210,7 @@ def fixture_downloader(
         url: str,
         work_dir: Path,
         _headers: tuple[tuple[str, str], ...] = (),
+        _filesize: int | None = None,
     ) -> Path:
         scheme = url.split(":", 1)[0] if ":" in url else ""
         if scheme == "fault":

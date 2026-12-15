@@ -386,22 +386,12 @@ fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>, env_key: Option<Strin
             config_env::config_file(Some(&data_root), std::env::current_dir().ok().as_deref()),
         )))
         .with_supervisor(std::sync::Arc::new(supervisor))
-        // The packaged resources hold the staged `llama-server` the model
-        // download's hardware probe measures devices with.
         .with_resources(resources.clone())
         // The real host-OS capture platform (macOS CoreGraphics/AX/NSPasteboard/
         // Carbon). On an OS without one it is the Unsupported platform, which
         // classifies every capability instead of fabricating a frame.
         .with_capture(transly_capture::product_platform())
-        .with_models_root(models_root.clone())
-        // The packaged llama-server and the verified weights under the resolved
-        // models root. Without this a local profile fails as MODEL_UNAVAILABLE
-        // before any process starts.
-        .with_local_runtime(crate::local_runtime::factory(
-            models_root,
-            data_root.clone(),
-            resources.clone(),
-        ));
+        .with_models_root(models_root);
     // The engine's OCR workspace: the delivered registration writes
     // `ocr-<job_id>.json` there and the quick-result flow reads it back.
     if let Ok(workspace) = app.path().app_local_data_dir() {

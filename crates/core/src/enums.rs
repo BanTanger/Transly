@@ -164,11 +164,10 @@ string_enum!(WebLinkError {
 });
 
 string_enum!(
-    /// A refused image page: the bytes are not a decodable picture, so the OCR
-    /// stages can never read a region. Distinct from ``VL_*`` / ``WEB_*`` so a
-    /// broken image never reads as a model or link problem (#120).
+    /// Image failures distinguish unreadable bytes from a failed text detector.
     ImageError {
     UnsupportedFormat => "IMG_UNSUPPORTED_FORMAT",
+    InferenceFailed => "IMG_INFERENCE_FAILED",
 });
 
 string_enum!(
@@ -223,7 +222,7 @@ string_enum!(ErrorDomain {
 /// Each family names one pipeline's deterministic rejections: ``VL_*`` for
 /// video-link resolution, ``WEB_*`` for web-link URL validation, ``RT_*``
 /// for runtime/ASR packaging pauses (ffmpeg, inference deps, model weights),
-/// and ``IMG_*`` for a page the image/OCR stages cannot decode.
+/// and ``IMG_*`` for image decoding or text detection failures.
 /// The variant fixes the `Job.error.domain` the code pairs with, so a code from
 /// one family can never be reported under another domain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -416,7 +415,7 @@ string_enum!(Protocol {
 });
 
 impl Protocol {
-    /// Whether a profile of this protocol needs a secret before it can run.
+    /// Whether this protocol needs a credential with its default auth style.
     /// The two free machine-translation endpoints take no key at all; a local
     /// runtime needs a model, not a credential.
     pub fn requires_credential(self) -> bool {
@@ -424,6 +423,14 @@ impl Protocol {
             self,
             Self::LlamaServer | Self::GoogleWeb | Self::MicrosoftEdge
         )
+    }
+
+    /// OpenAI-compatible servers can explicitly opt out of authentication.
+    pub fn requires_credential_for(self, auth: AuthStyle) -> bool {
+        match self {
+            Self::OpenaiChat | Self::OpenaiResponses => auth != AuthStyle::None,
+            _ => self.requires_credential(),
+        }
     }
 }
 

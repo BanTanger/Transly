@@ -7,7 +7,7 @@ import { createSettingsClient } from "../../src/ipc/settings-client";
 import type { SettingsClient } from "../../src/ipc/settings-client";
 import type { ProviderClient } from "../../src/ipc/provider-client";
 import { createIpc } from "../../src/ipc/adapter";
-import { ok } from "../../src/ipc/envelope";
+import { failure, ok } from "../../src/ipc/envelope";
 import { createSourceClient, type SourceKind, type SourcePicker } from "../../src/ipc/source-client";
 import { FakeTransport } from "../ipc/fake-transport";
 import { DOCUMENT_ID, JOB_ID, makeDocumentSummary, makeJobSummary } from "../ipc/fixtures";
@@ -362,20 +362,32 @@ describe("launcher modes", () => {
     unmount();
   });
 
-  it("sends a pasted video link with a null media_path", async () => {
+  it.each([
+    ["https://example.com/watch?v=9", "https://example.com/watch?v=9"],
+    ["http://example.com/watch?v=9", "http://example.com/watch?v=9"],
+    ["b23.tv", "https://b23.tv"],
+    [
+      "  cdn.example.com:8443/a%2Fb.mp4?t=1#start  ",
+      "https://cdn.example.com:8443/a%2Fb.mp4?t=1#start",
+    ],
+    [
+      "bilibili.com/video/BV1piCwzBEgh/?spm_id_from=333.1387",
+      "https://bilibili.com/video/BV1piCwzBEgh/?spm_id_from=333.1387",
+    ],
+  ])("submits %s as a video link with a null media_path", async (input, expected) => {
     const { transport, root, picks, unmount } = mountWithSources(async () => null);
     query<HTMLButtonElement>(root, '[data-testid="mode-video"]').click();
     query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
-    query<HTMLInputElement>(root, '[data-testid="video-url"]').value =
-      "https://example.com/watch?v=9";
+    query<HTMLInputElement>(root, '[data-testid="video-url"]').value = input;
     query<HTMLButtonElement>(root, '[data-testid="video-run"]').click();
 
     await expect.poll(() => transport.commands().includes("create_job")).toBe(true);
     expect(picks).toEqual([]);
     const args = callArgs(transport, "create_job");
+    expect(args["pipeline"]).toBe("video_link");
     expect(args["input_ref"]).toEqual({
       type: "video",
-      url: "https://example.com/watch?v=9",
+      url: expected,
       browser: "none",
       profile_ref: "none",
       media_path: null,
@@ -383,23 +395,26 @@ describe("launcher modes", () => {
     unmount();
   });
 
-  it("prepends https:// to a bare-host video link before it reaches the backend", async () => {
+  it.each([
+    "not-a-link",
+    "ftp://example.com/clip.mp4",
+  ])("keeps %s editable and shows the video rejection in Chinese", async (input) => {
     const { transport, root, unmount } = mountWithSources(async () => null);
+    transport.on("create_job", () => failure("INVALID_ARGUMENT", "input_ref.video"));
     query<HTMLButtonElement>(root, '[data-testid="mode-video"]').click();
     query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
-    query<HTMLInputElement>(root, '[data-testid="video-url"]').value =
-      "bilibili.com/video/BV1piCwzBEgh/?spm_id_from=333.1387";
-    query<HTMLButtonElement>(root, '[data-testid="video-run"]').click();
+    const field = query<HTMLInputElement>(root, '[data-testid="video-url"]');
+    const run = query<HTMLButtonElement>(root, '[data-testid="video-run"]');
+    const error = query<HTMLElement>(root, '[data-testid="video-error"]');
+    field.value = input;
+    run.click();
 
-    await expect.poll(() => transport.commands().includes("create_job")).toBe(true);
-    const args = callArgs(transport, "create_job");
-    expect(args["input_ref"]).toEqual({
-      type: "video",
-      url: "https://bilibili.com/video/BV1piCwzBEgh/?spm_id_from=333.1387",
-      browser: "none",
-      profile_ref: "none",
-      media_path: null,
-    });
+    await expect.poll(() => error.hidden).toBe(false);
+    expect(callArgs(transport, "create_job")["input_ref"]).toMatchObject({ url: input });
+    expect(error.textContent).toContain("视频链接无效");
+    expect(error.textContent).not.toContain("input_ref.video");
+    expect(field.value).toBe(input);
+    expect(run.disabled).toBe(false);
     unmount();
   });
 

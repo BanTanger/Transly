@@ -1,13 +1,3 @@
-"""Request-only auto-suggest for the burned-in subtitle region (T35).
-
-The user-drawn box is the primary path. The auto-suggest is an optional helper:
-it only runs when the user explicitly requests a suggestion, it clusters the
-detected text boxes in the bottom 45% band into candidate regions, and the
-candidates must be confirmed by the user before any frame is sampled for
-recognition. Nothing in the automatic pipeline calls this, and nothing here
-writes the confirmed-region manifest, so a suggestion can never enable a region
-by itself (docs/design/22-hardsub-ocr.md §2).
-"""
 
 from __future__ import annotations
 

@@ -161,26 +161,33 @@ class EngineServer:
 
     def _progress_sink(
         self, job_id: str, generation: int, stage: str
-    ) -> Callable[[int, int | None], None]:
+    ) -> tuple[Callable[[int, int | None], None], Callable[[], None]]:
         """One throttled ``job.progress`` writer for one running unit.
 
         The host merges progress to at most one event per 100ms (design
-        15-data-model §2.9); the final event of a known total is never dropped.
+        15-data-model §2.9); flush the latest count before the unit response.
         A frame that cannot be written only loses a progress tick, so it never
         fails the Job.
         """
 
+        last_at = float("-inf")
+        pending: tuple[int, int | None] | None = None
+
         def sink(completed: int, total: int | None) -> None:
-            nonlocal last_at
-            now = time.monotonic()
-            final = total is not None and completed >= total
-            if not final and now - last_at < _PROGRESS_INTERVAL_SECONDS:
-                return
-            last_at = now
+            nonlocal pending
             if total is not None and completed > total:
-                # A server that under-declares Content-Length must not make the
-                # frozen contract's `completed <= total` invariant false.
-                total = completed
+                total = None
+            pending = (completed, total)
+            if completed == total or time.monotonic() - last_at >= _PROGRESS_INTERVAL_SECONDS:
+                flush()
+
+        def flush() -> None:
+            nonlocal pending, last_at
+            if pending is None:
+                return
+            completed, total = pending
+            pending = None
+            last_at = time.monotonic()
             with self._lock:
                 key = (job_id, generation)
                 sequence = self._progress_seq.get(key, 0) + 1
@@ -204,8 +211,7 @@ class EngineServer:
             except (BrokenPipeError, OSError, ValueError):
                 return
 
-        last_at = 0.0
-        return sink
+        return sink, flush
 
     def _write_state(self, request_id: str | None, state: str) -> None:
         if state not in _ENGINE_STATES:
@@ -608,6 +614,7 @@ class EngineServer:
                 engine_generation=self._generation,
                 fatal=True,
             ) from None
+        report, flush = self._progress_sink(params["job_id"], params["generation"], unit["stage"])
         context = DispatchContext(
             request_id=request_id,
             job_id=params["job_id"],
@@ -621,14 +628,13 @@ class EngineServer:
             input_refs=tuple(params["input_refs"]),
             options=params["options"],
             cancel=CancelToken(),
-            report_progress=self._progress_sink(
-                params["job_id"], params["generation"], unit["stage"]
-            ),
+            report_progress=report,
         )
         handle = JobHandle(
             context=context,
             unit_request=unit_request,
             fingerprint=fingerprint,
+            flush_progress=flush,
         )
         assert key is not None
         with self._lock:

@@ -4,10 +4,7 @@ This package owns the picture-subtitle branch of the ``video_link`` pipeline:
 region validation, PTS-based frame sampling with a 32x8 difference-hash skip,
 two-consecutive-frame confirmation into cues, the pure dual-track merge, and the
 optional single-cue polish. It reuses the T13 OCR capability for real inference
-and the T19 media probe for the local-container identity; the real weights and a
-real GPU are not available here, so the real-inference paths are complete but
-classified as ``NOT VERIFIED`` and the deterministic fixture seam is what the
-tests and the developer driver exercise.
+and the video probe for the granted local file or downloaded playback media.
 """
 
 from __future__ import annotations

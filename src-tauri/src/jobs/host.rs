@@ -19,9 +19,10 @@ use transly_runtime::engine::{
     EngineLaunch, EnginePhase, EngineSettings, EngineSupervisor, PROTOCOL_VERSION,
 };
 use transly_runtime::llm::{
-    CancelToken, LocalLlmRuntime, LlmError, ProviderCredential,
+    CancelToken, Liveness, LocalFailure, LocalLlmRuntime, LlmError, ProviderCredential,
 };
 use transly_runtime::scheduler::{Clock, FailureClass, RestartBudget, SystemClock, IDLE_TTL};
+use transly_runtime::scheduler::{PendingQueue, Priority, QueueRequest, Resource, PENDING_STAGE_LIMIT};
 use transly_runtime::secrets::{default_store, SecretRef, SecretStore};
 use transly_store::{Assets, Database, StoreError};
 
@@ -29,9 +30,7 @@ use crate::jobs::dispatch::{ModelCallOutcome, StageDispatch};
 use crate::jobs::error::{api_error, JobFailure};
 use crate::jobs::{recover, store_ext, worker};
 
-/// Builds an already-started local runtime for one validated model asset. The
-/// T09 scheduler or the T31 wiring supplies this; with no factory a local
-/// profile fails as `MODEL_UNAVAILABLE` and never falls through to the cloud.
+/// Override the host's default launcher for one verified local model.
 pub type LocalRuntimeFactory =
     Arc<dyn Fn(&ProviderProfile, &Asset) -> Result<LocalLlmRuntime, LlmError> + Send + Sync>;
 
@@ -232,7 +231,7 @@ pub(crate) struct Host {
     pub(crate) credential: Option<ProviderCredential>,
     pub(crate) cloud_enabled: bool,
     pub(crate) local_runtime: Option<LocalRuntimeFactory>,
-    queue: Mutex<VecDeque<Id>>,
+    queue: Mutex<JobQueue>,
     ready: Condvar,
     pub(crate) tokens: Mutex<HashMap<String, CancelToken>>,
     subscribers: Mutex<Vec<mpsc::Sender<JobHostEvent>>>,
@@ -267,6 +266,7 @@ pub(crate) struct Host {
     /// The one loaded local model. One process per host, exactly like §7's
     /// single GPU lease: a Job takes it while it translates and gives it back,
     /// so a second Job cannot start a second llama-server.
+    local_transition: Mutex<()>,
     local_session: Mutex<Option<LocalSession>>,
     /// Ordinary-crash restarts for the local runtime, keyed by catalog id.
     local_restarts: Mutex<RestartBudget>,
@@ -284,17 +284,59 @@ pub(crate) struct LocalSession {
     started_at: Instant,
 }
 
+struct JobQueue {
+    order: VecDeque<Id>,
+    local: PendingQueue,
+}
+
 impl Host {
     pub(crate) fn enqueue(&self, job_id: Id) {
+        let local = self.db.get_job_entity(&job_id).ok().and_then(|job| {
+            let profile = self.db.get_provider_profile(job.provider_profile_id.as_ref()?).ok()?;
+            if profile.kind != transly_core::ProviderKind::Local {
+                return None;
+            }
+            let priority = match job.pipeline {
+                transly_core::Pipeline::Capture => Priority::Interactive,
+                transly_core::Pipeline::Speech => Priority::Realtime,
+                _ => Priority::Batch,
+            };
+            Some(QueueRequest {
+                request_id: job_id.clone(), job_id: job_id.clone(), generation: job.generation,
+                priority, model_asset_id: profile.model_ref?,
+                resource: if profile.runtime?.gpu_layers == 0 { Resource::CpuHeavy } else { Resource::Gpu },
+            })
+        });
         let mut queue = self.queue.lock().unwrap_or_else(|poison| poison.into_inner());
-        if !queue.contains(&job_id) {
-            queue.push_back(job_id.clone());
+        if queue.order.contains(&job_id) {
+            return;
         }
+        if let Some(request) = local {
+            if !queue.local.push(request, self.local_clock.now()) {
+                drop(queue);
+                if let Ok(mut job) = self.db.get_job_entity(&job_id) {
+                    worker::interrupt(self, &mut job, JobFailure::new(
+                        ErrorCode::QueueFull, "error.queue_full", true,
+                    ));
+                }
+                return;
+            }
+        }
+        queue.order.push_back(job_id.clone());
         drop(queue);
         let mut event = crate::logging::LogEvent::new("info", "jobs", "job_queued");
         event.job_id = Some(job_id.as_str().to_owned());
         crate::logging::log_event(event);
         self.ready.notify_one();
+    }
+
+    pub(crate) fn cancel_pending_local(&self, id: &Id) -> bool {
+        let mut queue = self.queue.lock().unwrap_or_else(|p| p.into_inner());
+        if !queue.local.cancel_pending(id) {
+            return false;
+        }
+        queue.order.retain(|queued| queued != id);
+        true
     }
 
     pub(crate) fn next_job(&self) -> Option<Id> {
@@ -303,8 +345,13 @@ impl Host {
             if self.stopping.load(Ordering::SeqCst) {
                 return None;
             }
-            if let Some(job_id) = queue.pop_front() {
-                return Some(job_id);
+            if let Some(first) = queue.order.front() {
+                if !queue.local.contains(first) {
+                    return queue.order.pop_front();
+                }
+                let next = queue.local.pop_next(self.local_clock.now())?;
+                queue.order.retain(|id| *id != next.job_id);
+                return Some(next.job_id);
             }
             queue = self
                 .ready
@@ -560,16 +607,14 @@ impl Host {
         Some(runtime)
     }
 
-    /// True when a session exists that this profile may not use: another model,
-    /// a Job holding it, or a slot whose runtime was taken. The worker must not
-    /// start a second llama-server in that state.
-    pub(crate) fn local_session_conflict(&self, profile_id: &Id) -> bool {
-        let slot = self
-            .local_session
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        slot.as_ref()
-            .is_some_and(|session| session.busy || &session.profile_id != profile_id)
+    pub(crate) fn local_transition(&self) -> Result<std::sync::MutexGuard<'_, ()>, ApiError> {
+        self.local_transition.try_lock().map_err(|_| {
+            JobFailure::from(LlmError::Local(LocalFailure::Busy)).to_api()
+        })
+    }
+
+    pub(crate) fn worker_transition(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.local_transition.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
     /// A Job's runtime stopped answering. Drop the session, reap the process,
@@ -597,7 +642,23 @@ impl Host {
             .local_restarts
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        budget.record_failure(&session.catalog_id, now, FailureClass::Ordinary);
+        let decision = budget.record_failure(&session.catalog_id, now, FailureClass::Ordinary);
+        drop(budget);
+        drop(slot);
+        if let transly_runtime::scheduler::RestartDecision::Restart { delay, .. } = decision {
+            thread::sleep(delay);
+            if self.stopping.load(Ordering::SeqCst) {
+                return;
+            }
+            if let (Ok(profile), Ok(asset)) = (
+                self.db.get_provider_profile(profile_id),
+                self.db.get_asset(&session.asset_id),
+            ) {
+                if profile.enabled && profile.model_ref.as_ref() == Some(&asset.id) {
+                    let _ = self.load_local_runtime(&profile, &asset, false);
+                }
+            }
+        }
     }
 
     /// Put a Job's runtime back. A stop that raced the unload discards it here
@@ -626,78 +687,71 @@ impl Host {
         &self,
         profile: &ProviderProfile,
         asset: &Asset,
+        explicit_retry: bool,
     ) -> Result<(), LlmError> {
         let mut slot = self
             .local_session
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        if let Some(session) = slot.as_ref() {
-            if session.profile_id == profile.id && (session.runtime.is_some() || session.busy) {
+        if let Some(session) = slot.as_mut() {
+            if session.busy {
+                return Err(LlmError::Local(LocalFailure::Busy));
+            }
+            if session.profile_id == profile.id && session.asset_id == asset.id {
+                session.last_used = Instant::now();
                 return Ok(());
             }
-            if session.busy {
-                return Err(LlmError::Local(transly_runtime::llm::LocalFailure::Busy));
-            }
         }
-        if let Some(mut previous) = slot.take() {
-            if let Some(mut runtime) = previous.runtime.take() {
-                let _ = runtime.stop();
-            }
-        }
-        let Some(factory) = self.local_runtime.as_ref() else {
-            return Err(LlmError::InvalidRequest(
-                "local runtime factory is not installed",
-            ));
-        };
+        drop(slot);
+        let operations = self.model_operations().ok_or(LlmError::Local(LocalFailure::MissingModel))?;
+        crate::model_operations::verify_local_asset(&operations, &self.db, asset)
+            .map_err(|_| LlmError::Local(LocalFailure::MissingModel))?;
+        let factory = self.local_runtime.clone().unwrap_or_else(|| {
+            let root = operations.manager().models_root();
+            crate::local_runtime::factory(
+                root.clone(), self.data_root.clone(), self.models_resources.clone().unwrap_or(root),
+            )
+        });
         let catalog_id = asset
             .metadata
             .model
             .as_ref()
             .map(|model| model.catalog_id.as_str().to_owned())
             .unwrap_or_else(|| profile.id.as_str().to_owned());
-        if self.local_circuit_open(&catalog_id) {
-            return Err(LlmError::Local(
-                transly_runtime::llm::LocalFailure::CircuitOpen,
-            ));
+        if explicit_retry {
+            self.local_restarts.lock().unwrap_or_else(|poison| poison.into_inner()).clear(&catalog_id);
+        } else if self.local_circuit_open(&catalog_id) {
+            return Err(LlmError::Local(LocalFailure::CircuitOpen));
         }
-        match factory(profile, asset) {
-            Ok(runtime) => {
-                *slot = Some(LocalSession {
-                    asset_id: asset.id.clone(),
-                    profile_id: profile.id.clone(),
-                    catalog_id,
-                    runtime: Some(runtime),
-                    busy: false,
-                    last_used: Instant::now(),
-                    started_at: Instant::now(),
-                });
-                Ok(())
+        self.unload_local_runtime()?;
+        let runtime = loop {
+            if self.stopping.load(Ordering::SeqCst) {
+                return Err(LlmError::Cancelled);
             }
-            Err(error) => {
-                let class = match error.failure_class() {
-                    transly_runtime::llm::FailureClass::Deterministic => {
-                        FailureClass::Deterministic
+            match factory(profile, asset) {
+                Ok(runtime) => break runtime,
+                Err(error) if error.failure_class() == transly_runtime::llm::FailureClass::Ordinary => {
+                    let decision = self.local_restarts.lock().unwrap_or_else(|poison| poison.into_inner())
+                        .record_failure(&catalog_id, self.local_clock.now(), FailureClass::Ordinary);
+                    match decision {
+                        transly_runtime::scheduler::RestartDecision::Restart { delay, .. } => thread::sleep(delay),
+                        _ => return Err(LlmError::Local(LocalFailure::CircuitOpen)),
                     }
-                    _ => FailureClass::Ordinary,
-                };
-                let now = self.local_clock.now();
-                let mut budget = self
-                    .local_restarts
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner());
-                let decision = budget.record_failure(&catalog_id, now, class);
-                Err(error).inspect(|_| {
-                    if let transly_runtime::scheduler::RestartDecision::Exhausted { .. } = decision
-                    {
-                        crate::logging::log_event(crate::logging::LogEvent::new(
-                            "error",
-                            "local_runtime",
-                            "circuit_open",
-                        ));
-                    }
-                })
+                }
+                Err(error) => return Err(error),
             }
-        }
+        };
+        let mut slot = self.local_session.lock().unwrap_or_else(|poison| poison.into_inner());
+        *slot = Some(LocalSession {
+            asset_id: asset.id.clone(),
+            profile_id: profile.id.clone(),
+            catalog_id,
+            runtime: Some(runtime),
+            busy: false,
+            last_used: Instant::now(),
+            started_at: Instant::now(),
+        });
+        Ok(())
     }
 
     /// Stop and reap the loaded model. A Job holding it is a typed busy error,
@@ -713,12 +767,10 @@ impl Host {
         if session.busy {
             return Err(LlmError::Local(transly_runtime::llm::LocalFailure::Busy));
         }
-        let Some(mut session) = slot.take() else {
-            return Ok(());
-        };
-        if let Some(mut runtime) = session.runtime.take() {
+        if let Some(runtime) = slot.as_mut().and_then(|session| session.runtime.as_mut()) {
             runtime.stop()?;
         }
+        *slot = None;
         Ok(())
     }
 
@@ -734,14 +786,24 @@ impl Host {
     /// The §7 idle rule: a model that no Job has touched for 900 s stops and is
     /// reaped. Survival past the restart window clears old crash counts.
     fn local_idle_sweep(&self) {
+        let Ok(_transition) = self.local_transition.try_lock() else {
+            return;
+        };
         let mut slot = self
             .local_session
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let Some(session) = slot.as_ref() else {
+        let Some(session) = slot.as_mut() else {
             return;
         };
         if session.busy || session.runtime.is_none() {
+            return;
+        }
+        if session.runtime.as_mut().is_some_and(|runtime| runtime.probe() == Liveness::Crashed) {
+            let profile = session.profile_id.clone();
+            let runtime = session.runtime.take().expect("probed runtime");
+            drop(slot);
+            self.discard_crashed_local_runtime(&profile, runtime);
             return;
         }
         let key = session.catalog_id.clone();
@@ -757,7 +819,7 @@ impl Host {
                 .unwrap_or_else(|poison| poison.into_inner());
             budget.record_survival(&key, started);
         }
-        if idle < IDLE_TTL {
+        if idle < IDLE_TTL || !self.queue.lock().unwrap_or_else(|p| p.into_inner()).order.is_empty() {
             return;
         }
         let Some(mut session) = slot.take() else {
@@ -866,6 +928,16 @@ impl JobHost {
 
         if let Some(profile) = config.provider_profile.clone() {
             ensure_profile_present(db.as_ref(), &profile)?;
+        } else if db.get_settings().map_err(storage_failure)?.is_none() {
+            let google = Id::try_from("019ba100-0000-7000-8000-00000000b001".to_owned())
+                .expect("seeded Google profile id");
+            db.write_settings(
+                1,
+                Some(google),
+                transly_core::Settings::default(),
+                crate::jobs::util::now(),
+            )
+            .map_err(storage_failure)?;
         }
 
         let dispatcher: Arc<dyn StageDispatch> = match config.dispatcher {
@@ -895,7 +967,10 @@ impl JobHost {
             credential: config.provider_credential,
             cloud_enabled: config.cloud_enabled,
             local_runtime: config.local_runtime,
-            queue: Mutex::new(VecDeque::new()),
+            queue: Mutex::new(JobQueue {
+                order: VecDeque::new(),
+                local: PendingQueue::new(PENDING_STAGE_LIMIT),
+            }),
             ready: Condvar::new(),
             tokens: Mutex::new(HashMap::new()),
             subscribers: Mutex::new(Vec::new()),
@@ -912,6 +987,7 @@ impl JobHost {
             models_root,
             models_resources,
             model_installer: config.model_installer,
+            local_transition: Mutex::new(()),
             local_session: Mutex::new(None),
             local_restarts: Mutex::new(RestartBudget::with_defaults()),
             local_clock: Arc::new(SystemClock::new()),
@@ -1051,6 +1127,7 @@ impl JobHost {
         {
             let _ = handle.join();
         }
+        let _ = self.inner.unload_local_runtime();
         if let Some(supervisor) = self.inner.supervisor.as_ref() {
             let _ = supervisor.shutdown(std::time::Duration::from_secs(3));
         }
@@ -1081,7 +1158,6 @@ fn ensure_profile_present(db: &Database, profile: &ProviderProfile) -> Result<()
     })
 }
 
-#[allow(dead_code)]
 fn storage_failure(error: StoreError) -> ApiError {
     let failure: crate::jobs::JobFailure = error.into();
     failure.to_api()
