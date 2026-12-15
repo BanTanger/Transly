@@ -34,8 +34,9 @@ usage: transly-driver scenario ocr --fixtures <dir>
 
 Real OCR stage acceptance over the frozen Stage routing. --fixtures names the
 tests/fixtures/visual directory holding the manga page and its synthetic detector
-output. --model-assets names the granted models root; without it the manga pause
-path is exercised. --python defaults to TRANSLY_TEST_PYTHON or python3.";
+output. Without --model-assets, the scenario verifies that the comic-text-detector-onnx
+model is reported missing and the OCR stage pauses. --python defaults to
+TRANSLY_TEST_PYTHON or python3.";
 
 pub fn descriptors() -> Vec<ScenarioDescriptor> {
     vec![ScenarioDescriptor {

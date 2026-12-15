@@ -49,7 +49,7 @@ use transly_core::{
 };
 use transly_runtime::catalog::{
     Arch, Backend, Catalog, CpuFeature, FileKind, HardwareSnapshot, LicenseDeclaration, Manifest,
-    ManifestError, Os, RuntimeKind,
+    ManifestError, Os, OriginKind, RuntimeKind,
 };
 use transly_runtime::model_install::check_license;
 use transly_runtime::model_install::error::ModelError;
@@ -1648,9 +1648,9 @@ pub fn models_download(
 }
 
 /// Why a Job must not auto-install a missing catalog model, or `None` when the
-/// install may run. A Job may only fetch an entry this build can execute, and
-/// it never auto-accepts a license: a gated entry whose exact license text has
-/// no persisted acceptance stays blocked.
+/// install may run. Only remotely sourced entries this build can execute may
+/// enter the Job consent flow; unaccepted licenses remain a prompt, never an
+/// automatic acceptance. Manual model-manager installs use their own policy.
 pub fn auto_install_blocked(
     operations: &ModelOperations,
     database: &Database,
@@ -1660,6 +1660,9 @@ pub fn auto_install_blocked(
         Some(manifest) => manifest,
         None => return Some("unknown_catalog"),
     };
+    if manifest.origin.kind == OriginKind::Local {
+        return Some("local_origin");
+    }
     if let Some(reason) = download_blocked(manifest) {
         return Some(reason);
     }
@@ -2176,13 +2179,14 @@ mod tests {
     #[test]
     fn auto_install_eligibility_matches_the_catalog_boundaries() {
         let (_dir, operations, db) = operations_and_db();
-        // The engine can execute this one, it has no license gate, and its
-        // origin is remote: a Job may install it.
+        // Supported remote entries can enter Job consent; the same predicate
+        // keeps local-origin entries out, even when their runtime is shipped.
+        assert_eq!(auto_install_blocked(&operations, &db, "qwen3-4b-q4_k_m"), None);
         assert_eq!(auto_install_blocked(&operations, &db, "silero-vad-onnx"), None);
-        assert_eq!(auto_install_blocked(&operations, &db, "lama-onnx"), None);
+        assert_eq!(auto_install_blocked(&operations, &db, "lama-onnx"), Some("local_origin"));
         assert_eq!(
             auto_install_blocked(&operations, &db, "manga-ocr-base"),
-            Some("runtime_missing")
+            Some("local_origin")
         );
         // A gated entry without a persisted acceptance is never auto-accepted.
         assert_eq!(
@@ -2203,6 +2207,32 @@ mod tests {
             auto_install_blocked(&operations, &db, "onnxruntime"),
             Some("unknown_catalog")
         );
+    }
+
+    #[test]
+    fn accepting_detector_license_opens_the_same_job_install_gate() {
+        let (_dir, operations, db) = operations_and_db();
+        let catalog_id = "comic-text-detector-onnx";
+        assert_eq!(
+            auto_install_blocked(&operations, &db, catalog_id),
+            Some("license_required")
+        );
+        let manifest = operations
+            .manager
+            .catalog()
+            .require(catalog_id)
+            .expect("detector catalog entry");
+        models_accept_license(
+            &operations,
+            &db,
+            AcceptLicenseRequest {
+                catalog_id: catalog_id.to_owned(),
+                license_text_sha256: manifest.license.text_sha256.to_string(),
+                declaration: LicenseDeclaration::PrivateUse,
+            },
+        )
+        .expect("explicit license acceptance");
+        assert_eq!(auto_install_blocked(&operations, &db, catalog_id), None);
     }
 
     /// The real install primitive against the live network, run only when

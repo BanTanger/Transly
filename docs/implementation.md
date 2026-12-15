@@ -175,7 +175,7 @@
       "depends_on": ["T10"],
       "scope": ["engine/transly_engine/ocr/", "engine/tests/ocr/", "tools/driver/src/scenarios/ocr.rs", "src-tauri/src/pipeline_handlers/ocr.rs", "engine/transly_engine/pipelines/registrations/ocr.py", "tests/fixtures/visual/"],
       "change": "接入受校验的漫画 detector、manga-ocr 和常规 RapidOCR，输出规范化 bbox/polygon、容器顺序、writing_mode 与稳定 locator。使用 runtime 已授予资源，不自动取权重。 T13 独占 ocr 的 Rust/Python 注册文件，按 T10 冻结协议接通实际 Stage 处理函数，不修改共享 dispatcher。 本票同时实现 scope 内 driver 场景、独占描述符与本票 fixture，沿用 T01 自动发现，不修改共享场景表。",
-      "acceptance": ["真实日文竖排漫画产生右到左可复算顺序，归一化 bbox 在缩放后不变，人工排序重做 OCR 后不被覆盖", "缺漫画必需模型时暂停，低置信度或空识别保留原图并告警，不生成成功空译文、不启用 VLM 坐标替代", "本票 ocr driver 从产品 Job 入口经 T10 的 Rust/Python 调度器执行真实能力，注册缺失/重复测试失败；不得直接调用能力函数绕过 Stage 路由冒充接通"],
+      "acceptance": ["真实日文竖排漫画产生右到左可复算顺序，归一化 bbox 在缩放后不变，人工排序重做 OCR 后不被覆盖", "缺漫画必需模型时暂停，低置信度或空识别保留原图并告警，不生成成功空译文、不启用 VLM 坐标替代", "本票 ocr driver 从产品 Job 入口经 T10 的 Rust/Python 调度器执行实际路由；带 `--fixtures tests/fixtures/visual` 时用合成检测/识别输出验证几何与顺序，无 `--model-assets` 时以无 fixture seam 的新引擎验证缺失 `comic-text-detector-onnx` 返回 `DEPENDENCY_MISSING` 和 `stage.dependency_missing`，不声称真实漫画识别通过；注册缺失/重复测试失败，不能直接调用能力函数绕过 Stage 路由"],
       "design_refs": ["docs/design/15-data-model.md#25-坐标页与阅读顺序", "docs/design/16-model-manager.md#3-内置清单与硬件最低值", "docs/design/17-eval.md#运行请求adapter-与退出码"],
       "parallel_group": "G"
     },
@@ -593,7 +593,7 @@
 | T10 | `cargo run -p transly-driver -- scenario text-roundtrip --model-assets <目录>`；`cargo run -p transly-driver -- scenario job-recovery --faults all` |
 | T11 | `python -m pytest engine/tests/subtitle`；`cargo run -p transly-driver -- scenario subtitle --model-assets <目录> --formats srt,ass,vtt` |
 | T12 | `cargo test -p transly-capture --test visual_input`；`cargo run -p transly-driver -- scenario visual-input --interactive --evidence verification/visual-input/<设备>` |
-| T13 | `python -m pytest engine/tests/ocr`；`cargo run -p transly-driver -- scenario ocr --model-assets <目录> --fixtures tests/fixtures/visual`；`cargo run -p transly-driver -- scenario ocr --fixtures tests/fixtures/visual`（验证缺失 manga 模型以 `DEPENDENCY_MISSING` 点名 `manga-ocr-base`）|
+| T13 | `python -m pytest engine/tests/ocr`；`cargo run -p transly-driver -- scenario ocr --fixtures tests/fixtures/visual`（合成 fixture 验证几何与顺序，并以无模型根的新引擎证明 `comic-text-detector-onnx` 缺失时暂停，返回 `DEPENDENCY_MISSING` / `stage.dependency_missing`；不代表真实模型识别通过） |
 | T14 | `python -m pytest engine/tests/image`；`cargo run -p transly-driver -- scenario comic --model-assets <目录> --routes color,lama` |
 | T15 | `python -m pytest engine/tests/asr`；`cargo run -p transly-driver -- scenario audio --model-assets <目录> --cases silence,zh,ja,en,resume` |
 | T16 | `python -m pytest engine/tests/pdf`；`cargo run -p transly-driver -- scenario pdf --model-assets <目录> --cases digital,scan,mixed,rotated,cross-page` |

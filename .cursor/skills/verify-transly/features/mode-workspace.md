@@ -83,3 +83,4 @@ Preconditions:
   refusal is a classified error (`· 请在系统设置中允许屏幕录制与辅助功能`), not a pass.
 - The link and video modes reach the network. Use an invalid URL for the UI path;
   a real fetch is a separate, network-dependent proof.
+- After restart, a queued web or video link Job with no temporary input must not run. Verify the recovered Job's reimport action, not a resume action. Test this recovery path separately from URL entry.

@@ -4113,9 +4113,114 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_catalog_model_is_installed_once_then_the_stage_retries() {
+    fn a_missing_remote_catalog_model_is_installed_once_then_the_stage_retries() {
         assert_model_retry(Stage::Translate, "silero-vad-onnx");
-        assert_model_retry(Stage::RepairImage, "lama-onnx");
+    }
+
+    #[test]
+    fn local_origin_and_runtime_missing_never_prompt_or_install_on_retry() {
+        use std::sync::Mutex;
+
+        for catalog_id in ["lama-onnx", "whisper-turbo-ggml"] {
+            let root = tempfile::tempdir().expect("data root");
+            let installed = Arc::new(Mutex::new(Vec::new()));
+            let installer: ModelAutoInstaller = {
+                let installed = Arc::clone(&installed);
+                Arc::new(move |catalog_id, _, _| {
+                    installed.lock().unwrap().push(catalog_id.to_owned());
+                    Ok(())
+                })
+            };
+            let host = retry_host(root.path(), installer);
+            let mut job = job_fixture();
+            job.stage = Stage::Translate;
+            let run_missing = |host: &Arc<Host>, job: &mut Job| {
+                ModelRetries::new().run(host, job, |_, _| {
+                    Err(job_failure_from_stage(
+                        StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
+                            .missing_component(label(catalog_id)),
+                        Stage::Translate,
+                    ))
+                })
+            };
+
+            let first = run_missing(host.host(), &mut job)
+                .expect_err("ineligible model stays blocked");
+            assert_eq!(first.code, ErrorCode::DependencyMissing);
+            assert!(first.model_download.is_none(), "ineligible model must not prompt");
+
+            // A stale/forged prior approval still re-enters the same eligibility
+            // gate before installation, so a retry cannot bypass the exclusion.
+            approve_fixture(host.host(), &mut job, catalog_id);
+            let retry = run_missing(host.host(), &mut job).expect_err("model remains blocked");
+            assert_eq!(retry.code, ErrorCode::DependencyMissing);
+            assert!(retry.model_download.is_none(), "retry must not surface a prompt");
+            assert!(installed.lock().unwrap().is_empty(), "no automatic install ran");
+        }
+    }
+
+    #[test]
+    fn qwen_and_license_required_detector_enter_the_job_consent_state() {
+        for (catalog_id, requires_acceptance) in [
+            ("qwen3-4b-q4_k_m", false),
+            ("comic-text-detector-onnx", true),
+        ] {
+            let root = tempfile::tempdir().expect("data root");
+            let installed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let installer: ModelAutoInstaller = {
+                let installed = Arc::clone(&installed);
+                Arc::new(move |_, _, _| {
+                    installed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(())
+                })
+            };
+            let host = retry_host(root.path(), installer);
+            let mut job = job_fixture();
+            job.stage = Stage::Translate;
+            let failure = ModelRetries::new()
+                .run(host.host(), &mut job, |_, _| {
+                    Err(job_failure_from_stage(
+                        StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
+                            .missing_component(label(catalog_id)),
+                        Stage::Translate,
+                    ))
+                })
+                .expect_err("missing supported model must wait for consent");
+            assert_eq!(failure.code, ErrorCode::DependencyMissing);
+            let mut consent = failure.model_download.expect("consent prompt payload");
+            assert_eq!(consent.catalog_id.as_str(), catalog_id);
+            assert_eq!(consent.decision, transly_core::ModelDownloadDecision::Pending);
+            let license = consent.license.as_ref().expect("license summary");
+            assert_eq!(license.requires_acceptance, requires_acceptance);
+            assert_eq!(license.accepted, !requires_acceptance);
+            assert_eq!(installed.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+            if !requires_acceptance {
+                consent.decision = transly_core::ModelDownloadDecision::Approved;
+                job.error = Some(job_error(&JobFailure::new(
+                    ErrorCode::DependencyMissing,
+                    "stage.dependency_missing",
+                    false,
+                ).at_stage(job.stage).model_download(consent)));
+                let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let attempts_for_run = Arc::clone(&attempts);
+                let result = ModelRetries::new().run(host.host(), &mut job, move |_, _| {
+                    let attempt = attempts_for_run.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if attempt == 0 {
+                        Err(job_failure_from_stage(
+                            StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
+                                .missing_component(label(catalog_id)),
+                            Stage::Translate,
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                });
+                assert!(result.is_ok(), "approved Qwen should retry: {result:?}");
+                assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
+                assert_eq!(installed.load(std::sync::atomic::Ordering::SeqCst), 1);
+            }
+        }
     }
 
     fn assert_model_retry(stage: Stage, catalog_id: &'static str) {
@@ -4160,7 +4265,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_install_fetches_the_hosted_lama_package() {
+    fn model_manager_can_still_manually_download_the_hosted_lama_package() {
         if std::env::var("TRANSLY_TEST_NETWORK").as_deref() != Ok("1") {
             eprintln!("skip: TRANSLY_TEST_NETWORK=1 required to download LaMA weights");
             return;
@@ -4173,24 +4278,41 @@ mod tests {
         .with_models_root(root.path().join("models"))
         .without_worker();
         let host = JobHost::open_hermetic(config).expect("model service");
-        let mut job = job_fixture();
-        job.stage = Stage::RepairImage;
-        approve_fixture(host.host(), &mut job, "lama-onnx");
-        let mut attempts = 0;
-        ModelRetries::new().run(host.host(), &mut job, |host, job| {
-            attempts += 1;
-            let service = host.model_operations().expect("model service");
-            if service.manager().installed().iter().any(|model| model.catalog_id == "lama-onnx") {
-                return Ok(());
+        let operations = host.host().model_operations().expect("model service");
+        let snapshot = crate::model_operations::models_download(
+            &operations,
+            host.host().db.as_ref(),
+            crate::model_operations::DownloadArgs {
+                catalog_id: "lama-onnx".to_owned(),
+                source_id: None,
+                intent_key: "test-manual-lama".to_owned(),
+                hardware: None,
+                license_text_sha256: None,
+                declaration: None,
+            },
+        )
+        .expect("explicit model-manager download starts");
+        let operation_id = snapshot.operation_id;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "manual LaMa download did not finish"
+            );
+            let operation = operations
+                .manager()
+                .operation(operation_id)
+                .expect("manual download operation remains available");
+            if operation.phase == transly_runtime::model_install::OperationPhase::Installed {
+                break;
             }
-            Err(job_failure_from_stage(
-                StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
-                    .missing_component(label("lama-onnx")),
-                job.stage,
-            ))
-        })
-        .expect("repair retry sees a verified LaMA installation");
-        assert_eq!(attempts, 2);
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        assert!(operations
+            .manager()
+            .installed()
+            .iter()
+            .any(|model| model.catalog_id == "lama-onnx"));
     }
 
     #[test]

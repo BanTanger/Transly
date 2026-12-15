@@ -72,6 +72,21 @@ in-flight cancel. Other scenarios take their own fixtures and are listed with
 `transly-driver list`; `--` forwards the rest of the line to the driver
 unchanged.
 
+### Additional headless scenarios
+
+Use these scenarios when the question is engine lifecycle, OCR routing, or stored-job recovery:
+
+```bash
+node .cursor/skills/verify-transly/scripts/cli.mjs --no-provider engine-lifecycle -- --faults all
+node .cursor/skills/verify-transly/scripts/cli.mjs --no-provider ocr -- --fixtures tests/fixtures/visual
+node .cursor/skills/verify-transly/scripts/cli.mjs job-recovery -- --faults all
+```
+
+`engine-lifecycle` checks the real engine handshake, `release_gpu`, a ready ping, bounded restarts, and shutdown. `ocr` uses a synthetic fixture seam to check stage routing, geometry, and order. A second engine run disables the seam and uses a nonexistent model root. It asserts a classified pause for `comic-text-detector-onnx`. This proves the missing-detector gate, not real manga recognition. `job-recovery` closes and reopens the Job host. It then checks persisted translations and recovery behavior. It does not prove that temporary link inputs survive restart.
+
+After restart, queued web and video link jobs with lost temporary inputs must not run. They require reimport. Verify the recovered state and reimport action separately. A generic Job-host restart does not prove link-restart behavior.
+
+
 ## Window (opt-in)
 
 Only when the question is the picture or the accessibility tree, and the
