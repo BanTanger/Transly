@@ -81,6 +81,9 @@ def _workspace() -> Path:
 
 def _adapters(
     report_progress: Callable[[int, int | None], None] | None = None,
+    *,
+    playback: bool = False,
+    cancelled: Callable[[], bool] | None = None,
 ) -> Mapping[str, Any]:
     """The video media seam: the fixture stand-in under ``--test-fixtures``, the
     real lazy adapters everywhere else. The fixture seam is unreachable in a
@@ -103,7 +106,7 @@ def _adapters(
         }
     return {
         "extractor": adapters.real_extractor(),
-        "downloader": adapters.real_downloader(report_progress),
+        "downloader": adapters.real_downloader(report_progress, playback=playback, cancelled=cancelled),
         "prober": adapters.real_prober(),
         "ffmpeg": adapters.real_ffmpeg(),
         "space": adapters.real_space(),
@@ -123,6 +126,7 @@ class _Job:
     video_width: int | None = None
     video_height: int | None = None
     language_wait_deadline: float | None = None
+    media_dir: str = "media"
 
 
 _JOBS: dict[str, _Job] = {}
@@ -215,16 +219,17 @@ def _capture_playback(
     if existing is not None:
         _write_json(context, "probe_media", existing)
         return
-    work_dir = _workspace() / "media"
+    media = _workspace() / job.media_dir
     try:
         playback = worker_download_video(
             job.info,
-            work_dir,
+            media / f"probe-{context.job_id}",
             cancel,
             adapters["downloader"],
             adapters["ffmpeg"],
             adapters["space"],
         )
+        job.video_path = playback.path.replace(media / playback.path.name)
     except MediaError as error:
         _write_json(
             context,
@@ -239,7 +244,6 @@ def _capture_playback(
             {"kind": "unavailable", "code": VideoLinkError.EXTRACTION_FAILED.value},
         )
         return
-    job.video_path = playback.path
     job.video_mime = playback.mime_type
     job.video_width = playback.width
     job.video_height = playback.height
@@ -249,7 +253,7 @@ def _capture_playback(
         # A combined or generic direct-media picture carries its own audio.
         # ASR normalizes the container and extracts that track, so the Job
         # never downloads the same bytes a second time.
-        job.audio_path = playback.path
+        job.audio_path = job.video_path
     payload = _playback_payload(job)
     if payload is not None:
         _write_json(context, "probe_media", payload)
@@ -282,7 +286,11 @@ def probe_media(context: Any) -> Mapping[str, Any]:
     """Resolve one link or probe one local container into in-memory media info."""
 
     cancel = getattr(context, "cancel", None)
-    adapters = _adapters(getattr(context, "report_progress", None))
+    adapters = _adapters(
+        getattr(context, "report_progress", None),
+        playback=True,
+        cancelled=getattr(cancel, "is_set", None),
+    )
     try:
         ref = _video_ref(context)
         if ref is not None and isinstance(ref.get("media_path"), str) and ref["media_path"]:
@@ -303,6 +311,11 @@ def probe_media(context: Any) -> Mapping[str, Any]:
     except (MediaError, VideoDependencyError) as error:
         _failure(error)
     job = _Job(info)
+    # The host grants a private directory before probe. Standalone protocol
+    # callers use the original media/ layout in their own workspace.
+    directory = f"media-{context.job_id}"
+    if (_workspace() / directory).is_dir():
+        job.media_dir = directory
     _JOBS[context.job_id] = job
     _capture_playback(context, job, cancel, adapters)
     return {}
@@ -358,7 +371,7 @@ def download_subtitle(context: Any) -> Mapping[str, Any]:
         return _no_source(context)
     cancel = getattr(context, "cancel", None)
     adapters = _adapters(getattr(context, "report_progress", None))
-    work_dir = _workspace() / "media"
+    work_dir = _workspace() / job.media_dir
     try:
         job.subtitle_path = worker_download_subtitle(
             job.choice, work_dir, cancel, adapters["downloader"]
@@ -413,7 +426,7 @@ def parse_subtitle(context: Any) -> Mapping[str, Any]:
     job = _job(context)
     cancel = getattr(context, "cancel", None)
     adapters = _adapters(getattr(context, "report_progress", None))
-    work_dir = _workspace() / "media"
+    work_dir = _workspace() / job.media_dir
 
     candidates = list(job.candidates) or ([job.choice] if job.choice is not None else [])
     if not candidates and job.subtitle_path is None:
@@ -473,7 +486,7 @@ def extract_bitmap_subtitle(context: Any) -> Mapping[str, Any]:
         return _no_source(context)
     cancel = getattr(context, "cancel", None)
     adapters = _adapters(getattr(context, "report_progress", None))
-    work_dir = _workspace() / "media"
+    work_dir = _workspace() / job.media_dir
     try:
         job.bitmap_frames = worker_extract_bitmap_subtitle(
             _media_path(context), tracks[0], work_dir, adapters["ffmpeg"]
@@ -538,7 +551,7 @@ def download_audio(context: Any) -> Mapping[str, Any]:
     job = _job(context)
     cancel = getattr(context, "cancel", None)
     adapters = _adapters(getattr(context, "report_progress", None))
-    work_dir = _workspace() / "media"
+    work_dir = _workspace() / job.media_dir
     if job.audio_path is not None and job.audio_path.is_file():
         # The playback mux already downloaded this Job's audio; reusing it avoids
         # a second network pass for the ASR branch.
@@ -557,7 +570,7 @@ def extract_audio(context: Any) -> Mapping[str, Any]:
 
     job = _job(context)
     adapters = _adapters(getattr(context, "report_progress", None))
-    work_dir = _workspace() / "media"
+    work_dir = _workspace() / job.media_dir
     try:
         job.audio_path = worker_extract_audio(
             _media_path(context), work_dir, adapters["ffmpeg"]
@@ -622,13 +635,13 @@ def cleanup(context: Any) -> Mapping[str, Any]:
     from transly_engine.pipelines.registrations import hardsub
 
     hardsub.release(context.job_id)
-    _JOBS.pop(context.job_id, None)
+    job = _JOBS.pop(context.job_id, None)
     workspace = _workspace()
-    work_dir = workspace / "media"
-    try:
-        worker_cleanup(work_dir)
-    except MediaError as error:
-        _failure(error)
+    if job is not None:
+        try:
+            worker_cleanup(workspace / job.media_dir)
+        except MediaError as error:
+            _failure(error)
     for artifact in workspace.glob(f"*-{context.job_id}.json"):
         try:
             artifact.unlink()

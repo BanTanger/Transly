@@ -37,6 +37,7 @@ use crate::jobs::util::{
 };
 
 mod remote_image;
+pub(crate) use remote_image::{resolve_link_preview, ImagePreview, PreviewArgs};
 
 /// Largest accepted text capture input. Matches the frozen `SegmentUnit` bound
 /// so a create never queues a block the segment stage must reject.
@@ -741,8 +742,7 @@ pub(crate) fn create_subtitle_job(
 ///
 /// The URL is transient: the Job carries it in the host's in-memory input map so
 /// the engine can resolve it, and the canonical stored form drops the query and
-/// fragment. A restart therefore cannot re-fetch an unfinished web Job; it fails
-/// as `error.source_unavailable` instead of keeping the URL on disk.
+/// fragment. After a restart an unfinished web Job needs an explicit reimport.
 pub(crate) fn create_web_job(
     host: &Host,
     args: CreateWebJobArgs,
@@ -1081,7 +1081,7 @@ fn heic_to_png_bytes(source: &Path) -> Result<Vec<u8>, JobFailure> {
 
 #[cfg(not(target_os = "macos"))]
 fn heic_to_png_bytes(_: &Path) -> Result<Vec<u8>, JobFailure> {
-    Err(JobFailure::invalid("image.format"))
+    Err(JobFailure::invalid("image.heic_unsupported"))
 }
 
 /// Create an image/comic page Job from one picked image file.
@@ -1093,13 +1093,15 @@ pub(crate) fn create_image_job(
     host: &Host,
     args: CreateImageJobArgs,
 ) -> Result<JobSummary, JobFailure> {
-    create_image_job_with_download(host, args, remote_image::download)
+    create_image_job_with_download(host, args, |request_id, url| {
+        remote_image::download(host, request_id, url)
+    })
 }
 
 fn create_image_job_with_download(
     host: &Host,
     args: CreateImageJobArgs,
-    download: impl FnOnce(&str) -> Result<Vec<u8>, JobFailure>,
+    download: impl FnOnce(&Id, &str) -> Result<Vec<u8>, JobFailure>,
 ) -> Result<JobSummary, JobFailure> {
     let raw_path = args.image_path.trim();
     if raw_path.is_empty() {
@@ -1108,7 +1110,7 @@ fn create_image_job_with_download(
     // A pasted image URL downloads here so the OCR pipeline always reads a
     // store-owned local page; a local pick keeps the existing file path.
     let (extension, bytes) = if is_http_url(raw_path) {
-        decode_remote_image(download(raw_path)?)?
+        decode_remote_image(download(&args.client_request_id, raw_path)?)?
     } else {
         load_local_image_bytes(raw_path)?
     };
@@ -1355,7 +1357,7 @@ fn load_local_image_bytes(raw_path: &str) -> Result<(String, Vec<u8>), JobFailur
 
 fn decode_remote_image(bytes: Vec<u8>) -> Result<(String, Vec<u8>), JobFailure> {
     let extension =
-        sniff_image_extension(&bytes).ok_or_else(|| JobFailure::invalid("image.format"))?;
+        sniff_image_extension(&bytes).ok_or_else(|| JobFailure::invalid("image.not_image"))?;
     if matches!(extension, "heic" | "heif") {
         // Remote HEIC needs a local path for `sips`; write a short-lived file.
         let temp = std::env::temp_dir().join(format!(
@@ -2453,7 +2455,7 @@ mod tests {
         .expect("fixture profile")
     }
 
-    fn hermetic_job_host(workspace: &std::path::Path) -> crate::jobs::JobHost {
+    pub(super) fn hermetic_job_host(workspace: &std::path::Path) -> crate::jobs::JobHost {
         let root = tempfile::tempdir().expect("data root");
         let config = crate::jobs::JobHostConfig::new(
             root.path().to_path_buf(),
@@ -2689,9 +2691,9 @@ mod tests {
     }
 
     #[test]
-    fn an_avif_page_named_png_is_stored_as_avif() {
+    fn an_avif_page_with_unknown_suffix_is_stored_as_avif() {
         let workspace = tempfile::tempdir().expect("workspace");
-        let image = workspace.path().join("page.png");
+        let image = workspace.path().join("page.dat");
         std::fs::write(&image, AVIF_HEADER).expect("write avif");
         let host = hermetic_job_host(workspace.path());
 
@@ -2712,6 +2714,28 @@ mod tests {
             "{}",
             asset.relative_path
         );
+        host.shutdown();
+    }
+
+    #[test]
+    fn unknown_suffix_and_extensionless_drops_use_the_file_signature() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let host = hermetic_job_host(workspace.path());
+        for (name, bytes, mime) in [
+            ("page.dat", b"\x89PNG\r\n\x1a\nfixture".as_slice(), "image/png"),
+            ("screenshot", b"\xff\xd8\xfffixture".as_slice(), "image/jpeg"),
+        ] {
+            let path = workspace.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let summary: JobSummary = serde_json::from_value(create_image_from(&host, &path)).unwrap();
+            let document = host.host().db.get_document_entity(&summary.document_id.unwrap()).unwrap();
+            let SourceRef::Asset(reference) = document.source_ref else { panic!("missing page") };
+            let asset = host.host().db.get_asset(&reference.asset_id).unwrap();
+            assert_eq!(asset.mime_type, mime);
+        }
+        let text = workspace.path().join("notes.txt");
+        std::fs::write(&text, b"plain text").unwrap();
+        assert_eq!(load_local_image_bytes(text.to_str().unwrap()).unwrap_err().message_key, "image.format");
         host.shutdown();
     }
 
@@ -2743,7 +2767,7 @@ mod tests {
     fn create_image_job_downloads_a_direct_image_url() {
         let workspace = tempfile::tempdir().expect("workspace");
         let host = hermetic_job_host(workspace.path());
-        let url = "https://images.test/shots/page.png?width=100#top";
+        let url = "https://images.test/shots/page?width=100#top";
         let args = CreateImageJobArgs {
             client_request_id: Id::try_from(uuid::Uuid::now_v7().to_string()).unwrap(),
             image_path: url.to_owned(),
@@ -2751,7 +2775,7 @@ mod tests {
             target_lang: Some(Lang::try_from("zh-Hans".to_owned()).unwrap()),
             options: Default::default(),
         };
-        let summary = create_image_job_with_download(host.host(), args, |src| {
+        let summary = create_image_job_with_download(host.host(), args, |_, src| {
             assert_eq!(src, url);
             Ok(b"\x89PNG\r\n\x1a\nremote-mock".to_vec())
         })
@@ -2768,6 +2792,14 @@ mod tests {
         host.shutdown();
     }
 
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn unsupported_platform_reports_heic_specific_error() {
+        let error = heic_to_png_bytes(Path::new("unread-image.heic"))
+            .expect_err("non-macOS has no HEIC converter");
+        assert_eq!(error.message_key, "image.heic_unsupported");
+    }
 
     #[cfg(target_os = "macos")]
 

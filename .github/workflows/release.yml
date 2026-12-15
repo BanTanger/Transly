@@ -2,7 +2,7 @@ name: release
 
 # Every merge to main cuts a patch release: the version is bumped and committed,
 # the tag is pushed, Windows and macOS packages are built from that tag, and the
-# draft release is published only when both builds succeed.
+# release assets are uploaded only after both native package audits succeed.
 #
 # The bump commit is pushed with GITHUB_TOKEN, which never re-triggers workflows,
 # so the release commit cannot loop back into another release.
@@ -90,27 +90,12 @@ jobs:
           git push origin HEAD:main
           git push origin "refs/tags/$TAG"
 
-      - name: Open the draft release
-        if: steps.guard.outputs.skip != 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-        run: |
-          set -euo pipefail
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "release $TAG already exists"
-          else
-            gh release create "$TAG" --draft --title "Transly $TAG" --generate-notes
-          fi
-
   windows:
     needs: prepare
     if: needs.prepare.outputs.skip != 'true'
     runs-on: windows-latest
     timeout-minutes: 120
     env:
-      TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - name: Check out the release tag
@@ -173,11 +158,22 @@ jobs:
           if (-not $python) { throw "python is unavailable" }
           python scripts/package-desktop.py --target x86_64-pc-windows-msvc --profile release --variant A --python "$python"
 
+      - name: Audit the staged Windows package
+        shell: pwsh
+        run: |
+          $commit = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installer = "target/release/bundle/nsis/Transly_$($env:VERSION)_x64-setup.exe"
+          if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw "missing $installer" }
+          .\.venv-build\Scripts\python.exe scripts/audit-package.py --package build/desktop-resources `
+            --artifact "$installer" --artifact-manifest artifacts/package-manifest-A.json `
+            --expect-commit "$commit" --checks resources,handshake,exit,clean-install,pdf,compatibility
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Collect the release assets
         shell: pwsh
         run: |
-          $installer = Get-ChildItem "target/release/bundle/nsis/Transly_*_x64-setup.exe" | Select-Object -First 1
-          if (-not $installer) { throw "the NSIS installer was not produced" }
+          $installer = Get-Item -LiteralPath "target/release/bundle/nsis/Transly_$($env:VERSION)_x64-setup.exe"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item $installer.FullName (Join-Path "dist" $installer.Name)
           Copy-Item "artifacts/package-manifest-A.json" (Join-Path "dist" "Transly_$($env:VERSION)_x64.manifest.json")
@@ -193,13 +189,7 @@ jobs:
         with:
           name: windows-release
           path: dist/*
-
-      - name: Upload the installer to the release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release upload $env:TAG (Get-ChildItem dist -File | ForEach-Object { $_.FullName }) --clobber
+          if-no-files-found: error
 
   macos:
     needs: prepare
@@ -210,7 +200,6 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 120
     env:
-      TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - name: Check out the release tag
@@ -264,6 +253,15 @@ jobs:
           set -euo pipefail
           python scripts/package-desktop.py --target aarch64-apple-darwin --profile release --variant A --python "$(command -v python)"
 
+      - name: Audit the signed macOS app
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          .venv-build/bin/python scripts/audit-package.py --package target/release/bundle/macos/Transly.app \
+            --artifact artifacts/Transly-A.zip --artifact-manifest artifacts/package-manifest-A.json \
+            --expect-commit "$commit" --checks resources,handshake,exit,clean-install,pdf,compatibility,zip-roundtrip
+
       - name: Collect the release assets
         shell: bash
         run: |
@@ -283,21 +281,34 @@ jobs:
         with:
           name: macos-release
           path: dist/*
-
-      - name: Upload the app archive to the release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" dist/* --clobber
+          if-no-files-found: error
 
   publish:
     needs: [prepare, windows, macos]
-    if: needs.prepare.outputs.skip != 'true'
+    if: success() && needs.prepare.outputs.skip != 'true'
     runs-on: ubuntu-latest
     steps:
-      - name: Publish the draft release
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-release
+          path: dist
+
+      - name: Verify and publish the audited assets
+        working-directory: dist
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare.outputs.tag }}
-        run: gh release edit "$TAG" --draft=false
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict SHA256SUMS-windows.txt SHA256SUMS-macos.txt
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --draft --title "Transly $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" ./* --clobber
+          gh release edit "$TAG" --draft=false

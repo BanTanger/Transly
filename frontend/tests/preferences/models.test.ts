@@ -526,7 +526,7 @@ describe("model section", () => {
       '[data-testid="model-runtime-download"]',
     )!;
     expect(banner.textContent).toContain("本地推理组件未随安装包提供");
-    expect(banner.textContent).toContain("runtime/llama/metal/");
+    expect(banner.textContent).toContain("<模型根>/runtime/llama/metal/");
     banner.querySelector<HTMLButtonElement>('[data-action="open_runtime_download"]')!.click();
     await vi.waitFor(() => expect(client.openRuntimeDownload).toHaveBeenCalledTimes(1));
     unmount();

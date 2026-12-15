@@ -11,6 +11,7 @@ mod drop_stage;
 #[cfg(target_os = "windows")]
 mod drop_target_win;
 pub mod file_grants;
+mod instance;
 pub mod jobs;
 mod logging;
 pub mod local_runtime;
@@ -32,9 +33,7 @@ mod pasteboard;
 mod trackpad;
 mod update;
 
-pub use bootstrap::{
-    BootstrapError, BootstrapStatus, BuildManifest, DesktopRuntime, PackageLayout,
-};
+pub use bootstrap::{BootstrapError, BuildManifest, PackageLayout};
 /// The delivered Stage dispatcher, exported so developer scenarios can send a
 /// unit through the same route table the Job uses. Product code reaches it
 /// through `JobHost`; nothing else outside this crate constructs one.
@@ -54,7 +53,7 @@ use tauri::{Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 #[cfg(target_os = "macos")]
 use tauri::TitleBarStyle;
 
-use crate::ui_dispatch::UiHost;
+use crate::ui_dispatch::{ExitAction, HostStatus, UiHost};
 
 /// The one data root the design fixes (`20-desktop-integration.md` §6):
 /// `appLocalDataDir(com.transly.app)/transly`. Never `app_data_dir()`: on
@@ -117,10 +116,15 @@ pub fn install_diagnostics(data_root: &std::path::Path, build_id: &str) {
     logging::install(Some(data_root), build_id);
 }
 
-/// Run the desktop shell. The setup hook installs the packaged engine owner;
-/// both exit hooks stop it with a bounded deadline.
+/// Only the primary may reach diagnostics, WebViews, the tray or the engine.
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        let _ = desktop_windows::show_launcher(app);
+    }));
+    let app = builder
+        .plugin(instance::lock_plugin())
         .plugin(tauri_plugin_dialog::init())
         .register_uri_scheme_protocol("transly", |app, request| {
             asset_scheme::handle(app, request)
@@ -130,6 +134,7 @@ pub fn run() {
             ui_dispatch::ui_commands,
             ui_dispatch::ui_mounts,
             ui_dispatch::ui_status,
+            ui_dispatch::engine_retry,
             ui_dispatch::desktop_subscribe,
             ui_dispatch::desktop_ack,
             desktop_windows::open_preferences,
@@ -150,7 +155,9 @@ pub fn run() {
             speech_window::speech_bar_take_mount,
             speech_window::speech_bar_save_position,
             speech_window::speech_bar_pick_srt,
+            dialogs::desktop_stage_pasted_image,
             dialogs::desktop_pick_source,
+            dialogs::desktop_pick_model_root,
             dialogs::desktop_save_export,
             commands::diagnostics::log_ui_event,
             commands::diagnostics::get_diagnostics_log,
@@ -179,18 +186,7 @@ pub fn run() {
             logging::install(data_root.as_deref(), &build_id);
             #[cfg(target_os = "macos")]
             trackpad::install(&app.handle());
-            bootstrap::install(&app.handle());
-            // The operator's credential file stands in for an OS store this
-            // run cannot use (a re-signed dev build, or a target with no
-            // backend). Its key becomes this run's in-memory credential; the
-            // process environment still wins over the file.
-            let env_cwd = std::env::current_dir().ok();
-            let env_data_root = crate::data_root(&app.handle()).ok();
-            let env_key = config_env::install(&config_env::candidates(
-                env_data_root.as_deref(),
-                env_cwd.as_deref(),
-            ));
-            install_job_host(&app.handle(), env_key);
+            app.manage(UiHost::starting());
             // The launcher is built here rather than in tauri.conf.json so a
             // native file drop cannot navigate the WebView to file://. The
             // Tauri drag-drop event still hands the image path to the page.
@@ -226,55 +222,37 @@ pub fn run() {
             #[cfg(not(target_os = "windows"))]
             let _ = &launcher;
             install_resident_entry(&app.handle());
-            // Smoke hook: open the preferences window on launch so the host
-            // suite can capture it without a launcher entry (T21).
-            if std::env::var_os("TRANSLY_SMOKE_OPEN_PREFERENCES").is_some() {
-                let _ = desktop_windows::open(&app.handle());
-            }
-            // Smoke hook for the quick-result suite (T32): a literal text runs
-            // the real trigger and opens the overlay. It is not a product entry
-            // and is inert unless the variable is set.
-            if let Ok(text) = std::env::var("TRANSLY_SMOKE_QUICK_RESULT_TEXT") {
-                let _ = quick_result::trigger(
-                    &app.handle(),
-                    "text",
-                    Some(serde_json::json!({ "text": text, "source_lang": "ja" })),
-                );
-            } else if std::env::var_os("TRANSLY_SMOKE_OPEN_QUICK_RESULT").is_some() {
-                let _ = quick_result::open(&app.handle());
-            }
-            // Smoke hook for the subtitle bar (#78): the bar has no launcher
-            // entry outside an icon click, so the capture suite opens it here.
-            // The optional document id mounts a result document on first paint;
-            // both variables are inert unless set.
-            if std::env::var_os("TRANSLY_SMOKE_OPEN_SPEECH_BAR").is_some() {
-                let document = std::env::var("TRANSLY_SMOKE_SPEECH_BAR_DOCUMENT")
-                    .ok()
-                    .and_then(|raw| transly_core::Id::try_from(raw).ok());
-                let _ = speech_window::open(&app.handle(), document);
-            }
+            start_job_host(app.handle().clone(), true);
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("Transly failed to build");
 
     app.run(|handle, event| {
-        if matches!(
-            event,
-            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
-        ) {
-            if let Some(ui) = handle.try_state::<UiHost>() {
-                ui.shutdown();
+        match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => {
+                let _ = desktop_windows::show_launcher(handle);
             }
-            if let Some(runtime) = handle.try_state::<DesktopRuntime>() {
-                runtime.shutdown();
-            }
+            tauri::RunEvent::ExitRequested { api, code, .. } => match handle.state::<UiHost>().request_exit() {
+                ExitAction::Exit => {}
+                ExitAction::Wait => api.prevent_exit(),
+                ExitAction::Stop(host) => {
+                    api.prevent_exit();
+                    let app = handle.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        app.state::<UiHost>().finish_exit(Some(host));
+                        app.exit(code.unwrap_or(0));
+                    });
+                }
+            },
+            tauri::RunEvent::Exit => handle.state::<UiHost>().shutdown(),
+            _ => {}
         }
     });
 }
 
-/// Install the resident entry: tray, saved global shortcuts, the floating ball
-/// and the close behavior.
+/// Install the tray and close handler once, even if startup needs a retry.
 ///
 /// A tray that fails to build is recorded as unavailable, and the launcher
 /// close handler then exits instead of hiding, so the app can never keep
@@ -283,18 +261,6 @@ fn install_resident_entry<R: Runtime>(app: &tauri::AppHandle<R>) {
     let tray = tray::install(app);
     let tray_available = tray.is_available();
     app.manage(tray);
-
-    if let Some(ui) = app.try_state::<UiHost>() {
-        ui.apply_startup_shortcuts();
-        if let Some(settings) = ui.settings_snapshot() {
-            let ball = &settings.desktop.floating_ball;
-            if let Err(error) =
-                desktop_windows::sync_floating_ball(app, ball.enabled, (ball.x, ball.y))
-            {
-                eprintln!("transly-app warn startup_floating_ball {error}");
-            }
-        }
-    }
 
     if let Some(window) = app.get_webview_window(desktop_windows::LAUNCHER_LABEL) {
         let handle = app.clone();
@@ -319,84 +285,108 @@ fn install_resident_entry<R: Runtime>(app: &tauri::AppHandle<R>) {
     }
 }
 
-/// Mount the one Job host over the engine the bootstrap already owns.
-///
-/// A smoke build may pass a canonical provider profile and its in-memory token
-/// through `TRANSLY_SMOKE_PROVIDER_PROFILE` / `TRANSLY_SMOKE_PROVIDER_TOKEN`.
-/// Production builds never read those variables, so the default remains the
-/// product's local provider with no implicit cloud fallback. An operator env
-/// file may supply `TRANSLY_PROVIDER_API_KEY` instead; that key becomes the
-/// in-memory credential for this run and is superseded by the smoke token.
-fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>, env_key: Option<String>) {
-    // stderr is invisible in a packaged GUI process. Every early return below
-    // leaves `UiHost(None)` (settings and models report unavailable), so record
-    // the classified reason in the structured log a user can send back.
-    fn skipped(reason: &'static str) {
-        crate::logging::log_event(crate::logging::LogEvent::new("warn", "job_host", reason));
-    }
-    let Some(supervisor) = app
-        .try_state::<DesktopRuntime>()
-        .and_then(|runtime| runtime.take_supervisor())
-    else {
-        eprintln!("transly-app info job_host_skip no_engine");
-        skipped("skipped_no_engine");
-        app.manage(UiHost::new(None));
-        return;
-    };
-    let resources = match app.path().resource_dir() {
-        Ok(path) => path,
-        Err(error) => {
-            eprintln!("transly-app error job_host resource_dir={error}");
-            skipped("skipped_resources");
-            let _ = supervisor.shutdown(std::time::Duration::from_secs(3));
-            app.manage(UiHost::new(None));
+fn start_job_host<R: Runtime>(app: tauri::AppHandle<R>, cold: bool) {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ui = app.state::<UiHost>();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            open_job_host(&app, &ui, cold)
+        }))
+        .unwrap_or(Err("startup.host_open"));
+        let ready = result.is_ok();
+        if let Err(reason) = &result {
+            eprintln!("transly-app error job_host_skip no_engine reason={reason}");
+            logging::log_event(logging::LogEvent::new("error", "bootstrap", reason));
+        }
+        if !ui.finish_start(result) {
+            ui.finish_exit(None);
+            app.exit(0);
             return;
         }
-    };
-    let layout = match PackageLayout::resolve(&resources) {
-        Ok(layout) => layout,
-        Err(error) => {
-            eprintln!("transly-app error job_host layout={error}");
-            skipped("skipped_layout");
-            let _ = supervisor.shutdown(std::time::Duration::from_secs(3));
-            app.manage(UiHost::new(None));
+        if !ready || ui.status() != HostStatus::Ready {
             return;
         }
-    };
-    let data_root = match crate::data_root(app) {
-        Ok(path) => path,
-        Err(error) => {
-            eprintln!("transly-app error job_host data_root={error}");
-            skipped("skipped_data_root");
-            let _ = supervisor.shutdown(std::time::Duration::from_secs(3));
-            app.manage(UiHost::new(None));
-            return;
+        eprintln!("transly-app info job_host_ready");
+        logging::log_event(logging::LogEvent::new("info", "job_host", "ready"));
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            handle.state::<UiHost>().apply_startup_shortcuts();
+        });
+        if let Some(settings) = ui.settings_snapshot() {
+            let ball = &settings.desktop.floating_ball;
+            if let Err(error) = desktop_windows::sync_floating_ball(&app, ball.enabled, (ball.x, ball.y)) {
+                eprintln!("transly-app warn startup_floating_ball {error}");
+            }
         }
-    };
-    let models_root = crate::models_root(app).unwrap_or_else(|error| {
-        eprintln!("transly-app warn models_root fallback={error}");
-        data_root.join("models")
+        open_smoke_windows(&app);
     });
-    let mut config = crate::jobs::JobHostConfig::new(data_root.clone(), layout.engine_launch())
+}
+
+fn open_smoke_windows<R: Runtime>(app: &tauri::AppHandle<R>) {
+    // Smoke hook: open the preferences window on launch so the host
+    // suite can capture it without a launcher entry (T21).
+    if std::env::var_os("TRANSLY_SMOKE_OPEN_PREFERENCES").is_some() {
+        let _ = desktop_windows::open(app);
+    }
+    // Smoke hook for the quick-result suite (T32): a literal text runs
+    // the real trigger and opens the overlay. It is not a product entry
+    // and is inert unless the variable is set.
+    if let Ok(text) = std::env::var("TRANSLY_SMOKE_QUICK_RESULT_TEXT") {
+        let _ = quick_result::trigger(
+            app,
+            "text",
+            Some(serde_json::json!({ "text": text, "source_lang": "ja" })),
+        );
+    } else if std::env::var_os("TRANSLY_SMOKE_OPEN_QUICK_RESULT").is_some() {
+        let _ = quick_result::open(app);
+    }
+    // Smoke hook for the subtitle bar (#78): the bar has no launcher
+    // entry outside an icon click, so the capture suite opens it here.
+    // The optional document id mounts a result document on first paint;
+    // both variables are inert unless set.
+    if std::env::var_os("TRANSLY_SMOKE_OPEN_SPEECH_BAR").is_some() {
+        let document = std::env::var("TRANSLY_SMOKE_SPEECH_BAR_DOCUMENT")
+            .ok()
+            .and_then(|raw| transly_core::Id::try_from(raw).ok());
+        let _ = speech_window::open(app, document);
+    }
+}
+
+/// Open one host over the same paths and supervisor used for the handshake.
+/// A smoke profile takes precedence over the operator's in-memory credential.
+fn open_job_host<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    ui: &UiHost,
+    cold: bool,
+) -> Result<jobs::JobHost, &'static str> {
+    let resources = app.path().resource_dir().map_err(|_| "startup.resources_missing")?;
+    let layout = PackageLayout::resolve(&resources).map_err(|error| error.message_key())?;
+    let workspace = app.path().app_local_data_dir().map_err(|_| "error.storage_error")?;
+    let data_root = crate::data_root(app).map_err(|_| "error.storage_error")?;
+    let models_root = crate::models_root(app).unwrap_or_else(|_| data_root.join("models"));
+    let launch = layout.engine_launch_with_ocr_paths(Some(&models_root), Some(&workspace));
+    let supervisor = bootstrap::start_engine(&launch, cold, || ui.status() == HostStatus::Starting)?;
+    if ui.status() != HostStatus::Starting {
+        return Err("error.host_unavailable");
+    }
+    eprintln!("transly-app info engine_ready generation={}", supervisor.generation());
+    let cwd = std::env::current_dir().ok();
+    let env_key = config_env::install(&config_env::candidates(Some(&data_root), cwd.as_deref()));
+    let mut config = crate::jobs::JobHostConfig::new(data_root.clone(), launch)
         // The operator's config file answers where this build has no OS
         // credential backend (every target outside macOS) and for a re-signed
         // dev build whose Keychain item no longer resolves.
         .with_secret_store(std::sync::Arc::new(config_env::ConfigSecretStore::new(
             transly_runtime::secrets::default_store(),
-            config_env::config_file(Some(&data_root), std::env::current_dir().ok().as_deref()),
+            config_env::config_file(Some(&data_root), cwd.as_deref()),
         )))
         .with_supervisor(std::sync::Arc::new(supervisor))
-        .with_resources(resources.clone())
+        .with_resources(resources)
         // The real host-OS capture platform (macOS CoreGraphics/AX/NSPasteboard/
         // Carbon). On an OS without one it is the Unsupported platform, which
         // classifies every capability instead of fabricating a frame.
         .with_capture(transly_capture::product_platform())
-        .with_models_root(models_root);
-    // The engine's OCR workspace: the delivered registration writes
-    // `ocr-<job_id>.json` there and the quick-result flow reads it back.
-    if let Ok(workspace) = app.path().app_local_data_dir() {
-        config = config.with_workspace(workspace);
-    }
+        .with_models_root(models_root)
+        .with_workspace(workspace);
     if let (Ok(profile_path), Ok(token)) = (
         std::env::var("TRANSLY_SMOKE_PROVIDER_PROFILE"),
         std::env::var("TRANSLY_SMOKE_PROVIDER_TOKEN"),
@@ -421,21 +411,11 @@ fn install_job_host<R: Runtime>(app: &tauri::AppHandle<R>, env_key: Option<Strin
             transly_runtime::llm::ProviderCredential::new(key),
         );
     }
-    match crate::jobs::JobHost::open(config) {
-        Ok(host) => {
-            eprintln!("transly-app info job_host_ready");
-            logging::log_event(crate::logging::LogEvent::new("info", "job_host", "ready"));
-            app.manage(UiHost::new(Some(host)));
-        }
-        Err(error) => {
-            eprintln!("transly-app error job_host_open={}", error.message_key);
-            logging::log_event(crate::logging::LogEvent::new(
-                "error",
-                "job_host",
-                "open_failed",
-            ));
-            app.manage(UiHost::new(None));
-        }
-    }
+    crate::jobs::JobHost::open(config).map_err(|error| match error.message_key.as_str() {
+        "error.database_too_new" => "error.database_too_new",
+        "error.storage_full" => "error.storage_full",
+        "error.storage_error" => "error.storage_error",
+        _ => "startup.host_open",
+    })
 }
 

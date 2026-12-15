@@ -561,6 +561,7 @@ unit_key = SHA256(canonical_json({job_id,stage,stable_unit_locator,input_fingerp
 
 ```text
 queued -> running                                  # 调度取得执行权
+queued -> interrupted                              # 重启时临时输入已丢失，或本地队列已满
 running -> waiting_resource -> queued              # 等待模型或 GPU 单租约
 running -> waiting_input -> queued                 # 权限、原始 URL 或 cookie 上下文需用户重新提供
 running -> interrupted -> queued                   # sidecar/应用退出，显式 resume
@@ -575,7 +576,7 @@ succeeded|cancelled -> 无后继                       # 重新处理创建新 J
 
 恢复规则如下。
 
-1. Rust 启动后把上次 queued 以外的非终态执行 Job 转成 interrupted。cancelling 或已有 terminal_outcome 的 Job 只补 cleanup，不恢复推理。waiting_input 不自动获取新权限。
+1. Rust 在启动工作线程前把上次 `running` 的任务标为 `interrupted`，保留检查点，不设置取消标记。`cancelling` 的任务完成取消并清理临时资产。`queued` 的任务按原顺序重新入队，但 `web_link` 和 `video_link` 的原始输入只在内存中，重启后改为 `interrupted`，不尝试用缺少参数的 URL 重跑。任务卡和右栏都提示重新导入，重新导入会创建新任务。`waiting_input` 不自动获取新权限。
 2. 显式 resume 校验管线版本、输入 hash、Document revision、Profile 快照和 checkpoint 输出资产 hash。任何必要输入已改，返回 `CHECKPOINT_INCOMPATIBLE`，调用者创建新 Job，不复用旧译文。
 3. 原始输入没变、单个可重建输出缺失时，只撤销该单元及依赖单元 checkpoint，回到最早受影响阶段。失去视频临时音频或 cookie 时进入 waiting_input，重新选择输入后再运行，不保留 cookie 以实现恢复。
 4. 新建 Job 的 attempt 和 generation 从 1 开始，首次取得执行权不再递增；恢复、重试、OOM 配置转换时两者加 1。仅等待同一资源后重新入队不增代。每个结果都带 job_id、generation、unit_key，Rust 在提交事务中再检查 state=running、cancel_requested=0 和 generation 相等。旧 sidecar 的结果丢弃。
@@ -619,6 +620,7 @@ create_text_job(client_request_id:Id,text:string,source_lang:Lang,options:Job.op
 list_jobs(document_id:Id|null,cursor:string|null,limit:int=50) -> Result<JobListPage>
 export_document(document_id:Id,output_format:OutputFormat|null) -> Result<JobSummary>
 resume_job(job_id:Id) -> Result<JobSummary>
+approve_job_model_download(job_id:Id,declaration:LicenseDeclaration|null) -> Result<JobSummary>
 cancel_job(job_id:Id) -> Result<JobSummary>
 select_translation(segment_id:Id,translation_id:Id,expected_source_revision:int) -> Result<TranslationSummary>
 retain_recording(asset_id:Id) -> Result<AssetSummary>
@@ -628,6 +630,8 @@ Result<T> = {schema_version:1,ok:true,data:T}
 ```
 
 create_job 的 input_ref 使用带 type 的联合。持久输入为 `{type:"asset",asset_id}` 或 `{type:"document",document_id}`；临时输入为 `{type:"web",url}`、`{type:"video",url,browser,profile_ref}`、`{type:"capture",capture_token}`、`{type:"speech",capture_token}`。后四类只在 Rust/Python 内存存活，browser 为白名单，profile_ref 是 Rust 已授权的选择句柄，不是任意路径。响应及事件从不回显 url、profile_ref 或 capture_token。
+
+`approve_job_model_download` 只处理当前代次因等待下载确认而中断的 Job。若许可要求接受且用户尚未接受，`declaration` 必须是用户选择的 `region_applicable`、`region_restricted` 或 `private_use`，否则传 `null`。Rust 校验许可后将同一代 Job 重新入队。`resume_job` 不能代替下载确认。
 
 `retain_recording` 只把当前 Job 的 `job_temp` 音频 Asset 转为 persistent；它不创建 Document、Segment 或 Translation。未调用的录音在任务结束、取消或退出后由 cleanup 删除，不进入历史、日志或导出。字幕条的 `bar_session.start / tick / stop` 是内存会话，不是 Tauri 持久命令：它没有 job_id、不写库、不产生 Document，时钟与 cue 选择只在 core 纯函数中运行。导入的 SRT 由 Rust 在内存解析，不复制文件、不记路径；要翻译它必须先走 F1 生成结果再挂载。
 

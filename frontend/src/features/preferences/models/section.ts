@@ -269,7 +269,7 @@ export function mountModelsSection(
       element(
         "p",
         "models-remedy-detail",
-        `把 llama-server 和相邻库解压到模型目录下的 runtime/llama/${url.includes("vulkan") ? "vulkan" : "metal"}/，然后重新检测。`,
+        `把 llama-server 和相邻库解压到 <模型根>/runtime/llama/${url.includes("vulkan") ? "vulkan" : "metal"}/，然后重新检测。`,
       ),
     );
     const actions = element("div", "models-remedy-actions");

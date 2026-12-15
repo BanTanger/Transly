@@ -10,6 +10,7 @@ import { createIpc } from "../../src/ipc/adapter";
 import { failure, ok } from "../../src/ipc/envelope";
 import { createSourceClient, type SourceKind, type SourcePicker } from "../../src/ipc/source-client";
 import { FakeTransport } from "../ipc/fake-transport";
+import { createSpeechClient } from "../../src/ipc/speech-client";
 import { DOCUMENT_ID, JOB_ID, makeDocumentSummary, makeJobSummary } from "../ipc/fixtures";
 import { defaultSettings } from "../contracts/default-settings.generated";
 
@@ -79,6 +80,7 @@ function scriptCommands(transport: FakeTransport): void {
   transport.on("settings_set", (args) =>
     ok({ ...defaultSettings, ...(args["value"] as Partial<Settings>) } as Settings),
   );
+  transport.on("speech_bar_open_region", () => ok(null));
   transport.on("desktop_quick_result_start", () =>
     ok({
       session_id: 1,
@@ -261,8 +263,26 @@ describe("launcher modes", () => {
     unmount();
   });
 
-  it("creates a web Job from an http(s) link", async () => {
+  it("routes an extensionless URL response to the image Job", async () => {
     const { transport, root, unmount } = mountWithSources(async () => null);
+    transport.on("resolve_link_preview", (args) => ok({ target: "image", final_url: args["url"] }));
+    query<HTMLButtonElement>(root, '[data-testid="mode-link"]').click();
+    query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
+    query<HTMLInputElement>(root, '[data-testid="link-url"]').value =
+      "https://cdn.example.com/render/123?token=fixture";
+    query<HTMLButtonElement>(root, '[data-testid="link-run"]').click();
+
+    await expect.poll(() => transport.commands().includes("create_image_job")).toBe(true);
+    expect(callArgs(transport, "create_image_job")["image_path"]).toBe(
+      "https://cdn.example.com/render/123?token=fixture",
+    );
+    expect(transport.commands()).not.toContain("create_web_job");
+    unmount();
+  });
+
+  it("routes a non-image URL response to the web Job", async () => {
+    const { transport, root, unmount } = mountWithSources(async () => null);
+    transport.on("resolve_link_preview", (args) => ok({ target: "web", final_url: args["url"] }));
     query<HTMLButtonElement>(root, '[data-testid="mode-link"]').click();
     query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
     query<HTMLInputElement>(root, '[data-testid="link-url"]').value =
@@ -270,15 +290,11 @@ describe("launcher modes", () => {
     query<HTMLButtonElement>(root, '[data-testid="link-run"]').click();
 
     await expect.poll(() => transport.commands().includes("create_web_job")).toBe(true);
-    const args = callArgs(transport, "create_web_job");
-    expect(Object.keys(args).sort()).toEqual([
-      "client_request_id",
-      "options",
-      "source_lang",
-      "url",
-    ]);
-    expect(args["url"]).toBe("https://example.com/post?id=1");
-    expect(args["options"]).toEqual({ target_lang: "zh-Hans" });
+    const preview = callArgs(transport, "resolve_link_preview");
+    const webArgs = callArgs(transport, "create_web_job");
+    expect(preview["url"]).toBe("https://example.com/post?id=1");
+    expect(transport.commands()).not.toContain("create_image_job");
+    expect(webArgs["url"]).toBe("https://example.com/post?id=1");
     unmount();
   });
 
@@ -325,6 +341,18 @@ describe("launcher modes", () => {
       "https://cdn.example.com/shots/page.png",
     );
     expect(transport.commands()).not.toContain("create_web_job");
+    unmount();
+  });
+  it("lets the image downloader determine whether an extensionless URL serves an image", async () => {
+    const { transport, root, unmount } = mountWithSources(async () => null);
+    query<HTMLButtonElement>(root, '[data-testid="mode-image"]').click();
+    query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
+    query<HTMLInputElement>(root, '[data-testid="image-url"]').value = "https://cdn.example.com/render/123";
+    query<HTMLButtonElement>(root, '[data-testid="image-run"]').click();
+    await expect.poll(() => transport.commands().includes("create_image_job")).toBe(true);
+    expect(callArgs(transport, "create_image_job")["image_path"]).toBe(
+      "https://cdn.example.com/render/123",
+    );
     unmount();
   });
 
@@ -418,26 +446,44 @@ describe("launcher modes", () => {
     unmount();
   });
 
-  it("starts both screen captures through the source client and shows the failure key", async () => {
-    const { transport, root, unmount } = mountWithSources(async () => null);
+  it("opens the region picker for screenshots and keeps selection on the direct route", async () => {
+    const transport = new FakeTransport();
+    scriptCommands(transport);
+    const root = document.createElement("div");
+    const sources = createSourceClient(transport, async () => null);
+    const unmount = mountLauncher({
+      ...baseContext(root, createIpc(transport), settingsClient),
+      sources,
+      speech: createSpeechClient(transport),
+      onScreenRegionSelected: async () => {},
+    });
     query<HTMLButtonElement>(root, '[data-testid="mode-screen"]').click();
     query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
 
     query<HTMLButtonElement>(root, '[data-testid="screen-shot"]').click();
-    await expect
-      .poll(() => transport.commands().filter((command) => command === "desktop_quick_result_start").length)
-      .toBe(1);
-    expect(callArgs(transport, "desktop_quick_result_start")).toEqual({ kind: "screenshot" });
-    await expect
-      .poll(() => query<HTMLElement>(root, '[data-testid="screen-status"]').textContent ?? "")
-      .toContain("quick_result.region_required");
+    await expect.poll(() => transport.commands().includes("speech_bar_open_region")).toBe(true);
+    expect(callArgs(transport, "speech_bar_open_region")).toEqual({ screenshot: true });
+    expect(transport.commands()).not.toContain("desktop_quick_result_start");
+    expect(transport.commands()).not.toContain("quick_result_trigger");
+    expect(query<HTMLElement>(root, '[data-testid="screen-status"]').textContent).toContain("框选");
 
     query<HTMLButtonElement>(root, '[data-testid="screen-selection"]').click();
     await expect
       .poll(() => transport.commands().filter((command) => command === "desktop_quick_result_start").length)
-      .toBe(2);
-    const calls = transport.calls.filter((call) => call.command === "desktop_quick_result_start");
-    expect(calls[calls.length - 1]?.args).toEqual({ kind: "selection" });
+      .toBe(1);
+    expect(callArgs(transport, "desktop_quick_result_start")).toEqual({ kind: "selection" });
+    unmount();
+  });
+  it("explains when screenshot region selection is unavailable", () => {
+    const { transport, root, unmount } = mountWithSources(async () => null);
+    query<HTMLButtonElement>(root, '[data-testid="mode-screen"]').click();
+    query<HTMLButtonElement>(root, '[data-testid="workspace-new"]').click();
+    query<HTMLButtonElement>(root, '[data-testid="screen-shot"]').click();
+    expect(query<HTMLElement>(root, '[data-testid="screen-status"]').textContent)
+      .toContain("请导入图片");
+    expect(transport.commands()).not.toContain("desktop_quick_result_start");
+    expect(transport.commands()).not.toContain("quick_result_trigger");
+    expect(transport.commands()).not.toContain("speech_bar_open_region");
     unmount();
   });
 

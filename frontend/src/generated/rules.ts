@@ -15,6 +15,7 @@ export const stateTransitions: readonly (readonly [string, string])[] = [
   ["interrupted", "cancelling"],
   ["interrupted", "queued"],
   ["queued", "cancelling"],
+  ["queued", "interrupted"],
   ["queued", "running"],
   ["running", "cancelling"],
   ["running", "failed"],

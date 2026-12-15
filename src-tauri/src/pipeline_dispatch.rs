@@ -456,9 +456,8 @@ fn registry_subtype(subtype: &JobInputSubtype) -> InputSubtype {
     }
 }
 
-/// The video stages run the Python adapter on the workspace media state; 300 s
-/// matches the segment budget so a slow first probe does not time out a media
-/// item mid-run.
+/// The supervisor treats this as an idle limit for `probe_media`. Only new
+/// playback bytes renew it. Other video stages retain their wall-clock budget.
 const VIDEO_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
 
 fn dispatch_video(

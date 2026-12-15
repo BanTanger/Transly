@@ -78,8 +78,8 @@ pub fn resolve_models_root(platform: Platform, executable: &Path, data_root: &Pa
         .map(|directory| directory.join(models_directory_name(platform)));
     if let Some(root) = preferred {
         if fs::create_dir_all(&root).is_ok() {
-            let probe = root.join(format!(".transly-models-probe-{}", std::process::id()));
-            if fs::File::create(&probe).is_ok() {
+            let probe = root.join(format!(".transly-models-probe-{}", uuid::Uuid::now_v7()));
+            if fs::File::create_new(&probe).is_ok() {
                 let _ = fs::remove_file(&probe);
                 return Resolution {
                     root,
@@ -149,6 +149,19 @@ mod tests {
         let installed = root.join("installed").join(id);
         fs::create_dir_all(&installed).expect("installed");
         fs::write(installed.join("manifest.json"), "{}").expect("manifest");
+    }
+
+    #[test]
+    fn probing_does_not_truncate_or_remove_an_existing_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_, executable) = macos_bundle(temp.path());
+        let models = temp.path().join("Transly-models");
+        fs::create_dir(&models).unwrap();
+        let existing = models.join(format!(".transly-models-probe-{}", std::process::id()));
+        fs::write(&existing, "keep").unwrap();
+        let resolution = resolve_models_root(Platform::MacOs, &executable, temp.path());
+        assert_eq!(resolution.root, models);
+        assert_eq!(fs::read_to_string(existing).unwrap(), "keep");
     }
 
     #[test]

@@ -14,6 +14,7 @@ use serde_json::json;
 use transly_app::jobs::{JobHost, JobHostConfig};
 use transly_app::ui_dispatch::{invoke_checked, UiHost};
 use transly_capture::{AudioSource, FakePlatform};
+use transly_core::{Id, JobState};
 use transly_runtime::engine::EngineLaunch;
 use transly_store::Database;
 
@@ -156,14 +157,14 @@ fn exit_after_stop_without_save_purges_the_speech_rows() {
 }
 
 #[test]
-fn crash_restart_of_a_cancelling_job_deletes_the_job_temp_asset() {
+fn crash_restart_interrupts_running_work_and_cleans_only_the_cancelling_job() {
     let root = tempfile::tempdir().expect("data root");
     let data_root = root.path().to_path_buf();
 
     // First process: record + stop to enqueue a `job_temp` Asset, cancel the
     // queued Job so it is `cancelling`, then crash by dropping the host without
     // a shutdown.
-    let (job_id, wav) = {
+    let (job_id, wav, running_id) = {
         let platform = Arc::new(
             FakePlatform::new()
                 .with_audio_frames(AudioSource::Microphone, vec![vec![0u8; 640]]),
@@ -189,9 +190,23 @@ fn crash_restart_of_a_cancelling_job_deletes_the_job_temp_asset() {
             .expect("cancel_job");
         assert_eq!(job_state(&data_root, &job_id), "cancelling");
 
+        let capture_id = start_microphone(&host);
+        let stopped = invoke_checked(
+            &host,
+            "desktop_stop_capture",
+            Some(json!({ "capture_id": capture_id })),
+        )
+        .expect("second recording");
+        let running_id: Id = serde_json::from_value(stopped["job_id"].clone()).unwrap();
+        let db = Database::open(&data_root).unwrap();
+        let mut running = db.get_job_entity(&running_id).unwrap();
+        running.state = JobState::Running;
+        let generation = running.generation;
+        db.update_job(running, generation).unwrap();
+
         // Crash: `host` is dropped here without `shutdown()`, leaving the
         // cancelling Job and its `job_temp` Asset behind.
-        (job_id, wav)
+        (job_id, wav, running_id)
     };
 
     // The crash left the row and the WAV behind, exactly the leak under test.
@@ -200,9 +215,17 @@ fn crash_restart_of_a_cancelling_job_deletes_the_job_temp_asset() {
 
     // Reopening runs `interrupt_stale`, which finishes the cancellation and
     // deletes the unsaved `job_temp` Asset (row and file).
-    {
-        let platform = Arc::new(FakePlatform::new());
-        let _reopened = host(&data_root, platform, false);
+    for _ in 0..2 {
+        let reopened = host(&data_root, Arc::new(FakePlatform::new()), false);
+        let args = json!({ "job_id": running_id });
+        let summary = invoke_checked(&reopened, "get_job", Some(args)).unwrap();
+        assert_eq!(summary["state"], "interrupted");
+        let db = Database::open(&data_root).unwrap();
+        let running = db.get_job_entity(&running_id).unwrap();
+        assert!(!running.cancel_requested);
+        assert!(running.finished_at.is_none());
+        assert!(running.terminal_outcome.is_none());
+        assert_eq!(job_temp_asset_count(&data_root, running_id.as_str()), 1);
     }
 
     assert_eq!(job_state(&data_root, &job_id), "cancelled");

@@ -844,21 +844,33 @@ fn region_picker_frame(displays: &[Display]) -> (f64, f64, f64, f64) {
     )
 }
 
-/// Open (or focus) the full-screen region-picker overlay. It spans the union of
-/// every display in logical coordinates so the drag selector reaches any
-/// monitor; the WebView maps the chosen box back to a display id plus physical
-/// pixels before calling `speech_bar_set_calibration`.
-fn open_region_picker<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window(REGION_WINDOW_LABEL) {
-        let _ = window.show();
-        return Ok(());
+fn region_picker_url(displays: &[Display], screenshot: bool) -> Result<&'static str, ApiError> {
+    if !screenshot {
+        return Ok("index.html");
     }
-    let displays = app
-        .try_state::<crate::ui_dispatch::UiHost>()
-        .map(|ui| ui.display_layout())
-        .unwrap_or_default();
-    let (width, height, x, y) = region_picker_frame(&displays);
-    WebviewWindowBuilder::new(app, REGION_WINDOW_LABEL, WebviewUrl::App("index.html".into()))
+    if displays.is_empty() {
+        return Err(crate::commands::capture::capture_error(
+            transly_capture::CaptureError::Unsupported,
+        ));
+    }
+    Ok("index.html?capture=screenshot")
+}
+
+fn open_region_picker<R: Runtime>(
+    app: &AppHandle<R>,
+    displays: &[Display],
+    url: &str,
+) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window(REGION_WINDOW_LABEL) {
+        let current = window.url().map_err(|error| error.to_string())?;
+        let target = current.join(url).map_err(|error| error.to_string())?;
+        if current.query() != target.query() {
+            window.navigate(target).map_err(|error| error.to_string())?;
+        }
+        return window.show().map_err(|error| error.to_string());
+    }
+    let (width, height, x, y) = region_picker_frame(displays);
+    WebviewWindowBuilder::new(app, REGION_WINDOW_LABEL, WebviewUrl::App(url.into()))
         .title("Transly 画面校准")
         .inner_size(width, height)
         .position(x, y)
@@ -877,8 +889,16 @@ fn open_region_picker<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
 /// `async` because it builds a window: a window built on the event-loop thread
 /// deadlocks WebView2 on Windows (`WebviewWindowBuilder::new` docs, wry#583).
 #[tauri::command]
-pub async fn speech_bar_open_region(app: AppHandle) -> Value {
-    match open_region_picker(&app) {
+pub async fn speech_bar_open_region(app: AppHandle, screenshot: Option<bool>) -> Value {
+    let displays = app
+        .try_state::<crate::ui_dispatch::UiHost>()
+        .map(|ui| ui.display_layout())
+        .unwrap_or_default();
+    let url = match region_picker_url(&displays, screenshot.unwrap_or(false)) {
+        Ok(url) => url,
+        Err(error) => return error_envelope(&error),
+    };
+    match open_region_picker(&app, &displays, url) {
         Ok(()) => json!({ "schema_version": 1, "ok": true, "data": null }),
         Err(error) => json!({
             "schema_version": 1,
@@ -2055,11 +2075,20 @@ mod tests {
             display(-1920, 0, 1920, 1080),
             display(0, 0, 1920, 1080),
         ];
+        assert_eq!(region_picker_url(&displays, true).unwrap(), "index.html?capture=screenshot");
+        assert_eq!(region_picker_url(&displays, false).unwrap(), "index.html");
         let (width, height, x, y) = region_picker_frame(&displays);
         assert_eq!((width, height, x, y), (3840.0, 1080.0, -1920.0, 0.0));
         // No displays falls back to a fixed frame.
         let (width, height, x, y) = region_picker_frame(&[]);
         assert_eq!((width, height, x, y), (1440.0, 900.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn screenshot_without_a_display_is_unavailable_before_opening_the_picker() {
+        let error = region_picker_url(&[], true).expect_err("no screenshot provider");
+        assert_eq!(error.message_key.as_str(), "capture.unsupported");
+        assert_eq!(region_picker_url(&[], false).unwrap(), "index.html");
     }
 
     #[test]

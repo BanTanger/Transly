@@ -29,6 +29,7 @@ use crate::shortcuts::{RegisteredHotkeys, ShortcutAction, ShortcutPlatform};
 use crate::{CaptureError, Platform};
 
 type CGDirectDisplayID = u32;
+type CGDisplayModeRef = *mut c_void;
 type CGImageRef = *mut c_void;
 type CGImageDestinationRef = *mut c_void;
 type CFMutableDataRef = *mut c_void;
@@ -66,6 +67,32 @@ struct CGRect {
     size: CGSize,
 }
 
+// CGDisplayPixelsWide can return the logical bounds width even on Retina.
+fn display_scale(id: CGDirectDisplayID) -> Option<f64> {
+    let mode = unsafe { CGDisplayCopyDisplayMode(id) };
+    if mode.is_null() {
+        return None;
+    }
+    let points = unsafe { CGDisplayModeGetWidth(mode) };
+    let pixels = unsafe { CGDisplayModeGetPixelWidth(mode) };
+    unsafe { CGDisplayModeRelease(mode) };
+    (points > 0 && pixels > 0).then(|| pixels as f64 / points as f64)
+}
+
+// CGDisplayCreateImageForRect applies the display origin itself.
+fn capture_rect(pixels: Rect, scale: f64) -> CGRect {
+    CGRect {
+        origin: CGPoint {
+            x: pixels.x as f64 / scale,
+            y: pixels.y as f64 / scale,
+        },
+        size: CGSize {
+            width: pixels.width as f64 / scale,
+            height: pixels.height as f64 / scale,
+        },
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct EventHotKeyID {
@@ -77,7 +104,10 @@ struct EventHotKeyID {
 extern "C" {
     fn CGGetActiveDisplayList(max: u32, displays: *mut CGDirectDisplayID, count: *mut u32) -> c_int;
     fn CGDisplayBounds(display: CGDirectDisplayID) -> CGRect;
-    fn CGDisplayPixelsWide(display: CGDirectDisplayID) -> usize;
+    fn CGDisplayCopyDisplayMode(display: CGDirectDisplayID) -> CGDisplayModeRef;
+    fn CGDisplayModeGetWidth(mode: CGDisplayModeRef) -> usize;
+    fn CGDisplayModeGetPixelWidth(mode: CGDisplayModeRef) -> usize;
+    fn CGDisplayModeRelease(mode: CGDisplayModeRef);
     fn CGDisplayIsMain(display: CGDirectDisplayID) -> c_int;
     fn CGDisplayCreateImageForRect(display: CGDirectDisplayID, rect: CGRect) -> CGImageRef;
     fn CGImageGetWidth(image: CGImageRef) -> usize;
@@ -247,12 +277,6 @@ impl MacosPlatform {
                 if bounds.size.width <= 0.0 || bounds.size.height <= 0.0 {
                     return None;
                 }
-                let pixels_wide = unsafe { CGDisplayPixelsWide(id) } as f64;
-                let scale = if bounds.size.width > 0.0 {
-                    pixels_wide / bounds.size.width
-                } else {
-                    1.0
-                };
                 Some(Display {
                     id: DisplayId(id),
                     bounds: Rect::new(
@@ -261,7 +285,7 @@ impl MacosPlatform {
                         bounds.size.width.round() as u32,
                         bounds.size.height.round() as u32,
                     ),
-                    scale,
+                    scale: display_scale(id)?,
                     primary: unsafe { CGDisplayIsMain(id) } != 0,
                 })
             })
@@ -279,23 +303,7 @@ impl MacosPlatform {
         region: Region,
     ) -> Result<(CGImageRef, u32, u32), CaptureError> {
         let display = self.display(region.display_id).ok_or(CaptureError::Cancelled)?;
-        // The region is in display-local physical pixels; CGDisplayCreateImageForRect
-        // wants a global display-space (point) rectangle.
-        let scale = if display.scale > 0.0 { display.scale } else { 1.0 };
-        let points_x = region.rect.x as f64 / scale;
-        let points_y = region.rect.y as f64 / scale;
-        let points_w = region.rect.width as f64 / scale;
-        let points_h = region.rect.height as f64 / scale;
-        let rect = CGRect {
-            origin: CGPoint {
-                x: display.bounds.x as f64 + points_x,
-                y: display.bounds.y as f64 + points_y,
-            },
-            size: CGSize {
-                width: points_w,
-                height: points_h,
-            },
-        };
+        let rect = capture_rect(region.rect, display.scale);
         let image = unsafe { CGDisplayCreateImageForRect(region.display_id.0, rect) };
         if image.is_null() {
             return Err(CaptureError::Internal);
@@ -891,6 +899,22 @@ fn c_string(text: &str) -> std::ffi::CString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screenshot_crop_is_relative_to_the_selected_retina_display() {
+        let display = Display {
+            id: DisplayId(27),
+            bounds: Rect::new(-1200, -100, 1200, 800),
+            scale: 2.0,
+            primary: false,
+        };
+        let selection = Rect::new(-1195, -90, 50, 25);
+        let pixels = display.logical_rect_to_physical(&selection);
+        assert_eq!(pixels, Rect::new(10, 20, 100, 50));
+        let rect = capture_rect(pixels, display.scale);
+        assert_eq!((rect.origin.x, rect.origin.y), (5.0, 10.0));
+        assert_eq!((rect.size.width, rect.size.height), (50.0, 25.0));
+    }
 
     /// The AVFoundation `AVAuthorizationStatus` values map to the tracker's
     /// terminal states so a previous denial sticks and a not-yet-determined

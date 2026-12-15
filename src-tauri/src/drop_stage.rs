@@ -1,4 +1,4 @@
-//! Stage a dragged image as a temp file under the app cache.
+//! Stage a dragged or pasted image as a temp file under the app cache.
 //!
 //! A browser starts an image drag as a promise: macOS publishes `public.png`
 //! on the drag pasteboard, Windows publishes `CFSTR_FILECONTENTS`. Neither is a
@@ -10,8 +10,6 @@
 //! The file is deleted two minutes later, and the next stage sweeps whatever a
 //! quit left behind.
 
-#![cfg(any(target_os = "macos", windows))]
-
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
@@ -19,6 +17,13 @@ use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Manager};
 
 use crate::jobs::text::{sniff_image_extension, MAX_IMAGE_BYTES};
+
+#[cfg(target_os = "macos")]
+pub(crate) use crate::jobs::text::IMAGE_EXTENSIONS;
+#[cfg(not(target_os = "macos"))]
+pub(crate) const IMAGE_EXTENSIONS: &[&str] = &[
+    "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "avif",
+];
 
 /// How long a staged drop survives after the Job copied it.
 const STAGED_TTL: Duration = Duration::from_secs(120);
@@ -38,16 +43,9 @@ pub(crate) fn safe_stem(raw: &str) -> Option<String> {
     (!cleaned.is_empty()).then(|| cleaned.to_owned())
 }
 
-/// The image extension a drag's own name declares, if any.
-///
-/// The Windows drop target reads this while the drag is still hovering, before
-/// any bytes exist, so it can refuse a virtual PDF. The name is untrusted and a
-/// browser often names AVIF bytes `.png`, so this only decides whether the
-/// cursor accepts the drop; the staged extension is sniffed from the bytes.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn named_image_extension(name: &str) -> Option<&'static str> {
     let extension = name.rsplit_once('.')?.1.trim().to_ascii_lowercase();
-    crate::jobs::text::IMAGE_EXTENSIONS
+    IMAGE_EXTENSIONS
         .iter()
         .copied()
         .find(|candidate| *candidate == extension.as_str())
@@ -148,6 +146,19 @@ mod tests {
     }
 
     #[test]
+    fn pasted_images_keep_their_bytes_in_distinct_unnamed_files() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let png = include_bytes!("../icons/icon.png");
+        let paste = || stage_at(dir.path(), None, png, png.len() as u64).expect("stage paste");
+        let first = paste();
+        let second = paste();
+        assert_ne!(first, second);
+        assert_eq!(first.extension().unwrap(), "png");
+        assert_eq!(std::fs::read(first).unwrap(), png.as_slice());
+        assert!(stage_at(dir.path(), None, b"not an image", 1024).is_none());
+    }
+
+    #[test]
     fn a_drop_over_the_limit_is_not_staged() {
         let dir = tempfile::tempdir().expect("temp dir");
         let png = b"\x89PNG\r\n\x1a\n" as &[u8];
@@ -158,6 +169,8 @@ mod tests {
     fn a_drag_name_hints_the_image_extension_only() {
         assert_eq!(named_image_extension("photo.PNG"), Some("png"));
         assert_eq!(named_image_extension("page.avif"), Some("avif"));
+        assert_eq!(named_image_extension("photo.HEIC").is_some(), cfg!(target_os = "macos"));
+        assert_eq!(named_image_extension("photo.heif").is_some(), cfg!(target_os = "macos"));
         assert_eq!(named_image_extension("attach.pdf"), None);
         assert_eq!(named_image_extension("no-extension"), None);
     }

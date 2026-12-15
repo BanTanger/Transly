@@ -196,7 +196,7 @@ impl JobState {
         use JobState::*;
         matches!(
             (self, next),
-            (Queued, Running)
+            (Queued, Running | Interrupted)
                 | (
                     Running,
                     WaitingResource | WaitingInput | Interrupted | Succeeded | Failed

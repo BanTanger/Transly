@@ -24,6 +24,7 @@ import {
   makeJobEvent,
   makeJobSummary,
   makeSegmentSummary,
+  uuid,
 } from "../ipc/fixtures";
 import { defaultSettings } from "../contracts/default-settings.generated";
 
@@ -181,10 +182,14 @@ async function mountFailedJobDetail(
   return { ...harness, detail };
 }
 
+function jobErrorDetails(component: string | null = null): JobError["details"] {
+  return { asset_id: null, component, model_download: null, model_install_error: null, segment_id: null };
+}
+
 function jobError(patch: Partial<JobError>): JobError {
   return {
     code: "INTERNAL_ERROR",
-    details: { asset_id: null, component: null, segment_id: null },
+    details: jobErrorDetails(),
     domain: null,
     domain_code: null,
     message_key: "stage.engine_failed",
@@ -954,6 +959,7 @@ describe("launcher surface", () => {
     const { transport, root, unmount } = mount(
       (t) => {
         t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+        t.on("resolve_link_preview", (args) => ok({ target: "web", final_url: args["url"] }));
         t.on("create_job", () =>
           ok(makeJobSummary({ id: JOB_ID, pipeline: "video_link", stage: "probe_media" })),
         );
@@ -965,6 +971,11 @@ describe("launcher surface", () => {
     const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
     textarea.value = url;
     query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    await expect.poll(() => query<HTMLSelectElement>(root, '[data-testid="link-target"]').value).toBe("video");
+    const confirm = query<HTMLButtonElement>(root, '[data-testid="link-confirm"]');
+    await expect.poll(() => !confirm.hidden && !confirm.disabled).toBe(true);
+    expect(transport.commands().filter((name) => name.startsWith("create_"))).toEqual([]);
+    confirm.click();
 
     await expect
       .poll(() => transport.calls.some((call) => call.command === "create_job"))
@@ -986,11 +997,15 @@ describe("launcher surface", () => {
     unmount();
   });
 
-  it("sends a pasted image link to create_image_job instead of the page pipeline", async () => {
-    const url = "https://cdn.example.com/shots/page.png";
+  it.each([
+    "https://cdn.example.com/shots/page.png",
+    "https://cdn.example.com/render/123?token=fixture",
+    "https://example.com/photo.html",
+  ])("sends an image response at %s to the image pipeline", async (url) => {
     const { transport, root, unmount } = mount(
       (t) => {
         t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+        t.on("resolve_link_preview", (args) => ok({ target: "image", final_url: args["url"] }));
         t.on("create_image_job", () =>
           ok(makeJobSummary({ id: JOB_ID, pipeline: "capture", stage: "detect_text" })),
         );
@@ -1002,6 +1017,11 @@ describe("launcher surface", () => {
     const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
     textarea.value = url;
     query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    await expect.poll(() => query<HTMLSelectElement>(root, '[data-testid="link-target"]').value).toBe("image");
+    const confirm = query<HTMLButtonElement>(root, '[data-testid="link-confirm"]');
+    await expect.poll(() => !confirm.hidden && !confirm.disabled).toBe(true);
+    expect(transport.commands().filter((name) => name.startsWith("create_"))).toEqual([]);
+    confirm.click();
 
     await expect
       .poll(() => transport.calls.some((call) => call.command === "create_image_job"))
@@ -1015,10 +1035,14 @@ describe("launcher surface", () => {
     unmount();
   });
 
-  it("sends every other pasted link to the page pipeline", async () => {
+  it.each([
+    "https://example.com/slow-mornings",
+    "https://example.com/photo.png",
+  ])("sends a page response at %s to the page pipeline", async (url) => {
     const { transport, root, unmount } = mount(
       (t) => {
         t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+        t.on("resolve_link_preview", (args) => ok({ target: "web", final_url: args["url"] }));
         t.on("create_web_job", () =>
           ok(makeJobSummary({ id: JOB_ID, pipeline: "web_link", stage: "resolve_link" })),
         );
@@ -1028,15 +1052,22 @@ describe("launcher surface", () => {
     );
 
     const textarea = query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]');
-    textarea.value = "https://example.com/slow-mornings";
+    textarea.value = url;
     query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    await expect.poll(() => query<HTMLSelectElement>(root, '[data-testid="link-target"]').value).toBe("web");
+    const confirm = query<HTMLButtonElement>(root, '[data-testid="link-confirm"]');
+    await expect.poll(() => !confirm.hidden && !confirm.disabled).toBe(true);
+    expect(transport.commands().filter((name) => name.startsWith("create_"))).toEqual([]);
+    confirm.click();
 
     await expect
       .poll(() => transport.calls.some((call) => call.command === "create_web_job"))
       .toBe(true);
     const call = transport.calls.find((entry) => entry.command === "create_web_job");
     if (call === undefined) throw new Error("create_web_job was not called");
-    expect(call.args["url"]).toBe("https://example.com/slow-mornings");
+    expect(transport.calls.find((entry) => entry.command === "resolve_link_preview")?.args["url"]).toBe(url);
+    expect(transport.commands()).not.toContain("create_image_job");
+    expect(call.args["url"]).toBe(url);
     expect(transport.calls.some((entry) => entry.command === "create_text_job")).toBe(false);
     unmount();
   });
@@ -1045,7 +1076,7 @@ describe("launcher surface", () => {
     const { detail, unmount } = await mountFailedJobDetail(
       jobError({
         code: "DEPENDENCY_MISSING",
-        details: { asset_id: null, component: "ffprobe", segment_id: null },
+        details: jobErrorDetails("ffprobe"),
         message_key: "stage.dependency_missing",
       }),
     );
@@ -1067,7 +1098,7 @@ describe("launcher surface", () => {
     const { detail, unmount } = await mountFailedJobDetail(
       jobError({
         code: "DEPENDENCY_MISSING",
-        details: { asset_id: null, component: "onnxruntime", segment_id: null },
+        details: jobErrorDetails("onnxruntime"),
         message_key: "stage.dependency_missing",
       }),
       { openPreferences },
@@ -1090,7 +1121,7 @@ describe("launcher surface", () => {
     const { detail, unmount } = await mountFailedJobDetail(
       jobError({
         code: "DEPENDENCY_MISSING",
-        details: { asset_id: null, component: "faster-whisper", segment_id: null },
+        details: jobErrorDetails("faster-whisper"),
         message_key: "stage.dependency_missing",
       }),
     );
@@ -1164,7 +1195,7 @@ describe("launcher surface", () => {
     const { detail, unmount } = await mountFailedJobDetail(
       jobError({
         code: "DEPENDENCY_MISSING",
-        details: { asset_id: null, component: "silero-vad-onnx", segment_id: null },
+        details: jobErrorDetails("silero-vad-onnx"),
         message_key: "stage.dependency_missing",
       }),
       { openPreferences },
@@ -1261,7 +1292,7 @@ describe("launcher surface", () => {
       document_id: null,
       error: jobError({
         code: "DEPENDENCY_MISSING",
-        details: { asset_id: null, component: "ffprobe", segment_id: null },
+        details: jobErrorDetails("ffprobe"),
         message_key: "stage.dependency_missing",
         stage: "probe_media",
       }),
@@ -1626,6 +1657,106 @@ function logPage(entries: LogEntry[], truncated = false, logDir = "/tmp/logs"): 
   return { entries, truncated, log_dir: logDir };
 }
 
+function delayedLogs(next: LogPage) {
+  let finish: (page: LogPage) => void;
+  const first = new Promise<LogPage>((resolve) => { finish = resolve; });
+  const read = vi.fn<DiagnosticsClient["read"]>().mockResolvedValue(next).mockReturnValueOnce(first);
+  return { read, reveal: async () => {}, finish: (page: LogPage) => finish(page) };
+}
+
+describe("job log lifetime", () => {
+  it.each(["workspace-new", "workspace-resume", "job-error-resume"])(
+    "discards the old job's pending page on %s",
+    async (action) => {
+      const diagnostics = delayedLogs(logPage([{ code: "job_failed", job_id: uuid(42) }]));
+      const { transport, root, unmount } = await mountFailedJobDetail(jobError({ retryable: true }), { diagnostics });
+      const next = { ...failedJob(jobError({})), id: uuid(42) };
+      transport.on("resume_job", () => ok(next));
+      transport.on("create_text_job", () => ok(next));
+      transport.on("desktop_subscribe", () => ok({ subscription_id: "sub-2", snapshot: next, event_seq: 0 }));
+      query<HTMLButtonElement>(root, `[data-testid="${action}"]`).click();
+      if (action === "workspace-new") {
+        query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "新任务";
+        query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+      }
+      await settle();
+      expect(transport.channels).toHaveLength(2);
+      expect(diagnostics.read).toHaveBeenCalledTimes(1);
+      diagnostics.finish(logPage([{ code: "old_job" }, { code: "old_stage" }]));
+      await settle();
+      expect(diagnostics.read).toHaveBeenLastCalledWith(expect.objectContaining({ jobId: next.id }));
+      const panel = query<HTMLElement>(root, '[data-testid="job-logs"]');
+      expect(panel.textContent).toContain("job_failed");
+      expect(panel.textContent).not.toContain("old_");
+      expect(query(root, '[data-testid="job-logs-meta"]').textContent).toBe("1 条");
+      unmount();
+    },
+  );
+
+  it("coalesces in-flight stage and terminal changes into a final read", async () => {
+    const diagnostics = delayedLogs(logPage([
+      { code: "stage_finished", level: "error", stage: "export" },
+      { code: "job_failed", level: "error" },
+    ]));
+    const job = makeJobSummary({ document_id: null });
+    const { transport, root, unmount } = mount((t) => {
+      t.on("list_jobs", () => ok({ items: [], next_cursor: null }));
+      t.on("create_text_job", () => ok(job));
+      t.on("desktop_subscribe", () => ok({ subscription_id: "sub-1", snapshot: job, event_seq: 10 }));
+    }, { diagnostics });
+    query<HTMLTextAreaElement>(root, '[data-testid="launcher-text"]').value = "文本";
+    query<HTMLButtonElement>(root, '[data-testid="launcher-run"]').click();
+    await settle();
+    transport.latestChannel.emit(makeJobEvent({ document_id: null, stage: "export" }));
+    transport.latestChannel.emit(makeJobEvent({
+      document_id: null, stage: "export", event_seq: 12, event: "job.state", state: "failed",
+      error: jobError({ stage: "export" }),
+    }));
+    await settle();
+    expect(query<HTMLElement>(root, '[data-testid="job-card"]').dataset.state).toBe("failed");
+    expect(diagnostics.read).toHaveBeenCalledTimes(1);
+    diagnostics.finish(logPage([{ code: "stage_started" }]));
+    await settle();
+    expect(diagnostics.read).toHaveBeenCalledTimes(2);
+    const rows = root.querySelectorAll('.launcher-log-row[data-level="error"]');
+    expect(rows[0]?.textContent).toContain("stage_finished");
+    expect(rows[1]?.textContent).toContain("job_failed");
+    unmount();
+  });
+
+  it("never overlaps reads when repeatedly reopening the same job", async () => {
+    const diagnostics = delayedLogs(logPage([{ code: "job_failed" }]));
+    const { root, unmount } = await mountFailedJobDetail(jobError({}), { diagnostics });
+    const toggle = query<HTMLButtonElement>(root, '[data-testid="job-logs-toggle"]');
+    for (let i = 0; i < 4; i++) toggle.click();
+    expect(diagnostics.read).toHaveBeenCalledTimes(1);
+    diagnostics.finish(logPage([{ code: "stale" }]));
+    await settle();
+    expect(diagnostics.read).toHaveBeenCalledTimes(2);
+    const list = query(root, '[data-testid="job-logs-list"]');
+    expect(list.textContent).toContain("job_failed");
+    expect(list.textContent).not.toContain("stale");
+    unmount();
+  });
+});
+
+async function copyLogs(root: HTMLElement): Promise<string> {
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  try {
+    const copy = query<HTMLButtonElement>(root, '[data-testid="job-logs-copy"]');
+    expect(copy.disabled).toBe(false);
+    copy.click();
+    await settle();
+    expect(writeText).toHaveBeenCalledTimes(1);
+    return writeText.mock.calls[0]?.[0] ?? "";
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+}
+
 describe("failed job log viewer", () => {
   it("shows the current Job tail and the action that produced it", async () => {
     const read = vi.fn(async () =>
@@ -1684,12 +1815,7 @@ describe("failed job log viewer", () => {
     unmount();
   });
 
-  it("copies the tail and opens the log directory", async () => {
-    const writeText = vi.fn(async (_text: string) => {});
-    Object.defineProperty(navigator, "clipboard", {
-      value: { writeText },
-      configurable: true,
-    });
+  it("copies a dependency diagnosis and structured rows without private fields", async () => {
     const reveal = vi.fn(async () => {});
     const diagnostics: DiagnosticsClient = {
       read: async () =>
@@ -1700,24 +1826,135 @@ describe("failed job log viewer", () => {
             component: "jobs",
             code: "job_failed",
             error_code: "INTERNAL_ERROR",
+            stage: "transcribe",
+            action: "launcher.run",
+            job_id: JOB_ID,
+            session_id: uuid(19),
+            target_kind: "job",
+            target_id: JOB_ID,
+            build_id: "test-build",
+            exit_code: 0,
+            byte_count: 512,
+            command: "https://canary.invalid",
+            message_key: "Cookie: canary=private",
+            missing_component: "sk-canary",
           },
-        ]),
+        ], false, "/Users/canary/logs"),
       reveal,
     };
-    const { root, unmount } = await mountFailedJobDetail(jobError({}), { diagnostics });
+    const { root, unmount } = await mountFailedJobDetail(jobError({
+      code: "DEPENDENCY_MISSING",
+      domain: "runtime",
+      domain_code: "RT_MISSING_FFPROBE",
+      message_key: "stage.dependency_missing",
+      details: jobErrorDetails("ffprobe"),
+    }), { diagnostics });
 
     const panel = query<HTMLElement>(root, '[data-testid="job-logs"]');
     await expect.poll(() => panel.querySelectorAll(".launcher-log-row").length).toBe(1);
 
-    query<HTMLButtonElement>(root, '[data-testid="job-logs-copy"]').click();
-    await expect.poll(() => writeText.mock.calls.length).toBe(1);
-    expect(writeText.mock.calls[0]?.[0]).toContain("job_failed");
+    const report = await copyLogs(root);
+    expect(report).toMatch(/Transly \d+\.\d+\.\d+ .*platform=\w+ .*arch=\w+/);
+    for (const field of [
+      `job_id=${JOB_ID}`, "mode=subtitle", CREATED_AT, "状态：failed", "失败阶段：transcribe",
+      "code=DEPENDENCY_MISSING", "缺少运行依赖", "domain_code=RT_MISSING_FFPROBE", "缺失组件：ffprobe",
+      "可自动重试：否", "job_failed", "build_id=test-build", "component=jobs", "stage=transcribe",
+      `session_id=${uuid(19)}`, "target_kind=job", `target_id=${JOB_ID}`, "exit_code=0", "byte_count=512",
+    ]) expect(report).toContain(field);
+    expect(report).not.toContain("canary");
 
     query<HTMLButtonElement>(root, '[data-testid="job-logs-reveal"]').click();
     await expect.poll(() => reveal.mock.calls.length).toBe(1);
     expect(panel.textContent).toContain("已打开日志目录");
 
-    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    unmount();
+  });
+
+  it("marks a truncated timeout timeline without inventing the first retry's missing start", async () => {
+    const entries: LogEntry[] = [
+      { timestamp: 0, code: "stage_started", stage: "transcribe", generation: 1 },
+      ...Array.from({ length: 197 }, () => ({ code: "progress" })),
+      { timestamp: 1, code: "stage_finished", stage: "transcribe", generation: 1, duration_ms: 40 },
+      { timestamp: 2, code: "stage_started", stage: "transcribe", generation: 2 },
+      { timestamp: 3, code: "stage_finished", stage: "transcribe", generation: 2, duration_ms: 1000 },
+    ];
+    const diagnostics: DiagnosticsClient = {
+      read: async ({ limit = entries.length }) => logPage(entries.slice(-limit), entries.length > limit),
+      reveal: async () => {},
+    };
+    const { root, unmount } = await mountFailedJobDetail(
+      jobError({ message_key: "stage.engine_timeout", retryable: true }), { diagnostics },
+    );
+    const report = await copyLogs(root);
+    expect(report).toContain("引擎响应超时");
+    expect(report).toContain("可自动重试：是");
+    expect(report).toContain([
+      "阶段时间线（日志已截断，可能不完整）",
+      "1970-01-01T00:00:01.000Z | transcribe 结束 | generation=1 | duration_ms=40",
+      "1970-01-01T00:00:02.000Z | transcribe 开始 | generation=2",
+      "1970-01-01T00:00:03.000Z | transcribe 结束 | generation=2 | duration_ms=1000",
+    ].join("\n"));
+    expect(report).not.toContain("transcribe 开始 | generation=1");
+    expect(report.split("日志行（已截断）\n")[1]?.split("\n")).toHaveLength(200);
+    unmount();
+  });
+
+  it("does not label an untruncated page at the row limit as partial", async () => {
+    const diagnostics: DiagnosticsClient = {
+      read: async () => logPage([
+        { timestamp: 1, code: "stage_started", stage: "transcribe" },
+        ...Array.from({ length: 198 }, () => ({ code: "progress" })),
+        { timestamp: 2, code: "stage_finished", stage: "transcribe", duration_ms: 1000 },
+      ]),
+      reveal: async () => {},
+    };
+    const { root, unmount } = await mountFailedJobDetail(jobError({}), { diagnostics });
+    const report = await copyLogs(root);
+    expect(report).toContain("阶段时间线\n1970-01-01T00:00:01.000Z | transcribe 开始");
+    expect(report).toContain("transcribe 结束 | duration_ms=1000\n\n日志行\n");
+    expect(report).not.toMatch(/已截断|不完整/);
+    unmount();
+  });
+
+  it("warns when a truncated read contains no usable boundaries and keeps private fields out", async () => {
+    const diagnostics: DiagnosticsClient = {
+      read: async () => logPage([
+        { code: "stage_started", stage: "https://url-marker.invalid" },
+        { code: "stage_finished", stage: "/private/path-marker", message_key: "Cookie: id=cookie-marker" },
+        { code: "job_failed", stage: "transcribe" },
+      ], true),
+      reveal: async () => {},
+    };
+    const { root, unmount } = await mountFailedJobDetail(jobError({}), { diagnostics });
+    const report = await copyLogs(root);
+    expect(report).toContain("日志已截断，未读到阶段起止记录。\n\n日志行（已截断）");
+    expect(report).toContain("job_failed | stage=transcribe");
+    expect(report).not.toMatch(/url-marker|path-marker|cookie-marker|transcribe (开始|结束)/);
+    unmount();
+  });
+
+  it("keeps the truncation warning in a summary when the scan returns no rows", async () => {
+    const diagnostics: DiagnosticsClient = { read: async () => logPage([], true), reveal: async () => {} };
+    const { root, unmount } = await mountFailedJobDetail(jobError({}), { diagnostics });
+    const report = await copyLogs(root);
+    expect(report).toContain("日志已截断，未读到阶段起止记录。\n无日志行");
+    expect(report).not.toContain("日志行（已截断）");
+    unmount();
+  });
+
+  it("copies only safe metadata when reading fails and unknown messages contain user text", async () => {
+    const diagnostics: DiagnosticsClient = {
+      read: async () => { throw new Error("/private/canary/logs"); },
+      reveal: async () => {},
+    };
+    const { root, unmount } = await mountFailedJobDetail(jobError({
+      message_key: "canary prompt",
+      details: jobErrorDetails("C:\\canary\\video"),
+    }), { diagnostics });
+    const report = await copyLogs(root);
+    expect(report).toContain("无日志行");
+    expect(report).toContain("code=INTERNAL_ERROR");
+    expect(report).not.toContain("canary");
     unmount();
   });
 
@@ -1730,6 +1967,10 @@ describe("failed job log viewer", () => {
 
     const empty = query<HTMLElement>(root, '[data-testid="job-logs-empty"]');
     await expect.poll(() => empty.textContent).toContain("日志目录还没有创建");
+    const report = await copyLogs(root);
+    expect(report).toContain("无日志行");
+    expect(report).toContain("引擎执行失败");
+    expect(report).not.toContain("阶段时间线");
 
     unmount();
   });
@@ -1740,7 +1981,7 @@ describe("failed job log viewer", () => {
     detail.querySelector<HTMLButtonElement>('[data-testid="job-error-logs"]')?.click();
     const panel = query<HTMLElement>(root, '[data-testid="job-logs"]');
     expect(panel.textContent).toContain("此构建没有安装诊断日志");
-    expect(query<HTMLButtonElement>(root, '[data-testid="job-logs-copy"]').disabled).toBe(true);
+    expect(await copyLogs(root)).toContain("无日志行");
 
     unmount();
   });

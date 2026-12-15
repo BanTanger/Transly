@@ -118,6 +118,7 @@ const argumentNamesMatch: {
   list_history_items: true,
   create_job: true,
   resume_job: true,
+  approve_job_model_download: true,
   cancel_job: true,
   select_translation: true,
   retain_recording: true,

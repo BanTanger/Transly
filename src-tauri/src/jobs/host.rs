@@ -13,7 +13,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use transly_core::{
-    ApiError, Asset, ErrorCode, Id, InputRef, JobEvent, Label, ProviderProfile, Stage,
+    ApiError, Asset, ErrorCode, Id, InputRef, JobEvent, Label, ModelDownloadConsent,
+    ModelDownloadDecision, ModelInstallError, ModelLicenseSummary, ProviderProfile, Stage,
 };
 use transly_runtime::engine::{
     EngineLaunch, EnginePhase, EngineSettings, EngineSupervisor, PROTOCOL_VERSION,
@@ -252,6 +253,7 @@ pub(crate) struct Host {
     /// run. Never persisted: a video Job holds only `Document.source_ref` and an
     /// input fingerprint, so a restart requires re-input (T18/T21).
     pub(crate) video_refs: Mutex<HashMap<String, InputRef>>,
+    pub(crate) image_preview: Mutex<Option<crate::jobs::text::ImagePreview>>,
     /// The resident model service (T22 model manager). `None` means the start
     /// has not succeeded yet. A start that failed is retried by the next
     /// `models_*` command through [`Host::model_operations`], not cached for the
@@ -292,6 +294,9 @@ struct JobQueue {
 impl Host {
     pub(crate) fn enqueue(&self, job_id: Id) {
         let local = self.db.get_job_entity(&job_id).ok().and_then(|job| {
+            if job.cancel_requested {
+                return None;
+            }
             let profile = self.db.get_provider_profile(job.provider_profile_id.as_ref()?).ok()?;
             if profile.kind != transly_core::ProviderKind::Local {
                 return None;
@@ -392,19 +397,49 @@ impl Host {
         slot.clone()
     }
 
-    /// The catalog id a failed stage may auto-install, or `None` when the
-    /// failure names no component or that component must not be auto-installed
-    /// (an unknown id, an offline package, an unshipped runtime or a gated
-    /// license without a persisted acceptance).
+    /// The catalog id a failed stage may install after consent. Catalog entries
+    /// with no source or runtime remain blocked; an unaccepted license is a
+    /// prompt, not a silent-install rejection.
     pub(crate) fn missing_model_catalog_id(&self, failure: &JobFailure) -> Option<String> {
         let component = failure.component.as_ref()?.as_str().to_owned();
         let operations = self.model_operations()?;
         if crate::model_operations::auto_install_blocked(&operations, self.db.as_ref(), &component)
-            .is_some()
+            .is_some_and(|reason| reason != "license_required")
         {
             return None;
         }
         Some(component)
+    }
+
+    pub(crate) fn model_download_consent(&self, catalog_id: &str, generation: u32) -> Option<ModelDownloadConsent> {
+        let operations = self.model_operations()?;
+        let manifest = operations.manager().catalog().get(catalog_id)?;
+        let source_url = manifest
+            .files
+            .iter()
+            .find(|file| file.kind == transly_runtime::catalog::FileKind::Weights)?
+            .https_sources()
+            .next()?
+            .to_owned();
+        let blocked = crate::model_operations::auto_install_blocked(
+            &operations,
+            self.db.as_ref(),
+            catalog_id,
+        );
+        Some(ModelDownloadConsent {
+            catalog_id: component_label(catalog_id),
+            generation,
+            size_bytes: manifest.size_bytes,
+            source_url,
+            license: Some(ModelLicenseSummary {
+                name: manifest.license.weights_id.clone(),
+                text_sha256: manifest.license.text_sha256.to_string(),
+                restrictions: manifest.license.restrictions.clone(),
+                requires_acceptance: manifest.license.requires_acceptance,
+                accepted: blocked != Some("license_required"),
+            }),
+            decision: ModelDownloadDecision::Pending,
+        })
     }
 
     /// Install a missing catalog model and wait for it to reach `Installed`.
@@ -432,11 +467,14 @@ impl Host {
             catalog_id,
             &intent_key,
         )
-        .map_err(|_| {
+        .map_err(|error| {
             JobFailure::new(ErrorCode::ModelUnavailable, "error.model_unavailable", false)
                 .missing_component(component_label(catalog_id))
+                .model_install_error(model_error_detail(&error, None))
         })?;
         let operation_id = snapshot.operation_id;
+        let mut last_progress_at = Instant::now();
+        let mut last_seq = snapshot.seq;
         loop {
             if cancel.is_cancelled() {
                 let _ = crate::model_operations::models_cancel(
@@ -450,26 +488,73 @@ impl Host {
             if self.shutting_down() {
                 return Err(JobFailure::new(ErrorCode::Cancelled, "error.cancelled", false));
             }
-            match operations.manager().operation(operation_id) {
-                Some(snapshot) if snapshot.phase == transly_runtime::model_install::OperationPhase::Installed => {
-                    return Ok(());
-                }
-                Some(snapshot)
-                    if matches!(
-                        snapshot.phase,
-                        transly_runtime::model_install::OperationPhase::Failed
-                            | transly_runtime::model_install::OperationPhase::Cancelled
-                            | transly_runtime::model_install::OperationPhase::Paused
-                    ) =>
-                {
+            let Some(snapshot) = operations.manager().operation(operation_id) else {
+                return Err(JobFailure::new(
+                    ErrorCode::ModelUnavailable,
+                    "error.model_unavailable",
+                    false,
+                )
+                .missing_component(component_label(catalog_id))
+                .model_install_error(ModelInstallError {
+                    code: "MODEL_OPERATION_MISSING".to_owned(),
+                    retryable: false,
+                    message_key: "model.error.operation_missing".to_owned(),
+                    action_ids: Vec::new(),
+                    diagnostic_id: Some(operation_id.to_string()),
+                    dependency: None,
+                }));
+            };
+            if snapshot.seq != last_seq {
+                last_seq = snapshot.seq;
+                last_progress_at = Instant::now();
+            }
+            match snapshot.phase {
+                transly_runtime::model_install::OperationPhase::Installed => return Ok(()),
+                transly_runtime::model_install::OperationPhase::Failed
+                | transly_runtime::model_install::OperationPhase::Cancelled
+                | transly_runtime::model_install::OperationPhase::Paused => {
+                    let detail = snapshot.error.as_ref().map(model_error_view_detail).unwrap_or_else(|| {
+                        ModelInstallError {
+                            code: match snapshot.phase {
+                                transly_runtime::model_install::OperationPhase::Paused => "PAUSED",
+                                transly_runtime::model_install::OperationPhase::Cancelled => "CANCELLED",
+                                _ => "MODEL_OPERATION_FAILED",
+                            }.to_owned(),
+                            retryable: snapshot.phase == transly_runtime::model_install::OperationPhase::Paused,
+                            message_key: match snapshot.phase {
+                                transly_runtime::model_install::OperationPhase::Paused => "model.error.paused",
+                                _ => "model.error.operation_failed",
+                            }.to_owned(),
+                            action_ids: Vec::new(),
+                            diagnostic_id: Some(operation_id.to_string()),
+                            dependency: None,
+                        }
+                    });
                     return Err(JobFailure::new(
                         ErrorCode::ModelUnavailable,
                         "error.model_unavailable",
-                        false,
+                        detail.retryable,
                     )
-                    .missing_component(component_label(catalog_id)));
+                    .missing_component(component_label(catalog_id))
+                    .model_install_error(detail));
                 }
                 _ => {}
+            }
+            if last_progress_at.elapsed() >= Duration::from_secs(300) {
+                return Err(JobFailure::new(
+                    ErrorCode::ModelUnavailable,
+                    "error.model_unavailable",
+                    true,
+                )
+                .missing_component(component_label(catalog_id))
+                .model_install_error(ModelInstallError {
+                    code: "NO_PROGRESS".to_owned(),
+                    retryable: true,
+                    message_key: "model.error.no_progress".to_owned(),
+                    action_ids: vec!["model.resume".to_owned()],
+                    diagnostic_id: Some(operation_id.to_string()),
+                    dependency: None,
+                }));
             }
             std::thread::sleep(Duration::from_millis(250));
         }
@@ -484,10 +569,11 @@ impl Host {
 
     pub(crate) fn token(&self, job_id: &Id) -> CancelToken {
         let mut tokens = self.tokens.lock().unwrap_or_else(|poison| poison.into_inner());
-        tokens
-            .entry(job_id.as_str().to_owned())
-            .or_insert_with(CancelToken::new)
-            .clone()
+        let token = tokens.entry(job_id.as_str().to_owned()).or_insert_with(CancelToken::new);
+        if self.shutting_down() {
+            token.cancel();
+        }
+        token.clone()
     }
 
     pub(crate) fn cancel_token(&self, job_id: &Id) {
@@ -633,6 +719,7 @@ impl Host {
             Some(session) if &session.profile_id == profile_id => slot.take(),
             _ => None,
         };
+        drop(slot);
         let _ = runtime.stop();
         let Some(session) = session else {
             return;
@@ -644,7 +731,6 @@ impl Host {
             .unwrap_or_else(|poison| poison.into_inner());
         let decision = budget.record_failure(&session.catalog_id, now, FailureClass::Ordinary);
         drop(budget);
-        drop(slot);
         if let transly_runtime::scheduler::RestartDecision::Restart { delay, .. } = decision {
             thread::sleep(delay);
             if self.stopping.load(Ordering::SeqCst) {
@@ -742,6 +828,9 @@ impl Host {
             }
         };
         let mut slot = self.local_session.lock().unwrap_or_else(|poison| poison.into_inner());
+        if self.shutting_down() {
+            return Err(LlmError::Cancelled);
+        }
         *slot = Some(LocalSession {
             asset_id: asset.id.clone(),
             profile_id: profile.id.clone(),
@@ -983,6 +1072,7 @@ impl JobHost {
             speech_window: crate::speech_window::BarState::default(),
             quick_result: Mutex::new(crate::quick_result::Session::default()),
             video_refs: Mutex::new(HashMap::new()),
+            image_preview: Mutex::new(None),
             models: Mutex::new(models.map(Arc::new)),
             models_root,
             models_resources,
@@ -1003,6 +1093,9 @@ impl JobHost {
                 let Some(host) = idle_host.upgrade() else {
                     break;
                 };
+                if host.shutting_down() {
+                    break;
+                }
                 host.local_idle_sweep();
             });
 
@@ -1087,11 +1180,13 @@ impl JobHost {
         &self.inner
     }
 
-    /// Stop the worker, cancel in-flight provider calls, stop the engine and
-    /// release the store (the last `Database` owner joins the writer thread).
+    /// Interrupt engine and provider work before waiting for the worker.
     pub fn shutdown(self) {
-        self.inner.stopping.store(true, Ordering::SeqCst);
-        self.inner.ready.notify_all();
+        {
+            let _queue = self.inner.queue.lock().unwrap_or_else(|poison| poison.into_inner());
+            self.inner.stopping.store(true, Ordering::SeqCst);
+            self.inner.ready.notify_all();
+        }
         // Stop and discard an in-flight recording before tearing anything down:
         // its temp WAV lives outside the data root, so the job_temp sweep below
         // never reaches it.
@@ -1119,20 +1214,34 @@ impl JobHost {
                 token.cancel();
             }
         }
+        if let Some(supervisor) = self.inner.supervisor.as_ref() {
+            let _ = supervisor.shutdown(Duration::from_secs(3));
+        }
         if let Some(handle) = self
             .worker
-            .lock()
+            .into_inner()
             .unwrap_or_else(|poison| poison.into_inner())
-            .take()
         {
-            let _ = handle.join();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !handle.is_finished() && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            if handle.is_finished() {
+                let _ = handle.join();
+            }
         }
-        let _ = self.inner.unload_local_runtime();
-        if let Some(supervisor) = self.inner.supervisor.as_ref() {
-            let _ = supervisor.shutdown(std::time::Duration::from_secs(3));
+        // A detached worker can still hold a lease. Removing its session makes
+        // any late return stop the runtime rather than putting it back.
+        let session = self.inner.local_session.lock().unwrap_or_else(|p| p.into_inner()).take();
+        drop(session);
+        let refs = std::mem::take(&mut *self.inner.video_refs.lock().unwrap_or_else(|p| p.into_inner()));
+        for (id, input) in refs {
+            if matches!(input, InputRef::Video(_)) {
+                if let Ok(job_id) = Id::try_from(id) {
+                    worker::release_video_source(&self.inner, &job_id);
+                }
+            }
         }
-        // Dropping `self.inner` releases the last `Arc<Database>`; `Database::drop`
-        // stops and joins the writer thread so the caller may reopen the file.
     }
 }
 
@@ -1142,6 +1251,33 @@ impl JobHost {
 fn component_label(catalog_id: &str) -> Label {
     Label::try_from(catalog_id.to_owned())
         .unwrap_or_else(|_| Label::try_from("model".to_owned()).expect("static label"))
+}
+
+pub(crate) fn model_error_detail(
+    error: &transly_runtime::model_install::ModelError,
+    diagnostic_id: Option<String>,
+) -> ModelInstallError {
+    ModelInstallError {
+        code: error.code().to_owned(),
+        retryable: error.retryable(),
+        message_key: error.message_key(),
+        action_ids: error.action_ids().into_iter().map(str::to_owned).collect(),
+        diagnostic_id,
+        dependency: error.dependency_catalog_id().map(str::to_owned),
+    }
+}
+
+fn model_error_view_detail(
+    error: &transly_runtime::model_install::ModelErrorView,
+) -> ModelInstallError {
+    ModelInstallError {
+        code: error.code.clone(),
+        retryable: error.retryable,
+        message_key: error.message_key.clone(),
+        action_ids: error.action_ids.clone(),
+        diagnostic_id: Some(error.diagnostic_id.clone()),
+        dependency: error.dependency.clone(),
+    }
 }
 
 fn ensure_profile_present(db: &Database, profile: &ProviderProfile) -> Result<(), ApiError> {
@@ -1161,4 +1297,62 @@ fn ensure_profile_present(db: &Database, profile: &ProviderProfile) -> Result<()
 fn storage_failure(error: StoreError) -> ApiError {
     let failure: crate::jobs::JobFailure = error.into();
     failure.to_api()
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn shutdown_reaps_the_local_guard_even_when_the_worker_misses_its_deadline() {
+    use std::os::unix::fs::PermissionsExt;
+    use transly_core::KvCacheType;
+    use transly_runtime::llm::LocalRuntimeSpec;
+
+    let root = tempfile::tempdir().unwrap();
+    let guard = root.path().join("llama-server-fixture");
+    let weights = root.path().join("fixture.gguf");
+    std::fs::write(&weights, b"fixture").unwrap();
+    std::fs::write(&guard, r#"#!/usr/bin/env python3
+import http.server, json, os, socketserver, sys, threading
+spec = json.loads(sys.stdin.readline())
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(dict(n_ctx=512, chat_template='fixture',
+                                        model_path=spec['model_path'])).encode())
+server = socketserver.UnixStreamServer(spec['endpoint']['unix_socket']['path'], Handler)
+print(json.dumps(dict(schema_version=spec['schema_version'], event='started')), flush=True)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+sys.stdin.read()
+os._exit(0)
+"#).unwrap();
+    std::fs::set_permissions(&guard, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let runtime = LocalLlmRuntime::launch(LocalRuntimeSpec {
+        supervisor_exe: guard.clone(), executable: guard, model_path: weights,
+        model_alias: "fixture".to_owned(), ctx_size: 512,
+        kv_type_k: KvCacheType::F16, kv_type_v: KvCacheType::F16, gpu_layers: 0,
+        api_key: ProviderCredential::ephemeral(), socket_root: root.path().to_owned(),
+        session_nonce: uuid::Uuid::now_v7().to_string(),
+    }).unwrap();
+    let pid = runtime.pid();
+    let host = JobHost::open_hermetic(
+        JobHostConfig::new(root.path(), EngineLaunch::new("python3")).without_worker(),
+    ).unwrap();
+    let inner = Arc::clone(&host.inner);
+    *inner.local_session.lock().unwrap() = Some(LocalSession {
+        asset_id: crate::jobs::util::new_id(), profile_id: crate::jobs::util::new_id(),
+        catalog_id: "fixture".to_owned(), runtime: Some(runtime), busy: false,
+        last_used: Instant::now(), started_at: Instant::now(),
+    });
+    let (release, blocked) = mpsc::channel::<()>();
+    *host.worker.lock().unwrap() = Some(thread::spawn(move || {
+        let _ = blocked.recv_timeout(Duration::from_secs(15));
+        drop(inner);
+    }));
+    host.shutdown();
+    let alive = std::process::Command::new("kill").args(["-0", &pid.to_string()])
+        .output().unwrap().status.success();
+    assert!(!alive, "guard {pid} survived the worker timeout");
+    release.send(()).expect("shutdown did not wait for the blocked worker");
 }

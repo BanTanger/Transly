@@ -28,10 +28,13 @@ chrono.workspace = true
 fs2.workspace = true
 backtrace.workspace = true
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+tauri-plugin-single-instance = "2.5.5"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSEvent", "NSPasteboard", "NSBitmapImageRep", "block2"] }
-objc2-foundation = { version = "0.3", features = ["NSData", "NSDictionary"] }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSDictionary", "NSDistributedNotificationCenter", "NSNotification", "NSOperation", "NSString", "block2"] }
 block2 = "0.6"
 
 # The launcher's own OLE drop target. Wry only accepts a drop it can read as

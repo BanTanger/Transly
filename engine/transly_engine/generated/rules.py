@@ -64,6 +64,7 @@ STATE_TRANSITIONS: tuple[tuple[str, str], ...] = (
     ("interrupted", "cancelling"),
     ("interrupted", "queued"),
     ("queued", "cancelling"),
+    ("queued", "interrupted"),
     ("queued", "running"),
     ("running", "cancelling"),
     ("running", "failed"),

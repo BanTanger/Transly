@@ -1,20 +1,15 @@
-/**
- * One rule for what a pasted string is.
- *
- * The home composer accepts text, a web page link, a video link and a direct
- * image link. A Job fixes its pipeline at creation, so the composer must
- * classify before it calls a creator: a plain word stays text, a video-site
- * link or a URL that names one media file opens the `video_link` pipeline
- * (download/probe/subtitles/ASR), a URL that names one image file opens the
- * image/OCR pipeline via `create_image_job`, and every other http(s) URL is a
- * web page for `web_link`.
- *
- * The host list is deliberately short: only sites whose canonical URL is a
- * single video. A news site, a tweet or a forum post may embed a video, but
- * sending those to `video_link` would fail where the page extractor works.
- */
+/** Offline hint only. A checked response decides the target before job creation. */
 
 export type LinkTarget = "text" | "web" | "video" | "image";
+export type UrlTarget = Exclude<LinkTarget, "text">;
+
+export function previewTarget(url: string, target: UrlTarget, finalUrl: string): UrlTarget {
+  // Video sites serve an HTML player. Their extractor needs the original URL.
+  if (target === "web" && [url, finalUrl].some((value) => isVideoHost(new URL(value).hostname))) {
+    return "video";
+  }
+  return target;
+}
 
 /** Sites where a pasted link is a video, matched on the host and its subdomains. */
 const VIDEO_HOSTS: readonly string[] = [
@@ -140,9 +135,9 @@ function hasExtension(value: string, extensions: readonly string[]): boolean {
  */
 function isImageUrl(url: URL): boolean {
   if (hasExtension(url.pathname, IMAGE_EXTENSIONS)) return true;
-  for (const value of url.searchParams.values()) {
+   for (const value of url.searchParams.values()) {
     if (hasExtension(value, IMAGE_EXTENSIONS)) return true;
-  }
+   }
   return false;
 }
 

@@ -125,7 +125,7 @@ pub(crate) fn resolve_server(
     } else {
         &["cuda", "vulkan", "rocm", "metal", "cpu"]
     };
-    for root in std::iter::once(models_root).chain(resources) {
+    for root in resources.into_iter().chain(std::iter::once(models_root)) {
         let directory = root.join("runtime").join("llama");
         for &backend in preferred {
             if declared != "auto" && backend != declared {
@@ -246,8 +246,18 @@ mod tests {
         std::fs::write(backend.join(llama_executable()), b"binary").expect("binary");
 
         let asset = model_asset(ASSET, &["model.gguf"]);
-        let spec = launch_spec(&local_profile(ASSET), &asset, &data_root.join("models"), &data_root, &resources)
-            .expect("launch spec");
+        let spec = launch_spec(
+            &local_profile(ASSET),
+            &asset,
+            &data_root.join("models"),
+            &data_root,
+            &resources,
+        )
+        .expect("launch spec");
+        assert_eq!(
+            resolve_server(&data_root.join("models"), Some(&resources), "auto"),
+            Some(spec.executable.clone()),
+        );
         assert_eq!(spec.executable, backend.join(llama_executable()));
         assert_eq!(spec.model_path, installed.join("files/model.gguf"));
         assert_eq!(spec.model_alias, "local-qwen");
@@ -256,6 +266,31 @@ mod tests {
         assert_eq!(spec.socket_root, data_root.join("llm-sockets"));
     }
 
+    #[test]
+    fn packaged_runtime_precedes_the_user_models_root() {
+        let root = tempfile::tempdir().expect("root");
+        let resources = root.path().join("resources");
+        let models_root = root.path().join("models");
+        let packaged = resources.join("runtime/llama/cpu").join(llama_executable());
+        let user = models_root.join("runtime/llama/cpu").join(llama_executable());
+        std::fs::create_dir_all(packaged.parent().expect("packaged backend")).expect("packaged dir");
+        std::fs::create_dir_all(user.parent().expect("user backend")).expect("user dir");
+        std::fs::write(&packaged, b"packaged").expect("packaged runtime");
+        std::fs::write(&user, b"user").expect("user runtime");
+
+        assert_eq!(resolve_server(&models_root, Some(&resources), "auto"), Some(packaged));
+    }
+    #[test]
+    fn a_server_without_a_backend_directory_is_not_discovered() {
+        let root = tempfile::tempdir().expect("root");
+        let models_root = root.path().join("models");
+        let wrong_layout = models_root.join("runtime/llama").join(llama_executable());
+        std::fs::create_dir_all(wrong_layout.parent().expect("llama runtime root"))
+            .expect("runtime root");
+        std::fs::write(&wrong_layout, b"binary").expect("binary");
+
+        assert_eq!(resolve_server(&models_root, None, "auto"), None);
+    }
     #[test]
     fn a_split_model_opens_its_first_shard() {
         let root = tempfile::tempdir().expect("root");

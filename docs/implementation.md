@@ -593,7 +593,7 @@
 | T10 | `cargo run -p transly-driver -- scenario text-roundtrip --model-assets <目录>`；`cargo run -p transly-driver -- scenario job-recovery --faults all` |
 | T11 | `python -m pytest engine/tests/subtitle`；`cargo run -p transly-driver -- scenario subtitle --model-assets <目录> --formats srt,ass,vtt` |
 | T12 | `cargo test -p transly-capture --test visual_input`；`cargo run -p transly-driver -- scenario visual-input --interactive --evidence verification/visual-input/<设备>` |
-| T13 | `python -m pytest engine/tests/ocr`；`cargo run -p transly-driver -- scenario ocr --model-assets <目录> --fixtures tests/fixtures/visual` |
+| T13 | `python -m pytest engine/tests/ocr`；`cargo run -p transly-driver -- scenario ocr --model-assets <目录> --fixtures tests/fixtures/visual`；`cargo run -p transly-driver -- scenario ocr --fixtures tests/fixtures/visual`（验证缺失 manga 模型以 `DEPENDENCY_MISSING` 点名 `manga-ocr-base`）|
 | T14 | `python -m pytest engine/tests/image`；`cargo run -p transly-driver -- scenario comic --model-assets <目录> --routes color,lama` |
 | T15 | `python -m pytest engine/tests/asr`；`cargo run -p transly-driver -- scenario audio --model-assets <目录> --cases silence,zh,ja,en,resume` |
 | T16 | `python -m pytest engine/tests/pdf`；`cargo run -p transly-driver -- scenario pdf --model-assets <目录> --cases digital,scan,mixed,rotated,cross-page` |

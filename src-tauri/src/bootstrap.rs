@@ -8,18 +8,15 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Deserialize;
-use tauri::{AppHandle, Manager, Runtime};
 use transly_runtime::engine::{
-    EngineLaunch, EngineSettings, EngineSupervisor, PROTOCOL_VERSION,
+    EngineError, EngineFailure, EngineLaunch, EngineSettings, EngineSupervisor, PROTOCOL_VERSION,
 };
 
 const SIDECAR_DIRECTORY: &str = "sidecar/transly-engine";
 const MANIFEST_FILE: &str = "build-manifest.json";
-const SHUTDOWN_DEADLINE: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BootstrapError {
@@ -28,7 +25,6 @@ pub enum BootstrapError {
     InvalidManifest(String),
     ProtocolMismatch { expected: u32, actual: u32 },
     UnsupportedHost,
-    EngineStart(String),
 }
 
 impl std::fmt::Display for BootstrapError {
@@ -41,7 +37,6 @@ impl std::fmt::Display for BootstrapError {
                 write!(formatter, "engine protocol {actual} does not match {expected}")
             }
             BootstrapError::UnsupportedHost => formatter.write_str("unsupported host platform"),
-            BootstrapError::EngineStart(detail) => write!(formatter, "engine start failed: {detail}"),
         }
     }
 }
@@ -317,150 +312,75 @@ impl PackageLayout {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BootstrapStatus {
-    /// `tauri dev` and unpackaged runs have no sidecar; the window still opens.
-    Development,
-    Ready { generation: u32, pid: Option<u32> },
-    Stopped,
-    Failed(String),
-}
-
-/// App-managed owner of the single engine supervisor.
-pub struct DesktopRuntime {
-    supervisor: Mutex<Option<EngineSupervisor>>,
-    status: Mutex<BootstrapStatus>,
-}
-
-impl DesktopRuntime {
-    pub fn bootstrap<R: Runtime>(app: &AppHandle<R>) -> Self {
-        let resources = match app.path().resource_dir() {
-            Ok(path) => path,
-            Err(error) => {
-                return Self::failed(format!("resource_dir: {error}"));
-            }
-        };
-        let local_data = app.path().app_local_data_dir().ok();
-        // The engine's granted model root is the install-location root (with
-        // the data root as a read-only fallback); `JobHost` installs into the
-        // same root, so a downloaded model is always visible to the engine.
-        let model_root = crate::models_root(app).ok();
-        Self::bootstrap_with_paths(
-            resources.as_path(),
-            model_root.as_deref(),
-            local_data.as_deref(),
-        )
-    }
-
-    pub fn bootstrap_from(resources: &Path) -> Self {
-        Self::bootstrap_with_paths(resources, None, None)
-    }
-
-    fn bootstrap_with_paths(
-        resources: &Path,
-        model_root: Option<&Path>,
-        workspace: Option<&Path>,
-    ) -> Self {
-        match PackageLayout::resolve(resources) {
-            Err(BootstrapError::NotPackaged) => Self {
-                supervisor: Mutex::new(None),
-                status: Mutex::new(BootstrapStatus::Development),
-            },
-            Err(error) => Self::failed(error.to_string()),
-            Ok(layout) => match EngineSupervisor::start(
-                layout.engine_launch_with_ocr_paths(model_root, workspace),
-                EngineSettings::default(),
-            ) {
-                Ok(supervisor) => {
-                    let status = BootstrapStatus::Ready {
-                        generation: supervisor.generation(),
-                        pid: supervisor.pid(),
-                    };
-                    Self {
-                        supervisor: Mutex::new(Some(supervisor)),
-                        status: Mutex::new(status),
-                    }
-                }
-                Err(error) => Self::failed(BootstrapError::EngineStart(error.to_string()).to_string()),
-            },
-        }
-    }
-
-    fn failed(detail: String) -> Self {
-        Self {
-            supervisor: Mutex::new(None),
-            status: Mutex::new(BootstrapStatus::Failed(detail)),
-        }
-    }
-
-    /// Hand the one engine supervisor to the Job host. The desktop runtime
-    /// keeps its status but no longer owns the process, so its `shutdown` only
-    /// runs when the host never took it.
-    pub fn take_supervisor(&self) -> Option<EngineSupervisor> {
-        let taken = self
-            .supervisor
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .take();
-        if taken.is_some() {
-            *self
-                .status
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner()) = BootstrapStatus::Stopped;
-        }
-        taken
-    }
-
-    pub fn status(&self) -> BootstrapStatus {
-        self.status
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone()
-    }
-
-    /// Stop the engine once. Idempotent so both `ExitRequested` and `Exit` can call it.
-    pub fn shutdown(&self) {
-        let supervisor = self
-            .supervisor
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .take();
-        if let Some(supervisor) = supervisor {
-            let _ = supervisor.shutdown(SHUTDOWN_DEADLINE);
-            *self
-                .status
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner()) = BootstrapStatus::Stopped;
+impl BootstrapError {
+    pub(crate) fn message_key(&self) -> &'static str {
+        match self {
+            Self::NotPackaged => "startup.engine_missing",
+            Self::MissingResource(_) => "startup.resources_missing",
+            Self::InvalidManifest(_) => "startup.manifest_invalid",
+            Self::ProtocolMismatch { .. } => "startup.protocol_mismatch",
+            Self::UnsupportedHost => "startup.unsupported",
         }
     }
 }
 
-impl Drop for DesktopRuntime {
-    fn drop(&mut self) {
-        self.shutdown();
+fn engine_failure(error: &EngineError) -> &'static str {
+    match error {
+        EngineError::ResourceVerification(_) | EngineError::NotReady { component: Some(_) } => {
+            "startup.resources_missing"
+        }
+        EngineError::HandshakeTimeout | EngineError::Timeout
+        | EngineError::Failed(EngineFailure::Timeout) => "startup.engine_timeout",
+        EngineError::ProtocolMismatch | EngineError::Failed(EngineFailure::Protocol(_)) => {
+            "startup.protocol_mismatch"
+        }
+        EngineError::Spawn(_) | EngineError::Containment(_)
+        | EngineError::Failed(EngineFailure::Spawn(_) | EngineFailure::Containment(_)) => {
+            "startup.engine_spawn"
+        }
+        _ => "startup.engine_exited",
     }
 }
 
-/// Install the desktop runtime into a Tauri app during setup.
-pub fn install<R: Runtime>(app: &AppHandle<R>) {
-    let runtime = DesktopRuntime::bootstrap(app);
-    match runtime.status() {
-        BootstrapStatus::Ready { generation, .. } => eprintln!("transly-app info engine_ready generation={generation}"),
-        BootstrapStatus::Development => eprintln!("transly-app info unpackaged"),
-        BootstrapStatus::Failed(detail) => {
-            eprintln!("transly-app error engine_bootstrap_failed {detail}");
-            // stderr is invisible in a packaged GUI process, and a failed
-            // engine start leaves the whole host unavailable (`UiHost(None)`).
-            // Record only the classified code: `detail` may carry a path.
-            crate::logging::log_event(crate::logging::LogEvent::new(
-                "error",
-                "bootstrap",
-                "engine_failed",
-            ));
+/// Only a cold launch gets one automatic retry. Manual attempts never recurse.
+pub(crate) fn start_engine(
+    launch: &EngineLaunch,
+    cold: bool,
+    starting: impl Fn() -> bool,
+) -> Result<EngineSupervisor, &'static str> {
+    let settings = EngineSettings::default();
+    let delay = settings.backoff.first().copied().filter(|_| cold);
+    start_with_retry(delay, &starting, || {
+        EngineSupervisor::start_cancellable(launch.clone(), settings.clone(), || !starting())
+    })
+}
+
+fn start_with_retry<T>(
+    delay: Option<Duration>,
+    starting: impl Fn() -> bool,
+    mut start: impl FnMut() -> Result<T, EngineError>,
+) -> Result<T, &'static str> {
+    let mut run = || {
+        if !starting() {
+            return Err(EngineError::Stopped);
         }
-        BootstrapStatus::Stopped => {}
+        start()
+    };
+    let error = match run() {
+        Ok(engine) => return Ok(engine),
+        Err(error) => error,
+    };
+    let transient = matches!(error,
+        EngineError::HandshakeTimeout | EngineError::Timeout | EngineError::Io(_)
+        | EngineError::Spawn(_) | EngineError::Failed(EngineFailure::Timeout
+            | EngineFailure::IpcEof | EngineFailure::ProcessExit(_) | EngineFailure::Spawn(_))
+    );
+    if let Some(delay) = delay.filter(|_| transient && starting()) {
+        crate::logging::log_event(crate::logging::LogEvent::new("warn", "bootstrap", engine_failure(&error)));
+        std::thread::sleep(delay);
+        return run().map_err(|error| engine_failure(&error));
     }
-    app.manage(runtime);
+    Err(engine_failure(&error))
 }
 
 #[cfg(test)]
@@ -573,8 +493,38 @@ mod tests {
             PackageLayout::resolve(root.path()).unwrap_err(),
             BootstrapError::NotPackaged
         );
-        let runtime = DesktopRuntime::bootstrap_from(root.path());
-        assert_eq!(runtime.status(), BootstrapStatus::Development);
+        assert_eq!(BootstrapError::NotPackaged.message_key(), "startup.engine_missing");
+    }
+
+    #[test]
+    fn startup_retries_transient_failures_once_and_never_exposes_paths() {
+        let mut attempts = 0;
+        let result = start_with_retry(Some(Duration::ZERO), || true, || {
+            attempts += 1;
+            Err::<(), _>(EngineError::HandshakeTimeout)
+        });
+        assert_eq!(result, Err("startup.engine_timeout"));
+        assert_eq!(attempts, 2);
+
+        let mut attempts = 0;
+        let result = start_with_retry(Some(Duration::ZERO), || true, || {
+            attempts += 1;
+            Err::<(), _>(EngineError::ResourceVerification("/private/path".into()))
+        });
+        assert_eq!(result, Err("startup.resources_missing"));
+        assert_eq!(attempts, 1);
+        assert_eq!(BootstrapError::InvalidManifest("/private/path".into()).message_key(), "startup.manifest_invalid");
+    }
+
+    #[test]
+    fn a_manual_start_does_not_spawn_another_attempt() {
+        let mut attempts = 0;
+        let result = start_with_retry(None, || true, || {
+            attempts += 1;
+            Err::<(), _>(EngineError::Timeout)
+        });
+        assert_eq!(result, Err("startup.engine_timeout"));
+        assert_eq!(attempts, 1);
     }
 
     #[test]

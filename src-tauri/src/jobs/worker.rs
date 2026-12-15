@@ -97,17 +97,8 @@ pub(crate) fn run(host: &Arc<Host>) {
         let mut retries = ModelRetries::new();
         let outcome = match entry_stage {
             _ if speech => retries.run(host, &mut job, run_speech),
-            Stage::ProbeMedia
-            | Stage::SelectSubtitle
-            | Stage::DownloadSubtitle
-            | Stage::ParseSubtitle
-            | Stage::ExtractBitmapSubtitle
-            | Stage::OcrBitmapSubtitle
-            | Stage::DownloadAudio
-            | Stage::ExtractAudio => {
-                let result = run_video(host, &mut job, &mut retries);
-                release_video_source(host, &job.id);
-                result
+            _ if job.pipeline == Pipeline::VideoLink && video_source_stage(entry_stage) => {
+                run_video(host, &mut job, &mut retries)
             }
             _ => retries.run(host, &mut job, |host, job| {
                 match entry_stage {
@@ -158,12 +149,10 @@ pub(crate) fn run(host: &Arc<Host>) {
                         Err(error) => {
                             if error.code == ErrorCode::Cancelled || job.cancel_requested {
                                 finish(host, &mut job, JobState::Cancelled, None);
+                            } else if error.waits_for_model() || error.code == ErrorCode::LocalInferenceFailed {
+                                interrupt(host, &mut job, error);
                             } else {
-                                if error.code == ErrorCode::LocalInferenceFailed {
-                                    interrupt(host, &mut job, error);
-                                } else {
-                                    finish(host, &mut job, JobState::Failed, Some(error));
-                                }
+                                finish(host, &mut job, JobState::Failed, Some(error));
                             }
                         }
                     }
@@ -172,6 +161,8 @@ pub(crate) fn run(host: &Arc<Host>) {
             Err(error) => {
                 if error.code == ErrorCode::Cancelled || job.cancel_requested {
                     finish(host, &mut job, JobState::Cancelled, None);
+                } else if error.waits_for_model() {
+                    interrupt(host, &mut job, error);
                 } else {
                     finish(host, &mut job, JobState::Failed, Some(error));
                 }
@@ -224,12 +215,29 @@ impl ModelRetries {
                 return Err(error);
             };
             check_cancelled(job)?;
+            let approved = job.error.as_ref()
+                .and_then(|stored| stored.details.model_download.as_ref())
+                .is_some_and(|consent| {
+                    consent.catalog_id.as_str() == catalog_id
+                        && consent.generation == job.generation
+                        && consent.decision == transly_core::ModelDownloadDecision::Approved
+                });
+            if !approved {
+                let Some(consent) = host.model_download_consent(&catalog_id, job.generation) else {
+                    return Err(error);
+                };
+                return Err(error.model_download(consent));
+            }
             let installed = host.install_catalog_model(&job.id, job.generation, &catalog_id, &cancel);
             check_cancelled(job)?;
             installed.map_err(|mut failure| {
                 failure.stage = failure.stage.or(error.stage);
                 if failure.code == ErrorCode::ModelUnavailable && failure.component.is_none() {
                     failure.component = error.component;
+                }
+                if failure.model_install_error.is_some() {
+                    failure.model_download = job.error.as_mut()
+                        .and_then(|stored| stored.details.model_download.take());
                 }
                 failure
             })?;
@@ -247,13 +255,23 @@ impl ModelRetries {
 const LANGUAGE_WAIT_BOUND: Duration = Duration::from_secs(600 + 30);
 const LANGUAGE_WAIT_POLL: Duration = Duration::from_secs(1);
 
+fn video_media_dir(workspace: &std::path::Path, job_id: &Id) -> std::path::PathBuf {
+    workspace.join(format!("media-{job_id}"))
+}
+
 /// A queued cancellation or unavailable engine can skip engine cleanup entirely.
 /// The host owns the region manifest even before the first media stage starts.
-fn release_video_source(host: &Host, job_id: &Id) {
+pub(crate) fn release_video_source(host: &Host, job_id: &Id) {
     host.forget_video_ref(job_id);
     if let Some(workspace) = &host.workspace {
         let _ = std::fs::remove_file(workspace.join(format!("region-{job_id}.json")));
+        let _ = std::fs::remove_dir_all(video_media_dir(workspace, job_id));
     }
+}
+
+fn video_source_stage(stage: Stage) -> bool {
+    !matches!(stage, Stage::Segment | Stage::ScreenKeywords | Stage::Translate
+        | Stage::PolishTranslation | Stage::ReflowSubtitles | Stage::Export | Stage::Cleanup)
 }
 
 /// The source belongs to the whole media run, not an individual install attempt.
@@ -272,16 +290,18 @@ fn run_video(host: &Arc<Host>, job: &mut Job, retries: &mut ModelRetries) -> Res
                 .at_stage(job.stage)
         })?;
     let input_refs = [input_ref];
-    let mut observer = HostObserver {
-        host: Arc::clone(host),
-        job_id: job.id.clone(),
-        generation: job.generation,
-        profile_id: job.provider_profile_id.clone(),
-        context_ids: Vec::new(),
-        redacted_ids: Vec::new(),
-    };
+    let mut observer = HostObserver::new(host, job);
 
+    // Grant the engine a stable directory for this job, including consent waits.
+    if let Some(workspace) = &host.workspace {
+        std::fs::create_dir_all(video_media_dir(workspace, &job.id)).map_err(|_| {
+            JobFailure::new(ErrorCode::StorageError, "error.storage_error", true).at_stage(job.stage)
+        })?;
+    }
     let outcome = run_video_sources(host, job, supervisor, &input_refs, &mut observer, retries);
+    if matches!(&outcome, Err(failure) if failure.waits_for_model()) {
+        return outcome;
+    }
     let cancel = host.token(&job.id);
     if !cancel.is_cancelled() && !matches!(&outcome, Err(error) if error.code == ErrorCode::Cancelled) {
         cache_playback_media(host, job);
@@ -301,7 +321,15 @@ fn run_video_sources(
     observer: &mut HostObserver,
     retries: &mut ModelRetries,
 ) -> Result<(), JobFailure> {
+    // The engine keeps this generation's media while consent is pending. Resume
+    // the failed unit, not the probe or the standalone audio pipeline.
+    let entry = job.stage;
+    let mut skipping = true;
     let mut required = |job: &mut Job, stage| {
+        if skipping && stage != entry {
+            return Ok(());
+        }
+        skipping = false;
         retries.run(host, job, |host, job| {
             if stage == Stage::SelectSubtitle {
                 run_select_subtitle_with_wait(host, job, supervisor, input_refs, observer)
@@ -310,6 +338,10 @@ fn run_video_sources(
             }
         })
     };
+    if entry == Stage::MergeCues {
+        required(job, Stage::MergeCues)?;
+        return ingest_merged_cues(host, job);
+    }
     for stage in [
         Stage::ProbeMedia,
         Stage::SelectSubtitle,
@@ -329,9 +361,12 @@ fn run_video_sources(
     }
     let local = is_local_video(input_refs);
     let confirmed = video_region_manifest(host, &job.id);
-    let mut picture = confirmed || (!local && downloaded_playback(host, &job.id));
+    let mut picture = match entry {
+        Stage::DownloadAudio | Stage::ExtractAudio | Stage::Vad | Stage::Transcribe => false,
+        _ => confirmed || (!local && downloaded_playback(host, &job.id)),
+    };
     let picture_stages = [Stage::DetectRegion, Stage::SampleFrames, Stage::OcrHardsub];
-    if confirmed {
+    if confirmed && picture {
         for stage in picture_stages {
             required(job, stage)?;
         }
@@ -387,12 +422,16 @@ fn run_video_audio(
     audio_stage: Stage,
     retries: &mut ModelRetries,
 ) -> Result<AsrOutput, JobFailure> {
-    retries.run(host, job, |host, job| {
-        run_video_stage(host, job, supervisor, input_refs, observer, audio_stage)
-    })?;
-    retries.run(host, job, |host, job| {
-        run_video_asr_stage(host, job, supervisor, input_refs, observer, Stage::Vad)
-    })?;
+    if !matches!(job.stage, Stage::Vad | Stage::Transcribe) {
+        retries.run(host, job, |host, job| {
+            run_video_stage(host, job, supervisor, input_refs, observer, audio_stage)
+        })?;
+    }
+    if job.stage != Stage::Transcribe {
+        retries.run(host, job, |host, job| {
+            run_video_asr_stage(host, job, supervisor, input_refs, observer, Stage::Vad)
+        })?;
+    }
     retries.run(host, job, |host, job| {
         run_video_asr_stage(host, job, supervisor, input_refs, observer, Stage::Transcribe)
     })
@@ -467,9 +506,7 @@ fn adopt_playback_media(host: &Arc<Host>, job: &Job) -> Result<(), JobFailure> {
     {
         return Ok(());
     }
-    // The engine writes playback downloads under its fixed `media/` scratch
-    // directory; the artifact carries only the file name.
-    let source = workspace.join("media").join(file);
+    let source = video_media_dir(workspace, &job.id).join(file);
     if !source.is_file() {
         return Ok(());
     }
@@ -949,7 +986,7 @@ fn commit_segments(
 }
 
 fn run_video_stage(
-    host: &Arc<Host>,
+    host: &Host,
     job: &mut Job,
     supervisor: &EngineSupervisor,
     input_refs: &[InputRef],
@@ -1217,14 +1254,7 @@ fn dispatch_speech_asr(
         kind: InputSpeechTag::Speech,
         capture_token: label("speech"),
     })];
-    let mut observer = HostObserver {
-        host: Arc::clone(host),
-        job_id: job.id.clone(),
-        generation: job.generation,
-        profile_id: job.provider_profile_id.clone(),
-        context_ids: Vec::new(),
-        redacted_ids: Vec::new(),
-    };
+    let mut observer = HostObserver::new(host, job);
     let call = StageCall {
         pipeline: job.pipeline,
         input_subtype: InputSubtype::Audio,
@@ -1344,14 +1374,7 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         kind: InputAssetTag::Asset,
         asset_id: asset_id.clone(),
     })];
-    let mut observer = HostObserver {
-        host: Arc::clone(host),
-        job_id: job.id.clone(),
-        generation: job.generation,
-        profile_id: job.provider_profile_id.clone(),
-        context_ids: Vec::new(),
-        redacted_ids: Vec::new(),
-    };
+    let mut observer = HostObserver::new(host, job);
     let supervisor = host.supervisor.as_ref().ok_or_else(|| {
         JobFailure::new(
             ErrorCode::ModelUnavailable,
@@ -1502,14 +1525,7 @@ fn run_web(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     })?;
     crate::pipeline_handlers::web::produce_web_manifest(workspace, &job.id, &input_refs)
         .map_err(web_manifest_failure)?;
-    let mut observer = HostObserver {
-        host: Arc::clone(host),
-        job_id: job.id.clone(),
-        generation: job.generation,
-        profile_id: job.provider_profile_id.clone(),
-        context_ids: Vec::new(),
-        redacted_ids: Vec::new(),
-    };
+    let mut observer = HostObserver::new(host, job);
     for (stage, next) in [
         (Stage::ResolveLink, Stage::ExtractWeb),
         (Stage::ExtractWeb, Stage::FetchImages),
@@ -1741,14 +1757,7 @@ fn run_page(host: &Arc<Host>, job: &mut Job, entry_stage: Stage) -> Result<(), J
         kind: InputAssetTag::Asset,
         asset_id: asset_id.clone(),
     })];
-    let mut observer = HostObserver {
-        host: Arc::clone(host),
-        job_id: job.id.clone(),
-        generation: job.generation,
-        profile_id: job.provider_profile_id.clone(),
-        context_ids: Vec::new(),
-        redacted_ids: Vec::new(),
-    };
+    let mut observer = HostObserver::new(host, job);
     let stages: &[Stage] = if entry_stage == Stage::RepairImage {
         &[Stage::RepairImage]
     } else {
@@ -2541,14 +2550,7 @@ fn run_render_pages(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         kind: InputAssetTag::Asset,
         asset_id: asset_id.clone(),
     })];
-    let mut observer = HostObserver {
-        host: Arc::clone(host),
-        job_id: job.id.clone(),
-        generation: job.generation,
-        profile_id: job.provider_profile_id.clone(),
-        context_ids: Vec::new(),
-        redacted_ids: Vec::new(),
-    };
+    let mut observer = HostObserver::new(host, job);
     let supervisor = host.supervisor.as_ref().ok_or_else(|| {
         JobFailure::new(
             ErrorCode::ModelUnavailable,
@@ -2785,10 +2787,6 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         })],
         None => Vec::new(),
     };
-    let local_lease = match profile.kind {
-        transly_core::ProviderKind::Local => Some(LocalRuntimeLease::acquire(host, &profile)?),
-        transly_core::ProviderKind::Cloud => None,
-    };
     let empty_glossary: Vec<transly_runtime::llm::GlossaryEntry> = Vec::new();
     let credential = host.resolve_credential(&profile);
     let token = host.token(&job.id);
@@ -2810,6 +2808,10 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
     job.updated_at = now();
     job.event_seq = job.event_seq.saturating_add(1);
     persist(host, job)?;
+    let local_lease = match profile.kind {
+        transly_core::ProviderKind::Local => Some(LocalRuntimeLease::acquire(host, &profile)?),
+        transly_core::ProviderKind::Cloud => None,
+    };
 
     // `MAX_SEGMENTS` is the contract ceiling, not a good prompt size. A 256-unit
     // batch made the cloud reply truncate and fail output validation; 128 keeps
@@ -2876,7 +2878,7 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
             }
         }
         let mut observer = HostObserver {
-            host: Arc::clone(host),
+            host,
             job_id: job.id.clone(),
             generation: job.generation,
             profile_id: job.provider_profile_id.clone(),
@@ -2977,6 +2979,9 @@ impl Drop for LocalRuntimeLease<'_> {
         let Some(mut runtime) = self.runtime.take() else {
             return;
         };
+        if self.host.shutting_down() {
+            return;
+        }
         let _transition = self.host.worker_transition();
         if runtime.probe() == Liveness::Crashed {
             self.host.discard_crashed_local_runtime(&self.profile_id, runtime);
@@ -3433,7 +3438,15 @@ pub(crate) fn interrupt(host: &Host, job: &mut Job, failure: JobFailure) {
 }
 
 pub(crate) fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>) {
-    if job.pipeline == Pipeline::VideoLink && matches!(job.state, JobState::Queued | JobState::Cancelling) {
+    if job.pipeline == Pipeline::VideoLink {
+        if job.state != JobState::Running && video_source_stage(job.stage)
+            && job.error.as_ref().is_some_and(|error| error.details.model_download.is_some())
+        {
+            if let (Some(supervisor), Some(input)) = (&host.supervisor, host.video_ref(&job.id)) {
+                let mut observer = HostObserver::new(host, job);
+                let _ = run_video_stage(host, job, supervisor, &[input], &mut observer, Stage::Cleanup);
+            }
+        }
         release_video_source(host, &job.id);
     }
     let at = now();
@@ -3456,8 +3469,7 @@ pub(crate) fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<
     if let Some(failure) = error.as_ref() {
         log_missing_component(&job.id, failure);
     }
-    if let Err(error) = persist(host, job) {
-    }
+    let _ = persist(host, job);
     host.forget_token(&job.id);
     // An unsaved recording is deleted with its Job generation; an explicit
     // `retain_recording` already promoted the Asset to `persistent`, so it is
@@ -3565,6 +3577,8 @@ fn job_error(failure: &JobFailure) -> JobError {
             segment_id: None,
             asset_id: None,
             component: failure.component.clone(),
+            model_download: failure.model_download.clone(),
+            model_install_error: failure.model_install_error.clone(),
         },
     }
 }
@@ -3595,8 +3609,8 @@ fn persist(host: &Host, job: &Job) -> Result<(), JobFailure> {
     Ok(())
 }
 
-struct HostObserver {
-    host: Arc<Host>,
+struct HostObserver<'a> {
+    host: &'a Host,
     job_id: Id,
     generation: u32,
     profile_id: Option<Id>,
@@ -3604,7 +3618,20 @@ struct HostObserver {
     redacted_ids: Vec<Id>,
 }
 
-impl StageObserver for HostObserver {
+impl<'a> HostObserver<'a> {
+    fn new(host: &'a Host, job: &Job) -> Self {
+        Self {
+            host,
+            job_id: job.id.clone(),
+            generation: job.generation,
+            profile_id: job.provider_profile_id.clone(),
+            context_ids: Vec::new(),
+            redacted_ids: Vec::new(),
+        }
+    }
+}
+
+impl StageObserver for HostObserver<'_> {
     fn model_request_started(&mut self, stage: Stage, segment_ids: &[Id], profile_id: &Id) {
         self.profile_id = Some(profile_id.clone());
         self.host.record_observation(ModelCallObservation {
@@ -4077,6 +4104,14 @@ mod tests {
         }
     }
 
+    fn approve_fixture(host: &Host, job: &mut Job, catalog_id: &str) {
+        let mut consent = host.model_download_consent(catalog_id, job.generation).unwrap();
+        consent.decision = transly_core::ModelDownloadDecision::Approved;
+        job.error = Some(job_error(&JobFailure::new(
+            ErrorCode::DependencyMissing, "stage.dependency_missing", false,
+        ).at_stage(job.stage).model_download(consent)));
+    }
+
     #[test]
     fn a_missing_catalog_model_is_installed_once_then_the_stage_retries() {
         assert_model_retry(Stage::Translate, "silero-vad-onnx");
@@ -4100,6 +4135,7 @@ mod tests {
         let host = retry_host(root.path(), installer);
         let mut job = job_fixture();
         job.stage = stage;
+        approve_fixture(host.host(), &mut job, catalog_id);
 
         let attempts_for_run = Arc::clone(&attempts);
         let outcome = ModelRetries::new().run(host.host(), &mut job, move |_host, _job| {
@@ -4139,6 +4175,7 @@ mod tests {
         let host = JobHost::open_hermetic(config).expect("model service");
         let mut job = job_fixture();
         job.stage = Stage::RepairImage;
+        approve_fixture(host.host(), &mut job, "lama-onnx");
         let mut attempts = 0;
         ModelRetries::new().run(host.host(), &mut job, |host, job| {
             attempts += 1;

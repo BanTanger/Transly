@@ -27,6 +27,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Callable
 
+from transly_engine.protocol.errors import JobCancelled
 from transly_engine.video.cookies.errors import VideoLinkError
 from transly_engine.video.resolve import (
     AUTOMATIC,
@@ -58,8 +59,8 @@ __all__ = [
     "stream_video_frames",
 ]
 
-# A download has no byte cap: the 45-minute wall clock, the 60-second no-byte
-# stall and the free-space floor bound it (docs/design/18-video-link.md §限速、超时与代理).
+# Playback has no byte or wall-clock cap. A stalled socket and low disk space
+# still stop it (docs/design/18-video-link.md §限速、超时与代理).
 # Re-check free space after every 8 MiB written (docs/design/18-video-link.md).
 FREE_SPACE_CHECK_STRIDE = 8 * 1024 * 1024
 
@@ -302,8 +303,11 @@ def _download_name(url: str) -> str:
 
 def real_downloader(
     progress: Callable[[int, int | None], None] | None = None,
+    *,
+    playback: bool = False,
+    cancelled: Callable[[], bool] | None = None,
 ) -> Downloader:
-    """Download one signed media URL, guarded by the fixed budgets.
+    """Download signed media URLs for one stage.
 
     A private/loopback target is refused before any request; the socket timeout
     is 20 s, a 60 s stall (no bytes) aborts, and the 128 MiB free-space floor is
@@ -312,12 +316,19 @@ def real_downloader(
     bounds how often that turns into a job event.
     """
 
+    # A DASH probe downloads picture and sound separately. Its progress must
+    # keep advancing when the smaller second stream starts.
+    offset = 0
+
     def download(
         url: str,
         work_dir: Path,
         http_headers: tuple[tuple[str, str], ...] = (),
         filesize: int | None = None,
     ) -> Path:
+        nonlocal offset
+        if cancelled is not None and cancelled():
+            raise JobCancelled()
         host = _host(url)
         if host is None:
             raise MediaError(VideoLinkError.EXTRACTION_FAILED, detail="download url has no host")
@@ -339,8 +350,10 @@ def real_downloader(
                     total = filesize
                 with open(target, "wb") as out:
                     if progress is not None:
-                        progress(0, total)
+                        progress(offset, None if total is None else offset + total)
                     while True:
+                        if cancelled is not None and cancelled():
+                            raise JobCancelled()
                         # read() waits for the whole buffer even on a slow, moving stream.
                         chunk = response.read1(1024 * 1024)
                         if not chunk:
@@ -350,13 +363,13 @@ def real_downloader(
                         if total is not None and written > total:
                             total = None
                         now = time.monotonic()
-                        if now - started > AUDIO_TIMEOUT_SECONDS:
+                        if not playback and now - started > AUDIO_TIMEOUT_SECONDS:
                             raise MediaError(VideoLinkError.TIMEOUT, detail="download wall clock exceeded")
                         if now - last_byte_at > STALL_TIMEOUT_SECONDS:
                             raise MediaError(VideoLinkError.TIMEOUT, detail="download stalled")
                         last_byte_at = now
                         if progress is not None:
-                            progress(written, total)
+                            progress(offset + written, None if total is None else offset + total)
                         if written >= next_space_check:
                             next_space_check += FREE_SPACE_CHECK_STRIDE
                             if shutil.disk_usage(work_dir).free < MIN_FREE_SPACE:
@@ -373,6 +386,8 @@ def real_downloader(
             raise MediaError(VideoLinkError.TIMEOUT, detail="download timed out") from error
         if written == 0:
             raise MediaError(VideoLinkError.EXTRACTION_FAILED, detail="download was empty")
+        if playback:
+            offset += written
         return target
 
     return download

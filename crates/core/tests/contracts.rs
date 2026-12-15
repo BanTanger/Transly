@@ -542,6 +542,8 @@ fn error_codes_are_separated_from_transport_and_video_link_codes() {
             segment_id: None,
             asset_id: None,
             component: None,
+            model_download: None,
+            model_install_error: None,
         },
     };
     error.validate().expect("video link domain pair");
@@ -618,9 +620,44 @@ fn missing_component_is_a_required_nullable_key() {
         segment_id: None,
         asset_id: None,
         component: Some(Label::try_from("onnxruntime".to_owned()).expect("label")),
+        model_download: None,
+        model_install_error: None,
     };
     let value = serde_json::to_value(&details).expect("details serialize");
     assert_eq!(value["component"], json!("onnxruntime"));
+    assert_eq!(
+        serde_json::from_value::<JobErrorDetails>(value).expect("details round-trip"),
+        details
+    );
+}
+
+#[test]
+fn job_error_keeps_pending_model_download_consent_and_install_cause() {
+    let details = JobErrorDetails {
+        segment_id: None,
+        asset_id: None,
+        component: Some(Label::try_from("qwen3-4b-q4_k_m".to_owned()).expect("catalog id")),
+        model_download: Some(ModelDownloadConsent {
+            catalog_id: Label::try_from("qwen3-4b-q4_k_m".to_owned()).expect("catalog id"),
+            generation: 4,
+            size_bytes: 2_498_000_000,
+            source_url: "https://models.example/commit/model.gguf".to_owned(),
+            license: None,
+            decision: ModelDownloadDecision::Pending,
+        }),
+        model_install_error: Some(ModelInstallError {
+            code: "DISK_FULL".to_owned(),
+            retryable: true,
+            message_key: "model.error.disk_full".to_owned(),
+            action_ids: vec!["model.cleanup".to_owned(), "model.choose_root".to_owned()],
+            diagnostic_id: Some("operation-id".to_owned()),
+            dependency: None,
+        }),
+    };
+    let value = serde_json::to_value(&details).expect("details serialize");
+    assert_eq!(value["model_download"]["decision"], json!("pending"));
+    assert_eq!(value["model_download"]["generation"], json!(4));
+    assert_eq!(value["model_install_error"]["code"], json!("DISK_FULL"));
     assert_eq!(
         serde_json::from_value::<JobErrorDetails>(value).expect("details round-trip"),
         details

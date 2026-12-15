@@ -1,30 +1,27 @@
-/**
- * Launcher source client (T21).
- *
- * The six-mode launcher needs three things the frozen command table cannot
- * express:
- *
- * - the native file picker, a direct Tauri command that answers `string | null`
- *   instead of a Result envelope (the WebView cannot turn a file input into an
- *   absolute path);
- * - `create_subtitle_job`, `create_audio_job`, `create_web_job` and
- *   `create_job`, which are real host commands but sit outside the §2.9 subset
- *   mirrored in `commands.generated.ts`;
- * - the screen-capture session start, which rides the checked `ui_invoke`
- *   entry and answers the frozen quick-result snapshot.
- *
- * Only the picker touches `invoke`; every business call goes through the
- * injected transport so the Result envelope is parsed in exactly one place.
- */
+/** Native dialogs and paste use direct commands. Job calls share the checked transport. */
 
+import { linkTargetOf, previewTarget, type UrlTarget } from "../app/link-target";
+import { messageText } from "../app/messages";
 import { invokeCommand } from "./tauri-invoke";
 import { EnvelopeError, parseResult, unwrap } from "./envelope";
 import type { IpcTransport } from "./subscription";
 import type { RegisteredCommand } from "./command-routes.generated";
-import type { BBox, InputVideoRef, JobSummary, Lang } from "../generated/types";
+import type { BBox, Id, InputVideoRef, JobSummary, Lang } from "../generated/types";
 
 /** File kinds the native picker knows about (`src-tauri/src/dialogs.rs`). */
 export type SourceKind = "subtitle" | "video" | "audio" | "image" | "pdf";
+
+export interface ScreenRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface ScreenRegion {
+  readonly display_id: number;
+  readonly rect: ScreenRect;
+}
 
 /** The two product screen entries the launcher offers. */
 export type ScreenCaptureKind = "screenshot" | "selection";
@@ -87,17 +84,28 @@ export interface VideoJobInput {
   readonly options: Readonly<Record<string, unknown>>;
 }
 
+export interface ModelCleanupPlan {
+  readonly confirmation_token: string;
+  readonly bytes: number;
+  readonly files: readonly string[];
+}
+
 export interface SourceClient {
-  /** Native file picker; `null` when the user cancels. */
+  previewLink(url: string, requestId: string): Promise<UrlTarget>;
+  planModelCleanup(): Promise<ModelCleanupPlan>;
+  cleanModelTrash(token: string): Promise<void>;
+  chooseModelRoot(intentKey: string): Promise<boolean>;
+  createPdfJob(input: PdfJobInput): Promise<JobSummary>;
+  createWebJob(input: WebJobInput): Promise<JobSummary>;
+  createImageJob(input: ImageJobInput): Promise<JobSummary>;
+  stagePastedImage(bytes: Uint8Array): Promise<string>;
   pick(kind: SourceKind): Promise<string | null>;
   createSubtitleJob(input: SubtitleJobInput): Promise<JobSummary>;
   createAudioJob(input: AudioJobInput): Promise<JobSummary>;
-  createImageJob(input: ImageJobInput): Promise<JobSummary>;
-  createPdfJob(input: PdfJobInput): Promise<JobSummary>;
-  createWebJob(input: WebJobInput): Promise<JobSummary>;
   createVideoJob(input: VideoJobInput): Promise<JobSummary>;
-  confirmHardsubRegion?(documentId: string, region: BBox): Promise<JobSummary>;
-  startScreenCapture(kind: ScreenCaptureKind): Promise<SourceSnapshot>;
+  confirmHardsubRegion?(documentId: Id, region: BBox): Promise<JobSummary>;
+  startScreenCapture(kind: "selection"): Promise<SourceSnapshot>;
+  startScreenCapture(kind: "screenshot", region: ScreenRegion): Promise<SourceSnapshot>;
 }
 
 /** Injectable picker so tests never reach the Tauri runtime. */
@@ -134,6 +142,36 @@ export function createSourceClient(
   return {
     pick: (kind) => pick(kind),
 
+    async previewLink(url, requestId) {
+      const response = unwrap(parseResult(await transport.invoke("resolve_link_preview", {
+        url, client_request_id: requestId,
+      })));
+      if (typeof response !== "object" || response === null || !("target" in response) ||
+          !("final_url" in response) || typeof response.final_url !== "string" ||
+          (response.target !== "web" && response.target !== "video" && response.target !== "image")) {
+        throw new EnvelopeError("Invalid link preview");
+      }
+      if (response.target === "web" && (!("sniffed_format" in response) || response.sniffed_format == null) &&
+          (!("content_type" in response) || response.content_type == null || response.content_type === "application/octet-stream") &&
+          (linkTargetOf(response.final_url) === "video" || linkTargetOf(url) === "video")) {
+        return "video";
+      }
+      return previewTarget(url, response.target, response.final_url);
+    },
+
+    async planModelCleanup() {
+      return unwrap(parseResult<ModelCleanupPlan>(await transport.invoke("models_cleanup_plan", { scope: "trash" })));
+    },
+    async cleanModelTrash(token) {
+      unwrap(parseResult(await transport.invoke("models_cleanup", { confirmation_token: token })));
+    },
+    async chooseModelRoot(intentKey) {
+      const grant = await invokeCommand<{ scope_id: string; handle: string } | null>("desktop_pick_model_root");
+      if (grant === null) return false;
+      unwrap(parseResult(await transport.invoke("models_migrate_root", { ...grant, intent_key: intentKey })));
+      return true;
+    },
+
     createSubtitleJob: (input) =>
       readJob(transport, "create_subtitle_job", {
         client_request_id: input.client_request_id,
@@ -150,18 +188,29 @@ export function createSourceClient(
         options: input.options,
       }),
 
-    createImageJob: (input) =>
-      readJob(transport, "create_image_job", {
-        client_request_id: input.client_request_id,
-        image_path: input.image_path,
-        source_lang: input.source_lang,
-        options: input.options,
-      }),
-
     createPdfJob: (input) =>
       readJob(transport, "create_pdf_job", {
         client_request_id: input.client_request_id,
         pdf_path: input.pdf_path,
+        source_lang: input.source_lang,
+        options: input.options,
+      }),
+    stagePastedImage: async (bytes) => {
+      const result = await invokeCommand<string>("desktop_stage_pasted_image", { bytes: Array.from(bytes) })
+        .catch((error: unknown) => {
+          if (error === "UNSUPPORTED_OR_OVERSIZED_IMAGE") {
+            throw new Error(messageText("image.paste_rejected", error));
+          }
+          throw typeof error === "string" ? new Error(error) : error;
+        });
+      if (result === "") throw new EnvelopeError("desktop_stage_pasted_image returned an empty path");
+      return result;
+    },
+
+    createImageJob: (input) =>
+      readJob(transport, "create_image_job", {
+        client_request_id: input.client_request_id,
+        image_path: input.image_path,
         source_lang: input.source_lang,
         options: input.options,
       }),
@@ -197,12 +246,22 @@ export function createSourceClient(
     confirmHardsubRegion: (documentId, region) =>
       readJob(transport, "video_set_hardsub_region", { document_id: documentId, region }),
 
-    async startScreenCapture(kind) {
-      const snapshot = unwrap(
-        parseResult<unknown>(await transport.invoke("desktop_quick_result_start", { kind })),
-      );
+    async startScreenCapture(kind: ScreenCaptureKind, region?: ScreenRegion) {
+      let command: "quick_result_trigger" | "desktop_quick_result_start";
+      let args: Readonly<Record<string, unknown>>;
+      if (kind === "screenshot") {
+        if (region === undefined) {
+          throw new EnvelopeError("screenshot capture requires a selected screen region");
+        }
+        command = "quick_result_trigger";
+        args = { kind, options: { display_id: region.display_id, rect: region.rect } };
+      } else {
+        command = "desktop_quick_result_start";
+        args = { kind };
+      }
+      const snapshot = unwrap(parseResult<unknown>(await transport.invoke(command, args)));
       if (!isSourceSnapshot(snapshot)) {
-        throw new EnvelopeError("desktop_quick_result_start returned a malformed snapshot");
+        throw new EnvelopeError(`${command} returned a malformed snapshot`);
       }
       return snapshot;
     },

@@ -3,6 +3,8 @@
   "surface": "host",
   "commands": [
     {"name": "desktop_pick_source", "implementation": "transly_app::dialogs::desktop_pick_source"},
+    {"name": "desktop_pick_model_root", "implementation": "transly_app::dialogs::desktop_pick_model_root"},
+    {"name": "desktop_stage_pasted_image", "implementation": "transly_app::dialogs::desktop_stage_pasted_image"},
     {"name": "desktop_save_export", "implementation": "transly_app::dialogs::desktop_save_export"}
   ]
 }

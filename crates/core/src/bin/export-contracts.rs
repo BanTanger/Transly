@@ -1730,6 +1730,8 @@ impl Sample {
                 segment_id: Some(self.ids(2)),
                 asset_id: None,
                 component: None,
+                model_download: None,
+                model_install_error: None,
             },
         }
     }

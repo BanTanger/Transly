@@ -388,3 +388,37 @@ def test_real_downloader_without_content_length(monkeypatch, tmp_path, filesize)
     assert seen, "the downloader never reported progress"
     assert all(total == (filesize or None) for _completed, total in seen)
     assert seen[-1][0] == len(body)
+
+
+def test_playback_waits_for_bytes_not_a_wall_clock(monkeypatch, tmp_path):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    now = 0
+    gap = 30
+    chunks = 100
+
+    def read_chunk(_size):
+        nonlocal now, chunks
+        now += gap
+        chunks -= 1
+        return b"x" if chunks >= 0 else b""
+
+    monkeypatch.setattr(adapters, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(adapters, "assert_public_target", lambda _host: None)
+    response = SimpleNamespace(read1=read_chunk)
+    monkeypatch.setattr(adapters.urllib.request, "urlopen", lambda *a, **kw: nullcontext(response))
+    seen = []
+    download = adapters.real_downloader(lambda count, total: seen.append(count), playback=True)
+    picture = download("https://fixture.test/movie.mp4", tmp_path)
+    assert picture.read_bytes() == b"x" * 100
+    assert now > AUDIO_TIMEOUT_SECONDS
+    chunks = 2
+    download("https://fixture.test/track.m4a", tmp_path)
+    assert seen[-1] == 102  # DASH audio continues the probe's byte count.
+
+    gap = 61
+    chunks = 1
+    with pytest.raises(MediaError) as error:
+        download("https://fixture.test/stalled.mp4", tmp_path)
+    assert error.value.code is VideoLinkError.TIMEOUT

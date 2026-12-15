@@ -13,10 +13,9 @@
 //! terminal gestures: cancel ends the Job, close only destroys the window and
 //! leaves the submitted Job running (design §4).
 //!
-//! OS hotkey delivery is still the Carbon handler owned by T22/T33 (see
-//! `crates/capture/src/macos.rs`); this module exposes the single
-//! `quick_result_trigger` entry that handler will call. The real two-OS window
-//! run is therefore `NOT VERIFIED` in this ticket.
+//! The launcher opens the region picker first. Its screenshot trigger supplies
+//! a display id and display-local physical pixels. Hide the picker and any
+//! previous result before reading the frame, then show the result overlay.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -464,7 +463,7 @@ fn persist_capture(
     frame: &transly_capture::CapturedFrame,
 ) -> Result<(Id, std::path::PathBuf), ApiError> {
     let asset_id = new_id();
-    let relative = Assets::asset_relative_path(&asset_id, "capture.png").map_err(store_error)?;
+    let relative = Assets::asset_relative_path(&asset_id, "frame.png").map_err(store_error)?;
     let staged = host
         .assets
         .prepare_bytes(&relative, &frame.png)
@@ -814,7 +813,19 @@ pub fn trigger<R: Runtime>(app: &AppHandle<R>, kind: &str, options: Option<Value
     // The frame must not contain this window and the AX/clipboard read must run
     // against the source app: hide first, then let the OS return focus before
     // the command reads anything.
-    if hide(app) {
+    let picker = (kind == "screenshot")
+        .then(|| app.get_webview_window(crate::speech_window::REGION_WINDOW_LABEL))
+        .flatten();
+    if let Some(window) = &picker {
+        if window.hide().is_err() {
+            return json!({
+                "schema_version": 1,
+                "ok": false,
+                "error": crate::commands::capture::capture_error(transly_capture::CaptureError::Internal)
+            });
+        }
+    }
+    if hide(app) || picker.is_some() {
         std::thread::sleep(std::time::Duration::from_millis(120));
     }
     let envelope = match app.try_state::<crate::ui_dispatch::UiHost>() {
@@ -825,6 +836,12 @@ pub fn trigger<R: Runtime>(app: &AppHandle<R>, kind: &str, options: Option<Value
             "error": { "code": "INTERNAL_ERROR", "message_key": "error.host_unavailable", "retryable": true }
         }),
     };
+    if envelope["ok"] == false {
+        if let Some(window) = picker {
+            let _ = window.show();
+            return envelope;
+        }
+    }
     let _ = open(app);
     envelope
 }
@@ -1057,10 +1074,16 @@ mod tests {
 
     #[test]
     fn screenshot_capture_excludes_the_overlay_and_cancel_leaves_no_asset() {
+        let monitor = Display {
+            id: DisplayId(27),
+            bounds: Rect::new(-1200, 0, 1200, 800),
+            scale: 2.0,
+            primary: false,
+        };
         let platform = FakePlatform::new()
-            .with_displays(DisplayLayout::new(vec![display()]))
+            .with_displays(DisplayLayout::new(vec![display(), monitor]))
             .with_permission(Capability::ScreenCapture, PermissionStatus::Granted);
-        let (host, platform, root) = host(platform);
+        let (host, platform, _root) = host(platform);
 
         // A cancelled/degenerate region fails before any asset is written.
         let error = call(
@@ -1084,9 +1107,9 @@ mod tests {
             "desktop_quick_result_start",
             json!({
                 "kind": "screenshot",
-                "display_id": 0,
+                "display_id": 27,
                 "rect": { "x": 10, "y": 20, "width": 100, "height": 50 },
-                "overlay": { "x": 10, "y": 20, "width": 100, "height": 50 }
+                "overlay": { "x": -1195, "y": 10, "width": 50, "height": 25 }
             }),
         )
         .expect("start screenshot");
@@ -1094,14 +1117,19 @@ mod tests {
         // and the image stays available for comparison.
         assert_eq!(out["phase"], "failed", "{out}");
         assert_eq!(out["error"]["code"], "MODEL_UNAVAILABLE", "{out}");
-        let asset_id = out["asset_id"].as_str().expect("asset id");
-        let bytes = std::fs::read(
-            root.path()
-                .join("assets")
-                .join(asset_id)
-                .join("capture.png"),
-        )
-        .expect("capture asset");
+        assert_eq!(
+            platform.captured.lock().unwrap().as_slice(),
+            &[transly_capture::Region {
+                display_id: DisplayId(27),
+                rect: Rect::new(10, 20, 100, 50),
+            }]
+        );
+        let asset_id: Id = serde_json::from_value(out["asset_id"].clone()).expect("asset id");
+        let asset = host.host().db.get_asset(&asset_id).expect("capture asset");
+        assert_eq!(asset.mime_type, "image/png");
+        assert_eq!((asset.width_px, asset.height_px), (Some(100), Some(50)));
+        let path = host.host().assets.absolute(&asset.relative_path).expect("asset path");
+        let bytes = std::fs::read(path).expect("capture bytes");
         assert!(
             bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
             "the frame reached the asset as a real PNG"

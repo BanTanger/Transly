@@ -83,6 +83,7 @@ CHECKS = (
     "notices-sbom",
     "compatibility",
     "clean-install",
+    "pdf",
     "overwrite-survival",
 )
 # ``all`` is the T29 release gate: every per-package check must pass before a
@@ -633,8 +634,11 @@ def check_resources(
                 (internal / "base_library.zip").is_file(),
                 "engine _internal is missing base_library.zip",
             )
-            python_artifacts = list(internal.glob("libpython*")) + list(internal.glob("Python.framework"))
-            report.require(bool(python_artifacts), "engine _internal has no frozen Python runtime")
+            if sys.platform == "win32":
+                has_python = (internal / "python312.dll").is_file()
+            else:
+                has_python = (internal / "Python.framework").is_dir() or any(internal.glob("libpython*"))
+            report.require(has_python, "engine _internal has no frozen Python runtime")
             report.require(
                 any(internal.iterdir()),
                 "engine _internal is empty",
@@ -780,24 +784,29 @@ def process_group_members(pid: int) -> list[str]:
 
 
 class EngineProcess:
-    def __init__(self, executable: Path, cwd: Path) -> None:
+    def __init__(self, executable: Path, cwd: Path, *, pdf_workspace: Path | None = None) -> None:
         self.executable = executable
         self.cwd = cwd
         self.lines: queue.Queue[bytes | None] = queue.Queue()
         self.stderr: list[str] = []
+        command = [str(executable)]
+        env = clean_environment()
+        if pdf_workspace is not None:
+            env["TRANSLY_WORKSPACE"] = str(pdf_workspace)
+            command.extend(["--test-fixtures", str(pdf_workspace)])
         options = {
             "cwd": str(cwd),
             "stdin": subprocess.PIPE,
             "stdout": subprocess.PIPE,
             "stderr": subprocess.PIPE,
-            "env": clean_environment(),
+            "env": env,
         }
         if sys.platform == "win32":
             options["creationflags"] = 0x08000200  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
         else:
             options["start_new_session"] = True
         try:
-            self.process = subprocess.Popen([str(executable)], **options)
+            self.process = subprocess.Popen(command, **options)
         except OSError as error:
             raise AuditError(f"cannot launch bundled engine: {error}") from error
         self.generation = 1
@@ -982,6 +991,74 @@ def check_handshake(resources: Path, report: Report) -> None:
             except AuditError:
                 pass
         probe.close()
+
+
+def check_pdf_export(path: Path, translation: str) -> None:
+    try:
+        from pypdf import PdfReader
+        from pypdf.errors import PyPdfError
+    except ImportError as error:
+        raise AuditError("run the PDF audit with the packager's .venv-build Python") from error
+
+    try:
+        with path.open("rb") as stream:
+            reader = PdfReader(stream, strict=True)
+            if len(reader.pages) != 1 or translation not in reader.pages[0].extract_text():
+                raise AuditError(f"{path}: expected one page with the fixture translation")
+    except PyPdfError as error:
+        raise AuditError(f"cannot reopen {path}: {error}") from error
+
+
+def check_pdf(resources: Path, repo_root: Path, report: Report) -> None:
+    """Use real PDF libraries with fixture OCR and translations, never model downloads."""
+    engine = engine_executable(resources)
+    if not engine.is_file() or not macho_or_pe(engine):
+        report.fail("pdf: missing or non-native bundled engine")
+        return
+    fixtures = repo_root.resolve() / "engine" / "tests" / "pdf" / "fixtures"
+    contracts = json.loads((repo_root / "contracts" / "fixtures.json").read_text(encoding="utf-8"))
+    request = next(item["value"] for item in contracts["fixtures"] if item["name"] == "engine_request")
+    params = request["params"]
+    params["options"]["output_format"] = "none"
+    params["unit"].update(stage="render_pages", payload={})
+    with tempfile.TemporaryDirectory(prefix="transly-pdf-") as directory:
+        workspace = Path(directory)
+        probe = EngineProcess(engine, engine.parent, pdf_workspace=workspace)
+        try:
+            probe.hello()
+            for filename, page_class, block in (
+                ("born-digital.pdf", "born_digital", "line"),
+                ("scanned.pdf", "scanned", "ocr"),
+            ):
+                job_id = uuid7()
+                translation = "Translated."
+                params["job_id"] = job_id
+                manifest = {
+                    "pdf_path": str(fixtures / filename),
+                    "translations": {f"pdf:page:0:{block}:0": translation},
+                }
+                (workspace / f"pdf-{job_id}.json").write_text(json.dumps(manifest), encoding="utf-8")
+                frame = probe.request("engine.run", params, timeout=60)
+                if frame.get("kind") != "response":
+                    raise AuditError(f"{filename}: render_pages returned {frame!r}")
+                result = workspace / f"render_pages-{job_id}.json"
+                payload = json.loads(result.read_text(encoding="utf-8"))
+                page, = payload["pages"]
+                if payload["warnings"]:
+                    raise AuditError(f"{filename}: render_pages warnings: {payload['warnings']}")
+                if page["page_class"] != page_class or not page["text_blocks"]:
+                    raise AuditError(f"{filename}: expected one readable {page_class} page")
+                if not Path(page["rendered_image"]).is_file():
+                    raise AuditError(f"{filename}: missing rendered image")
+                exported = workspace / f"pdf-{job_id}" / "translated.pdf"
+                check_pdf_export(exported, translation)
+                report.note(f"pdf: rendered, exported and reopened {filename}")
+            probe.shutdown()
+            report.require(probe.wait(SHUTDOWN_OBSERVATION) == 0, "pdf: engine exit failed")
+        except (AuditError, OSError, ValueError, KeyError, TypeError) as error:
+            report.fail(f"pdf: {error}")
+        finally:
+            probe.close()
 
 
 def check_exit(resources: Path, report: Report) -> None:
@@ -1981,6 +2058,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         if "clean-install" in checks:
             check_clean_install(package, resources, report)
+        if "pdf" in checks:
+            check_pdf(resources, args.repo_root, report)
         if "overwrite-survival" in checks:
             check_overwrite_survival(package, resources, report, args.overwrite_with)
     except AuditError as error:

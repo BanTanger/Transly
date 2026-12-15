@@ -118,7 +118,7 @@ export interface SpeechClient {
   barTakeMount(): Promise<string | null>;
   barClose(): Promise<void>;
   /** Open/close the full-screen region picker overlay. */
-  barOpenRegion(): Promise<void>;
+  barOpenRegion(screenshot?: boolean): Promise<void>;
   barCloseRegion(): Promise<void>;
   /** Apply bar geometry (content height, width, position) without a reopen. */
   barApplyGeometry(args: BarGeometryArgs): Promise<void>;
@@ -176,7 +176,8 @@ export function createSpeechClient(transport: IpcTransport): SpeechClient {
         (result) => result.document_id,
       ),
     barClose: () => read<void>(transport, "speech_bar_close", {}),
-    barOpenRegion: () => read<void>(transport, "speech_bar_open_region", {}),
+    barOpenRegion: (screenshot) =>
+      read<void>(transport, "speech_bar_open_region", screenshot ? { screenshot: true } : {}),
     barCloseRegion: () => read<void>(transport, "speech_bar_close_region", {}),
     barApplyGeometry: (args) =>
       read<void>(transport, "speech_bar_resize", {

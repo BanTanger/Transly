@@ -9,6 +9,7 @@ pub(crate) struct CommandSpec {
 }
 
 pub(crate) static COMMANDS: &[CommandSpec] = &[
+    CommandSpec { name: "approve_job_model_download", surface: "host" },
     CommandSpec { name: "backup_create", surface: "preferences" },
     CommandSpec { name: "backup_list", surface: "preferences" },
     CommandSpec { name: "backup_restore", surface: "preferences" },
@@ -26,6 +27,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "desktop_bind_shortcut", surface: "host" },
     CommandSpec { name: "desktop_get_state", surface: "host" },
     CommandSpec { name: "desktop_open_privacy", surface: "preferences" },
+    CommandSpec { name: "desktop_pick_model_root", surface: "host" },
     CommandSpec { name: "desktop_pick_source", surface: "host" },
     CommandSpec { name: "desktop_quick_result_cancel", surface: "host" },
     CommandSpec { name: "desktop_quick_result_close", surface: "host" },
@@ -37,11 +39,13 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "desktop_save_export", surface: "host" },
     CommandSpec { name: "desktop_show_ball_menu", surface: "preferences" },
     CommandSpec { name: "desktop_show_launcher", surface: "preferences" },
+    CommandSpec { name: "desktop_stage_pasted_image", surface: "host" },
     CommandSpec { name: "desktop_start_capture", surface: "host" },
     CommandSpec { name: "desktop_stop_capture", surface: "host" },
     CommandSpec { name: "desktop_subscribe", surface: "host" },
     CommandSpec { name: "desktop_sync", surface: "preferences" },
     CommandSpec { name: "edit_source", surface: "host" },
+    CommandSpec { name: "engine_retry", surface: "host" },
     CommandSpec { name: "export_document", surface: "host" },
     CommandSpec { name: "get_diagnostics_log", surface: "host" },
     CommandSpec { name: "get_document", surface: "host" },
@@ -88,6 +92,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
     CommandSpec { name: "quick_result_trigger", surface: "host" },
     CommandSpec { name: "read_text_range", surface: "host" },
     CommandSpec { name: "reorder_segments", surface: "host" },
+    CommandSpec { name: "resolve_link_preview", surface: "host" },
     CommandSpec { name: "resume_job", surface: "host" },
     CommandSpec { name: "retain_recording", surface: "speech" },
     CommandSpec { name: "retranslate", surface: "host" },

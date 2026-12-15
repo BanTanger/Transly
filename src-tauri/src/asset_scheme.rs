@@ -32,7 +32,7 @@ pub fn handle<R: Runtime>(
     let Some(ui) = context.app_handle().try_state::<UiHost>() else {
         return not_found();
     };
-    match ui.asset_file(&asset_id, &variant) {
+    match ui.asset_file(&asset_id, variant) {
         Some((bytes, content_type)) => Response::builder()
             .status(StatusCode::OK)
             .header("Content-Type", content_type)
@@ -265,21 +265,14 @@ fn stage_drop<R: Runtime>(
     not_found()
 }
 
-/// Last two path segments: `<asset_id>/<variant>`. macOS serves
-/// `transly://asset/<id>/<variant>`; Windows/iOS use
-/// `http://transly.localhost/asset/<id>/<variant>`, so a fixed prefix is not
-/// assumed.
-fn parse(path: &str) -> Option<(Id, String)> {
-    let mut segments: Vec<&str> = path.split('/').filter(|segment| !segment.is_empty()).collect();
-    if segments.len() < 2 {
+/// The asset host on macOS becomes a path prefix on Windows.
+fn parse(path: &str) -> Option<(Id, &str)> {
+    let mut segments = path.rsplit('/').filter(|segment| !segment.is_empty());
+    let variant = segments.next()?;
+    if !valid_variant(variant) {
         return None;
     }
-    let variant = segments.pop()?.to_owned();
-    let asset_id = segments.pop()?;
-    if !valid_variant(&variant) {
-        return None;
-    }
-    let asset_id = Id::try_from(asset_id.to_owned()).ok()?;
+    let asset_id = Id::try_from(segments.next()?.to_owned()).ok()?;
     Some((asset_id, variant))
 }
 

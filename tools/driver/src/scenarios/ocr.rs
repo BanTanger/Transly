@@ -318,12 +318,18 @@ fn execute(config: &Config) -> Result<(), String> {
         progress: None,
     });
     match missing {
-        Err(StageFailure { code: ErrorCode::ModelUnavailable, .. }) => {}
-        Err(failure) => {
+        Err(StageFailure {
+            code: ErrorCode::DependencyMissing,
+            message_key: "stage.dependency_missing",
+            component: Some(component),
+            ..
+        }) if component.as_str() == "manga-ocr-base" => {}
+        Err(StageFailure { component, code, message_key, .. }) => {
             return Err(format!(
-                "missing manga model must be a classified pause, got {} ({})",
-                failure.message_key,
-                failure.code.as_str()
+                "missing manga model must be a classified pause for manga-ocr-base, got {} ({}) with component {}",
+                message_key,
+                code.as_str(),
+                component.as_ref().map(Label::as_str).unwrap_or("none")
             ))
         }
         Ok(_) => return Err("missing manga model produced a successful result".to_owned()),

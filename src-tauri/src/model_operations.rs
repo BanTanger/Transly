@@ -267,6 +267,12 @@ impl ModelOperations {
         &self.manager
     }
 
+    pub(crate) fn grant_model_root(&self, path: &Path) -> Option<(Id, String)> {
+        let scope = Id::try_from(uuid::Uuid::now_v7().to_string()).ok()?;
+        let handle = self.grants.issue_directory(&scope, path).ok()?;
+        Some((scope, handle.as_str().to_owned()))
+    }
+
     /// Whether a runnable `llama-server` is present. The installer no longer
     /// bundles it; a user who downloads the runtime places it under the models
     /// root, and a dev tree may still stage one under `resources/`. The row
@@ -2051,8 +2057,8 @@ mod tests {
 
     #[test]
     fn a_runtime_under_the_models_root_is_found() {
-        // The installer no longer bundles llama-server (issue #121); a runtime
-        // the user places under the models root is the only one found.
+        // The installer no longer bundles llama-server (issue #121); a user-placed
+        // runtime must be available to both model discovery and loading.
         let dir = tempfile::tempdir().expect("temp root");
         let models_root = dir.path().join("models");
         let backend = models_root.join("runtime").join("llama").join("cpu");
@@ -2063,6 +2069,8 @@ mod tests {
             "llama-server"
         };
         std::fs::write(backend.join(executable), b"binary").expect("executable");
+        let operations = build(&models_root, None).expect("model service");
+        assert!(operations.runtime_available());
         assert!(staged_llama_server(None, &models_root).is_some());
         // A resource directory with no runtime falls through to the models root.
         assert!(staged_llama_server(Some(dir.path()), &models_root).is_some());
