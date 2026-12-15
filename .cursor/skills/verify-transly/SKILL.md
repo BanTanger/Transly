@@ -84,6 +84,8 @@ node .cursor/skills/verify-transly/scripts/cli.mjs job-recovery -- --faults all
 
 `engine-lifecycle` checks the real engine handshake, `release_gpu`, a ready ping, bounded restarts, and shutdown. `ocr` uses a synthetic fixture seam to check stage routing, geometry, and order. A second engine run disables the seam and uses a nonexistent model root. It asserts a classified pause for `comic-text-detector-onnx`. This proves the missing-detector gate, not real manga recognition. `job-recovery` closes and reopens the Job host. It then checks persisted translations and recovery behavior. It does not prove that temporary link inputs survive restart.
 
+During `job-recovery`, the CLI's loopback server holds the cancellation case's reply until `cancel_job` returns. This orders the late-reply check without delaying normal translations. Direct driver runs with an external provider do not control when that provider replies.
+
 After restart, queued web and video link jobs with lost temporary inputs must not run. They require reimport. Verify the recovered state and reimport action separately. A generic Job-host restart does not prove link-restart behavior.
 
 
