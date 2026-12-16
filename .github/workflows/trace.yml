@@ -1,0 +1,32 @@
+name: Windows PDF trace
+on:
+  push:
+    branches: [diagnose/pdf-49697251704]
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: python
+        run: |
+          import sys, runpy, pathlib, subprocess
+          root = pathlib.Path.cwd()
+          sys.path.insert(0, str(root/'scripts'))
+          pkg = runpy.run_path('scripts/package-desktop.py')
+          subprocess.check_call([sys.executable, '-m', 'venv', '.venv-build'])
+          python = root/'.venv-build/Scripts/python.exe'
+          pkg['install_build_lock'](root, python)
+          entry = root/'engine/entry.py'
+          entry.write_text(entry.read_text().replace('    try:\n        exit_code', '    import faulthandler\n    trace = open("stacks.log", "a")\n    faulthandler.dump_traceback_later(12, repeat=True, file=trace)\n    try:\n        exit_code'))
+          resources = pkg['build_sidecar'](root, python)
+          try:
+              subprocess.check_call([python, 'scripts/audit-package.py', '--package', resources, '--checks', 'pdf'])
+          finally:
+              for p in resources.rglob('stacks.log'):
+                  print(p.read_text()[:10000])
