@@ -27,7 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG = ROOT / "frontend" / "src" / "app" / "messages.ts"
 RUST_ROOTS = (ROOT / "crates", ROOT / "src-tauri" / "src")
-PREFIXES = ("stage", "pipeline", "error", "errors", "command", "update", "speech_bar", "input_ref")
+PREFIXES = ("stage", "pipeline", "error", "errors", "command", "update", "speech_bar", "input_ref", "capture", "quick_result")
 KEY = re.compile(r"^(?:" + "|".join(PREFIXES) + r")\.[a-z0-9_.]+$")
 # Keys whose suffix is data, not vocabulary: `speech_bar.srt_parse_failed.3`.
 PARAMETRIC = re.compile(r"^(speech_bar\.srt_parse_failed)\.\d+$")

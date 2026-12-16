@@ -3,10 +3,9 @@
  *
  * It mounts into the `speech-bar-region` overlay window the Rust side opens
  * across the union of every display. The user drags a box; on confirm the
- * selection (overlay CSS pixels) is mapped to a display id plus that display's
- * physical-pixel rectangle via `mapRegionToDisplay`, then handed to
- * `speech_bar_set_calibration` — the same command a bar session already
- * handles — before the overlay closes itself.
+ * selection is mapped to the target display and physical-pixel rectangle.
+ * Calibration uses the existing bar command; screenshot mode returns the same
+ * region to the launcher capture flow.
  */
 
 import type { Unmount } from "../../app/mount-contract";
@@ -22,9 +21,10 @@ export function mountRegionPickerView(context: SpeechMountContext): Unmount {
   root.textContent = "";
   root.classList.add("speech-region-picker");
 
+  const screenshot = new URLSearchParams(window.location.search).get("capture") === "screenshot";
   const hint = document.createElement("p");
   hint.className = "speech-region-hint";
-  hint.textContent = "拖拽框选字幕区域，然后确认";
+  hint.textContent = screenshot ? "拖拽框选截图区域，然后确认" : "拖拽框选字幕区域，然后确认";
   const canvas = document.createElement("div");
   canvas.className = "speech-region-canvas";
   const box = document.createElement("div");
@@ -90,6 +90,22 @@ export function mountRegionPickerView(context: SpeechMountContext): Unmount {
     const target = mapRegionToDisplay(displays, { x, y, width, height });
     if (target === null) {
       hint.textContent = "无法映射所选区域";
+      return;
+    }
+    if (screenshot) {
+      const selected = context.onScreenRegionSelected;
+      if (selected === undefined) {
+        hint.textContent = "截图功能暂不可用，请返回启动器重试或导入图片";
+        return;
+      }
+      void (async () => {
+        try {
+          await selected(target);
+          await speech.barCloseRegion();
+        } catch {
+          hint.textContent = "截图未能开始，请重试或导入图片";
+        }
+      })();
       return;
     }
     void speech.setCalibration(true, target.display_id, target.rect).then(

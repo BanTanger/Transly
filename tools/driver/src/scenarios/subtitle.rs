@@ -377,6 +377,7 @@ fn dispatch(
         supervisor,
         translation: None,
         observer: &mut observer,
+        progress: None,
     };
     match dispatcher.dispatch(call) {
         Ok(UnitOutput::Segment(output)) => Ok(output),

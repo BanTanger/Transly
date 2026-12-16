@@ -150,11 +150,57 @@ pub struct JobErrorDetails {
     pub segment_id: Option<Id>,
     #[serde(deserialize_with = "crate::values::required_nullable")]
     pub asset_id: Option<Id>,
-    /// The missing component's stable name (a Python module, an external binary,
-    /// or a model id); ``null`` when the failure names no single component.
-    // Accept error rows persisted before component existed (#98).
+    /// The missing dependency's stable name (a Python module, an external binary, or a model id).
     #[serde(default, deserialize_with = "crate::values::required_nullable")]
     pub component: Option<Label>,
+    /// Durable consent request. Approval applies only to this Job and catalog model.
+    #[serde(default, deserialize_with = "crate::values::required_nullable")]
+    pub model_download: Option<ModelDownloadConsent>,
+    /// Full ModelManager failure detail; raw transport diagnostics stay in the model log.
+    #[serde(default, deserialize_with = "crate::values::required_nullable")]
+    pub model_install_error: Option<ModelInstallError>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModelDownloadConsent {
+    pub catalog_id: Label,
+    pub generation: u32,
+    pub size_bytes: u64,
+    pub source_url: String,
+    #[serde(deserialize_with = "crate::values::required_nullable")]
+    pub license: Option<ModelLicenseSummary>,
+    pub decision: ModelDownloadDecision,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelDownloadDecision {
+    Pending,
+    Approved,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModelLicenseSummary {
+    pub name: String,
+    pub text_sha256: String,
+    pub restrictions: Vec<String>,
+    pub requires_acceptance: bool,
+    pub accepted: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModelInstallError {
+    pub code: String,
+    pub retryable: bool,
+    pub message_key: String,
+    pub action_ids: Vec<String>,
+    #[serde(default, deserialize_with = "crate::values::required_nullable")]
+    pub diagnostic_id: Option<String>,
+    #[serde(default, deserialize_with = "crate::values::required_nullable")]
+    pub dependency: Option<String>,
 }
 
 impl Validate for JobErrorDetails {

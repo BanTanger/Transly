@@ -237,6 +237,7 @@ fn dispatch_asr(
         supervisor,
         translation: None,
         observer: &mut observer,
+        progress: None,
     };
     match dispatcher.dispatch(call) {
         Ok(UnitOutput::Asr(output)) => Ok(output),

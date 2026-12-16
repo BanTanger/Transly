@@ -36,6 +36,7 @@ import type {
   TextRef,
   WarningPage,
 } from "../generated/types";
+import type { LicenseDeclaration } from "./models-client";
 
 /**
  * `list_text_blocks` page. `TextBlockPage` is part of the §2.9 command surface
@@ -165,6 +166,10 @@ export interface Commands {
     args: { job_id: Id };
     data: JobSummary;
   };
+  approve_job_model_download: {
+    args: { job_id: Id; declaration: LicenseDeclaration | null };
+    data: JobSummary;
+  };
   cancel_job: {
     args: { job_id: Id };
     data: JobSummary;
@@ -233,6 +238,7 @@ export const commandSpecs = {
     returns: "JobSummary",
   },
   resume_job: { arguments: ["job_id"], returns: "JobSummary" },
+  approve_job_model_download: { arguments: ["job_id", "declaration"], returns: "JobSummary" },
   cancel_job: { arguments: ["job_id"], returns: "JobSummary" },
   select_translation: {
     arguments: ["segment_id", "translation_id", "expected_source_revision"],

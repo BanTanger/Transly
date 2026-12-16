@@ -22,6 +22,7 @@ import { createSourceClient } from "../ipc/source-client";
 import { createDocumentEditClient } from "../ipc/document-edit-client";
 import { createSpeechClient } from "../ipc/speech-client";
 import { createUpdateClient } from "../ipc/update-client";
+import type { ScreenRegion } from "../ipc/source-client";
 import { Channel, invokeCommand } from "../ipc/tauri-invoke";
 import type { IpcChannel, IpcTransport } from "../ipc/subscription";
 import { createModelsClient } from "../ipc/models-client";
@@ -32,6 +33,7 @@ import quickResult from "../features/quick-result/mount";
 import speech from "../features/speech/mount";
 import { launcherOverlays } from "./launcher-overlays";
 import { MountRegistry } from "./mount-registry";
+import { waitForHost } from "./startup";
 
 /** Label of the real preferences window (T22). */
 export const PREFERENCES_LABEL = "preferences";
@@ -66,7 +68,7 @@ export function tauriTransport(): IpcTransport {
 
 export interface HostHandle {
   readonly registry: MountRegistry;
-  readonly status: "ready" | "unavailable" | "unknown";
+  readonly status: "ready" | "unavailable";
   readonly windowLabel: string;
   unmount(): void;
 }
@@ -86,6 +88,10 @@ export async function startHost(
 ): Promise<HostHandle> {
   const transport = tauriTransport();
   const windowLabel = currentWindowLabel();
+  const diagnostics = createDiagnosticsClient(transport);
+  if (!(await waitForHost(root, diagnostics))) {
+    return { registry, status: "unavailable", windowLabel, unmount: () => root.replaceChildren() };
+  }
   // Every click and the commands it runs share an activity id. The sink is a
   // fire-and-forget Tauri command: a failed write never changes the action.
   const activity = createActivityLog((event) => {
@@ -94,27 +100,19 @@ export async function startHost(
     });
   }, windowLabel);
   const ipc = createIpc(transport, activity);
-  const diagnostics = createDiagnosticsClient(transport);
   const settings = createSettingsClient(transport);
   const desktop = createDesktopClient(transport);
   const models = createModelsClient(transport);
   const providers = createProviderClient(transport);
-  const glossary = createGlossaryClient(transport);
   const quick = createQuickResultClient(transport);
+  const glossary = createGlossaryClient(transport);
   const history = createHistoryClient(transport);
   const portable = createPortableClient(transport);
+  const edits = createDocumentEditClient(transport);
   const speechClient = createSpeechClient(transport);
   const updateClient = createUpdateClient(transport);
   const sources = createSourceClient(transport);
-  const edits = createDocumentEditClient(transport);
   const saveExport = createExportSaveClient();
-  let status: HostHandle["status"] = "unknown";
-  try {
-    const reported = await invokeCommand<string>("ui_status");
-    status = reported === "ready" ? "ready" : "unavailable";
-  } catch {
-    status = "unavailable";
-  }
   // Launcher-only: the element the speech feature builds its surface inside.
   let speechSlot: HTMLElement | null = null;
   if (windowLabel === PREFERENCES_LABEL) {
@@ -161,7 +159,8 @@ export async function startHost(
       },
     });
   }
-  const openPreferences = async (): Promise<void> => {
+  const openPreferences = async (target?: "providers" | "models"): Promise<void> => {
+    if (target) window.localStorage.setItem("transly.preferences.target", target);
     await invokeCommand("open_preferences");
   };
   // The frozen v1 context plus the T23 overlay composition. Features never
@@ -178,22 +177,25 @@ export async function startHost(
     title: "Transly",
     quickResult: quick,
     overlays: launcherOverlays({ glossary, history, portable }),
+    diagnostics,
     desktop,
     models,
     speech: speechClient,
+    edits,
+    update: updateClient,
     sources,
     saveExport,
     speechRoot: speechSlot ?? undefined,
-    edits,
-    update: updateClient,
-    diagnostics,
+    onScreenRegionSelected: async (region: ScreenRegion) => {
+      await sources.startScreenCapture("screenshot", region);
+    },
     activity,
   };
   registry.mountAll(context);
   const disposeClicks = activity.bindClicks(document);
   return {
     registry,
-    status,
+    status: "ready",
     windowLabel,
     unmount: () => {
       disposeClicks();

@@ -1730,6 +1730,8 @@ impl Sample {
                 segment_id: Some(self.ids(2)),
                 asset_id: None,
                 component: None,
+                model_download: None,
+                model_install_error: None,
             },
         }
     }
@@ -2022,7 +2024,7 @@ impl Sample {
             payload: EngineProgressPayload {
                 stage: Stage::Ocr,
                 completed: 2,
-                total: 8,
+                total: Some(8),
             },
         }
     }

@@ -163,6 +163,8 @@ CREATE TABLE provider_profile (
 
 `protocol` 的 `google-web`（`https://clients5.google.com/translate_a/t`，GET）与 `microsoft-edge`（`https://edge.microsoft.com/translate/translatetext`，POST）是免密钥的机器翻译端点：`auth_style='none'`、`api_key_ref` 为 NULL，适配器不发送任何凭据。两者都是未公开的公共端点，随时可能变更或下线，因此不构成能力承诺；迁移 0005 种下这两个 profile，并在库还没有选定 provider 时把 `Google 翻译（免费）` 设为默认，已选定的保持不动。
 
+首次启动时，如果没有设置记录，也没有指定启动服务，应用按迁移 0005 的选择写入默认设置。云端翻译仍然关闭，启动时不探测网络。用户可在「设置 → 语言 → 云翻译服务」选择 Google 或 Microsoft，保存后开启云端，点击「测试连接」。测试只确认服务地址能否响应，不发送待译文本。切换服务后需重新发起翻译，失败的任务不会自动转发到其他服务。
+
 CREATE TABLE segment (
 	id TEXT PRIMARY KEY,
 	document_id TEXT NOT NULL REFERENCES document(id) ON DELETE CASCADE,
@@ -553,10 +555,13 @@ unit_key = SHA256(canonical_json({job_id,stage,stable_unit_locator,input_fingerp
 
 图片、漫画、PDF 不新增第七个功能入口。它们作为 capture 的文件输入或 web_link 的图片子任务执行。PDF 前置 ingest → render_pages，文本层提取直接 segment，扫描页 detect_text → ocr → segment；后接 screen_keywords → translate → repair_image → typeset → export → cleanup。文本层无需 repair_image 的页跳过该阶段。每个阶段是否执行由管线图决定，不用伪造进度为 100% 表示跳过。
 
+漫画文字检测将页面等比缩放、居中补边至 1024×1024。检测器读取 `seg` 掩码，先去除补边，再按有效区域的宽高将坐标归一化到原页。图片无法解码时返回 `IMG_UNSUPPORTED_FORMAT`。检测器推理失败或掩码无效时，`detect_text` 和 `ocr` 返回 `IMG_INFERENCE_FAILED`，对应 `LOCAL_INFERENCE_FAILED`，不可重试。
+
 `polish_translation` 是可选阶段，默认关闭，只在 `Job.options.polish=true` 时对已定稿 cue 执行。它只改一条 cue 的译文，条数、行数、时间码与来源标记不变；单条失败保留原译，可单条重试或还原。润色不参与 `merge_cues`，也不新建、合并或拆分 cue；跨 cue 重写是另一个用户确认的动作，不属于本阶段。
 
 ```text
 queued -> running                                  # 调度取得执行权
+queued -> interrupted                              # 重启时临时输入已丢失，或本地队列已满
 running -> waiting_resource -> queued              # 等待模型或 GPU 单租约
 running -> waiting_input -> queued                 # 权限、原始 URL 或 cookie 上下文需用户重新提供
 running -> interrupted -> queued                   # sidecar/应用退出，显式 resume
@@ -571,13 +576,14 @@ succeeded|cancelled -> 无后继                       # 重新处理创建新 J
 
 恢复规则如下。
 
-1. Rust 启动后把上次 queued 以外的非终态执行 Job 转成 interrupted。cancelling 或已有 terminal_outcome 的 Job 只补 cleanup，不恢复推理。waiting_input 不自动获取新权限。
+1. Rust 在启动工作线程前把上次 `running` 的任务标为 `interrupted`，保留检查点，不设置取消标记。`cancelling` 的任务完成取消并清理临时资产。`queued` 的任务按原顺序重新入队，但 `web_link` 和 `video_link` 的原始输入只在内存中，重启后改为 `interrupted`，不尝试用缺少参数的 URL 重跑。任务卡和右栏都提示重新导入，重新导入会创建新任务。`waiting_input` 不自动获取新权限。
 2. 显式 resume 校验管线版本、输入 hash、Document revision、Profile 快照和 checkpoint 输出资产 hash。任何必要输入已改，返回 `CHECKPOINT_INCOMPATIBLE`，调用者创建新 Job，不复用旧译文。
 3. 原始输入没变、单个可重建输出缺失时，只撤销该单元及依赖单元 checkpoint，回到最早受影响阶段。失去视频临时音频或 cookie 时进入 waiting_input，重新选择输入后再运行，不保留 cookie 以实现恢复。
 4. 新建 Job 的 attempt 和 generation 从 1 开始，首次取得执行权不再递增；恢复、重试、OOM 配置转换时两者加 1。仅等待同一资源后重新入队不增代。每个结果都带 job_id、generation、unit_key，Rust 在提交事务中再检查 state=running、cancel_requested=0 和 generation 相等。旧 sidecar 的结果丢弃。
 5. ASR 按已提交音频边界续跑，并带 overlap_ms 重读。以源音频绝对毫秒和稳定 chunk locator 去重，重叠区只替换未提交尾部，不重复插句。
 6. 一个单元的 Translation、cue、Asset 元数据和 checkpoint 在同一个 SQLite 事务中提交。未提交的流式结果永不写入成功版本。输出先写同目录 `.part`、flush/fsync、rename，再提交记录；崩溃产生的未引用文件可识别并在重启清理。
 7. `cancel_job` 重复调用返回同一 Job。取消先阻止新单元，再取消 HTTP/sidecar 请求。已提交内容保留，未提交结果丢弃；无法中断的模型请求可等其返回但不得提交。取消不等于删除 Document。
+   同一代任务的取消请求一旦落库，工作线程不能用旧快照覆盖它，即使两次写入的 `event_seq` 相同。只有库中仍为 `cancelling` 且 `cancel_requested=1` 时，工作线程才按库中记录递增 `event_seq`，以 `cancelled` 收尾，不写入错误。旧代结果不能改写新一代或已结束的任务。没有取消请求时，源文版本冲突仍报 `REVISION_CONFLICT`。
 8. 导出只引用其快照中的 Translation ID。正式导出文件未原子提交前不能显示 succeeded。应用外目标目录由 Rust 文件授权句柄控制，绝不把任意路径交给 Python 或 WebView。
 
 GPU 租约由 #16 的 Rust supervisor 管理。Job 只进入 waiting_resource，不持久化 lease ID 或占用标志。阶段切换先释放旧租约，再申请新模型，不允许 ASR、OCR、翻译各自认为自己占有 GPU。
@@ -615,6 +621,7 @@ create_text_job(client_request_id:Id,text:string,source_lang:Lang,options:Job.op
 list_jobs(document_id:Id|null,cursor:string|null,limit:int=50) -> Result<JobListPage>
 export_document(document_id:Id,output_format:OutputFormat|null) -> Result<JobSummary>
 resume_job(job_id:Id) -> Result<JobSummary>
+approve_job_model_download(job_id:Id,declaration:LicenseDeclaration|null) -> Result<JobSummary>
 cancel_job(job_id:Id) -> Result<JobSummary>
 select_translation(segment_id:Id,translation_id:Id,expected_source_revision:int) -> Result<TranslationSummary>
 retain_recording(asset_id:Id) -> Result<AssetSummary>
@@ -624,6 +631,8 @@ Result<T> = {schema_version:1,ok:true,data:T}
 ```
 
 create_job 的 input_ref 使用带 type 的联合。持久输入为 `{type:"asset",asset_id}` 或 `{type:"document",document_id}`；临时输入为 `{type:"web",url}`、`{type:"video",url,browser,profile_ref}`、`{type:"capture",capture_token}`、`{type:"speech",capture_token}`。后四类只在 Rust/Python 内存存活，browser 为白名单，profile_ref 是 Rust 已授权的选择句柄，不是任意路径。响应及事件从不回显 url、profile_ref 或 capture_token。
+
+`approve_job_model_download` 只处理当前代次因等待下载确认而中断的 Job。若许可要求接受且用户尚未接受，`declaration` 必须是用户选择的 `region_applicable`、`region_restricted` 或 `private_use`，否则传 `null`。Rust 校验许可后将同一代 Job 重新入队。`resume_job` 不能代替下载确认。
 
 `retain_recording` 只把当前 Job 的 `job_temp` 音频 Asset 转为 persistent；它不创建 Document、Segment 或 Translation。未调用的录音在任务结束、取消或退出后由 cleanup 删除，不进入历史、日志或导出。字幕条的 `bar_session.start / tick / stop` 是内存会话，不是 Tauri 持久命令：它没有 job_id、不写库、不产生 Document，时钟与 cue 选择只在 core 纯函数中运行。导入的 SRT 由 Rust 在内存解析，不复制文件、不记路径；要翻译它必须先走 F1 生成结果再挂载。
 

@@ -17,7 +17,8 @@
  */
 
 import { createServer } from "node:http";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { dirname, resolve } from "node:path";
 
 const args = { port: 18471, log: null, translate: null };
@@ -69,7 +70,19 @@ const server = createServer((request, response) => {
   }
   const chunks = [];
   request.on("data", (chunk) => chunks.push(chunk));
-  request.on("end", () => {
+  request.on("end", async () => {
+    const hold = process.env.TRANSLY_TEST_HOLD_REPLY;
+    if (hold && existsSync(hold)) {
+      const deadline = Date.now() + 10_000;
+      while (existsSync(hold) && !response.destroyed) {
+        if (Date.now() >= deadline) {
+          response.destroy();
+          return;
+        }
+        await delay(10);
+      }
+      if (response.destroyed) return;
+    }
     let body = {};
     try {
       body = JSON.parse(Buffer.concat(chunks).toString("utf8"));

@@ -15,6 +15,7 @@ use crate::llm::error::{LlmError, LocalFailure};
 
 pub(crate) const DESCRIPTOR_SCHEMA: u32 = 1;
 pub(crate) const MAX_DESCRIPTOR_BYTES: usize = 64 * 1024;
+pub(super) const MAX_SOCKET_PATH_BYTES: usize = 100;
 
 /// Where the local server is reachable. The WebView never sees either shape.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -272,7 +273,7 @@ fn validate_socket(path: &Path) -> Result<PathBuf, LlmError> {
     if !path.is_absolute() {
         return Err(LlmError::Guard("socket path"));
     }
-    if path.as_os_str().len() > 100 {
+    if path.as_os_str().len() > MAX_SOCKET_PATH_BYTES {
         return Err(LlmError::Guard("socket path too long"));
     }
     let parent = path

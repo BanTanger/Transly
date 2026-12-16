@@ -16,8 +16,8 @@ import type { SettingsClient } from "../ipc/settings-client";
 import type { DesktopClient } from "../ipc/desktop-client";
 import type { ModelsClient } from "../ipc/models-client";
 import type { SpeechClient } from "../ipc/speech-client";
+import type { ScreenRegion, SourceClient } from "../ipc/source-client";
 import type { DocumentEditClient } from "../ipc/document-edit-client";
-import type { SourceClient } from "../ipc/source-client";
 import type { SaveExport } from "../ipc/export-client";
 import type { UpdateClient } from "../ipc/update-client";
 
@@ -28,7 +28,7 @@ export interface MountContext {
   /** T24 BYOK surface; present in every window, no secret ever returns. */
   readonly providers: ProviderClient;
   /** Opens the preferences window from the launcher surface. */
-  readonly openPreferences: () => Promise<void>;
+  readonly openPreferences: (target?: "providers" | "models") => Promise<void>;
   readonly windowLabel: string;
   /** Accessible title slot for the feature's own surface. */
   readonly title: string;
@@ -52,9 +52,10 @@ export interface MountContext {
    *  stores the feed token. Never downloads or installs. */
   readonly update?: UpdateClient;
   /** T21: the element the speech feature mounts into. The launcher re-homes the
-   *  slot inside its 语音 section; the host mounts the feature into it once the
-   *  launcher has placed it. */
+   *  slot inside its 语音 section; the host mounts the feature after placement. */
   readonly speechRoot?: HTMLElement;
+  /** Receives the selected screen region for the screenshot capture flow. */
+  readonly onScreenRegionSelected?: (region: ScreenRegion) => Promise<void>;
 }
 
 export type Unmount = () => void;

@@ -177,6 +177,12 @@ fn glyph() -> tauri::image::Image<'static> {
 /// Run a menu action. Each branch is a resident operation; none starts or
 /// cancels a Job.
 fn handle<R: Runtime>(app: &AppHandle<R>, action: TrayAction) {
+    if action != TrayAction::Quit
+        && app.state::<UiHost>().status() != crate::ui_dispatch::HostStatus::Ready
+    {
+        let _ = desktop_windows::show_launcher(app);
+        return;
+    }
     match action {
         TrayAction::ShowLauncher => {
             let _ = desktop_windows::show_launcher(app);

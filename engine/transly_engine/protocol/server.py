@@ -54,6 +54,8 @@ _ENGINE_STATES = frozenset({"ready", "busy", "stopping"})
 _EOF_EXIT_DEADLINE_MS = 3000
 _MAX_SHUTDOWN_MS = 60_000
 _COMPLETED_LIMIT = 128
+_PROGRESS_INTERVAL_SECONDS = 0.1
+"""Minimum gap between two progress events for one running unit."""
 _RELEASE_WAIT_SECONDS = 1.5
 """How long a release may wait for active dispatch to drain.
 
@@ -126,6 +128,7 @@ class EngineServer:
         self._lock = threading.Lock()
         self._jobs: dict[tuple[str, int], JobHandle] = {}
         self._request_index: dict[str, tuple[str, int]] = {}
+        self._progress_seq: dict[tuple[str, int], int] = {}
         self._completed: OrderedDict[str, tuple[str, Mapping[str, Any]]] = OrderedDict()
         self._lifecycle_queue: queue.Queue[Callable[[], None] | None] = queue.Queue()
         self._lifecycle_thread: threading.Thread | None = None
@@ -151,8 +154,64 @@ class EngineServer:
             validate("EngineResponse", frame)
         elif kind == "error":
             validate("EngineErrorFrame", frame)
+        elif kind == "event":
+            validate("EngineEvent", frame)
         else:
             raise ValueError("unsupported outbound frame kind")
+
+    def _progress_sink(
+        self, job_id: str, generation: int, stage: str
+    ) -> tuple[Callable[[int, int | None], None], Callable[[], None]]:
+        """One throttled ``job.progress`` writer for one running unit.
+
+        The host merges progress to at most one event per 100ms (design
+        15-data-model §2.9); flush the latest count before the unit response.
+        A frame that cannot be written only loses a progress tick, so it never
+        fails the Job.
+        """
+
+        last_at = float("-inf")
+        pending: tuple[int, int | None] | None = None
+
+        def sink(completed: int, total: int | None) -> None:
+            nonlocal pending
+            if total is not None and completed > total:
+                total = None
+            pending = (completed, total)
+            if completed == total or time.monotonic() - last_at >= _PROGRESS_INTERVAL_SECONDS:
+                flush()
+
+        def flush() -> None:
+            nonlocal pending, last_at
+            if pending is None:
+                return
+            completed, total = pending
+            pending = None
+            last_at = time.monotonic()
+            with self._lock:
+                key = (job_id, generation)
+                sequence = self._progress_seq.get(key, 0) + 1
+                self._progress_seq[key] = sequence
+            frame = {
+                "v": 1,
+                "kind": "event",
+                "engine_generation": self._generation,
+                "job_id": job_id,
+                "generation": generation,
+                "source_seq": sequence,
+                "type": "job.progress",
+                "payload": {
+                    "stage": stage,
+                    "completed": max(0, completed),
+                    "total": total,
+                },
+            }
+            try:
+                self._writer.write(frame)
+            except (BrokenPipeError, OSError, ValueError):
+                return
+
+        return sink, flush
 
     def _write_state(self, request_id: str | None, state: str) -> None:
         if state not in _ENGINE_STATES:
@@ -555,6 +614,7 @@ class EngineServer:
                 engine_generation=self._generation,
                 fatal=True,
             ) from None
+        report, flush = self._progress_sink(params["job_id"], params["generation"], unit["stage"])
         context = DispatchContext(
             request_id=request_id,
             job_id=params["job_id"],
@@ -568,11 +628,13 @@ class EngineServer:
             input_refs=tuple(params["input_refs"]),
             options=params["options"],
             cancel=CancelToken(),
+            report_progress=report,
         )
         handle = JobHandle(
             context=context,
             unit_request=unit_request,
             fingerprint=fingerprint,
+            flush_progress=flush,
         )
         assert key is not None
         with self._lock:

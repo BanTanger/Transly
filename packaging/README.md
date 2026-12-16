@@ -14,10 +14,10 @@ python3 scripts/audit-package.py \
 
 # T29 release: nested signing + zip round-trip, then the full audit and freeze.
 python3 scripts/package-desktop.py --target aarch64-apple-darwin --profile release
-python3 scripts/audit-package.py \
+.venv-build/bin/python scripts/audit-package.py \
   --package target/release/bundle/macos/Transly.app \
-  --artifact artifacts/Transly.zip \
-  --artifact-manifest artifacts/package-manifest.json \
+  --artifact artifacts/Transly-A.zip \
+  --artifact-manifest artifacts/package-manifest-A.json \
   --checks all --variant A \
   --freeze verification/packaging/frozen-packages.json \
   --evidence .audit/t29/aarch64-apple-darwin-A
@@ -39,9 +39,26 @@ uncommitted tree is not evidence even when its `build_id` carries `-dirty`.
 ## Release profile and the `all` gate
 
 `--profile release` builds the same onedir sidecar and Tauri app as smoke, then
-adds the signed zip round-trip (`artifacts/Transly.zip`) and the external
-`artifacts/package-manifest.json` that the "About → check local package" surface
+adds the signed zip (`artifacts/Transly-A.zip`) and the external
+`artifacts/package-manifest-A.json` that the "About → check local package" surface
 reads. It performs no certificate signing, notarization, upload or publish.
+
+Each native job runs `scripts/audit-package.py` on the checked-out tag with
+`--expect-commit` set to `git rev-parse HEAD`. Both jobs require `resources`,
+`handshake`, `exit`, `clean-install`, `pdf`, and `compatibility`. Windows audits
+`build/desktop-resources` and checks the versioned NSIS installer's digest. It
+does not run the installer. macOS audits the signed `Transly.app` and uses
+`zip-roundtrip` to verify the archived app.
+
+After its audit passes, each job transfers its files through an Actions artifact.
+Only `publish` creates the GitHub release draft or uploads release assets. It
+requires both jobs to succeed and verifies both checksum files after download.
+If either audit fails, the workflow uploads nothing to GitHub Releases.
+
+For `pdf` or `all`, run the auditor with `.venv-build/bin/python` on macOS or
+`.venv-build\Scripts\python.exe` on Windows. The auditor uses the hash-pinned
+`pypdf` reader to reopen each export and check the translated text on its only
+page. The frozen engine still runs with an empty `PATH` and no build environment.
 
 `--checks all` runs every per-package check. `nsis-peruser` is config-only (it
 reads `tauri.windows.conf.json`, not a built installer), so it runs on every
@@ -60,6 +77,7 @@ is not part of `all`.
 | `notices-sbom` | no undeclared GPL / nonfree FFmpeg / weights / updater; writes an SBOM with each component bound to its exact license file path + digest |
 | `compatibility` | the external manifest agrees with the build manifest, its `manifest_digest` and the artifact hash |
 | `clean-install` | a clean copy launches without the dev tree and exits with no residue (macOS) / a clean onedir handshakes with no Python (Windows) |
+| `pdf` | The frozen engine renders and exports the text-layer and scanned PDFs in `engine/tests/pdf/fixtures` without warnings. Only OCR and translation use `--test-fixtures`. The auditor reopens both exports. |
 | `overwrite-survival` | seed-then-overwrite: A install + Settings/glossary/history/Assets markers survive a B overwrite, roots stay separate (`--overwrite-with`) |
 
 `--freeze` requires the full `all` gate and a real `--artifact`/`artifact_sha256`
@@ -85,11 +103,15 @@ the validator (exit non-zero).
 | Input | Rule |
 |---|---|
 | `engine/entry.py` | frozen with `--onedir --console --contents-directory _internal` |
-| `engine/requirements-build.lock` | CPython 3.12, every artifact hash-pinned |
+| `engine/requirements-build.lock` | CPython 3.12, every artifact hash-pinned. Include the full `pdf` extra and its dependencies because the build uses `pip --no-deps`. |
 | `frontend/dist` | built by the Tauri `beforeBuildCommand`; never cleared by staging |
 | `build/desktop-resources/` | the only staging output, recreated per build |
 | `staging/llama/<backend>/` | preferred validated llama runtime (git-ignored staging input) |
 | host `llama-server` | accepted on macOS (smoke and release), with copied dylibs and notices; the manifest discloses `minimum_os_measured` so a Homebrew build never claims the macOS 13 floor |
+
+Run `engine/.venv/bin/python scripts/check-dependencies.py` with the engine test
+environment. It checks the build lock's SHA-256 pins and version ranges against
+the base dependencies, the full `pdf` extra, and the packaged OCR and ASR runtimes.
 
 Generated paths are not committed: `build/`, `.venv-build/`,
 `transly-engine.spec`, `packaging/build-manifest.json` and `staging/llama/` are

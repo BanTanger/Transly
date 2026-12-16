@@ -22,28 +22,44 @@
 
 import type { FeatureMount, MountContext, Unmount } from "../../app/mount-contract";
 import { applyTheme, watchTheme } from "../../app/theme";
-import { linkTargetOf, normalizeVideoLink } from "../../app/link-target";
+import { linkTargetOf, normalizeVideoLink, type UrlTarget } from "../../app/link-target";
 import type { OverlaySpec } from "../../app/launcher-overlays";
 import type { JobProjection } from "../../app/store/job-projection";
 import { applyJobEvent, projectJobSnapshot } from "../../app/store/job-projection";
 import type { JobClock } from "../../components/job-progress";
-import { elapsedLabel, engineLabel, formatProgress, stepLabel } from "../../components/job-progress";
+import {
+  elapsedLabel,
+  engineLabel,
+  estimatedRemainingSeconds,
+  formatProgress,
+  pipelineStages,
+  progressPercent,
+  progressSummary,
+  type PipelineStepEntry,
+  type ProgressSample,
+  type StepStatus,
+} from "../../components/job-progress";
 import { DocumentStore } from "../../app/store/document-store";
 import { newId } from "../../ipc/ids";
 import { IpcCallError, unwrap } from "../../ipc/envelope";
+import type { LicenseDeclaration } from "../../ipc/models-client";
 import type { SourceClient, SourceFailure } from "../../ipc/source-client";
 import type { DiagnosticsClient, LogEntry, LogPage } from "../../ipc/diagnostics-client";
+import { jobLogReport } from "./job-log-report";
 import type { ActivityLog } from "../../app/activity";
 import type { UpdateReport } from "../../ipc/update-client";
 import { progressText, watchUpdateProgress } from "../../ipc/update-client";
 import type { Subscription } from "../../ipc/subscription";
 import type {
+  BBox,
   DocumentKind,
   DocumentSummary,
   JobEvent,
   JobError,
   JobState,
   JobSummary,
+  ModelDownloadConsent,
+  ModelInstallError,
   Pipeline,
   ProviderProfile,
   Settings,
@@ -339,10 +355,48 @@ function icon(name: IconName, size = 16): SVGSVGElement {
 
 /** Provider failures the launcher fixes with a settings visit, not a stage retry. */
 const PROVIDER_CONFIG_KEYS: ReadonlySet<string> = new Set([
+  "provider.cloud_disabled",
+  "error.provider_unselected",
   "error.provider_disabled",
   "error.provider_missing_secret",
   "error.cloud_credential_rejected",
 ]);
+
+const REIMPORT_HINT = `${messageText("job.source_reacquire_required", "SOURCE_UNAVAILABLE")}。重新导入会创建新任务。`;
+
+const RECOVERY_CONTROLS = {
+  resume: { label: "继续任务", icon: "play" },
+  reimport: { label: "重新导入", icon: "link" },
+  open_settings: { label: "设置云端服务", icon: "sliders" },
+  details: { label: "查看安装方法", icon: "drop" },
+} as const;
+
+type RecoveryAction = keyof typeof RECOVERY_CONTROLS;
+
+type RecoveryJob = Pick<JobSummary, "pipeline" | "error" | "state" | "generation">;
+
+function modelAction(job: RecoveryJob): ModelDownloadConsent | ModelInstallError | null {
+  const details = job.error?.details;
+  if (details?.model_install_error != null) return details.model_install_error;
+  const consent = details?.model_download;
+  return job.state === "interrupted" && consent?.decision === "pending" && consent.generation === job.generation
+    ? consent : null;
+}
+
+function recoveryActions(job: RecoveryJob): RecoveryAction[] {
+  if (modelAction(job) !== null) return ["details"];
+  const { pipeline, error } = job;
+  const actions: RecoveryAction[] = [];
+  if (pipeline === "video_link" || pipeline === "web_link") actions.push("reimport");
+  if (error !== null && PROVIDER_CONFIG_KEYS.has(error.message_key)) actions.push("open_settings");
+  else if (error?.code === "DEPENDENCY_MISSING") actions.push("details");
+  if (actions.length === 0) actions.push("resume");
+  return actions;
+}
+
+function isProviderSetupError(error: unknown): boolean {
+  return error instanceof IpcCallError && PROVIDER_CONFIG_KEYS.has(error.messageKey);
+}
 
 function errorLabel(error: JobError): string {
   return messageText(error.message_key, error.code);
@@ -471,6 +525,34 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   inputView.append(composerPlus, textarea, runButton);
   const inputError = element("p", "launcher-error");
   inputError.hidden = true;
+  const linkLabels = { image: "图片（OCR）", web: "网页", video: "视频或音频" };
+  const previewRow = element("div", "launcher-row");
+  previewRow.hidden = true;
+  previewRow.dataset["testid"] = "link-preview";
+  const previewLabel = element("span", "launcher-note");
+  previewLabel.setAttribute("role", "status");
+  const previewSelect = element("select", "models-select");
+  previewSelect.setAttribute("aria-label", "选择链接处理方式");
+  previewSelect.dataset["testid"] = "link-target";
+  for (const [value, label] of Object.entries(linkLabels)) {
+    const option = element("option", undefined, label);
+    option.value = value;
+    previewSelect.append(option);
+  }
+  const confirmLink = element("button", "launcher-primary", "开始翻译");
+  confirmLink.type = "button";
+  confirmLink.dataset["testid"] = "link-confirm";
+  previewRow.append(previewLabel, previewSelect, confirmLink);
+  type LinkInput = HTMLTextAreaElement | HTMLInputElement;
+  let preview: { input: LinkInput; url: string; requestId: string } | null = null;
+  let previewRevision = 0;
+
+  function clearLinkPreview(): void {
+    previewRevision++;
+    preview = null;
+    previewRow.hidden = true;
+    linkActions.hidden = false;
+  }
 
   // The native drag target: one full-window sheet that fades in on drag enter.
   // It is inert to pointer events so the OS keeps the drag session.
@@ -631,7 +713,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   linkPanel.hidden = true;
   const linkUrl = element("input", "launcher-input-field launcher-url");
   linkUrl.type = "url";
-  linkUrl.placeholder = "粘贴网页链接";
+  linkUrl.placeholder = "粘贴网页、图片或音视频链接";
   linkUrl.setAttribute("data-testid", "link-url");
   linkUrl.setAttribute("aria-label", "网页链接");
   const linkError = element("p", "launcher-error");
@@ -644,7 +726,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   linkActions.append(linkRun);
   linkPanel.append(
     element("h2", "launcher-section-title", "链接"),
-    element("p", "launcher-note", "粘贴一个网页链接，正文会抽出来翻译。"),
+    element("p", "launcher-note", "识别链接内容后自动翻译。无法读取时，可手动选择处理方式。"),
     linkUrl,
     linkError,
     linkActions,
@@ -759,6 +841,11 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const jobProgress = element("span", "launcher-job-count");
   jobProgress.setAttribute("data-testid", "job-progress");
   jobHead.append(jobStateLabel, jobStep, jobStage, jobProgress);
+  // One line per step of the legal path the Job walks: the user asked to see
+  // which step is running and how far through it is, not just a stage name.
+  const jobSteps = element("ol", "launcher-job-steps");
+  jobSteps.setAttribute("data-testid", "job-steps");
+  jobSteps.hidden = true;
   // The one line that moves without an event: a local interval repaints this
   // text node alone. `role="timer"` is a live region with `aria-live="off"`, so
   // a per-second tick never interrupts a screen reader.
@@ -819,7 +906,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   const cancelButton = element("button", "launcher-ghost", "暂停");
   cancelButton.type = "button";
   cancelButton.setAttribute("data-testid", "job-cancel");
-  jobCard.append(jobHead, jobElapsed, jobEngine, jobBar, jobLogsToggle, jobError, jobErrorDetail, jobLogs, cancelButton);
+  jobCard.append(jobHead, jobSteps, jobElapsed, jobEngine, jobBar, jobLogsToggle, jobError, jobErrorDetail, jobLogs, cancelButton);
 
   const documentRoot = element("div", "launcher-document");
   documentRoot.hidden = true;
@@ -1026,7 +1113,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   hintBar.append(hint);
 
   const homeInner = element("div", "launcher-main-inner");
-  homeInner.append(hero, inputView, inputError, modes, homeTasks);
+  homeInner.append(hero, inputView, previewRow, inputError, modes, homeTasks);
   homeView.append(homeInner);
 
   // --- glossary and history overlays (T23) ---
@@ -1123,20 +1210,32 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   let view: View = "home";
   let workspaceMode: ModeId = "subtitle";
   let workspaceJobId: string | null = null;
+  let railError: string | null = null;
+  let railSuccess: string | null = null;
   let rightRailCollapsed = false;
   let leftRailCollapsed = false;
   let jobErrorOpen = false;
+  let modelApproval: { declaration: LicenseDeclaration | null; submitting: boolean } | null = null;
   let jobLogsOpen = false;
   let jobLogsLoading = false;
   let jobLogsPage: LogPage | null = null;
   let jobLogsError: string | null = null;
-  /** The stage whose start/finish lines the open pane already shows. */
-  let jobLogsStage: string | null = null;
+  // A newer request invalidates the pending reply without releasing its read slot.
+  let jobLogsRevision = 0;
+  let jobLogsKey: string | null = null;
   /** Provider rows for naming the engine; `null` until the one list call lands. */
   let providerProfiles: readonly ProviderProfile[] | null = null;
   let center: Center = "empty";
   let activeJob: { id: string; cancelRequested: boolean } | null = null;
   let jobProjection: JobProjection | null = null;
+  /** Stages observed for this Job, in order; picks the legal path the Job ran. */
+  let seenStages: string[] = [];
+  const skippedStages = new Set<string>();
+  let pageCount: number | null = null;
+  /** Byte samples for the download ETA; one stage's worth, trimmed to 10 s. */
+  let progressSamples: ProgressSample[] = [];
+  /** The stage/unit the samples belong to, so a switch resets them. */
+  let progressSampleKey = "";
   let jobStore: DocumentStore | null = null;
   let storeUnsubscribe: (() => void) | null = null;
   let jobSubscription: Subscription | null = null;
@@ -1261,8 +1360,114 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     return state;
   }
 
-  function isTerminal(state: JobState): boolean {
-    return state === "succeeded" || state === "failed" || state === "cancelled";
+  function isStopped(state: JobState): boolean {
+    return state === "succeeded" || state === "failed" || state === "cancelled" || state === "interrupted";
+  }
+
+
+  const STEP_STATUS_LABELS: Readonly<Record<StepStatus, string>> = {
+    done: "完成",
+    active: "进行中",
+    pending: "待执行",
+    skipped: "跳过",
+    failed: "失败",
+  };
+
+  /**
+   * Feed one byte-progress sample. A stage or unit change starts a new window so
+   * the ETA never mixes a subtitle download with the audio download after it.
+   */
+  function sampleByteProgress(projection: JobProjection, now: number): void {
+    const key = `${projection.generation}|${projection.stage}|${projection.progress.unit}`;
+    if (key !== progressSampleKey) {
+      progressSampleKey = key;
+      progressSamples = [];
+    }
+    if (projection.progress.unit !== "byte") return;
+    const completed = projection.progress.completed;
+    const last = progressSamples.at(-1);
+    if (last?.completed === completed) return;
+    if (last && (completed < last.completed || now - last.at >= 10_000)) progressSamples = [];
+    progressSamples.push({ at: now, completed });
+    while (progressSamples.length > 1 && now - (progressSamples[0]?.at ?? now) > 10_000) {
+      progressSamples.shift();
+    }
+  }
+
+  /** `已用 02:14 · 已 12 秒无新字节` while a download's byte count is frozen. */
+  function elapsedText(projection: JobProjection): string {
+    const clock = clockOf(projection);
+    const now = Date.now();
+    const { unit, completed, total } = projection.progress;
+    const last = progressSamples.at(-1);
+    const base = elapsedLabel(clock, now, unit !== "byte");
+    if (clock.terminal || unit !== "byte" || !last || completed === total) return base;
+    const idle = Math.floor((now - last.at) / 1000);
+    return idle >= 10 ? `${base} · 已 ${idle} 秒无新字节` : base;
+  }
+
+  function jobProgressText(projection: JobProjection, now: number): string {
+    const { stage, progress } = projection;
+    const { completed, total, unit } = progress;
+    if (skippedStages.has(stage)) return "跳过";
+    if (stage === "export" && unit === "step" && total !== null) return `已完成 ${completed}/${total} 个文件`;
+    if (unit === "byte" && !clockOf(projection).terminal) {
+      return progressSummary(progress, estimatedRemainingSeconds(progressSamples, total, now));
+    }
+    if (unit === "page" && total !== null && total > 0) {
+      return `第 ${Math.min(completed + 1, total)}/${total} 页 · ${progressPercent(progress)}%`;
+    }
+    if (stage === "translate" && unit === "segment" && total !== null && pageCount !== null) {
+      return `共 ${pageCount} 页 · 还剩 ${Math.max(0, total - completed)} 段待翻译 · ${progressSummary(progress)}`;
+    }
+    return progressSummary(progress);
+  }
+
+  /**
+   * One row per step of the legal path: completed steps, the running step with
+   * its live percentage, and the steps still ahead. A failed or cancelled Job
+   * keeps the list so the user can see where it stopped.
+   */
+  function renderStepList(projection: JobProjection, terminal: boolean, state: JobState): void {
+    const entries: readonly PipelineStepEntry[] | null = pipelineStages(
+      projection.pipeline,
+      projection.error?.stage ?? projection.stage,
+      seenStages,
+    );
+    const active = entries?.find((entry) => entry.status === "active");
+    jobStep.textContent = !terminal && active && entries ? `第 ${active.index}/${entries.length} 步` : "";
+    if (entries === null) {
+      jobSteps.hidden = true;
+      jobSteps.replaceChildren();
+      return;
+    }
+    const percent = progressPercent(projection.progress);
+    jobSteps.hidden = false;
+    const previous = jobSteps.querySelector<HTMLElement>("[aria-current=step]")?.dataset["stage"];
+    jobSteps.replaceChildren(
+      ...entries.map((entry) => {
+        let status: StepStatus = skippedStages.has(entry.stage) ? "skipped" : entry.status;
+        if (terminal) {
+          if (entry.status === "active") {
+            status = state === "succeeded" ? "done" : state === "interrupted" ? "pending" : "failed";
+          }
+        }
+        const item = element("li", `launcher-job-step-entry is-${status}`);
+        item.setAttribute("data-stage", entry.stage);
+        item.setAttribute("data-status", status);
+        if (status === "active") item.setAttribute("aria-current", "step");
+        const name = entry.stage === "probe_media" && projection.progress.unit === "byte" && status === "active"
+          ? "下载视频" : STAGE_LABELS[entry.stage] ?? entry.stage;
+        const label = STEP_STATUS_LABELS[status];
+        const share = status === "active" && percent !== null ? ` ${percent}%` : "";
+        item.textContent = `第 ${entry.index}/${entries.length} 步 ${name} · ${label}${share}`;
+        return item;
+      }),
+    );
+    if (previous !== active?.stage) {
+      const row = jobSteps.querySelector<HTMLElement>("[aria-current=step], .is-failed");
+      if (row) jobSteps.scrollTop = row.offsetTop - jobSteps.offsetTop - jobSteps.clientHeight / 2;
+    }
   }
 
   /** A terminal Job freezes its elapsed line; a live one keeps counting. */
@@ -1270,7 +1475,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     return {
       createdAt: projection.createdAt,
       updatedAt: projection.updatedAt,
-      terminal: isTerminal(effectiveState(projection.state)),
+      terminal: isStopped(effectiveState(projection.state)),
     };
   }
 
@@ -1452,29 +1657,37 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     actionSection.hidden = job === null;
     if (job === null) return;
     const state = jobState(job);
-    const canResume = state === "cancelled" || state === "interrupted" || state === "failed";
-    const canPause =
-      state === "queued" ||
-      state === "running" ||
-      state === "waiting_resource" ||
-      state === "waiting_input" ||
-      state === "cancelling";
-    const busy = state === "queued" || state === "running" || state.startsWith("waiting") || state === "cancelling";
-    runAction.hidden = !canPause && !canResume;
-    if (canResume) {
-      runAction.replaceChildren(icon("play", 15));
-      runAction.dataset["action"] = "resume";
-      runAction.dataset["testid"] = "workspace-resume";
-      runAction.title = "继续任务";
-      runAction.setAttribute("aria-label", "继续任务");
+    const current = jobProjection?.id === job.id ? jobProjection : job;
+    const actions = state === "cancelled" || state === "interrupted" || state === "failed"
+      ? recoveryActions(current) : [];
+    const recovery = actions.includes("open_settings")
+      ? "open_settings"
+      : actions.includes("details")
+        ? "details"
+        : actions.includes("reimport")
+          ? "reimport"
+          : actions[0];
+    const busy = !isStopped(state);
+    runAction.hidden = !busy && recovery === undefined;
+    if (recovery !== undefined) {
+      const { label, icon: glyph } = RECOVERY_CONTROLS[recovery];
+      const actionLabel = recovery === "details" && modelAction(current) !== null ? "查看模型操作" : label;
+      runAction.replaceChildren(icon(glyph, 15));
+      runAction.dataset["action"] = recovery;
+      runAction.dataset["testid"] = `workspace-${recovery.replace("_", "-")}`;
+      runAction.title = actionLabel;
+      runAction.setAttribute("aria-label", actionLabel);
       runAction.disabled = false;
-    } else if (canPause) {
+    } else if (busy) {
       runAction.replaceChildren(icon("pause", 15));
       runAction.dataset["action"] = "pause";
       runAction.dataset["testid"] = "workspace-pause";
       runAction.title = state === "cancelling" ? "正在暂停" : "暂停任务";
       runAction.setAttribute("aria-label", runAction.title);
       runAction.disabled = state === "cancelling";
+    } else {
+      delete runAction.dataset["action"];
+      delete runAction.dataset["testid"];
     }
     retranslateAction.disabled = job.document_id === null || busy || edits === undefined;
     deleteAction.disabled = edits === undefined;
@@ -1501,7 +1714,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         ? "未选择任务"
         : `${shortLang(summary.source_lang)} → ${shortLang(summary.target_lang)}`;
     langStatus.textContent =
-      currentSettings === null ? "" : `新任务：${langLabel(source)} → ${langLabel(target)}`;
+      railError ?? railSuccess ?? (currentSettings === null ? "" : `新任务：${langLabel(source)} → ${langLabel(target)}`);
     renderJobActions(selectedJob());
   }
 
@@ -1703,17 +1916,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     const parts: string[] = [];
     if (entry.outcome !== undefined) parts.push(`结果 ${entry.outcome}`);
     if (entry.error_code !== undefined) parts.push(`错误码 ${entry.error_code}`);
+    if (entry.message_key !== undefined) parts.push(messageText(entry.message_key, entry.message_key));
+    if (entry.http_status !== undefined) parts.push(`HTTP ${entry.http_status}`);
     if (entry.missing_component !== undefined) parts.push(`缺失组件 ${entry.missing_component}`);
     if (entry.duration_ms !== undefined) parts.push(`${entry.duration_ms} ms`);
     if (entry.generation !== undefined) parts.push(`第 ${entry.generation} 代`);
     return parts.join(" · ");
-  }
-
-  function logLine(entry: LogEntry): string {
-    const detail = logDetail(entry);
-    return [logTime(entry), entry.level ?? "info", logLabel(entry), detail]
-      .filter((part) => part !== "")
-      .join(" | ");
   }
 
   function renderJobLogs(): void {
@@ -1726,9 +1934,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         (diagnostics === undefined
           ? "此构建没有安装诊断日志。"
           : `${entries.length} 条${jobLogsPage?.truncated === true ? " · 已截断" : ""}`));
-    if (jobLogsPage !== null && jobLogsPage.log_dir !== "") {
-      jobLogsMeta.title = jobLogsPage.log_dir;
-    }
     jobLogsList.replaceChildren();
     for (const entry of entries) {
       const row = element("li", "launcher-log-row");
@@ -1745,48 +1950,43 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobLogsEmpty.textContent =
       jobLogsError ??
       (diagnostics === undefined ? "此构建没有安装诊断日志。" : "本次运行还没有写入日志。");
-    jobLogsCopy.disabled = entries.length === 0;
     jobLogsReveal.disabled = diagnostics === undefined;
     jobLogsRefresh.disabled = jobLogsLoading || diagnostics === undefined;
   }
 
   async function loadJobLogs(): Promise<void> {
-    const projection = jobProjection;
-    if (projection === null) return;
-    jobLogsOpen = true;
-    if (diagnostics === undefined) {
-      jobLogsPage = null;
-      jobLogsError = "此构建没有安装诊断日志。";
+    if (disposed || !jobLogsOpen || jobProjection === null) return;
+    jobLogsRevision++;
+    jobLogsError = null;
+    const busy = jobLogsLoading;
+    jobLogsLoading = diagnostics !== undefined;
+    renderJobLogs();
+    if (busy || diagnostics === undefined) return;
+
+    while (jobProjection !== null) {
+      const revision = jobLogsRevision;
+      const jobId = jobProjection.id;
+      let page: LogPage | null = null;
+      let failure: string | null = null;
+      try {
+        page = await diagnostics.read({
+          jobId,
+          activityId: activityLog?.activityForJob(jobId),
+          limit: 200,
+        });
+      } catch (error) {
+        failure = `读取日志失败：${errorText(error)}`;
+      }
+      if (disposed || !jobLogsOpen || jobProjection === null) break;
+      if (revision !== jobLogsRevision || jobId !== jobProjection.id) continue;
+      jobLogsPage = page;
+      jobLogsError = page?.entries.length === 0 && page.log_dir === "" ? "日志目录还没有创建。" : failure;
+      jobLogsLoading = false;
       renderJobLogs();
+      jobLogsList.scrollTop = jobLogsList.scrollHeight;
       return;
     }
-    jobLogsLoading = true;
-    jobLogsError = null;
-    renderJobLogs();
-    try {
-      // The action that created the Job is the first half of the chain; the
-      // Rust filter returns lines matching either id.
-      const activityId = activityLog?.activityForJob(projection.id);
-      const page = await diagnostics.read({
-        jobId: projection.id,
-        activityId,
-        limit: 200,
-      });
-      if (disposed) return;
-      jobLogsPage = page;
-      jobLogsError = page.entries.length === 0 && page.log_dir === "" ? "日志目录还没有创建。" : null;
-    } catch (error) {
-      if (disposed) return;
-      jobLogsPage = null;
-      jobLogsError = `读取日志失败：${errorText(error)}`;
-    } finally {
-      jobLogsLoading = false;
-      if (!disposed) {
-        renderJobLogs();
-        // Newest stage lines are the ones the user is waiting for.
-        jobLogsList.scrollTop = jobLogsList.scrollHeight;
-      }
-    }
+    jobLogsLoading = false;
   }
 
   async function copyText(text: string): Promise<boolean> {
@@ -1815,19 +2015,21 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
 
   async function copyJobLogs(): Promise<void> {
-    const entries = jobLogsPage?.entries ?? [];
-    if (entries.length === 0) return;
-    const copied = await copyText(entries.map(logLine).join("\n"));
-    jobLogsMeta.textContent = copied ? "已复制" : "复制失败";
+    if (jobProjection === null || !jobLogsOpen) return;
+    const revision = jobLogsRevision;
+    const report = jobLogReport(jobProjection, workspaceMode, jobLogsPage);
+    const copied = await copyText(report);
+    if (!disposed && revision === jobLogsRevision) jobLogsMeta.textContent = copied ? "已复制" : "复制失败";
   }
 
   async function revealJobLogs(): Promise<void> {
     if (diagnostics === undefined) return;
+    const revision = jobLogsRevision;
     try {
       await diagnostics.reveal();
-      jobLogsMeta.textContent = "已打开日志目录";
+      if (!disposed && revision === jobLogsRevision) jobLogsMeta.textContent = "已打开日志目录";
     } catch (error) {
-      jobLogsMeta.textContent = `打开失败：${errorText(error)}`;
+      if (!disposed && revision === jobLogsRevision) jobLogsMeta.textContent = `打开失败：${errorText(error)}`;
     }
   }
 
@@ -1836,27 +2038,28 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobLogsOpen = !jobLogsOpen;
     jobLogsToggle.textContent = jobLogsOpen ? "收起日志" : "执行日志";
     jobLogsToggle.setAttribute("aria-expanded", jobLogsOpen ? "true" : "false");
-    if (!jobLogsOpen) {
+    if (jobLogsOpen) {
+      void loadJobLogs();
+    } else {
+      jobLogsRevision++;
       jobLogs.hidden = true;
-      return;
     }
-    void loadJobLogs();
     renderJobErrorDetailIfFailed();
   }
 
   /** The failed card carries its own copy of the log toggle. */
   function renderJobErrorDetailIfFailed(): void {
     if (jobProjection !== null && effectiveState(jobProjection.state) === "failed") {
-      renderJobErrorDetail(jobProjection);
+      renderJobErrorDetail(jobProjection, modelAction(jobProjection));
     }
   }
 
   function resetJobLogs(): void {
     jobLogsOpen = false;
-    jobLogsLoading = false;
+    jobLogsRevision++;
     jobLogsPage = null;
     jobLogsError = null;
-    jobLogsStage = null;
+    jobLogsKey = null;
     jobLogs.hidden = true;
     jobLogsToggle.textContent = "执行日志";
     jobLogsToggle.setAttribute("aria-expanded", "false");
@@ -1864,13 +2067,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobLogsEmpty.hidden = false;
     jobLogsEmpty.textContent = "本次运行还没有写入日志。";
     jobLogsMeta.textContent = "";
-    jobLogsMeta.removeAttribute("title");
   }
 
   /** The two settings fixes for a provider configuration failure. */
   function providerActionButtons(): DocumentFragment {
     const fragment = document.createDocumentFragment();
-    const openSettings = element("button", "launcher-primary", "打开设置");
+    const openSettings = element("button", "launcher-primary", "设置云端服务");
     openSettings.type = "button";
     openSettings.dataset["action"] = "open_settings";
     openSettings.setAttribute("data-testid", "job-error-open-settings");
@@ -1882,21 +2084,208 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     return fragment;
   }
 
-  function renderJobErrorDetail(projection: JobProjection): void {
+  function renderModelDownloadConsent(consent: ModelDownloadConsent): void {
+    const approval = modelApproval;
+    if (approval === null) return;
+    const title = element("h3", undefined, "缺少模型");
+    const meta = element("dl", "launcher-job-error-meta");
+    const rows: Array<[string, string]> = [
+      ["模型", consent.catalog_id],
+      ["下载大小", `${(consent.size_bytes / (1024 * 1024)).toFixed(1)} MiB`],
+      ["来源", consent.source_url],
+    ];
+    if (consent.license !== null) {
+      rows.push(["许可", consent.license.name]);
+      rows.push(["限制", consent.license.restrictions.join("、") || "无额外限制"]);
+    }
+    for (const [key, value] of rows) {
+      meta.append(element("dt", undefined, key), element("dd", undefined, value));
+    }
+    const actions = element("div", "launcher-job-error-actions");
+    const license = consent.license;
+    const needsLicense = license?.requires_acceptance && !license.accepted;
+    const approve = element("button", "launcher-primary", needsLicense ? "接受许可并下载" : "下载并继续");
+    approve.type = "button";
+    approve.dataset["action"] = "approve_model_download";
+    approve.setAttribute("data-testid", "job-model-download-approve");
+    approve.disabled = approval.submitting || (needsLicense === true && approval.declaration === null);
+    if (needsLicense) {
+      actions.append(element("p", "launcher-job-error-hint", "请阅读许可摘要并声明适用范围。完整许可可在模型管理中查看。"));
+      const declaration = element("select", "models-select");
+      declaration.disabled = approval.submitting;
+      declaration.dataset["testid"] = "job-model-license-declaration";
+      declaration.required = true;
+      const choose = element("option", undefined, "请选择许可声明");
+      choose.value = "";
+      choose.disabled = true;
+      choose.selected = true;
+      declaration.append(choose);
+      const choices: ReadonlyArray<[LicenseDeclaration, string]> = [
+        ["region_applicable", "许可适用我的所在地"],
+        ["private_use", "仅本人非分发使用"],
+        ["region_restricted", "我在受限地区"],
+      ];
+      for (const [value, label] of choices) {
+        const option = element("option", undefined, label);
+        option.value = value;
+        declaration.append(option);
+      }
+      declaration.value = approval.declaration ?? "";
+      declaration.addEventListener("change", () => {
+        approval.declaration = choices.find(([value]) => value === declaration.value)?.[0] ?? null;
+        approve.disabled = approval.submitting || approval.declaration === null;
+      });
+      actions.append(declaration);
+    }
+    const later = element("button", "launcher-ghost", "暂不下载");
+    later.type = "button";
+    later.setAttribute("data-testid", "job-model-download-later");
+    later.dataset["action"] = "close";
+    later.disabled = approval.submitting;
+    const stop = element("button", "launcher-ghost", "停止任务");
+    stop.type = "button";
+    stop.dataset["action"] = "stop_job";
+    stop.disabled = approval.submitting;
+    actions.append(approve, later, stop);
+    jobErrorDetail.append(title, meta, actions);
+  }
+
+  const MODEL_FAILURE_COPY: Readonly<Record<string, { readonly title: string; readonly detail: string }>> = {
+    MANIFEST_INVALID: { title: "模型清单无效", detail: "请更新应用后重试。" },
+    UNSUPPORTED_MODEL: { title: "模型不受支持", detail: "请选择其他模型。" },
+    LICENSE_REQUIRED: { title: "需要接受许可", detail: "阅读许可并声明适用范围后再继续。" },
+    INCOMPLETE_SHARDS: { title: "模型文件不完整", detail: "已保留下载内容。重新获取后会再次校验。" },
+    SOURCE_CHANGED: { title: "模型来源已变化", detail: "请重新获取模型文件。" },
+    TEMPLATE_UNSUPPORTED: { title: "模型格式不受支持", detail: "请选择其他模型。" },
+    MODEL_IN_USE: { title: "模型正在使用", detail: "关闭使用该模型的任务后重试。" },
+    ROOT_MIGRATION_FAILED: { title: "模型目录迁移失败", detail: "检查模型目录空间与权限后重试。" },
+    NETWORK_OFFLINE: { title: "网络不可用", detail: "已保留已下载的部分。联网后继续，不会转用镜像或云端。" },
+    NETWORK_RETRY_EXHAUSTED: { title: "下载多次失败", detail: "已保留已下载的部分。检查网络或代理后继续。" },
+    SOURCE_UNAUTHORIZED: { title: "来源不可访问", detail: "当前来源拒绝访问，已停止重试。更换允许的来源后继续。" },
+    SOURCE_NOT_FOUND: { title: "来源不存在", detail: "清单里的文件不在该来源。更新应用后重试。" },
+    DISK_FULL: { title: "磁盘空间不足", detail: "已保留已完成的文件。释放空间后继续下载。" },
+    PATH_DENIED: { title: "目录不可写", detail: "模型目录无法写入。更换可写目录后继续。" },
+    CHECKSUM_MISMATCH: { title: "校验不通过", detail: "下载文件与清单不一致。重新获取文件后会再次校验。" },
+    LICENSE_RESTRICTED: { title: "许可地域不适用", detail: "该模型在受限地域不提供启用。请选择其他模型。" },
+    PAUSED: { title: "下载已暂停", detail: "继续任务会恢复已暂停的模型下载。" },
+    CANCELLED: { title: "下载已取消", detail: "请在模型管理中查看下载状态。" },
+    MODEL_OPERATION_MISSING: { title: "找不到下载任务", detail: "请在模型管理中查看模型状态。" },
+    NO_PROGRESS: { title: "下载没有进展", detail: "已停止等待，已下载内容仍保留。检查网络后继续。" },
+  };
+
+  function renderModelInstallFailure(failure: ModelInstallError): void {
+    const copy = MODEL_FAILURE_COPY[failure.code] ?? {
+      title: "模型安装未完成",
+      detail: "请在模型管理中查看安装状态。",
+    };
+    const title = element("h3", undefined, copy.title);
+    const diagnostic = failure.diagnostic_id === null ? "" : `诊断编号：${failure.diagnostic_id}`;
+    const detail = element("p", "launcher-job-error-hint", `${copy.detail}${diagnostic}`);
+    const actions = element("div", "launcher-job-error-actions");
+    const status = element("div", "launcher-job-error-hint");
+    status.setAttribute("role", "status");
+    const client = sources;
+    let busy = false;
+    async function recover(operation: () => Promise<void>): Promise<void> {
+      if (busy) return;
+      busy = true;
+      status.textContent = "正在处理…";
+      try {
+        await operation();
+      } catch (error) {
+        status.textContent = `操作未完成：${typeof error === "string" ? error : errorText(error)}`;
+      } finally {
+        busy = false;
+      }
+    }
+    for (const id of failure.action_ids) {
+      const label = MODEL_ACTION_LABELS[id];
+      if (label === undefined) continue;
+      const button = element("button", id === "model.resume" ? "launcher-primary" : "launcher-ghost", label);
+      button.type = "button";
+      if (client !== undefined && id === "model.cleanup") {
+        button.onclick = () => void recover(async () => {
+          const plan = await client.planModelCleanup();
+          if (plan.files.length === 0) {
+            status.textContent = "模型回收站为空。请释放磁盘空间或更换目录。";
+            return;
+          }
+          status.textContent = `将永久清理模型回收站中的 ${plan.files.length} 项（${plan.bytes} 字节）。`;
+          const confirm = element("button", "launcher-ghost", "确认清理");
+          confirm.type = "button";
+          confirm.onclick = () => void recover(async () => {
+            await client.cleanModelTrash(plan.confirmation_token);
+            status.textContent = "已清理模型回收站，可继续下载。";
+          });
+          status.append(confirm);
+        });
+      } else if (client !== undefined && id === "model.choose_root") {
+        button.onclick = () => void recover(async () => {
+          const changed = await client.chooseModelRoot(newId());
+          status.textContent = changed ? "本次运行已更换模型目录，可继续下载。" : "已取消选择目录。";
+        });
+      } else {
+        button.dataset["action"] = id === "model.resume" || id === "model.retry_from_source" || id === "model.retry"
+          ? "resume" : "open_models";
+      }
+      actions.append(button);
+    }
+    const hasResume = failure.action_ids.some((id) =>
+      id === "model.resume" || id === "model.retry" || id === "model.retry_from_source");
+    if ((failure.retryable || failure.action_ids.includes("model.choose_root")) && !hasResume) {
+      const retry = element("button", "launcher-primary", "继续下载");
+      retry.type = "button";
+      retry.dataset["action"] = "resume";
+      actions.append(retry);
+    }
+    if (!actions.hasChildNodes()) {
+      const models = element("button", "launcher-ghost", "打开模型管理");
+      models.type = "button";
+      models.dataset["action"] = "open_models";
+      actions.append(models);
+    }
+    jobErrorDetail.append(title, detail, actions, status);
+  }
+
+  const MODEL_ACTION_LABELS: Readonly<Record<string, string>> = {
+    "model.resume": "继续下载",
+    "model.configure_network": "网络设置",
+    "model.import_offline": "导入离线模型",
+    "model.choose_source": "更换来源",
+    "model.cleanup": "清理空间",
+    "model.choose_root": "更换目录",
+    "model.retry_from_source": "重新获取",
+    "model.verify": "验证模型",
+    "model.stop_jobs": "停止任务",
+    "model.unbind_provider": "修改模型设置",
+    "model.retry": "重试",
+    "model.choose_model": "选择其他模型",
+    "model.upgrade": "更新应用",
+    "model.accept_license": "阅读并接受许可",
+  };
+
+  function reimportButton(): HTMLButtonElement {
+    const button = element("button", "launcher-primary", RECOVERY_CONTROLS.reimport.label);
+    button.type = "button";
+    button.dataset["action"] = "reimport";
+    button.setAttribute("data-testid", "job-error-reimport");
+    return button;
+  }
+  function renderJobErrorDetail(projection: JobProjection, model: ModelDownloadConsent | ModelInstallError | null): void {
     jobErrorDetail.replaceChildren();
     const error = projection.error;
     if (error === null) return;
+    if (model !== null) {
+      if ("decision" in model) renderModelDownloadConsent(model);
+      else renderModelInstallFailure(model);
+      return;
+    }
     const message = errorLabel(error);
     const component = error.details.component;
-    // A link pipeline drops its transient input ref when the run ends, so a
-    // stage retry can never resume it; the card re-opens the import instead.
-    const reimport = projection.pipeline === "video_link";
-    // A missing dependency is a deterministic install problem: only an install
-    // fixes it, so the detail offers the install path and no stage retry.
-    const deterministic = error.code === "DEPENDENCY_MISSING";
-    // A provider configuration failure is fixed in settings, not by a stage
-    // retry that would fail the same way.
-    const providerConfig = PROVIDER_CONFIG_KEYS.has(error.message_key);
+    const recovery = recoveryActions(projection);
+    const reimport = recovery.includes("reimport");
+    const deterministic = recovery.includes("details");
+    const providerConfig = recovery.includes("open_settings");
     const meta = element("dl", "launcher-job-error-meta");
     const rows: Array<[string, string]> = [
       ["失败阶段", STAGE_LABELS[error.stage] ?? error.stage],
@@ -1905,38 +2294,24 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     ];
     if (component !== null) rows.push(["缺失组件", component]);
     if (error.domain_code !== null) rows.push(["详细原因", error.domain_code]);
-    rows.push(["可自动重试", error.retryable ? "是" : "否"]);
     for (const [key, value] of rows) {
       meta.append(element("dt", undefined, key), element("dd", undefined, value));
     }
-    const reimportHint =
-      "该任务需要重新导入链接后才能继续，重新导入后会从探测媒体阶段重新开始。";
-    const hint = element(
-      "p",
-      "launcher-job-error-hint",
-      reimport
-        ? deterministic
-          ? `${reimportHint}${dependencyHint(component ?? "")}`
-          : reimportHint
-        : deterministic
-          ? dependencyHint(component ?? "")
-          : providerConfig
-            ? "请打开设置开启云端或选择可用的翻译服务，然后重新发起任务。"
-            : "重试会从失败阶段继续，已完成的识别、已提交的译文和现有任务输入都会保留，不需要重新上传。",
-    );
+    const hints: string[] = [];
+    if (reimport) hints.push(REIMPORT_HINT);
+    if (deterministic) hints.push(dependencyHint(component ?? ""));
+    if (providerConfig) hints.push("请打开设置选择翻译服务或安装本地模型，然后重新发起任务。");
+    if (recovery.includes("resume")) {
+      hints.push("手动重试会从失败阶段继续，已完成的识别和已提交的译文都会保留。");
+    }
+    const hint = element("p", "launcher-job-error-hint", hints.join(""));
     const actions = element("div", "launcher-job-error-actions");
     const close = element("button", "launcher-ghost", "收起");
     close.type = "button";
     close.dataset["action"] = "close";
-    if (providerConfig) {
-      actions.append(providerActionButtons());
-    } else if (reimport) {
-      const reimportButton = element("button", "launcher-primary", "重新导入");
-      reimportButton.type = "button";
-      reimportButton.dataset["action"] = "reimport";
-      reimportButton.setAttribute("data-testid", "job-error-reimport");
-      actions.append(reimportButton);
-    } else if (!deterministic) {
+    if (reimport) actions.append(reimportButton());
+    if (providerConfig) actions.append(providerActionButtons());
+    if (recovery.includes("resume")) {
       const resume = element("button", "launcher-primary", "从失败阶段重试");
       resume.type = "button";
       resume.dataset["action"] = "resume";
@@ -1967,48 +2342,79 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (projection === null || activeJob === null) {
       jobEngine.hidden = true;
       jobLogsToggle.hidden = true;
+      jobSteps.hidden = true;
+      jobSteps.replaceChildren();
       return;
     }
     const state = effectiveState(projection.state);
-    const terminal = isTerminal(state);
+    const terminal = isStopped(state);
     jobCard.dataset["state"] = state;
     jobStateLabel.textContent = STATE_LABELS[state] ?? state;
-    jobStep.textContent = terminal ? "" : stepLabel(projection.pipeline, projection.stage);
     const stage = terminal
       ? projection.error !== null
         ? projection.error.stage
         : null
       : projection.stage;
-    jobStage.textContent = stage !== null ? STAGE_LABELS[stage] ?? stage : "";
-    jobProgress.textContent = formatProgress(projection.progress);
+    jobStage.textContent = stage === "probe_media" && !terminal && projection.progress.unit === "byte"
+      ? "下载视频" : stage !== null ? STAGE_LABELS[stage] ?? stage : "";
+    // The observed stage order decides which legal path ran; a repeated stage
+    // (the source-language wait) is not recorded twice.
+    if (projection.pipeline === "video_link" && [
+      "download_subtitle", "parse_subtitle", "extract_bitmap_subtitle", "ocr_bitmap_subtitle",
+    ].includes(projection.stage)) {
+      if (projection.progress.total === 0) skippedStages.add(projection.stage);
+      else skippedStages.delete(projection.stage);
+    }
+    if (seenStages[seenStages.length - 1] !== projection.stage) {
+      seenStages.push(projection.stage);
+      if (seenStages.length > 64) seenStages = seenStages.slice(-64);
+    }
+    const now = Date.now();
+    sampleByteProgress(projection, now);
+    if (projection.progress.unit === "page" && projection.progress.total !== null) {
+      pageCount = projection.progress.total;
+    }
+    jobProgress.textContent = jobProgressText(projection, now);
+    renderStepList(projection, terminal, state);
     const engine = engineOf(projection.providerProfileId);
     jobEngine.textContent = engine;
     jobEngine.hidden = engine === "";
-    jobElapsed.textContent = elapsedLabel(clockOf(projection), Date.now());
+    jobElapsed.textContent = elapsedText(projection);
     cancelButton.hidden = terminal;
     jobLogsToggle.hidden = diagnostics === undefined && state !== "failed";
     jobLogsToggle.textContent = jobLogsOpen ? "收起日志" : "执行日志";
     jobLogsToggle.setAttribute("aria-expanded", jobLogsOpen ? "true" : "false");
-    if (state === "failed") {
+    const modelDecision = terminal ? modelAction(projection) : null;
+    if (state === "failed" || modelDecision !== null) {
       const error = projection.error;
       jobError.hidden = false;
-      jobError.textContent = `${error !== null ? errorLabel(error) : "失败"} · 查看详情`;
+      jobError.textContent = modelDecision
+        ? "模型操作需要处理 · 查看详情"
+        : `${error !== null ? errorLabel(error) : "失败"} · 查看详情`;
       jobError.setAttribute("aria-expanded", jobErrorOpen ? "true" : "false");
       jobErrorDetail.hidden = !jobErrorOpen;
-      renderJobErrorDetail(projection);
+      renderJobErrorDetail(projection, modelDecision);
+    } else if ((state === "interrupted" || state === "cancelled") &&
+        recoveryActions(projection).includes("reimport")) {
+      jobErrorOpen = false;
+      jobError.hidden = true;
+      jobErrorDetail.hidden = false;
+      const actions = element("div", "launcher-job-error-actions");
+      actions.append(reimportButton());
+      jobErrorDetail.replaceChildren(
+        element("p", "launcher-job-error-hint", REIMPORT_HINT),
+        actions,
+      );
     } else {
       jobErrorOpen = false;
       jobError.hidden = true;
       jobErrorDetail.hidden = true;
     }
     syncProgressBar(projection.progress, !terminal);
-    // Logs are stage-level, so a stage or terminal-state change is exactly when
-    // the open pane has something new. No timer: every read is earned by an
-    // event.
-    const logKey = `${projection.stage}|${state}`;
-    if (jobLogsOpen && !jobLogsLoading && jobLogsStage !== logKey) {
-      jobLogsStage = logKey;
-      void loadJobLogs();
+    const logKey = `${projection.id}|${projection.generation}|${projection.stage}|${state}`;
+    if (jobLogsKey !== logKey) {
+      jobLogsKey = logKey;
+      if (jobLogsOpen) void loadJobLogs();
     }
   }
 
@@ -2018,12 +2424,28 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       jobErrorOpen = false;
       await startJob(summary);
     } catch (error) {
-      langStatus.textContent = `未能继续任务：${errorText(error)}`;
+      railError = `未能继续任务：${errorText(error)}`;
       renderRightRail();
     }
   }
 
   function handleJobProjection(projection: JobProjection | null): void {
+    const previous = jobProjection === null ? null : modelAction(jobProjection);
+    const next = projection === null ? null : modelAction(projection);
+    const sameJob = jobProjection?.id === projection?.id && jobProjection?.generation === projection?.generation;
+    if (next !== null && "decision" in next) {
+      if (!sameJob || previous === null || !("decision" in previous) ||
+          previous.catalog_id !== next.catalog_id || previous.license?.text_sha256 !== next.license?.text_sha256 ||
+          previous.license?.accepted !== next.license?.accepted || previous.source_url !== next.source_url) {
+        modelApproval = { declaration: null, submitting: false };
+        jobErrorOpen = true;
+      }
+    } else {
+      modelApproval = null;
+      if (next !== null && (!sameJob || previous === null || !("code" in previous) || previous.code !== next.code)) {
+        jobErrorOpen = true;
+      }
+    }
     jobProjection = projection;
     if (projection !== null) {
       jobs = jobs.map((job) =>
@@ -2057,6 +2479,15 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     }
   }
 
+  const confirmHardsubRegion = sources?.confirmHardsubRegion === undefined
+    ? undefined
+    : async (documentId: string, region: BBox): Promise<void> => {
+        const summary = await sources.confirmHardsubRegion?.(documentId, region);
+        if (summary === undefined || disposed || jobStore?.documentId !== documentId) return;
+        closeDocumentUnmount();
+        await startJob(summary);
+      };
+
   function openDocumentView(): void {
     if (disposed || jobStore === null) return;
     closeDocumentUnmount();
@@ -2066,6 +2497,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       store: jobStore,
       edits,
       saveExport: context.saveExport,
+      confirmHardsubRegion,
     });
     center = "document";
     render();
@@ -2086,10 +2518,18 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
 
   function resetJob(): void {
+    clearLinkPreview();
+    railError = null;
     closeDocumentUnmount();
     closeJobStore();
     activeJob = null;
     jobProjection = null;
+    modelApproval = null;
+    seenStages = [];
+    skippedStages.clear();
+    progressSamples = [];
+    progressSampleKey = "";
+    pageCount = null;
     jobError.hidden = true;
     jobErrorOpen = false;
     jobErrorDetail.hidden = true;
@@ -2153,21 +2593,25 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
 
   async function startJob(summary: JobSummary): Promise<void> {
+    railError = null;
     closeJobStore();
     jobs = [summary, ...jobs.filter((job) => job.id !== summary.id)];
     activeJob = { id: summary.id, cancelRequested: false };
+    seenStages = [summary.stage];
+    skippedStages.clear();
+    progressSamples = [];
+    progressSampleKey = "";
+    pageCount = null;
     workspaceJobId = summary.id;
     workspaceMode = modeOfJob(summary);
     center = "job";
     view = "workspace";
     jobError.hidden = true;
     jobErrorOpen = false;
+    resetJobLogs();
     // The log pane is the running Job's own explanation; open it whenever the
     // build can read diagnostics. `renderJobCard` fills it on the first patch.
     jobLogsOpen = diagnostics !== undefined;
-    jobLogsPage = null;
-    jobLogsError = null;
-    jobLogsStage = null;
     handleJobProjection(projectJobSnapshot(summary));
     void refreshJobs();
     if (summary.document_id !== null) {
@@ -2201,7 +2645,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     jobError.textContent = `失败：${message}`;
     // A Job rejected at creation (no persisted row) still needs the settings
     // repair: the same two actions the persisted failure card offers.
-    if (error instanceof IpcCallError && PROVIDER_CONFIG_KEYS.has(error.messageKey)) {
+    if (isProviderSetupError(error)) {
       jobErrorDetail.replaceChildren();
       const actions = element("div", "launcher-job-error-actions");
       actions.append(providerActionButtons());
@@ -2229,16 +2673,21 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     return currentSettings?.target_lang ?? "zh-Hans";
   }
 
+
   function droppedKind(path: string): DroppedKind | null {
     const dot = path.lastIndexOf(".");
     if (dot < 0) return null;
-    return DROP_KIND[path.slice(dot + 1).toLowerCase()] ?? null;
+    const extension = path.slice(dot + 1).toLowerCase();
+    return DROP_KIND[extension] ?? null;
   }
 
   function showDropMessage(message: string): void {
     inputError.hidden = false;
     inputError.textContent = message;
-    if (view === "workspace") langStatus.textContent = message;
+    if (view === "workspace") {
+      railError = message;
+      renderRightRail();
+    }
   }
 
   const UNSUPPORTED_DROP = "拖入的文件类型不支持。支持 SRT、音频、视频、图片或 PDF。";
@@ -2270,39 +2719,77 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     }
   }
 
-  /** A native drop uses the same Job creators as the file pickers. */
+  function readPastedImage(image: File): Promise<Uint8Array> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const bytes = reader.result;
+        if (bytes === null || typeof bytes === "string") reject(reader.error ?? new Error("无法读取图片"));
+        else resolve(new Uint8Array(bytes));
+      };
+      reader.readAsArrayBuffer(image);
+    });
+  }
+
+  async function onPaste(event: ClipboardEvent): Promise<void> {
+    if (disposed || sources === undefined || event.clipboardData === null) return;
+    const image = Array.from(event.clipboardData.files).find((file) => file.type.startsWith("image/"))
+      ?? Array.from(event.clipboardData.items)
+        .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+        .map((item) => item.getAsFile())
+        .find((file) => file !== null)
+      ?? null;
+    if (image === null) return;
+    event.preventDefault();
+    try {
+      const bytes = await readPastedImage(image);
+      if (disposed) return;
+      const path = await sources.stagePastedImage(bytes);
+      await onDroppedPaths([path]);
+    } catch (error) {
+      if (disposed) return;
+      showDropMessage(`无法处理剪贴板图片：${errorText(error)}。请另存图片后拖入。`);
+    }
+  }
+
+  /** A native drop uses the same creators as pasted links and picked files. */
   async function onDroppedPaths(paths: readonly string[]): Promise<void> {
     if (disposed || sources === undefined) return;
-    const path = paths.find((candidate) => droppedKind(candidate) !== null);
-    const kind = path === undefined ? null : droppedKind(path);
-    if (path === undefined || kind === null) {
-      if (paths.length === 0) {
-        const staged = await stageDroppedContent();
-        if (staged !== null && "path" in staged) {
-          await onDroppedPaths([staged.path]);
-          return;
-        }
-        if (staged !== null) {
-          // A dragged link or text is what a paste would be: put it in the
-          // composer and run the same submit, so one gesture still starts the
-          // Job the drop sheet promised.
-          inputError.hidden = true;
-          textarea.value = "url" in staged ? staged.url : staged.text;
-          growInput();
-          await onRun();
-          return;
-        }
-        showDropMessage(UNREADABLE_DROP);
+    if (paths.length === 0) {
+      const staged = await stageDroppedContent();
+      if (staged !== null && "path" in staged) {
+        await onDroppedPaths([staged.path]);
         return;
       }
-      const name = paths[0]?.split("/").pop() ?? "";
-      showDropMessage(
-        name === ""
-          ? UNSUPPORTED_DROP
-          : `不支持「${name}」。支持 SRT、音频、视频、图片或 PDF。`,
-      );
+      if (staged !== null) {
+        if (view !== "home") onHome();
+        clearLinkPreview();
+        inputError.hidden = true;
+        textarea.value = "url" in staged ? staged.url : staged.text;
+        growInput();
+        await onRun();
+        return;
+      }
+      showDropMessage(UNREADABLE_DROP);
       return;
     }
+    const acceptedIndex = paths.findIndex((candidate) => droppedKind(candidate) !== null);
+    const index = acceptedIndex < 0 ? 0 : acceptedIndex;
+    const path = paths[index];
+    const unsupported = () => showDropMessage(`不支持「${paths.map(fileName).join("、")}」。支持 SRT、音频、视频、图片或 PDF。`);
+    if (acceptedIndex < 0 && path !== undefined && /\.(zip|cbz|rar|7z)$/iu.test(path)) {
+      unsupported();
+      return;
+    }
+    if (path === undefined) {
+      showDropMessage(UNSUPPORTED_DROP);
+      return;
+    }
+    const kind = droppedKind(path) ?? "image";
+    const remaining = paths.filter((_, candidateIndex) => candidateIndex !== index);
+    const droppedNotice = remaining.length === 0
+      ? null
+      : `已使用 ${path.split(/[\\/]/).pop() || path}。一次只能处理一个文件，其余 ${remaining.length} 个未处理：${remaining.map((candidate) => candidate.split(/[\\/]/).pop() || candidate).join("、")}`;
     inputError.hidden = true;
     const request = {
       client_request_id: newId(),
@@ -2319,13 +2806,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
           summary = await sources.createAudioJob({ ...request, audio_path: path });
           break;
         case "video":
-          summary = await sources.createVideoJob({
-            client_request_id: request.client_request_id,
-            url: "",
-            source_lang: request.source_lang,
-            media_path: path,
-            options: request.options,
-          });
+          summary = await sources.createVideoJob({ ...request, url: "", media_path: path });
           break;
         case "image":
           summary = await sources.createImageJob({ ...request, image_path: path });
@@ -2335,41 +2816,111 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
           break;
       }
       await startJob(summary);
+      if (droppedNotice !== null) {
+        if (view === "workspace") railSuccess = droppedNotice;
+        showDropMessage(droppedNotice);
+      }
     } catch (error) {
-      showDropMessage(`未能创建拖入文件的任务：${errorText(error)}`);
+      if (acceptedIndex < 0 && error instanceof IpcCallError && error.messageKey === "image.format") {
+        unsupported();
+        return;
+      }
+      if (isProviderSetupError(error)) {
+        showJobError(error);
+        if (droppedNotice !== null) {
+          if (view === "workspace") railSuccess = droppedNotice;
+          showDropMessage(droppedNotice);
+        }
+        return;
+      }
+      railError = `${droppedNotice === null ? "" : `${droppedNotice}。` }未能创建拖入文件的任务：${errorText(error)}`;
+      showDropMessage(railError);
     }
   }
 
-  async function onRun(): Promise<void> {
+  function createLinkJob(client: SourceClient, url: string, target: UrlTarget, requestId: string): Promise<JobSummary> {
+    const request = {
+      client_request_id: requestId,
+      source_lang: activeSourceLang(),
+      options: { target_lang: activeTargetLang() },
+    };
+    switch (target) {
+      case "video": return client.createVideoJob({ ...request, url, media_path: null });
+      case "image": return client.createImageJob({ ...request, image_path: url });
+      case "web": return client.createWebJob({ ...request, url });
+    }
+  }
+
+  async function submitLink(client: SourceClient, input: LinkInput, hint: UrlTarget): Promise<void> {
+    const url = input.value.trim();
+    const explicit = input === linkUrl;
+    let target: UrlTarget;
+    let requestId: string;
+    if (preview?.input === input && preview.url === url) {
+      const selected = previewSelect.value;
+      if (selected !== "image" && selected !== "web" && selected !== "video") return;
+      target = selected;
+      requestId = preview.requestId;
+    } else {
+      clearLinkPreview();
+      const revision = previewRevision;
+      requestId = newId();
+      (explicit ? linkUrl : inputView).after(previewRow);
+      linkActions.hidden = explicit;
+      previewRow.hidden = false;
+      previewLabel.textContent = "正在识别链接…";
+      previewSelect.hidden = true;
+      confirmLink.hidden = true;
+      let unavailable = false;
+      try {
+        target = await client.previewLink(url, requestId);
+      } catch (error) {
+        if (disposed || revision !== previewRevision) return;
+        if (!(error instanceof IpcCallError) || error.code !== "SOURCE_UNAVAILABLE") {
+          clearLinkPreview();
+          const message = `无法识别链接：${errorText(error)}`;
+          if (explicit) showLinkError(message);
+          else showDropMessage(message);
+          return;
+        }
+        target = hint;
+        unavailable = true;
+      }
+      if (disposed || revision !== previewRevision || input.value.trim() !== url) return;
+      if (!explicit || unavailable) {
+        previewLabel.textContent = unavailable
+          ? "未能读取链接，请选择处理方式"
+          : `识别为${linkLabels[target]}`;
+        preview = { input, url, requestId };
+        previewSelect.value = target;
+        previewSelect.hidden = false;
+        confirmLink.hidden = false;
+        return;
+      }
+      clearLinkPreview();
+    }
+    const summary = await createLinkJob(client, url, target, requestId);
     if (disposed) return;
+    if (input.value.trim() === url) input.value = "";
+    clearLinkPreview();
+    await startJob(summary);
+  }
+
+  async function onRun(): Promise<void> {
+    if (disposed || runButton.disabled) return;
     const text = textarea.value;
     if (text.trim() === "") {
       inputError.hidden = false;
-      inputError.textContent = "请输入要翻译的文本";
+      inputError.textContent = "请输入要翻译的文本或链接";
       return;
     }
     inputError.hidden = true;
     runButton.disabled = true;
+    confirmLink.disabled = true;
     try {
       const target = linkTargetOf(text);
       if (target !== "text" && sources !== undefined) {
-        // A Job fixes its pipeline at creation, so a pasted link is routed
-        // here: image URLs open OCR, video sites open the video pipeline, and
-        // every other http(s) URL the page pipeline.
-        const url = text.trim();
-        const request = {
-          client_request_id: newId(),
-          source_lang: activeSourceLang(),
-          options: { target_lang: activeTargetLang() },
-        };
-        const summary =
-          target === "image"
-            ? await sources.createImageJob({ ...request, image_path: url })
-            : target === "video"
-              ? await sources.createVideoJob({ ...request, url, media_path: null })
-              : await sources.createWebJob({ ...request, url });
-        textarea.value = "";
-        await startJob(summary);
+        await submitLink(sources, textarea, target);
       } else {
         const summary = unwrap(
           await ipc.call("create_text_job", {
@@ -2385,6 +2936,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       showJobError(error);
     } finally {
       runButton.disabled = false;
+      confirmLink.disabled = false;
     }
   }
 
@@ -2452,8 +3004,9 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       file.chosen.textContent = "未选择文件";
       run.disabled = true;
     } catch (error) {
-      status.textContent = `未能创建${label}任务：${errorText(error)}`;
       run.disabled = false;
+      if (isProviderSetupError(error)) return showJobError(error);
+      status.textContent = `未能创建${label}任务：${errorText(error)}`;
     } finally {
       if (mode === "subtitle") subtitleBusy = false;
       else audioBusy = false;
@@ -2467,28 +3020,24 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
 
   async function onLinkRun(): Promise<void> {
-    if (sources === undefined) return;
+    if (disposed || sources === undefined || linkRun.disabled) return;
     const url = linkUrl.value.trim();
-    const lower = url.toLowerCase();
-    if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+    const hint = linkTargetOf(url);
+    if (hint === "text" || !/^https?:\/\//i.test(url)) {
       showLinkError("链接需要以 http:// 或 https:// 开头。");
       return;
     }
     linkRun.disabled = true;
+    confirmLink.disabled = true;
+    linkError.hidden = true;
     try {
-      const summary = await sources.createWebJob({
-        client_request_id: newId(),
-        url,
-        source_lang: activeSourceLang(),
-        options: { target_lang: activeTargetLang() },
-      });
-      await startJob(summary);
-      linkUrl.value = "";
-      linkError.hidden = true;
+      await submitLink(sources, linkUrl, hint);
     } catch (error) {
+      if (isProviderSetupError(error)) return showJobError(error);
       showLinkError(`未能创建链接任务：${errorText(error)}`);
     } finally {
       linkRun.disabled = false;
+      confirmLink.disabled = false;
     }
   }
 
@@ -2543,6 +3092,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       videoSource.textContent = "";
       videoError.hidden = true;
     } catch (error) {
+      if (isProviderSetupError(error)) return showJobError(error);
       showVideoError(`未能创建视频任务：${errorText(error)}`);
     } finally {
       videoRun.disabled = false;
@@ -2551,7 +3101,23 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   // --- screen mode: two explicit entries ---
   async function onScreen(kind: "screenshot" | "selection", label: string): Promise<void> {
-    if (sources === undefined) return;
+    if (kind === "screenshot") {
+      if (context.speech === undefined || context.onScreenRegionSelected === undefined) {
+        screenStatus.textContent = "截图区域选择暂不可用，请导入图片。";
+        return;
+      }
+      screenStatus.textContent = "请拖拽框选截图区域，然后确认";
+      try {
+        await context.speech.barOpenRegion(true);
+      } catch (error) {
+        screenStatus.textContent = `无法打开截图区域选择：${errorText(error)}。请导入图片。`;
+      }
+      return;
+    }
+    if (sources === undefined) {
+      screenStatus.textContent = "划词翻译暂不可用，请导入图片或文本。";
+      return;
+    }
     screenStatus.textContent = `正在打开${label}…`;
     try {
       const snapshot = await sources.startScreenCapture(kind);
@@ -2613,10 +3179,6 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         showImageError("图片链接需要以 http:// 或 https:// 开头。");
         return;
       }
-      if (linkTargetOf(url) !== "image") {
-        showImageError("请粘贴直接图片链接（如 .png / .jpg / .webp），网页请用「链接」模式。");
-        return;
-      }
     }
     imageRun.disabled = true;
     try {
@@ -2638,6 +3200,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       imageSource.dataset["filled"] = "false";
       imageError.hidden = true;
     } catch (error) {
+      if (isProviderSetupError(error)) return showJobError(error);
       showImageError(`未能创建图片任务：${errorText(error)}`);
     } finally {
       imageRun.disabled = false;
@@ -2908,6 +3471,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       store,
       edits,
       saveExport: context.saveExport,
+      confirmHardsubRegion,
     });
     center = "document";
     render();
@@ -2917,6 +3481,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
 
   function onLanguage(field: "source_lang" | "target_lang", lang: string): Promise<void> {
     if (disposed || currentSettings === null) return Promise.resolve();
+    railError = null;
     const next: Settings =
       field === "source_lang"
         ? { ...currentSettings, source_lang: lang }
@@ -2930,28 +3495,82 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
         render();
       } catch (error) {
         if (disposed) return;
-        langStatus.textContent = `未能保存语言：${errorText(error)}`;
+        railError = `未能保存语言：${errorText(error)}`;
+        renderRightRail();
       }
     })();
   }
 
-  async function onPauseOrResume(): Promise<void> {
-    const job = selectedJob();
-    if (disposed || job === null) return;
-    const resuming = runAction.dataset["action"] === "resume";
-    runAction.disabled = true;
+  async function approveJobModelDownload(projection: JobProjection): Promise<void> {
+    const approval = modelApproval;
+    const consent = modelAction(projection);
+    if (approval === null || approval.submitting || consent === null || !("decision" in consent)) return;
+    const license = consent.license;
+    const needsLicense = license?.requires_acceptance && !license.accepted;
+    const declaration = needsLicense ? approval.declaration : null;
+    if (needsLicense && declaration === null) return;
+    approval.submitting = true;
+    railError = null;
+    renderJobCard(projection);
     try {
-      if (resuming) {
-        await resumeJob(job);
-      } else {
-        const summary = unwrap(await ipc.call("cancel_job", { job_id: job.id }));
-        if (activeJob?.id === summary.id) {
-          handleJobProjection(projectJobSnapshot(summary));
-        }
-        await refreshJobs();
-      }
+      const summary = unwrap(await ipc.call("approve_job_model_download", {
+        job_id: projection.id,
+        declaration,
+      }));
+      if (disposed || modelApproval !== approval) return;
+      await startJob(summary);
     } catch (error) {
-      langStatus.textContent = `未能更新任务：${errorText(error)}`;
+      if (disposed || modelApproval !== approval) return;
+      approval.submitting = false;
+      renderJobCard(jobProjection);
+      railError = `未能继续模型下载：${errorText(error)}`;
+      renderRightRail();
+    }
+  }
+  async function stopConsentWait(job: JobSummary): Promise<void> {
+    try {
+      const summary = unwrap(await ipc.call("cancel_job", { job_id: job.id }));
+      if (activeJob?.id === summary.id) handleJobProjection(projectJobSnapshot(summary));
+      await refreshJobs();
+    } catch (error) {
+      railError = `未能停止任务：${errorText(error)}`;
+      renderRightRail();
+    }
+  }
+
+
+  async function onJobAction(action: string | undefined): Promise<void> {
+    if (disposed) return;
+    railError = null;
+    if (action === "open_models" || action === "open_settings") {
+      renderRightRail();
+      await context.openPreferences(action === "open_models" ? "models" : "providers");
+      return;
+    }
+    const job = selectedJob();
+    if (job === null) return;
+    if (action === "reimport") {
+      workspaceMode = modeOfJob(job);
+      onNewTask();
+      return;
+    }
+    if (action === "details" && jobProjection !== null) {
+      jobErrorOpen = true;
+      renderJobCard(jobProjection);
+      renderRightRail();
+      return;
+    }
+    if (action !== "resume" && action !== "pause") return;
+    runAction.disabled = true;
+    if (action === "resume") return resumeJob(job);
+    try {
+      const summary = unwrap(await ipc.call("cancel_job", { job_id: job.id }));
+      if (activeJob?.id === summary.id) {
+        handleJobProjection(projectJobSnapshot(summary));
+      }
+      await refreshJobs();
+    } catch (error) {
+      railError = `未能更新任务：${errorText(error)}`;
       renderRightRail();
     }
   }
@@ -2966,12 +3585,13 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     ) {
       return;
     }
+    railError = null;
     retranslateAction.disabled = true;
     try {
       const summary = await edits.retranslate(job.document_id, { rerunNonce: newId() });
       await startJob(summary);
     } catch (error) {
-      langStatus.textContent = `未能重新翻译：${errorText(error)}`;
+      railError = `未能重新翻译：${errorText(error)}`;
       renderRightRail();
     }
   }
@@ -2980,6 +3600,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (disposed || edits === undefined) return false;
     const job = jobs.find((item) => item.id === jobId);
     if (job === undefined) return false;
+    railError = null;
     deleteAction.disabled = true;
     try {
       await edits.deleteJob(jobId);
@@ -2993,8 +3614,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       await refreshJobs();
       return true;
     } catch (error) {
-      langStatus.textContent = `未能删除任务：${errorText(error)}`;
-      deleteAction.disabled = false;
+      railError = `未能删除任务：${errorText(error)}`;
       // The swipe already removed the row visually; put it back.
       render();
       return false;
@@ -3072,24 +3692,18 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     const target = event.target;
     if (!(target instanceof Element)) return;
     const action = target.closest<HTMLElement>("[data-action]")?.dataset["action"];
-    if (action === "resume") {
-      const job = selectedJob();
-      if (job !== null) void resumeJob(job);
-    } else if (action === "reimport") {
-      const job = selectedJob();
-      if (job !== null) {
-        workspaceMode = modeOfJob(job);
-        onNewTask();
-      }
-    } else if (action === "open_models") {
-      void context.openPreferences();
-    } else if (action === "open_settings") {
-      void context.openPreferences();
-    } else if (action === "logs") {
+    if (action === "logs") {
       toggleJobLogs();
     } else if (action === "close") {
       jobErrorOpen = false;
       if (jobProjection !== null) renderJobCard(jobProjection);
+    } else if (action === "stop_job") {
+      const job = selectedJob();
+      if (job !== null) void stopConsentWait(job);
+    } else if (action === "approve_model_download") {
+      if (jobProjection !== null) void approveJobModelDownload(jobProjection);
+    } else if (action !== undefined) {
+      void onJobAction(action);
     }
   };
   const jobLogsListener = (event: Event) => {
@@ -3120,12 +3734,20 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     leftRailCollapsed = false;
     applyLeftRail();
   };
-  const inputListener = () => growInput();
+  const inputListener = () => {
+    clearLinkPreview();
+    growInput();
+  };
   const videoPickListener = () => void onVideoPick();
   const videoRunListener = () => void onVideoRun();
   const videoUrlListener = () => onVideoUrlInput();
   const linkRunListener = () => void onLinkRun();
+  const confirmLinkListener = () => {
+    if (preview?.input === linkUrl) void onLinkRun();
+    else if (preview?.input === textarea) void onRun();
+  };
   const linkUrlListener = () => {
+    clearLinkPreview();
     linkError.hidden = true;
   };
   const screenShotListener = () => void onScreen("screenshot", "截图翻译");
@@ -3151,11 +3773,14 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   }
   const sourceSelectListener = () => void onLanguage("source_lang", sourceSelect.value);
   const targetSelectListener = () => void onLanguage("target_lang", targetSelect.value);
-  const runActionListener = () => void onPauseOrResume();
+  const runActionListener = () => void onJobAction(runAction.dataset["action"]);
   const retranslateListener = () => void onRetranslateSelected();
   const deleteListener = () => onDeleteSelected();
 
+  textarea.addEventListener("paste", onPaste);
+  disposers.push(() => textarea.removeEventListener("paste", onPaste));
   runButton.addEventListener("click", runListener);
+  confirmLink.addEventListener("click", confirmLinkListener);
   cancelButton.addEventListener("click", cancelListener);
   titlebarLabel.addEventListener("click", titleListener);
   titlebarLabel.addEventListener("keydown", titleKeyListener);
@@ -3212,6 +3837,7 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
   deleteAction.addEventListener("click", deleteListener);
   disposers.push(
     () => runButton.removeEventListener("click", runListener),
+    () => confirmLink.removeEventListener("click", confirmLinkListener),
     () => cancelButton.removeEventListener("click", cancelListener),
     () => titlebarLabel.removeEventListener("click", titleListener),
     () => titlebarLabel.removeEventListener("keydown", titleKeyListener),
@@ -3620,6 +4246,8 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
       // route, so the drop target carries the text itself.
       const dropped = payload.url ?? payload.text;
       if (typeof dropped === "string" && dropped.trim() !== "") {
+        if (view !== "home") onHome();
+        clearLinkPreview();
         inputError.hidden = true;
         textarea.value = dropped;
         growInput();
@@ -3739,8 +4367,12 @@ export function mountLauncher(context: LauncherMountContext): Unmount {
     if (disposed || jobProjection === null || center !== "job") return;
     const clock = clockOf(jobProjection);
     if (clock.terminal) return;
-    const next = elapsedLabel(clock, Date.now());
+    const next = elapsedText(jobProjection);
     if (next !== "" && jobElapsed.textContent !== next) jobElapsed.textContent = next;
+    if (jobProjection.progress.unit === "byte") {
+      const summary = jobProgressText(jobProjection, Date.now());
+      if (jobProgress.textContent !== summary) jobProgress.textContent = summary;
+    }
   }, 1000);
   disposers.push(() => window.clearInterval(elapsedTimer));
 

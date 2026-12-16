@@ -7,10 +7,6 @@
 //! adapter, so a provider that ignores `response_format` fails as a typed
 //! output error instead of committing a wrong batch.
 //!
-//! Thinking is off. Gemini gets an explicit zero thinking budget (2.5 models
-//! otherwise spend the answer budget on reasoning and return no text). The
-//! OpenAI chat and Responses shapes carry no thinking control for the models
-//! the presets name, so none is sent.
 
 use serde_json::{json, Value};
 use transly_core::{
@@ -60,7 +56,7 @@ pub(crate) fn translate(
         Protocol::OpenaiChat => {
             let (url, headers) =
                 chat_url_and_headers(profile, credential, chat_completions_url(base)?)?;
-            let body = json!({
+            let mut body = json!({
                 "model": &model,
                 "messages": [
                     { "role": "system", "content": rendered.system },
@@ -71,6 +67,9 @@ pub(crate) fn translate(
                 "stream": false,
                 "response_format": { "type": "json_object" },
             });
+            if url.host_str() == Some("api.deepseek.com") {
+                body["thinking"] = json!({ "type": "disabled" });
+            }
             (url, headers, body)
         }
         Protocol::OpenaiResponses => {
@@ -78,6 +77,7 @@ pub(crate) fn translate(
                 chat_url_and_headers(profile, credential, responses_url(base)?)?;
             let body = json!({
                 "model": &model,
+                "store": false,
                 "instructions": rendered.system,
                 "input": [{
                     "role": "user",
@@ -96,10 +96,9 @@ pub(crate) fn translate(
                 "maxOutputTokens": max_tokens,
                 "responseMimeType": "application/json",
             });
-            // `thinkingConfig` exists on the 2.5+ models. Sending it to a 2.0
-            // model is a 400 for an unknown field, and those models do not
-            // think, so the budget only belongs there.
-            if model.starts_with("gemini-2.5") || model.starts_with("gemini-3") {
+            // Flash 2.5 allows zero. Earlier models reject thinkingConfig,
+            // and Pro and Gemini 3 cannot turn thinking off this way.
+            if model.starts_with("gemini-2.5-flash") {
                 generation["thinkingConfig"] = json!({ "thinkingBudget": 0 });
             }
             let body = json!({
@@ -296,6 +295,9 @@ fn openai_responses_text(value: &Value) -> Result<String, LlmError> {
         })?;
     let mut text = String::new();
     for item in output {
+        if item.get("type").and_then(Value::as_str) != Some("message") {
+            continue;
+        }
         let Some(parts) = item.get("content").and_then(Value::as_array) else {
             continue;
         };
@@ -327,6 +329,9 @@ fn gemini_text(value: &Value) -> Result<String, LlmError> {
         .and_then(Value::as_array)
     {
         for part in parts {
+            if part.get("thought").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
             if let Some(part) = part.get("text").and_then(Value::as_str) {
                 text.push_str(part);
             }

@@ -1215,6 +1215,13 @@ impl<'a> WriterTx<'a> {
         if job.event_seq < current.event_seq {
             return Err(StoreError::RevisionConflict);
         }
+        // A command and a worker can both advance the same snapshot by one event.
+        if job.generation == current.generation
+            && ((current.cancel_requested && !job.cancel_requested)
+                || (current.state.is_terminal() && job.state != JobState::Queued))
+        {
+            return Err(StoreError::RevisionConflict);
+        }
         if job.warnings != current.warnings && job.event_seq == current.event_seq {
             // Warning cursors are bound to `event_seq`; changing the collection
             // without a strictly newer canonical sequence would strand them.

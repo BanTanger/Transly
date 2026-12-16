@@ -270,8 +270,6 @@ fn byok_profile(protocol: Protocol, base: &str, auth: AuthStyle) -> ProviderProf
     profile
 }
 
-/// The settings surface offers these four protocols. Every one must pass the
-/// Job gate, so a preset can never be saved as a route the runtime refuses.
 #[test]
 fn every_preset_protocol_passes_the_job_route() {
     for protocol in Protocol::ALL {
@@ -334,8 +332,40 @@ fn openai_chat_sends_a_chat_completion_and_reads_its_json_content() {
 }
 
 #[test]
+fn keyless_compatible_chat_sends_no_credentials_and_rejects_wrong_ids() {
+    let reply = serde_json::json!({
+        "choices": [{"message": {"content": r#"{"translations":[{"id":"01a259d4-bff4-7050-be4f-f3bf06ba8685","text":"wrong"}]}"#}}]
+    });
+    let (port, captured) = loopback_reply(reply.to_string());
+    let mut profile = byok_profile(
+        Protocol::OpenaiChat,
+        &format!("http://127.0.0.1:{port}"),
+        AuthStyle::None,
+    );
+    profile.api_key_ref = None;
+    let gate = ProviderGate {
+        cloud_enabled: true,
+        selected_profile_id: profile.id.clone(),
+    };
+    let result = translate(
+        &profile,
+        &gate,
+        Backend::Cloud { credential: None },
+        &request(),
+        &CancelToken::new(),
+        &mut NoObserver,
+    );
+    assert!(matches!(result, Err(LlmError::InvalidOutput { .. })));
+    let captured = captured.recv().expect("captured request");
+    assert!(captured.request_line.starts_with("POST /v1/chat/completions "));
+    let headers = captured.headers.to_ascii_lowercase();
+    assert!(!headers.contains("authorization:"));
+    assert!(!headers.contains("x-api-key:"));
+}
+
+#[test]
 fn openai_responses_sends_the_responses_shape() {
-    let reply = r#"{"output":[{"type":"message","content":[{"type":"output_text","text":"{\"translations\":[{\"id\":\"01a259d4-bff4-7050-be4f-f3bf06ba8684\",\"text\":\"译文\"}]}"}]}],"usage":{"input_tokens":3,"output_tokens":4}}"#;
+    let reply = r#"{"output":[{"type":"reasoning","content":[{"type":"text","text":"not an answer"}]},{"type":"message","content":[{"type":"output_text","text":"{\"translations\":[{\"id\":\"01a259d4-bff4-7050-be4f-f3bf06ba8684\",\"text\":\"译文\"}]}"}]}],"usage":{"input_tokens":3,"output_tokens":4}}"#;
     let (port, captured) = loopback_reply(reply.to_owned());
     let profile = byok_profile(
         Protocol::OpenaiResponses,
@@ -364,11 +394,13 @@ fn openai_responses_sends_the_responses_shape() {
     assert!(captured.request_line.starts_with("POST /v1/responses "));
     assert!(captured.body.contains("\"input_text\""));
     assert!(captured.body.contains("\"json_object\""));
+    let body: serde_json::Value = serde_json::from_str(&captured.body).unwrap();
+    assert_eq!(body["store"], false);
 }
 
 #[test]
 fn gemini_native_sends_the_key_and_disables_thinking() {
-    let reply = r#"{"candidates":[{"content":{"parts":[{"text":"{\"translations\":[{\"id\":\"01a259d4-bff4-7050-be4f-f3bf06ba8684\",\"text\":\"译文\"}]}"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":6}}"#;
+    let reply = r#"{"candidates":[{"content":{"parts":[{"thought":true,"text":"not an answer"},{"text":"{\"translations\":[{\"id\":\"01a259d4-bff4-7050-be4f-f3bf06ba8684\",\"text\":\"译文\"}]}"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":6}}"#;
     let (port, captured) = loopback_reply(reply.to_owned());
     let mut profile = byok_profile(
         Protocol::GeminiNative,

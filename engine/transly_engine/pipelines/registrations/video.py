@@ -22,13 +22,14 @@ from __future__ import annotations
 import json
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from transly_engine.ocr import DependencyError, MissingModelError
 from transly_engine.pipelines.registry import Route
+from transly_engine.protocol.components import component_of
 from transly_engine.protocol.errors import CapabilityFailure, CapabilityUnavailable
 from transly_engine.subtitle import parse_document
 from transly_engine.video import adapters
@@ -78,11 +79,17 @@ def _workspace() -> Path:
     return path
 
 
-def _adapters() -> Mapping[str, Any]:
+def _adapters(
+    report_progress: Callable[[int, int | None], None] | None = None,
+    *,
+    playback: bool = False,
+    cancelled: Callable[[], bool] | None = None,
+) -> Mapping[str, Any]:
     """The video media seam: the fixture stand-in under ``--test-fixtures``, the
     real lazy adapters everywhere else. The fixture seam is unreachable in a
     product engine because ``test_fixtures_dir`` returns ``None`` without the
-    explicit ``--test-fixtures`` engine argument.
+    explicit ``--test-fixtures`` engine argument. ``report_progress`` reaches the
+    downloader so a byte count becomes a ``job.progress`` event, never a log.
     """
 
     from transly_engine.video import fixtures
@@ -92,14 +99,14 @@ def _adapters() -> Mapping[str, Any]:
         store = fixtures.FixtureMediaStore(root)
         return {
             "extractor": fixtures.fixture_extractor(store),
-            "downloader": fixtures.fixture_downloader(store),
+            "downloader": fixtures.fixture_downloader(store, report_progress),
             "prober": fixtures.fixture_prober(store),
             "ffmpeg": fixtures.fixture_ffmpeg(store),
             "space": lambda _dir: 10 * 1024 * 1024 * 1024,
         }
     return {
         "extractor": adapters.real_extractor(),
-        "downloader": adapters.real_downloader(),
+        "downloader": adapters.real_downloader(report_progress, playback=playback, cancelled=cancelled),
         "prober": adapters.real_prober(),
         "ffmpeg": adapters.real_ffmpeg(),
         "space": adapters.real_space(),
@@ -119,6 +126,7 @@ class _Job:
     video_width: int | None = None
     video_height: int | None = None
     language_wait_deadline: float | None = None
+    media_dir: str = "media"
 
 
 _JOBS: dict[str, _Job] = {}
@@ -151,7 +159,8 @@ def _link_ref(context: Any) -> tuple[str, str]:
 
 def _media_path(context: Any) -> str:
     # A local-file input carries its granted path on the video ref; the ASR
-    # audio reuse path carries it on the payload.
+    # audio reuse path carries it on the payload; a link has no granted path,
+    # so it samples the picture ``probe_media`` already downloaded for playback.
     ref = _video_ref(context)
     if ref is not None:
         media_path = ref.get("media_path")
@@ -162,6 +171,9 @@ def _media_path(context: Any) -> str:
         media_path = payload.get("media_path")
         if isinstance(media_path, str) and media_path:
             return media_path
+    state = _JOBS.get(context.job_id)
+    if state is not None and state.video_path is not None and state.video_path.is_file():
+        return str(state.video_path)
     raise CapabilityUnavailable("video media path is not granted by the runtime")
 
 
@@ -207,16 +219,17 @@ def _capture_playback(
     if existing is not None:
         _write_json(context, "probe_media", existing)
         return
-    work_dir = _workspace() / "media"
+    media = _workspace() / job.media_dir
     try:
         playback = worker_download_video(
             job.info,
-            work_dir,
+            media / f"probe-{context.job_id}",
             cancel,
             adapters["downloader"],
             adapters["ffmpeg"],
             adapters["space"],
         )
+        job.video_path = playback.path.replace(media / playback.path.name)
     except MediaError as error:
         _write_json(
             context,
@@ -231,7 +244,6 @@ def _capture_playback(
             {"kind": "unavailable", "code": VideoLinkError.EXTRACTION_FAILED.value},
         )
         return
-    job.video_path = playback.path
     job.video_mime = playback.mime_type
     job.video_width = playback.width
     job.video_height = playback.height
@@ -241,7 +253,7 @@ def _capture_playback(
         # A combined or generic direct-media picture carries its own audio.
         # ASR normalizes the container and extracts that track, so the Job
         # never downloads the same bytes a second time.
-        job.audio_path = playback.path
+        job.audio_path = job.video_path
     payload = _playback_payload(job)
     if payload is not None:
         _write_json(context, "probe_media", payload)
@@ -265,14 +277,20 @@ def _failure(error: Exception) -> None:
             detail=error.detail,
             retryable=error.code.value in _RETRYABLE_DOMAIN_CODES,
         ) from error
-    raise CapabilityUnavailable(str(error)) from error
+    # A missing model/runtime names itself so the worker can auto-install it;
+    # any other fault stays a bare not-ready.
+    raise CapabilityUnavailable(str(error), component=component_of(error)) from error
 
 
 def probe_media(context: Any) -> Mapping[str, Any]:
     """Resolve one link or probe one local container into in-memory media info."""
 
     cancel = getattr(context, "cancel", None)
-    adapters = _adapters()
+    adapters = _adapters(
+        getattr(context, "report_progress", None),
+        playback=True,
+        cancelled=getattr(cancel, "is_set", None),
+    )
     try:
         ref = _video_ref(context)
         if ref is not None and isinstance(ref.get("media_path"), str) and ref["media_path"]:
@@ -293,6 +311,11 @@ def probe_media(context: Any) -> Mapping[str, Any]:
     except (MediaError, VideoDependencyError) as error:
         _failure(error)
     job = _Job(info)
+    # The host grants a private directory before probe. Standalone protocol
+    # callers use the original media/ layout in their own workspace.
+    directory = f"media-{context.job_id}"
+    if (_workspace() / directory).is_dir():
+        job.media_dir = directory
     _JOBS[context.job_id] = job
     _capture_playback(context, job, cancel, adapters)
     return {}
@@ -329,6 +352,13 @@ def select_subtitle(context: Any) -> Mapping[str, Any]:
     return {}
 
 
+def _no_source(context: Any) -> Mapping[str, Any]:
+    report = getattr(context, "report_progress", None)
+    if report is not None:
+        report(0, 0)
+    return {}
+
+
 def download_subtitle(context: Any) -> Mapping[str, Any]:
     """Download the selected subtitle track into the workspace.
 
@@ -338,10 +368,10 @@ def download_subtitle(context: Any) -> Mapping[str, Any]:
 
     job = _job(context)
     if job.choice is None:
-        return {}
+        return _no_source(context)
     cancel = getattr(context, "cancel", None)
-    adapters = _adapters()
-    work_dir = _workspace() / "media"
+    adapters = _adapters(getattr(context, "report_progress", None))
+    work_dir = _workspace() / job.media_dir
     try:
         job.subtitle_path = worker_download_subtitle(
             job.choice, work_dir, cancel, adapters["downloader"]
@@ -395,10 +425,12 @@ def parse_subtitle(context: Any) -> Mapping[str, Any]:
 
     job = _job(context)
     cancel = getattr(context, "cancel", None)
-    adapters = _adapters()
-    work_dir = _workspace() / "media"
+    adapters = _adapters(getattr(context, "report_progress", None))
+    work_dir = _workspace() / job.media_dir
 
     candidates = list(job.candidates) or ([job.choice] if job.choice is not None else [])
+    if not candidates and job.subtitle_path is None:
+        return _no_source(context)
     start = 0
     started = time.monotonic()
     if job.subtitle_path is not None:
@@ -451,10 +483,10 @@ def extract_bitmap_subtitle(context: Any) -> Mapping[str, Any]:
     tracks = job.info.bitmap_subtitle_tracks
     if not tracks:
         job.bitmap_frames = ()
-        return {}
+        return _no_source(context)
     cancel = getattr(context, "cancel", None)
-    adapters = _adapters()
-    work_dir = _workspace() / "media"
+    adapters = _adapters(getattr(context, "report_progress", None))
+    work_dir = _workspace() / job.media_dir
     try:
         job.bitmap_frames = worker_extract_bitmap_subtitle(
             _media_path(context), tracks[0], work_dir, adapters["ffmpeg"]
@@ -476,7 +508,7 @@ def ocr_bitmap_subtitle(context: Any) -> Mapping[str, Any]:
     job = _job(context)
     frames = job.bitmap_frames
     if not frames:
-        return {}
+        return _no_source(context)
     try:
         cues = _ocr_bitmap_frames(frames)
     except (MissingModelError, DependencyError):
@@ -518,8 +550,8 @@ def download_audio(context: Any) -> Mapping[str, Any]:
 
     job = _job(context)
     cancel = getattr(context, "cancel", None)
-    adapters = _adapters()
-    work_dir = _workspace() / "media"
+    adapters = _adapters(getattr(context, "report_progress", None))
+    work_dir = _workspace() / job.media_dir
     if job.audio_path is not None and job.audio_path.is_file():
         # The playback mux already downloaded this Job's audio; reusing it avoids
         # a second network pass for the ASR branch.
@@ -537,8 +569,8 @@ def extract_audio(context: Any) -> Mapping[str, Any]:
     """Extract a local container's audio into a WAV."""
 
     job = _job(context)
-    adapters = _adapters()
-    work_dir = _workspace() / "media"
+    adapters = _adapters(getattr(context, "report_progress", None))
+    work_dir = _workspace() / job.media_dir
     try:
         job.audio_path = worker_extract_audio(
             _media_path(context), work_dir, adapters["ffmpeg"]
@@ -600,13 +632,16 @@ def cleanup(context: Any) -> Mapping[str, Any]:
     success while temporary media remains.
     """
 
-    _JOBS.pop(context.job_id, None)
+    from transly_engine.pipelines.registrations import hardsub
+
+    hardsub.release(context.job_id)
+    job = _JOBS.pop(context.job_id, None)
     workspace = _workspace()
-    work_dir = workspace / "media"
-    try:
-        worker_cleanup(work_dir)
-    except MediaError as error:
-        _failure(error)
+    if job is not None:
+        try:
+            worker_cleanup(workspace / job.media_dir)
+        except MediaError as error:
+            _failure(error)
     for artifact in workspace.glob(f"*-{context.job_id}.json"):
         try:
             artifact.unlink()

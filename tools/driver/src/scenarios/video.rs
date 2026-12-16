@@ -234,6 +234,7 @@ fn dispatch_video(
         supervisor,
         translation: None,
         observer: &mut observer,
+        progress: None,
     };
     dispatcher.dispatch(call)
 }
@@ -312,6 +313,7 @@ fn run_cases(
 ) -> Result<(), String> {
     check_manual_subtitle_path(dispatcher, supervisor, workspace)?;
     check_no_subtitle_falls_back_to_audio(dispatcher, supervisor, workspace)?;
+    check_download_reports_byte_progress(dispatcher, supervisor)?;
     if config.faults {
         check_faults(dispatcher, supervisor)?;
     }
@@ -389,6 +391,53 @@ fn check_no_subtitle_falls_back_to_audio(
         .unwrap_or(false);
     if !audio_present {
         return Err("no-subtitle fallback did not download audio".to_owned());
+    }
+    Ok(())
+}
+
+/// #127: a download stage must surface its byte count before it returns.
+fn check_download_reports_byte_progress(
+    dispatcher: &PipelineDispatcher,
+    supervisor: &EngineSupervisor,
+) -> Result<(), String> {
+    let job_id = id();
+    let url = "https://fixture.test/no_subtitle";
+    dispatch_video(dispatcher, supervisor, &job_id, Stage::ProbeMedia, url)
+        .map_err(|failure| format!("probe_media was refused: {}", failure.message_key))?;
+
+    let unit = unit_spec(Stage::DownloadAudio);
+    let input_refs = video_refs(url);
+    let options = options();
+    let mut observer = QuietObserver;
+    let mut seen: Vec<(Stage, u64, Option<u64>)> = Vec::new();
+    let mut sink = |stage: Stage, completed: u64, total: Option<u64>| {
+        seen.push((stage, completed, total));
+    };
+    let call = StageCall {
+        pipeline: Pipeline::VideoLink,
+        input_subtype: InputSubtype::Video,
+        stage: Stage::DownloadAudio,
+        job_id: &job_id,
+        generation: 1,
+        unit: &unit,
+        options: &options,
+        input_refs: &input_refs,
+        supervisor,
+        translation: None,
+        observer: &mut observer,
+        progress: Some(&mut sink),
+    };
+    dispatcher
+        .dispatch(call)
+        .map_err(|failure| format!("download_audio was refused: {}", failure.message_key))?;
+
+    let reported = seen.iter().any(|(stage, completed, total)| {
+        *stage == Stage::DownloadAudio && *completed > 0 && total.is_some_and(|total| total > 0)
+    });
+    if !reported {
+        return Err(format!(
+            "download_audio returned without a byte-progress event: {seen:?}"
+        ));
     }
     Ok(())
 }

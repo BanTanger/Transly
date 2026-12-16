@@ -82,6 +82,8 @@ function harness(
       ok({
         ...STORED_PROFILE,
         ...args,
+        models: { ...STORED_PROFILE.models, translate: args["model"] },
+        headers: { "Ocp-Apim-Subscription-Region": args["region"] },
         id: typeof args["id"] === "string" ? args["id"] : NEW_PROFILE_ID,
       }),
     )
@@ -96,6 +98,7 @@ function harness(
             chat_path: "/chat/completions",
             cloud_enabled: true,
             has_secret: true,
+            status: 200,
           })
         : failure(options.testFailure[0], options.testFailure[1]),
     );
@@ -163,7 +166,7 @@ function nextTask(): Promise<void> {
 }
 
 describe("provider sub-view", () => {
-  it("renders the contracted controls and the nine presets", async () => {
+  it("renders the contracted controls and presets", async () => {
     const { root, transport, unmount } = harness({ profile: STORED_PROFILE });
 
     const view = control(root, "provider-view");
@@ -176,6 +179,7 @@ describe("provider sub-view", () => {
       "microsoft-free",
       "deepseek",
       "openai",
+      "openai-responses",
       "anthropic",
       "gemini",
       "google",
@@ -187,6 +191,7 @@ describe("provider sub-view", () => {
       "Microsoft 翻译（免费）",
       "DeepSeek",
       "OpenAI",
+      "OpenAI Responses",
       "Anthropic",
       "Gemini",
       "Google 翻译",
@@ -203,7 +208,7 @@ describe("provider sub-view", () => {
     expect(control<HTMLInputElement>(root, "provider-model").value).toBe("deepseek-chat");
     expect(control<HTMLInputElement>(root, "provider-key").type).toBe("password");
     expect(control<HTMLInputElement>(root, "provider-key").value).toBe("");
-    expect(control<HTMLButtonElement>(root, "provider-save").textContent).toBe("保存");
+    expect(control<HTMLButtonElement>(root, "provider-save").textContent).toBe("保存并设为默认");
     expect(control<HTMLButtonElement>(root, "provider-test").textContent).toBe("测试连接");
     expect(control<HTMLButtonElement>(root, "provider-clear").textContent).toBe("删除密钥");
     expect(control<HTMLInputElement>(root, "cloud-toggle").type).toBe("checkbox");
@@ -227,6 +232,75 @@ describe("provider sub-view", () => {
     );
     expect(control<HTMLInputElement>(root, "provider-model").value).toBe("my-own-model");
 
+    unmount();
+  });
+
+  it("switches from free MT to an OpenAI-compatible endpoint without a dummy key", async () => {
+    const { root, transport, unmount } = harness({ profile: STORED_PROFILE });
+    await vi.waitFor(() => expect(pressedPreset(root)).toBe("deepseek"));
+    control<HTMLButtonElement>(root, "provider-preset-google-free").click();
+    control<HTMLButtonElement>(root, "provider-preset-custom").click();
+    const model = control<HTMLInputElement>(root, "provider-model");
+    expect(model.closest("label")?.style.display).toBe("");
+    model.value = "local";
+    control<HTMLInputElement>(root, "provider-base-url").value = "http://127.0.0.1:8080/v1";
+    const auth = control<HTMLSelectElement>(root, "provider-auth");
+    auth.value = "none";
+    auth.dispatchEvent(new Event("change"));
+    expect(control(root, "provider-key").closest("label")?.style.display).toBe("none");
+    control<HTMLButtonElement>(root, "provider-save").click();
+    await vi.waitFor(() => expect(status(root)).toBe("已保存，无需密钥"));
+    expect(transport.calls.find((call) => call.command === "provider_upsert")?.args).toMatchObject({
+      protocol: "openai-chat",
+      model: "local",
+      auth_style: "none",
+    });
+    expect(commands(transport)).not.toContain("provider_set_secret");
+    unmount();
+  });
+
+  it.each([
+    ["deepseek", "openai-chat", "bearer"],
+    ["openai", "openai-chat", "bearer"],
+    ["openai-responses", "openai-responses", "bearer"],
+    ["gemini", "gemini-native", "query-key"],
+  ])("saves the %s preset with its own wire protocol", async (id, protocol, auth) => {
+    const { root, transport, unmount } = harness();
+    await nextTask();
+    control<HTMLButtonElement>(root, `provider-preset-${id}`).click();
+    control<HTMLInputElement>(root, "provider-key").value = "test-key";
+    control<HTMLButtonElement>(root, "provider-save").click();
+    await vi.waitFor(() => expect(status(root)).toContain("已保存"));
+    expect(transport.calls.find((call) => call.command === "provider_upsert")?.args).toMatchObject({
+      protocol,
+      auth_style: auth,
+    });
+    unmount();
+  });
+
+  it("never probes the previous profile for an unsaved preset or key", async () => {
+    const { root, transport, unmount } = harness({ profile: STORED_PROFILE });
+    await vi.waitFor(() => expect(pressedPreset(root)).toBe("deepseek"));
+    const test = control<HTMLButtonElement>(root, "provider-test");
+    const key = control<HTMLInputElement>(root, "provider-key");
+    key.value = "unsaved";
+    test.click();
+    expect(status(root)).toBe("请先保存配置");
+    control<HTMLButtonElement>(root, "provider-preset-gemini").click();
+    expect(key.value).toBe("");
+    test.click();
+    expect(status(root)).toBe("请先保存配置");
+    expect(commands(transport)).not.toContain("provider_test");
+    key.value = "new-key";
+    control<HTMLButtonElement>(root, "provider-save").click();
+    await vi.waitFor(() => expect(status(root)).toContain("已保存"));
+    test.click();
+    await vi.waitFor(() => expect(status(root)).toContain("HTTP 200"));
+    const secret = transport.calls.find((call) => call.command === "provider_set_secret");
+    expect(transport.calls.find((call) => call.command === "provider_test")?.args).toEqual({
+      profile_id: secret?.args["profile_id"],
+      probe: true,
+    });
     unmount();
   });
 
@@ -448,6 +522,30 @@ describe("provider sub-view", () => {
     });
     expect(commands(transport)).not.toContain("provider_set_secret");
 
+    unmount();
+  });
+
+  it("switches free recipients without replacing the old route or granting consent", async () => {
+    const google: ProviderProfile = {
+      ...STORED_PROFILE,
+      name: "Google 翻译（免费）",
+      protocol: "google-web",
+      base_url: "https://clients5.google.com/translate_a/t",
+      api_key_ref: null,
+      auth_style: "none",
+    };
+    const { root, transport, unmount } = harness({ profile: google });
+    await vi.waitFor(() => expect(pressedPreset(root)).toBe("google-free"));
+    const toggle = control<HTMLInputElement>(root, "cloud-toggle");
+    expect(toggle.checked).toBe(false);
+    control<HTMLButtonElement>(root, "provider-preset-microsoft-free").click();
+    expect(toggle.closest("label")?.textContent).toContain(google.name);
+    control<HTMLButtonElement>(root, "provider-save").click();
+    await vi.waitFor(() => expect(toggle.closest("label")?.textContent).toContain("Microsoft"));
+    expect(transport.calls.find((call) => call.command === "provider_upsert")?.args).not.toHaveProperty("id");
+    expect(commands(transport)).not.toContain("settings_set");
+    expect(commands(transport)).not.toContain("provider_test");
+    expect(toggle.checked).toBe(false);
     unmount();
   });
 

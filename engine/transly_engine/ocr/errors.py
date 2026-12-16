@@ -10,6 +10,7 @@ from __future__ import annotations
 
 __all__ = [
     "DependencyError",
+    "DetectorInferenceError",
     "DuplicateLocatorError",
     "InvalidGeometryError",
     "MissingModelError",
@@ -42,6 +43,10 @@ class DependencyError(OcrError):
     def __init__(self, dependency: str) -> None:
         super().__init__(f"OCR inference dependency is not installed: {dependency}")
         self.dependency = dependency
+
+
+class DetectorInferenceError(OcrError):
+    """The installed detector could not run or returned an invalid mask."""
 
 
 class InvalidGeometryError(OcrError):

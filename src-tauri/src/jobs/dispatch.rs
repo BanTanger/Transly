@@ -76,6 +76,10 @@ pub struct StageCall<'a> {
     /// `Some` exactly when `stage == Stage::Translate`.
     pub translation: Option<&'a TranslationRun<'a>>,
     pub observer: &'a mut dyn StageObserver,
+    /// Live progress for a stage that can measure itself (download bytes, PDF
+    /// pages). `None` keeps the stage indeterminate instead of inventing a
+    /// percentage.
+    pub progress: Option<&'a mut dyn FnMut(Stage, u64, Option<u64>)>,
 }
 
 /// A handler failure with the frozen error shape. The dispatch layer maps its

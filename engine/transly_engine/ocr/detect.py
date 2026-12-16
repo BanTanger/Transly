@@ -21,6 +21,7 @@ from typing import Any, Protocol
 
 from .errors import (
     DependencyError,
+    DetectorInferenceError,
     InvalidGeometryError,
     MissingModelError,
     OcrError,
@@ -39,8 +40,7 @@ __all__ = [
     "load_detector_fixture",
 ]
 
-# comic-text-detector resizes the shorter side to this many pixels; the model is
-# trained at 1024 so the adapter feeds the same scale.
+# The catalog model has a fixed square input and a pixel-aligned seg output.
 COMIC_INPUT_SIZE = 1024
 
 
@@ -109,13 +109,7 @@ def load_detector_fixture(path: Path) -> dict[str, Any]:
 
 
 class OnnxComicDetector:
-    """comic-text-detector through onnxruntime.
-
-    The ONNX session is built lazily from the verified asset so importing this
-    module never touches a weight. Inference runs the real model; the exact
-    input/output tensor contract is written against ``mayocream/comic-text-detector-onnx``
-    and is unverifiable here because the catalog weight is not redistributed.
-    """
+    """Run the verified comic-text-detector checkpoint on the CPU."""
 
     def __init__(self, assets: ModelAssets) -> None:
         self._assets = assets
@@ -130,13 +124,25 @@ class OnnxComicDetector:
             self._assets.files_dir(self._assets.detector)
             / "comic-text-detector.onnx"
         )
-        session = ort.InferenceSession(
-            str(model_path), providers=["CPUExecutionProvider"]
-        )
-        tensor = _comic_preprocess(np, rgb)
-        input_name = session.get_inputs()[0].name
-        output = session.run(None, {input_name: tensor})
-        regions = _comic_postprocess(np, output)
+        try:
+            tensor, rows, columns = _comic_preprocess(np, rgb)
+            try:
+                session = ort.InferenceSession(
+                    str(model_path), providers=["CPUExecutionProvider"]
+                )
+                (seg,) = session.run(["seg"], {"images": tensor})
+            except Exception as error:  # ORT's pybind errors have no shared runtime base.
+                raise DetectorInferenceError("comic detector inference failed") from error
+            if (
+                not isinstance(seg, np.ndarray)
+                or seg.shape != (1, 1, COMIC_INPUT_SIZE, COMIC_INPUT_SIZE)
+                or seg.dtype != np.float32
+                or not np.isfinite(seg).all()
+            ):
+                raise DetectorInferenceError("invalid comic detector seg mask")
+            regions = _comic_postprocess(np, seg[0, 0, rows, columns])
+        except MemoryError as error:
+            raise DetectorInferenceError("insufficient memory for detection") from error
         return DetectorOutput(
             regions=regions,
             width=width,
@@ -155,42 +161,23 @@ def _import(module: str):
         raise DependencyError(module) from error
 
 
-def _comic_preprocess(np: Any, rgb: Any) -> Any:
-    """Decode, resize to the model scale and normalize to NCHW float32."""
+def _comic_preprocess(np: Any, rgb: Any) -> tuple[Any, slice, slice]:
 
-    array = np.asarray(rgb, dtype=np.float32) / 255.0
-    height, width = array.shape[:2]
-    scale = COMIC_INPUT_SIZE / float(min(height, width))
-    target_h = max(COMIC_INPUT_SIZE, int(round(height * scale)))
-    target_w = max(COMIC_INPUT_SIZE, int(round(width * scale)))
-    resized = np.asarray(rgb.resize((target_w, target_h)), dtype=np.float32) / 255.0
-    tensor = resized.transpose(2, 0, 1)[None, :, :, :]
-    return tensor
+    size = COMIC_INPUT_SIZE
+    scale = size / max(rgb.size)
+    width = max(1, round(rgb.width * scale))
+    height = max(1, round(rgb.height * scale))
+    left, top = (size - width) // 2, (size - height) // 2
+    rows = slice(top, top + height)
+    columns = slice(left, left + width)
+    tensor = np.zeros((1, 3, size, size), dtype=np.float32)
+    resized = np.asarray(rgb.resize((width, height)), dtype=np.float32)
+    tensor[0, :, rows, columns] = resized.transpose(2, 0, 1) / 255.0
+    return tensor, rows, columns
 
 
-def _comic_postprocess(np: Any, output: list[Any]) -> list[DetectedRegion]:
-    """Turn the detector's segmentation output into normalized regions.
+def _comic_postprocess(np: Any, mask: Any) -> list[DetectedRegion]:
 
-    The model emits a text-region mask (and, in the full checkpoint, a
-    panel/bubble layout map). This adapter thresholds the mask, labels connected
-    components, and emits one clockwise polygon per component. Every component
-    gets a distinct ``(panel, bubble, line)`` layout address (design 15 §2.5.6),
-    so a real page never collides on a durable locator. The exact output slot
-    ordering is model-specific and is not exercised here because the weight is
-    not redistributed.
-
-    The mask is the page's *resized copy*, so it is normalized against its own
-    dimensions, never the page's: a pixel fraction of the mask is the same
-    fraction of the page, which makes the resulting bbox identical at every
-    page size and keeps a page below ``COMIC_INPUT_SIZE`` from producing
-    coordinates outside ``[0, 1]``.
-    """
-
-    mask = np.asarray(output[0], dtype=np.float32)
-    if mask.ndim == 4:
-        mask = mask[0]
-    if mask.ndim == 3:
-        mask = mask.max(axis=0)
     binary = (mask > 0.5).astype(np.uint8)
     mask_height, mask_width = binary.shape
     components = _connected_components(np, binary)

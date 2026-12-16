@@ -29,6 +29,16 @@ def test_same_sentence_merges_with_ocr_text_and_asr_time():
     assert cue.needs_review is False
 
 
+def test_sentence_case_asr_does_not_duplicate_an_all_caps_caption():
+    result = merge_cues([_ocr(0, 3000, "HELLO THERE")], [_asr(250, 2750, "Hello there.")])
+    cue, = result.cues
+    assert cue.source == "both"
+    assert cue.text == "HELLO THERE"
+    assert cue.lines == ("HELLO THERE",)
+    assert (cue.start_ms, cue.end_ms) == (250, 2750)
+    assert not cue.needs_review
+
+
 def test_different_sentence_keeps_two_lines():
     result = merge_cues([_ocr(1000, 2000, "Hello there")], [_asr(1200, 2200, "Goodbye now")])
     cue = result.cues[0]
@@ -62,6 +72,37 @@ def test_offset_estimate_finds_a_shifted_track():
         [_asr(2000, 7000, "a"), _asr(8000, 13000, "b")],
     )
     assert offset == 2000
+
+
+def test_sparse_unrelated_cues_keep_their_own_times():
+    picture = _ocr(0, 2000, "Picture only")
+    speech = _asr(10000, 12000, "Speech only")
+    result = merge_cues([picture], [speech])
+    assert result.offset_ms == 0
+    assert result.relation == "complementary"
+    assert result.cues == (picture, speech)
+    assert result.warnings == ()
+    assert result.coverage is not None
+    assert result.coverage.covered_ratio == 0.0
+    assert result.coverage.extra_ratio == 1.0
+
+
+def test_matching_single_cue_still_corrects_a_real_offset():
+    result = merge_cues(
+        [_ocr(10000, 12000, "HELLO WORLD")], [_asr(12000, 14000, "Hello world.")]
+    )
+    assert result.offset_ms == 2000
+    assert result.relation == "same"
+    assert len(result.warnings) == 1 and "2000ms" in result.warnings[0]
+    cue, = result.cues
+    assert (cue.source, cue.text) == ("both", "HELLO WORLD")
+    assert (cue.start_ms, cue.end_ms) == (10000, 12000)
+
+
+def test_a_shared_sentence_must_support_the_proposed_shift():
+    picture = [_ocr(4000, 6000, "First"), _ocr(8000, 10000, "Second")]
+    speech = [_asr(0, 2000, "Second"), _asr(4000, 6000, "Other")]
+    assert estimate_offset(iter(picture), iter(speech)) == 0
 
 
 def test_detect_language_distinguishes_cjk_from_latin():

@@ -13,13 +13,14 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use transly_app::jobs::{JobHost, JobHostConfig};
+use transly_app::jobs::{JobFailure, JobHost, JobHostConfig};
 use transly_core::{ErrorCode, Id, ProviderProfile};
 use transly_runtime::engine::EngineLaunch;
-use transly_runtime::llm::ProviderCredential;
+use transly_runtime::llm::{CancelToken, ProviderCredential};
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -215,15 +216,36 @@ fn local_create_args(media_path: &str) -> serde_json::Value {
     })
 }
 
-/// Write the user-confirmed region manifest the subtitle-bar/T21 path owns. It
-/// is keyed by the Job id, the same identity the engine's `detect_region` reads.
-fn write_region_manifest(workspace: &std::path::Path, job_id: &str) {
-    let path = workspace.join(format!("region-{job_id}.json"));
-    std::fs::write(
-        &path,
-        br#"{"x0":0.1,"y0":0.8,"x1":0.9,"y1":0.95}"#,
-    )
-    .expect("write region manifest");
+fn offline_install(_: &str, _: &str, _: &CancelToken) -> Result<(), JobFailure> {
+    Err(JobFailure::new(ErrorCode::ModelUnavailable, "error.model_unavailable", false))
+}
+
+fn start_missing_ocr_job(host: &JobHost, workspace: &std::path::Path) -> String {
+    let picture = workspace.join("hardsub_unrecognized.mp4");
+    std::fs::write(&picture, b"local grant").expect("playback file");
+    let source = host
+        .invoke("create_job", local_create_args(picture.to_str().unwrap()))
+        .expect("local video job");
+    // The result command writes the confirmed box before queuing the new job.
+    let created = host.invoke("video_set_hardsub_region", json!({
+        "document_id": source["document_id"],
+        "region": { "x0": 0.1, "y0": 0.8, "x1": 0.9, "y1": 0.95 },
+    })).expect("reprocess with a confirmed region");
+    created["id"].as_str().expect("job id").to_owned()
+}
+
+fn assert_video_released(host: &JobHost, workspace: &std::path::Path, job_id: &str) {
+    assert!(!workspace.join(format!("media-{job_id}")).exists(), "leaked job media");
+    let suffix = format!("-{job_id}.json");
+    for entry in workspace.read_dir().expect("workspace") {
+        let file = entry.unwrap().file_name();
+        assert!(!file.to_string_lossy().ends_with(suffix.as_str()), "leaked {file:?}");
+    }
+    let error = host.invoke("video_set_hardsub_region", json!({
+        "job_id": job_id,
+        "region": { "x0": 0.1, "y0": 0.8, "x1": 0.9, "y1": 0.95 },
+    })).expect_err("terminal job retained its source");
+    assert_eq!(error.code, ErrorCode::NotFound);
 }
 
 /// A host wired to the real engine + fixture server, or `None` without Python.
@@ -247,6 +269,7 @@ fn open_fixture_host(
         .resource(&fixtures);
     let root = tempfile::tempdir().expect("data root");
     let config = JobHostConfig::new(root.path().to_path_buf(), launch)
+        .with_workspace(workspace.path())
         .with_provider_profile(provider.profile())
         .with_provider_credential(provider.credential())
         .with_cloud_enabled(true);
@@ -261,6 +284,7 @@ fn open_fixture_host(
 fn open_hardsub_host(
     workspace: &tempfile::TempDir,
     provider: &StubProvider,
+    installer: impl Fn(&str, &str, &CancelToken) -> Result<(), JobFailure> + Send + Sync + 'static,
 ) -> Option<(JobHost, tempfile::TempDir)> {
     let python = resolve_python()?;
     let engine = repo_root().join("engine");
@@ -278,11 +302,27 @@ fn open_hardsub_host(
     let root = tempfile::tempdir().expect("data root");
     let config = JobHostConfig::new(root.path().to_path_buf(), launch)
         .with_workspace(workspace.path())
+        .with_model_installer(Arc::new(installer))
         .with_provider_profile(provider.profile())
         .with_provider_credential(provider.credential())
         .with_cloud_enabled(true);
     let host = JobHost::open(config).expect("job host");
     Some((host, root))
+}
+
+fn approve_download(host: &JobHost, job_id: &str, stage: &str, model: &str) {
+    let waiting = wait_terminal(host, job_id);
+    assert_eq!(waiting["state"], "interrupted", "{waiting}");
+    assert_eq!(waiting["stage"], stage);
+    let consent = &waiting["error"]["details"]["model_download"];
+    assert_eq!(consent["catalog_id"], model);
+    assert_eq!(consent["decision"], "pending");
+    assert_eq!(consent["generation"], waiting["generation"]);
+    assert!(consent["size_bytes"].as_u64().unwrap() > 0);
+    assert!(consent["source_url"].as_str().unwrap().starts_with("https://"));
+    let approved = host.invoke("approve_job_model_download", json!({ "job_id": job_id }))
+        .expect("approve the pending model");
+    assert_eq!(approved["generation"], waiting["generation"]);
 }
 
 fn wait_terminal(host: &JobHost, job_id: &str) -> serde_json::Value {
@@ -292,7 +332,7 @@ fn wait_terminal(host: &JobHost, job_id: &str) -> serde_json::Value {
             .invoke("get_job", json!({ "job_id": job_id }))
             .expect("get_job");
         match summary["state"].as_str() {
-            Some("succeeded") | Some("failed") | Some("cancelled") => return summary,
+            Some("succeeded" | "failed" | "cancelled" | "interrupted") => return summary,
             _ if Instant::now() >= deadline => return summary,
             _ => std::thread::sleep(Duration::from_millis(100)),
         }
@@ -315,11 +355,10 @@ fn assert_translated_or_provider_disabled(summary: &serde_json::Value) {
 }
 
 fn workspace_media_files(workspace: &std::path::Path) -> usize {
-    let media = workspace.join("media");
-    media
-        .read_dir()
-        .map(|entries| entries.flatten().count())
-        .unwrap_or(0)
+    workspace.read_dir().expect("workspace").filter(|entry| {
+        let name = entry.as_ref().unwrap().file_name();
+        name == "media" || name.to_string_lossy().starts_with("media-")
+    }).count()
 }
 
 #[test]
@@ -375,6 +414,77 @@ fn a_second_video_job_queues_without_busy() {
 }
 
 #[test]
+fn shutdown_interrupts_a_running_video_stage_and_reaps_the_engine() {
+    let Some(python) = resolve_python() else {
+        eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
+        return;
+    };
+    let root = tempfile::tempdir().expect("data root");
+    let started = root.path().join("started");
+    let cancelled = root.path().join("cancelled");
+    let script = r#"
+import os, time
+from pathlib import Path
+from transly_engine.protocol.server import build_server
+
+class BlockedStage:
+    def dispatch(self, ctx):
+        Path(os.environ['STARTED']).touch()
+        if ctx.cancel.wait(15):
+            Path(os.environ['CANCELLED']).touch()
+        return {}
+
+    def close(self):
+        pass
+
+build_server(BlockedStage()).run()
+time.sleep(15)  # Acknowledging shutdown is not proof of process exit.
+"#;
+    let launch = EngineLaunch::new(python)
+        .args(["-c", script])
+        .cwd(repo_root().join("engine"))
+        .env("STARTED", &started)
+        .env("CANCELLED", &cancelled)
+        .env("TRANSLY_WORKSPACE", root.path());
+    let stub = StubProvider::start();
+    let config = JobHostConfig::new(root.path().to_path_buf(), launch)
+        .with_provider_profile(stub.profile())
+        .with_provider_credential(stub.credential())
+        .with_cloud_enabled(true);
+    let host = JobHost::open(config).expect("job host");
+    let pid = host.engine_diagnostics().pid.expect("engine pid");
+    host.invoke("create_job", create_args("https://fixture.test/single_manual"))
+        .expect("video job");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !started.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let running = started.exists();
+    let exiting = Instant::now();
+    host.shutdown();
+    assert!(running, "the engine never received the stage");
+    assert!(exiting.elapsed() < Duration::from_secs(6), "shutdown waited for the stage");
+    assert!(cancelled.exists(), "the running stage did not receive shutdown");
+    #[cfg(unix)]
+    let alive = std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .output()
+        .expect("probe engine pid")
+        .status
+        .success();
+    #[cfg(windows)]
+    let alive = {
+        let output = std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+            .expect("probe engine pid");
+        assert!(output.status.success());
+        String::from_utf8_lossy(&output.stdout).contains(&pid.to_string())
+    };
+    assert!(!alive, "engine pid {pid} survived shutdown");
+}
+
+#[test]
 fn a_video_stage_failure_reaches_job_error_domain_code() {
     let Some(python) = resolve_python() else {
         eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
@@ -397,6 +507,7 @@ fn a_video_stage_failure_reaches_job_error_domain_code() {
     let stub = StubProvider::start();
     let root = tempfile::tempdir().expect("data root");
     let config = JobHostConfig::new(root.path().to_path_buf(), launch)
+        .with_workspace(workspace.path())
         .with_provider_profile(stub.profile())
         .with_provider_credential(stub.credential())
         .with_cloud_enabled(true);
@@ -594,7 +705,7 @@ fn a_local_video_with_a_confirmed_region_runs_the_hardsub_branch() {
     };
     let workspace = tempfile::tempdir().expect("workspace");
     let stub = StubProvider::start();
-    let (host, _root) = open_hardsub_host(&workspace, &stub).expect("hardsub host");
+    let (host, _root) = open_hardsub_host(&workspace, &stub, offline_install).expect("hardsub host");
 
     let created = host
         .invoke("create_job", local_create_args("hardsub_local.mp4"))
@@ -643,7 +754,7 @@ fn a_local_video_without_a_region_falls_through_to_audio() {
     };
     let workspace = tempfile::tempdir().expect("workspace");
     let stub = StubProvider::start();
-    let (host, _root) = open_hardsub_host(&workspace, &stub).expect("hardsub host");
+    let (host, _root) = open_hardsub_host(&workspace, &stub, offline_install).expect("hardsub host");
 
     let created = host
         .invoke("create_job", local_create_args("hardsub_local.mp4"))
@@ -697,6 +808,20 @@ fn video_set_hardsub_region_writes_and_validates_the_manifest() {
         .expect("manifest written");
     let parsed: serde_json::Value = serde_json::from_str(&manifest).expect("manifest is json");
     assert_eq!(parsed["x0"], 0.1);
+
+    let picture = workspace.path().join("cached.mp4");
+    std::fs::write(&picture, b"local grant").expect("playback file");
+    let playable = host.invoke("create_job", local_create_args(picture.to_str().unwrap()))
+        .expect("playable video");
+    let rerun = host.invoke("video_set_hardsub_region", json!({
+        "document_id": playable["document_id"],
+        "region": parsed,
+    })).expect("reprocess the displayed video");
+    assert_ne!(rerun["id"], playable["id"]);
+    let replay_id = rerun["id"].as_str().expect("new job");
+    let saved = std::fs::read(workspace.path().join(format!("region-{replay_id}.json")))
+        .expect("confirmation belongs to the new job");
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&saved).unwrap(), parsed);
     assert_eq!(parsed["x1"], 0.9);
 
     // An out-of-screen region is refused before any file is written.
@@ -712,12 +837,11 @@ fn video_set_hardsub_region_writes_and_validates_the_manifest() {
     assert_eq!(invalid.code, ErrorCode::InvalidArgument);
     assert_eq!(invalid.message_key.as_str(), "video.region_invalid");
 
-    // A link Job has no picture branch, so the region is refused.
     let link = host
         .invoke("create_job", create_args("https://fixture.test/no_subtitle"))
         .expect("link video job");
     let link_id = link["id"].as_str().expect("link job id").to_owned();
-    let refused = host
+    let accepted = host
         .invoke(
             "video_set_hardsub_region",
             json!({
@@ -725,14 +849,10 @@ fn video_set_hardsub_region_writes_and_validates_the_manifest() {
                 "region": { "x0": 0.1, "y0": 0.8, "x1": 0.9, "y1": 0.95 },
             }),
         )
-        .expect_err("link region refused");
-    assert_eq!(refused.code, ErrorCode::NotFound);
-    assert_eq!(
-        refused.message_key.as_str(),
-        "video.region_requires_local_video"
-    );
+        .expect("link region accepted");
+    assert_eq!(accepted["job_id"], link_id);
+    assert!(workspace.path().join(format!("region-{link_id}.json")).is_file());
 
-    // An unknown Job id is refused too.
     let unknown = host
         .invoke(
             "video_set_hardsub_region",
@@ -748,6 +868,33 @@ fn video_set_hardsub_region_writes_and_validates_the_manifest() {
 }
 
 #[test]
+fn stopping_or_deleting_pending_consent_releases_the_video_without_installing() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let stub = StubProvider::start();
+    let Some((host, _root)) = open_hardsub_host(&workspace, &stub, |_, _, _| {
+        panic!("deferred download must not run")
+    }) else {
+        eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
+        return;
+    };
+    for command in ["cancel_job", "delete_job"] {
+        let job_id = start_missing_ocr_job(&host, workspace.path());
+        let pending = wait_terminal(&host, &job_id);
+        assert_eq!(pending["state"], "interrupted", "{pending}");
+        let args = json!({ "job_id": job_id });
+        let blocked = host.invoke("resume_job", args.clone()).unwrap_err();
+        assert_eq!(blocked.code, ErrorCode::RevisionConflict);
+        host.invoke(command, args.clone()).expect("stop pending job");
+        let stopped = wait_terminal(&host, &job_id);
+        assert_eq!(stopped["state"], "cancelled");
+        assert!(stopped["error"].is_null());
+        assert!(host.invoke("approve_job_model_download", args).is_err());
+        assert_video_released(&host, workspace.path(), &job_id);
+    }
+    host.shutdown();
+}
+
+#[test]
 fn a_local_video_with_missing_ocr_weights_is_a_model_unavailable_pause() {
     let Some(_python) = resolve_python() else {
         eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
@@ -755,17 +902,9 @@ fn a_local_video_with_missing_ocr_weights_is_a_model_unavailable_pause() {
     };
     let workspace = tempfile::tempdir().expect("workspace");
     let stub = StubProvider::start();
-    let (host, _root) = open_hardsub_host(&workspace, &stub).expect("hardsub host");
-
-    let created = host
-        .invoke("create_job", local_create_args("hardsub_unrecognized.mp4"))
-        .expect("local video job");
-    let job_id = created["id"].as_str().expect("job id").to_owned();
-
-    // The region is confirmed, but the fixture frames carry no recognized text,
-    // so the real recognizer reports missing OCR weights. That must be a
-    // classified MODEL_UNAVAILABLE pause, never a success with zero segments.
-    write_region_manifest(workspace.path(), &job_id);
+    let (host, _root) = open_hardsub_host(&workspace, &stub, offline_install).expect("hardsub host");
+    let job_id = start_missing_ocr_job(&host, workspace.path());
+    approve_download(&host, &job_id, "ocr_hardsub", "rapidocr-ppocrv5-onnx");
 
     let summary = wait_terminal(&host, &job_id);
     assert_eq!(summary["state"], "failed", "no-weights job: {summary}");
@@ -773,5 +912,168 @@ fn a_local_video_with_missing_ocr_weights_is_a_model_unavailable_pause() {
         summary["error"]["code"], "MODEL_UNAVAILABLE",
         "missing OCR weights is a classified pause, not an empty success: {summary}"
     );
+    assert_eq!(summary["error"]["stage"], "ocr_hardsub");
+    assert_eq!(summary["error"]["details"]["component"], "rapidocr-ppocrv5-onnx");
+    assert_video_released(&host, workspace.path(), &job_id);
+    let _ = host.shutdown();
+}
+
+#[test]
+fn video_keeps_the_source_and_region_through_ocr_retry_then_cleans_up_on_cancel() {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let stub = StubProvider::start();
+    let (requests, installs) = mpsc::channel();
+    let Some((host, _root)) = open_hardsub_host(&workspace, &stub, move |model, intent, _| {
+        let (respond, response) = mpsc::channel();
+        requests.send((model.to_owned(), intent.to_owned(), respond)).unwrap();
+        response.recv_timeout(Duration::from_secs(30)).expect("install response")
+    }) else {
+        eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
+        return;
+    };
+    let job_id = start_missing_ocr_job(&host, workspace.path());
+    approve_download(&host, &job_id, "ocr_hardsub", "rapidocr-ppocrv5-onnx");
+    // The fixture stays unrecognized after a successful install. A second request
+    // proves the worker reached OCR again, rather than losing the source or box.
+    for attempt in 1..=2 {
+        let (model, intent, respond) = installs.recv_timeout(Duration::from_secs(30)).expect("OCR install");
+        assert_eq!(model, "rapidocr-ppocrv5-onnx");
+        assert_eq!(intent, format!("job:{job_id}:1:{model}"));
+        for stage in ["region", "detect_region", "sample_frames"] {
+            assert!(workspace.path().join(format!("{stage}-{job_id}.json")).is_file(), "{stage}");
+        }
+        host.invoke("video_set_hardsub_region", json!({
+            "job_id": job_id,
+            "region": { "x0": 0.1, "y0": 0.8, "x1": 0.9, "y1": 0.95 },
+        })).expect("the active job still owns the source");
+        if attempt == 2 {
+            host.invoke("cancel_job", json!({ "job_id": job_id })).expect("cancel during install");
+        }
+        respond.send(Ok(())).unwrap();
+    }
+    let summary = wait_terminal(&host, &job_id);
+    assert_eq!(summary["state"], "cancelled", "late install completion: {summary}");
+    assert_video_released(&host, workspace.path(), &job_id);
+    let _ = host.shutdown();
+}
+
+#[test]
+fn video_retries_only_vad_with_the_same_source_and_audio_after_install() {
+    let Some(python) = resolve_python() else {
+        eprintln!("skip: no engine Python (TRANSLY_TEST_PYTHON or engine/.venv/bin/python)");
+        return;
+    };
+    let workspace = tempfile::tempdir().expect("workspace");
+    let root = tempfile::tempdir().expect("data root");
+    let entry = root.path().join("missing_vad.py");
+    std::fs::write(&entry, r#"
+from pathlib import Path
+from transly_engine.asr.fixtures import configure_test_fixtures
+from transly_engine.pipelines.dispatch import PipelineDispatcher
+from transly_engine.pipelines.registry import load_builtin_registry
+from transly_engine.protocol.server import main
+from transly_engine.video.fixtures import test_fixtures_dir
+
+root = Path(__file__).parent
+
+class VideoTrace(PipelineDispatcher):
+    def dispatch(self, ctx):
+        with (root / ctx.job_id).open('a') as trace:
+            print(ctx.stage, file=trace)
+        if ctx.stage in ('vad', 'transcribe'):
+            assert ctx.generation == 1 and ctx.input_refs[0]['url'] == 'https://fixture.test/no_subtitle'
+            # Use real model lookup until the installer enables the ASR fixtures.
+            configure_test_fixtures(test_fixtures_dir() if (root / 'installed').exists() else None)
+        return super().dispatch(ctx)
+
+raise SystemExit(main(dispatcher=VideoTrace(load_builtin_registry())))
+"#).expect("VAD fixture");
+    let engine = repo_root().join("engine");
+    let fixtures = repo_root().join("tests/fixtures/video");
+    let launch = EngineLaunch::new(python)
+        .arg(&entry)
+        .cwd(engine.clone())
+        .env("PYTHONPATH", engine)
+        .env("TRANSLY_MODEL_ASSETS", root.path().join("models"))
+        .env("TRANSLY_WORKSPACE", workspace.path())
+        .resource(&entry)
+        .arg("--test-fixtures")
+        .arg(&fixtures)
+        .resource(&fixtures);
+    let stub = StubProvider::start();
+    let (requests, installs) = mpsc::channel();
+    let config = JobHostConfig::new(root.path(), launch)
+        .with_workspace(workspace.path())
+        .with_provider_profile(stub.profile())
+        .with_provider_credential(stub.credential())
+        .with_cloud_enabled(true)
+        .with_model_installer(Arc::new(move |model, intent, _| {
+            let (respond, response) = mpsc::channel();
+            requests.send((model.to_owned(), intent.to_owned(), respond)).unwrap();
+            response.recv_timeout(Duration::from_secs(30)).expect("install response")
+        }));
+    let host = JobHost::open(config).expect("video host");
+    let created = host.invoke("create_job", create_args("https://fixture.test/no_subtitle"))
+        .expect("video job");
+    let job_id = created["id"].as_str().expect("job id");
+    let pending = wait_terminal(&host, job_id);
+    assert_eq!(pending["state"], "interrupted", "{pending}");
+    assert_eq!(pending["error"]["code"], "DEPENDENCY_MISSING");
+    assert_eq!(pending["error"]["stage"], "vad");
+    assert_eq!(pending["error"]["details"]["component"], "silero-vad-onnx");
+    assert!(installs.try_recv().is_err(), "installer ran before consent");
+    let audio = workspace.path().join(format!("media-{job_id}/no_subtitle.wav"));
+    let original = std::fs::read(&audio).expect("retained audio");
+    assert!(!original.is_empty());
+    let other = host.invoke("create_job", create_args("https://fixture.test/region_restricted"))
+        .expect("another video can use the worker");
+    let other = wait_terminal(&host, other["id"].as_str().unwrap());
+    assert_eq!(other["state"], "failed", "{other}");
+    assert_eq!(other["error"]["domain_code"], "VL_REGION_RESTRICTED");
+    assert_eq!(std::fs::read(&audio).unwrap(), original);
+    let shared = workspace.path().join("media");
+    std::fs::create_dir_all(&shared).unwrap();
+    let unrelated = shared.join("other.wav");
+    std::fs::write(&unrelated, b"another job").unwrap();
+    approve_download(&host, job_id, "vad", "silero-vad-onnx");
+    let (model, intent, respond) = installs.recv_timeout(Duration::from_secs(30)).expect("VAD install");
+    assert_eq!(model, "silero-vad-onnx");
+    assert_eq!(intent, format!("job:{job_id}:1:{model}"));
+    respond.send(Err(JobFailure::new(ErrorCode::ModelUnavailable, "error.model_unavailable", true)
+        .model_install_error(transly_core::ModelInstallError {
+            code: "PAUSED".to_owned(), retryable: true, message_key: "model.error.paused".to_owned(),
+            action_ids: vec!["model.resume".to_owned()], diagnostic_id: Some("fixture".to_owned()),
+            dependency: None,
+        }))).unwrap();
+    let paused = wait_terminal(&host, job_id);
+    assert_eq!(paused["state"], "interrupted", "{paused}");
+    assert_eq!(paused["error"]["details"]["model_install_error"]["code"], "PAUSED");
+    assert_eq!(paused["stage"], "vad");
+    assert_eq!(paused["error"]["details"]["model_download"]["decision"], "approved");
+    assert_eq!(std::fs::read(&audio).unwrap(), original);
+    let resumed = host.invoke("resume_job", json!({ "job_id": job_id })).expect("continue install");
+    assert_eq!(resumed["generation"], pending["generation"]);
+    let (_, retry_intent, respond) = installs.recv_timeout(Duration::from_secs(30)).expect("resumed VAD install");
+    assert_eq!(retry_intent, intent);
+    host.invoke("video_set_hardsub_region", json!({
+        "job_id": job_id,
+        "region": { "x0": 0.1, "y0": 0.8, "x1": 0.9, "y1": 0.95 },
+    })).expect("the active job still owns the source");
+    assert_eq!(std::fs::read(&audio).unwrap(), original);
+    std::fs::write(root.path().join("installed"), model).expect("enable ASR fixtures");
+    respond.send(Ok(())).unwrap();
+    let summary = wait_terminal(&host, job_id);
+    assert_eq!(summary["state"], "succeeded", "{summary}");
+    assert_eq!(summary["generation"], pending["generation"]);
+    let page = host.invoke("list_segments", json!({
+        "document_id": created["document_id"], "limit": 10,
+    })).expect("transcribed segments");
+    assert_eq!(page["items"].as_array().unwrap().len(), 2);
+    let trace = std::fs::read_to_string(root.path().join(job_id)).unwrap();
+    // Pending, approved, resumed after PAUSED, then retried with the install.
+    let mut stages = trace.lines().skip_while(|stage| *stage != "vad");
+    assert!(stages.by_ref().eq(["vad", "vad", "vad", "vad", "transcribe", "cleanup"]), "{trace}");
+    assert_video_released(&host, workspace.path(), job_id);
+    assert_eq!(std::fs::read(unrelated).unwrap(), b"another job");
     let _ = host.shutdown();
 }

@@ -333,3 +333,92 @@ def test_subtitle_track_keeps_its_download_headers():
 def test_request_headers_override_the_product_user_agent():
     headers = adapters._request_headers((("Referer", "https://site.test/v/1"), ("User-Agent", "UA")))
     assert headers == {"User-Agent": "UA", "Referer": "https://site.test/v/1"}
+
+
+def test_real_downloader_reports_content_length_and_final_byte_count(monkeypatch, tmp_path):
+    body = b"x" * (2 * 1024 * 1024 + 4096)
+    server = _serve_one_response("video/mp4", body)
+    monkeypatch.setattr(adapters, "assert_public_target", lambda _host, **_kwargs: None)
+    seen: list[tuple[int, int | None]] = []
+    try:
+        url = _direct_link(server)
+        path = adapters.real_downloader(lambda completed, total: seen.append((completed, total)))(
+            url, tmp_path, filesize=1
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert path.read_bytes() == body
+    assert seen[0] == (0, len(body))
+    assert seen[-1] == (len(body), len(body))
+    assert [completed for completed, _total in seen] == sorted(completed for completed, _total in seen)
+
+
+@pytest.mark.parametrize("filesize", [None, 0, 4096])
+def test_real_downloader_without_content_length(monkeypatch, tmp_path, filesize):
+    body = b"y" * 4096
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(adapters, "assert_public_target", lambda _host, **_kwargs: None)
+    seen: list[tuple[int, int | None]] = []
+    try:
+        host, port = server.server_address[:2]
+        path = adapters.real_downloader(lambda completed, total: seen.append((completed, total)))(
+            f"http://{host}:{port}/movie.mp4", tmp_path, filesize=filesize
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert path.read_bytes() == body
+    assert seen, "the downloader never reported progress"
+    assert all(total == (filesize or None) for _completed, total in seen)
+    assert seen[-1][0] == len(body)
+
+
+def test_playback_waits_for_bytes_not_a_wall_clock(monkeypatch, tmp_path):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    now = 0
+    gap = 30
+    chunks = 100
+
+    def read_chunk(_size):
+        nonlocal now, chunks
+        now += gap
+        chunks -= 1
+        return b"x" if chunks >= 0 else b""
+
+    monkeypatch.setattr(adapters, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(adapters, "assert_public_target", lambda _host: None)
+    response = SimpleNamespace(read1=read_chunk)
+    monkeypatch.setattr(adapters.urllib.request, "urlopen", lambda *a, **kw: nullcontext(response))
+    seen = []
+    download = adapters.real_downloader(lambda count, total: seen.append(count), playback=True)
+    picture = download("https://fixture.test/movie.mp4", tmp_path)
+    assert picture.read_bytes() == b"x" * 100
+    assert now > AUDIO_TIMEOUT_SECONDS
+    chunks = 2
+    download("https://fixture.test/track.m4a", tmp_path)
+    assert seen[-1] == 102  # DASH audio continues the probe's byte count.
+
+    gap = 61
+    chunks = 1
+    with pytest.raises(MediaError) as error:
+        download("https://fixture.test/stalled.mp4", tmp_path)
+    assert error.value.code is VideoLinkError.TIMEOUT

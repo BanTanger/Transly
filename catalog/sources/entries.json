@@ -1458,21 +1458,27 @@
           "kind": "weights",
           "shard_index": 1,
           "shard_count": 1,
-          "sources": []
+          "sources": [
+            "https://github.com/BanTanger/Transly/releases/download/models-v1/lama-onnx-model.onnx"
+          ]
         },
         {
           "path": "config.yaml",
           "kind": "config",
           "shard_index": 1,
           "shard_count": 1,
-          "sources": []
+          "sources": [
+            "https://github.com/BanTanger/Transly/releases/download/models-v1/lama-onnx-config.yaml"
+          ]
         },
         {
           "path": "LICENSE",
           "kind": "license",
           "shard_index": 1,
           "shard_count": 1,
-          "sources": []
+          "sources": [
+            "https://github.com/BanTanger/Transly/releases/download/models-v1/lama-onnx-LICENSE"
+          ]
         }
       ],
       "license": {

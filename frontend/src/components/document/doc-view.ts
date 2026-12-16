@@ -10,6 +10,7 @@
  */
 
 import type {
+  BBox,
   DocumentKind,
   DocumentSummary,
   JobState,
@@ -36,6 +37,7 @@ export interface DocumentViewOptions {
   readonly edits?: DocumentEditClient;
   /** Present in a desktop build; saves a produced export through the native dialog. */
   readonly saveExport?: SaveExport;
+  readonly confirmHardsubRegion?: (documentId: string, region: BBox) => Promise<void>;
 }
 
 const KIND_LABELS: Record<DocumentKind, string> = {
@@ -392,6 +394,57 @@ export function mountDocumentView(options: DocumentViewOptions): Unmount {
   retranslateAction.className = "document-action-row";
   retranslateAction.append(retranslate, retranslateStatus);
   inspectorBody.append(inspectorMeta, exportSection, exportAction, retranslateAction);
+  const regionPanel = document.createElement("details");
+  regionPanel.hidden = true;
+  regionPanel.className = "document-export-section";
+  const regionTitle = document.createElement("summary");
+  regionTitle.textContent = "硬字幕区域";
+  regionPanel.append(regionTitle);
+  function edge(label: string, value: number): HTMLInputElement {
+    const row = document.createElement("label");
+    row.className = "document-action-row";
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "0";
+    input.max = "100";
+    input.value = String(value);
+    input.setAttribute("aria-label", label);
+    row.append(label, input, "%");
+    regionPanel.append(row);
+    return input;
+  }
+  const left = edge("左边界", 0);
+  const right = edge("右边界", 100);
+  const top = edge("上边界", 72);
+  const bottom = edge("下边界", 98);
+  const confirmRegion = document.createElement("button");
+  confirmRegion.type = "button";
+  confirmRegion.textContent = "确认区域并新建识别任务";
+  confirmRegion.setAttribute("data-testid", "confirm-hardsub-region");
+  const regionStatus = document.createElement("span");
+  regionStatus.className = "export-status";
+  regionStatus.setAttribute("role", "status");
+  regionPanel.append(confirmRegion, regionStatus);
+  inspectorBody.append(regionPanel);
+  confirmRegion.addEventListener("click", async () => {
+    if (!options.confirmHardsubRegion || !mediaReady || disposed) return;
+    const x0 = left.valueAsNumber / 100;
+    const x1 = right.valueAsNumber / 100;
+    const y0 = top.valueAsNumber / 100;
+    const y1 = bottom.valueAsNumber / 100;
+    if (!(0 <= x0 && x0 < x1 && x1 <= 1 && 0 <= y0 && y0 < y1 && y1 <= 1)) {
+      regionStatus.textContent = "请输入 0 到 100 之间的边界，左边小于右边，上边小于下边。";
+      return;
+    }
+    confirmRegion.disabled = true;
+    regionStatus.textContent = "正在创建任务…";
+    try {
+      await options.confirmHardsubRegion(store.documentId, { x0, x1, y0, y1 });
+    } catch {
+      regionStatus.textContent = "无法创建任务，请检查源视频和翻译设置。";
+      confirmRegion.disabled = false;
+    }
+  });
   inspector.append(inspectorHead, inspectorBody);
   body.append(scroll, inspector);
 
@@ -1421,6 +1474,7 @@ export function mountDocumentView(options: DocumentViewOptions): Unmount {
   };
   const videoMetadataListener = () => {
     mediaReady = true;
+    regionPanel.hidden = options.confirmHardsubRegion === undefined;
     mediaFallback.hidden = true;
     mediaHint.textContent = Number.isFinite(video.duration)
       ? `${formatClock(video.duration * 1000)} · 画面已就绪`
@@ -1430,6 +1484,7 @@ export function mountDocumentView(options: DocumentViewOptions): Unmount {
   };
   const videoErrorListener = () => {
     mediaReady = false;
+    regionPanel.hidden = true;
     overlaySource.textContent = "";
     overlayTarget.textContent = "";
     mediaOverlay.classList.add("is-empty");

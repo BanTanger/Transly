@@ -21,13 +21,9 @@ import signal
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
-
-from packaging.requirements import Requirement
-from packaging.version import Version
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "packaging"))
@@ -48,6 +44,7 @@ def load_script(name: str):
 
 audit = load_script("audit-package")
 packager = load_script("package-desktop")
+dependencies = load_script("check-dependencies")
 
 
 def host_names() -> tuple[str, str]:
@@ -101,7 +98,8 @@ def manifest_document(**overrides) -> dict:
 
 def make_package(root: Path, document: dict | None = None) -> Path:
     resources = root / "Transly.app" / "Contents" / "Resources"
-    engine = resources / "sidecar" / "transly-engine" / "transly-engine"
+    name = "transly-engine.exe" if sys.platform == "win32" else "transly-engine"
+    engine = resources / "sidecar" / "transly-engine" / name
     internal = engine.parent / "_internal"
     internal.mkdir(parents=True)
     native = Path("/usr/bin/true") if sys.platform != "win32" else Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe"
@@ -120,7 +118,8 @@ def make_package(root: Path, document: dict | None = None) -> Path:
         )
     shutil.copy(native, engine)
     (internal / "base_library.zip").write_bytes(b"zip")
-    (internal / "libpython3.12.dylib").write_bytes(b"zip")
+    python_library = "python312.dll" if sys.platform == "win32" else "libpython3.12.dylib"
+    (internal / python_library).write_bytes(b"zip")
     # The auditor derives the expected schema from the checkout it audits, so a
     # temporary root must carry the store constant the real checkout declares.
     migrations = root / "crates" / "store" / "src" / "database" / "migrations.rs"
@@ -261,10 +260,14 @@ class BundleTargetTests(unittest.TestCase):
 
         def fake_run(command, **kwargs):
             recorded.append(list(command))
+            if "build" in command:
+                self.assertEqual(kwargs["env"]["TRANSLY_BUILD_ID"], "test-build")
+                self.assertEqual(kwargs["env"]["TRANSLY_BUILD_PLATFORM"], "windows")
+                self.assertEqual(kwargs["env"]["TRANSLY_BUILD_ARCH"], "x86_64")
             return ""
 
         with mock.patch.object(packager, "run", side_effect=fake_run):
-            packager.tauri_build(ROOT, "windows")
+            packager.tauri_build(ROOT, "windows", arch="x86_64", build_id="test-build")
         build_commands = [command for command in recorded if "build" in command]
         self.assertTrue(build_commands)
         for command in build_commands:
@@ -345,7 +348,11 @@ class BuildLockTests(unittest.TestCase):
         "lxml",
         "numpy",
         "onnxruntime",
+        "pdfplumber",
         "pillow",
+        "pypdf",
+        "pypdfium2",
+        "reportlab",
         "sherpa-onnx",
         "trafilatura",
         "yt-dlp",
@@ -357,91 +364,35 @@ class BuildLockTests(unittest.TestCase):
     # declaration nor a pin may come back.
     EXCLUDED_RUNTIMES = ("playwright", "greenlet", "pyee")
 
-    @staticmethod
-    def requirements() -> list[str]:
-        text = (ROOT / "engine" / "requirements-build.lock").read_text(encoding="utf-8")
-        requirements: list[str] = []
-        current = ""
-        for line in text.splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            if stripped.endswith("\\"):
-                current += stripped[:-1].strip() + " "
-            else:
-                current += stripped
-                requirements.append(current)
-                current = ""
-        if current:
-            requirements.append(current)
-        return requirements
-
-    @classmethod
-    def pins(cls) -> dict[str, str]:
-        pins: dict[str, str] = {}
-        for requirement in cls.requirements():
-            name = requirement.partition("==")[0].strip().lower()
-            pins[name] = requirement
-        return pins
-
-    @classmethod
-    def declared_runtime_dependencies(cls) -> dict[str, str]:
-        """Base dependencies plus the registry-construction libraries, with their ranges."""
-
-        pyproject = (ROOT / "engine" / "pyproject.toml").read_text(encoding="utf-8")
-        project = tomllib.loads(pyproject)["project"]
-        declared = list(project["dependencies"])
-        declared.extend(
-            item
-            for item in project["optional-dependencies"]["test"]
-            if Requirement(item).name in {"numpy", "pillow"}
-        )
-        # The packaged sidecar ships the SenseVoice runtime: the ASR extra is a
-        # build dependency, not an optional install on the user's machine.
-        declared.extend(
-            item
-            for item in project["optional-dependencies"]["asr"]
-            if Requirement(item).name == "sherpa-onnx"
-        )
-        # It also ships the OCR inference runtime: the OCR extra's onnxruntime
-        # is a build dependency, not an optional install on the user's machine.
-        declared.extend(
-            item
-            for item in project["optional-dependencies"]["ocr"]
-            if Requirement(item).name == "onnxruntime"
-        )
-        return {Requirement(item).name: item for item in declared}
-
-    @staticmethod
-    def pinned_version(requirement: str) -> str:
-        """The `==` version of one lock entry, without hashes or environment markers."""
-
-        return requirement.partition("==")[2].split()[0].rstrip(";").strip()
+    ENGINE = ROOT / "engine"
 
     def test_lock_pins_every_artifact_with_a_hash(self) -> None:
-        requirements = self.requirements()
-        self.assertTrue(any(item.startswith("pyinstaller==6.22.3") for item in requirements))
-        self.assertTrue(any(item.startswith("jsonschema==4.25.1") for item in requirements))
-        for requirement in requirements:
-            self.assertIn("==", requirement)
-            self.assertIn("--hash=sha256:", requirement)
+        lock = (self.ENGINE / "requirements-build.lock").read_text(encoding="utf-8")
+        self.assertIn("pyinstaller==6.22.3", lock)
+        self.assertIn("jsonschema==4.25.1", lock)
+        self.assertEqual(dependencies.check_engine_lock(self.ENGINE), [])
 
     def test_lock_pins_every_runtime_dependency_the_engine_imports(self) -> None:
-        pins = self.pins()
-        declared = self.declared_runtime_dependencies()
+        declared = {item.name for item in dependencies.packaged_requirements(self.ENGINE)}
         for name in self.RUNTIME_DEPENDENCIES:
             with self.subTest(dependency=name):
                 self.assertIn(name, declared, f"{name} is not declared by engine/pyproject.toml")
-                requirement = pins.get(name)
-                self.assertIsNotNone(requirement, f"{name} is missing from requirements-build.lock")
-                assert requirement is not None
-                self.assertIn("--hash=sha256:", requirement)
-                version = Version(self.pinned_version(requirement))
-                self.assertIn(
-                    version,
-                    Requirement(declared[name]).specifier,
-                    f"{name}=={version} is outside {declared[name]}",
-                )
+
+    def test_dependency_gate_rejects_missing_wrong_or_unhashed_pdf_pins(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            engine = Path(directory)
+            shutil.copy(self.ENGINE / "pyproject.toml", engine)
+            lock = (self.ENGINE / "requirements-build.lock").read_text(encoding="utf-8")
+            for original, replacement, failure in (
+                ("pypdf==", "unrelated==", "missing cross-platform pin for pypdf"),
+                ("pypdf==", "pypdf==0.", "outside pypdf"),
+                ("pypdf==", "pypdf==7.2.0\nunrelated==", "pypdf needs valid SHA-256 hashes"),
+            ):
+                with self.subTest(failure=failure):
+                    (engine / "requirements-build.lock").write_text(
+                        lock.replace(original, replacement), encoding="utf-8"
+                    )
+                    self.assertIn(failure, "\n".join(dependencies.check_engine_lock(engine)))
 
     def test_the_bundled_automation_driver_stays_out(self) -> None:
         """A browser driver is ~150 MB of the sidecar and buys nothing.
@@ -451,8 +402,8 @@ class BuildLockTests(unittest.TestCase):
         dead weight or a second renderer nobody uses.
         """
 
-        pins = self.pins()
-        declared = self.declared_runtime_dependencies()
+        pins = packager.locked_names(self.ENGINE / "requirements-build.lock")
+        declared = {item.name for item in dependencies.packaged_requirements(self.ENGINE)}
         for name in self.EXCLUDED_RUNTIMES:
             with self.subTest(dependency=name):
                 self.assertNotIn(name, pins, f"{name} must not be pinned in requirements-build.lock")
@@ -469,7 +420,7 @@ class BuildSidecarTests(unittest.TestCase):
     package audit rejects (issue #77).
     """
 
-    def test_the_sidecar_collects_the_ocr_runtime(self) -> None:
+    def test_the_sidecar_collects_the_native_runtimes(self) -> None:
         calls: list[list[str]] = []
 
         def fake_run(argv, *args, **kwargs):
@@ -513,6 +464,9 @@ class BuildSidecarTests(unittest.TestCase):
         self.assertIn("onnxruntime", values("--hidden-import"))
         self.assertIn("onnxruntime.capi._pybind_state", values("--hidden-import"))
         self.assertIn("onnxruntime", values("--collect-binaries"))
+        self.assertIn("pypdfium2_raw", values("--collect-binaries"))
+        for module in ("pypdfium2_raw", "pypdfium2", "pdfminer"):
+            self.assertIn(module, values("--collect-data"))
 
 
 class BundleWeightTests(unittest.TestCase):
@@ -859,6 +813,24 @@ class AuditResourceTests(unittest.TestCase):
             make_package(root)
             self.assertEqual(self.check(root).failures, [])
 
+    def test_staged_windows_resources_require_the_frozen_python_dll(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            resources = make_package(root)
+            sidecar = resources / "sidecar" / "transly-engine"
+            if sys.platform != "win32":
+                (sidecar / "transly-engine").rename(sidecar / "transly-engine.exe")
+            dll = sidecar / "_internal" / "python312.dll"
+            dll.write_bytes(b"runtime")
+            with mock.patch.object(sys, "platform", "win32"):
+                report = audit.Report()
+                audit.check_resources(resources, root, report)
+                self.assertNotIn("engine _internal has no frozen Python runtime", report.failures)
+                dll.unlink()
+                report = audit.Report()
+                audit.check_resources(resources, root, report)
+                self.assertIn("engine _internal has no frozen Python runtime", report.failures)
+
     def test_model_weights_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1126,7 +1098,54 @@ class MachOTests(unittest.TestCase):
         self.assertEqual(build.mach_o_minimum_os(path), audit.macho_minimum_os(path))
 
 
+class AuditPdfTests(unittest.TestCase):
+    def test_reopens_both_fixture_exports_without_warnings(self) -> None:
+        from transly_engine.pdf import run_render_pages
+        from transly_engine.pdf.fixtures import write_ocr_fixture
+
+        for filename, block in (("born-digital.pdf", "line"), ("scanned.pdf", "ocr")):
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory)
+                result = run_render_pages(
+                    ROOT / "engine" / "tests" / "pdf" / "fixtures" / filename,
+                    output,
+                    ocr_fixture=write_ocr_fixture(output),
+                    translations={f"pdf:page:0:{block}:0": "Translated."},
+                )
+                self.assertEqual(result.warnings, ())
+                audit.check_pdf_export(output / "translated.pdf", "Translated.")
+
+    def test_rejects_a_header_or_the_untranslated_source(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            exported = Path(directory) / "translated.pdf"
+            exported.write_bytes(b"%PDF-1.7\n")
+            with self.assertRaises(audit.AuditError):
+                audit.check_pdf_export(exported, "Translated.")
+            shutil.copy(ROOT / "engine" / "tests" / "pdf" / "fixtures" / "born-digital.pdf", exported)
+            with self.assertRaises(audit.AuditError):
+                audit.check_pdf_export(exported, "Translated.")
+
+
 class AuditHandshakeTests(unittest.TestCase):
+    def test_release_audit_rejects_a_missing_engine(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            resources = make_package(Path(directory))
+            shutil.rmtree(resources / "sidecar")
+            result = subprocess.run(
+                [
+                    sys.executable, str(ROOT / "scripts" / "audit-package.py"),
+                    "--package", str(resources),
+                    "--expect-commit", manifest_document()["source_commit"],
+                    "--checks", "resources,handshake,exit,clean-install,pdf",
+                    "--json",
+                ],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            failures = json.loads(result.stdout)["failures"]
+            self.assertIn("cannot handshake: engine executable is missing", failures)
+            self.assertIn("cannot verify exit: engine executable is missing", failures)
+
     def test_a_dead_engine_fails_the_handshake(self) -> None:
         if sys.platform == "win32":
             self.skipTest("POSIX shell fixture")

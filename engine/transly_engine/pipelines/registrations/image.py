@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from transly_engine.image import (
+    DependencyError,
     FontError,
     ImageBlock,
     MissingModelError,
@@ -39,6 +40,7 @@ from transly_engine.image.fixtures import (
     test_fixtures_dir,
 )
 from transly_engine.pipelines.registry import Route
+from transly_engine.protocol.components import component_of
 from transly_engine.protocol.errors import CapabilityUnavailable
 
 __all__ = ["ROUTES", "export", "repair_image", "typeset"]
@@ -177,8 +179,8 @@ def repair_image(context: Any) -> Mapping[str, Any]:
             output_dir=_workspace(),
             inpainter=_inpainter(),
         )
-    except MissingModelError as error:
-        raise CapabilityUnavailable(str(error)) from error
+    except (MissingModelError, DependencyError) as error:
+        raise CapabilityUnavailable(str(error), component=component_of(error)) from error
     _write_result(context, "repair_image", result.as_dict())
     return {}
 

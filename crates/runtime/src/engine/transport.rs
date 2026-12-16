@@ -109,8 +109,8 @@ pub(crate) fn classify(stderr_line: &str) -> Option<String> {
 }
 
 pub(crate) struct Transport {
-    stdin: Option<ChildStdin>,
-    guard: ChildContainment,
+    stdin: Mutex<Option<ChildStdin>>,
+    guard: Mutex<ChildContainment>,
     diagnostics: Arc<DiagnosticsSink>,
 }
 
@@ -169,22 +169,25 @@ impl Transport {
 
         Ok((
             Transport {
-                stdin,
-                guard,
+                stdin: Mutex::new(stdin),
+                guard: Mutex::new(guard),
                 diagnostics,
             },
             events_rx,
         ))
     }
 
-    pub(crate) fn send(&mut self, bytes: &[u8]) -> Result<(), EngineError> {
-        let stdin = self.stdin.as_mut().ok_or(EngineError::Stopped)?;
+    pub(crate) fn send(&self, bytes: &[u8]) -> Result<(), EngineError> {
+        let mut input = self.stdin.lock().unwrap_or_else(|poison| poison.into_inner());
+        let stdin = input.as_mut().ok_or(EngineError::Stopped)?;
         stdin.write_all(bytes).map_err(EngineError::Io)?;
         stdin.flush().map_err(EngineError::Io)
     }
 
-    pub(crate) fn close_stdin(&mut self) {
-        self.stdin = None;
+    pub(crate) fn close_stdin(&self) {
+        if let Ok(mut stdin) = self.stdin.try_lock() {
+            stdin.take();
+        }
     }
 
     pub(crate) fn diagnostics(&self) -> Diagnostics {
@@ -192,18 +195,29 @@ impl Transport {
     }
 
     pub(crate) fn pid(&self) -> u32 {
-        self.guard.identity().pid
+        self.guard.lock().unwrap_or_else(|poison| poison.into_inner()).identity().pid
     }
 
-    pub(crate) fn try_wait(&mut self) -> Option<ExitStatus> {
-        self.guard.try_wait()
-    }
-
-    /// Wait up to `grace` for an expected exit, then force the whole group down.
-    pub(crate) fn shutdown(&mut self, grace: Duration) -> Option<ExitStatus> {
-        let deadline = Instant::now() + grace;
+    pub(crate) fn shutdown(
+        &self,
+        frame: Option<Vec<u8>>,
+        deadline: Instant,
+        reap_grace: Duration,
+    ) -> Option<ExitStatus> {
+        let mut guard = self.guard.lock().unwrap_or_else(|poison| poison.into_inner());
+        // A wedged engine may have filled the pipe. Never wait for a writer
+        // or for room in stdin on the thread that must kill the group.
+        if let Ok(mut input) = self.stdin.try_lock() {
+            if let (Some(mut stdin), Some(bytes)) = (input.take(), frame) {
+                let _ = thread::Builder::new()
+                    .name("transly-engine-shutdown".to_owned())
+                    .spawn(move || {
+                        let _ = stdin.write_all(&bytes);
+                    });
+            }
+        }
         loop {
-            if let Some(status) = self.try_wait() {
+            if let Some(status) = guard.try_wait() {
                 return Some(status);
             }
             if Instant::now() >= deadline {
@@ -211,20 +225,12 @@ impl Transport {
             }
             thread::sleep(Duration::from_millis(20));
         }
-        self.terminate(grace);
-        self.try_wait()
+        guard.terminate(reap_grace);
+        guard.try_wait()
     }
 
-    pub(crate) fn terminate(&mut self, grace: Duration) {
-        self.guard.terminate(grace);
-    }
-}
-
-impl Drop for Transport {
-    fn drop(&mut self) {
-        if self.guard.try_wait().is_none() {
-            self.terminate(Duration::from_millis(500));
-        }
+    pub(crate) fn terminate(&self, grace: Duration) {
+        self.guard.lock().unwrap_or_else(|poison| poison.into_inner()).terminate(grace);
     }
 }
 

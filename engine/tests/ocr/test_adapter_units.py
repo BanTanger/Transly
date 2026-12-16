@@ -89,6 +89,16 @@ def _granted_assets(tmp_path: Path, *, hash_ok: bool = True) -> Path:
     return root
 
 
+@pytest.mark.parametrize("source_lang", ["ja", "zh", "zh-Hans", "zh-Hant", "ko", "en", None])
+def test_packaged_recognition_uses_rapidocr(tmp_path, source_lang):
+    from transly_engine.ocr.recognize import RapidOcrRecognizer, build_recognizer
+
+    recognizer = build_recognizer(
+        resolve_model_assets(tmp_path), fixture_path=None, source_lang=source_lang
+    )
+    assert isinstance(recognizer, RapidOcrRecognizer)
+
+
 def test_missing_manga_model_raises_pause(tmp_path):
     assets = resolve_model_assets(tmp_path / "empty")
     with pytest.raises(MissingModelError, match="manga-ocr-base"):
@@ -187,17 +197,35 @@ def test_model_assets_require_uses_the_instance_field(tmp_path):
     assert assets.files_dir(requirement) == files_dir
 
 
-def test_rec_alphabet_reads_onnx_metadata_not_a_key_file():
+def test_rec_alphabet_prefers_embedded_metadata(tmp_path):
     from transly_engine.ocr.recognize import _rec_alphabet
 
-    assert _rec_alphabet({"character": "a\nb\nc"}) == ["a", "b", "c"]
+    assert _rec_alphabet({"character": "a\nb\nc"}, tmp_path) == ["a", "b", "c"]
 
 
-def test_rec_alphabet_missing_metadata_is_a_missing_model():
+def test_rec_alphabet_preserves_catalog_indices_and_ctc_space(tmp_path):
+    import numpy as np
+    from transly_engine.ocr.recognize import _rec_alphabet, _rec_decode
+
+    (tmp_path / "rec").mkdir()
+    (tmp_path / "rec" / "inference.yml").write_text(
+        "PreProcess:\n  transform_ops:\n  - DecodeImage:\n"
+        "PostProcess:\n  name: CTCLabelDecode\n  character_dict:\n"
+        "  - \u3000\n  - 一\n  - '0'\n  - ''''\n  - \\\n"
+        "  - A\n  - '#'\n",
+        encoding="utf-8",
+    )
+    alphabet = _rec_alphabet({}, tmp_path)
+    assert alphabet == ["\u3000", "一", "0", "'", "\\", "A", "#"]
+    output = np.eye(9)[[6, 6, 0, 3, 8, 2, 4, 7]][None]
+    assert _rec_decode(np, output, alphabet) == ("A0 一'#", 1.0)
+
+
+def test_rec_alphabet_missing_both_sources_is_a_missing_model(tmp_path):
     from transly_engine.ocr.recognize import _rec_alphabet
 
     with pytest.raises(MissingModelError, match="rapidocr-ppocrv5-onnx"):
-        _rec_alphabet({})
+        _rec_alphabet({}, tmp_path)
 
 
 def test_rapid_ocr_catalog_layout_does_not_require_a_key_file(tmp_path):

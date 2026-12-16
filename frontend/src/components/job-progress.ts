@@ -23,16 +23,91 @@ export function progressUnitLabel(unit: string): string {
   return UNIT_LABELS[unit] ?? "";
 }
 
+/** `12.4 / 87.6 MiB`: a byte count with one decimal, never a raw 14-digit integer. */
+function formatBytes(bytes: number): string {
+  const value = Math.max(0, bytes);
+  if (value >= 1024 * 1024) {
+    const mib = value / (1024 * 1024);
+    const shown = mib >= 100 ? mib.toFixed(0) : mib.toFixed(1).replace(/\.0$/, "");
+    return `${shown} MiB`;
+  }
+  if (value >= 1024) return `${(value / 1024).toFixed(0)} KiB`;
+  return `${Math.round(value)} B`;
+}
+
 /** `128/640 段`: the unit is part of the number, not a separate label. */
 export function formatProgress(progress: {
   readonly completed: number;
   readonly total: number | null;
   readonly unit: string;
 }): string {
+  if (progress.unit === "byte") {
+    const written = formatBytes(progress.completed);
+    return progress.total === null
+      ? written
+      : `${written} / ${formatBytes(progress.total)}`;
+  }
   const count =
     progress.total === null ? String(progress.completed) : `${progress.completed}/${progress.total}`;
   const unit = progressUnitLabel(progress.unit);
   return unit === "" ? count : `${count} ${unit}`;
+}
+
+/** Whole percents, or `null` while the total is unknown. */
+export function progressPercent(progress: {
+  readonly completed: number;
+  readonly total: number | null;
+}): number | null {
+  if (progress.total === null || progress.total <= 0) return null;
+  return Math.min(100, Math.max(0, Math.round((progress.completed / progress.total) * 100)));
+}
+
+/** `12.4 / 87.6 MiB · 14% · 预计剩余 00:41`; the ETA drops out when unknown. */
+export function progressSummary(
+  progress: {
+    readonly completed: number;
+    readonly total: number | null;
+    readonly unit: string;
+  },
+  etaSeconds: number | null = null,
+): string {
+  const base = formatProgress(progress);
+  const percent = progressPercent(progress);
+  const parts = [base];
+  if (percent !== null) parts.push(`${percent}%`);
+  if (etaSeconds !== null && percent !== null && percent < 100) {
+    parts.push(`预计剩余 ${formatElapsed(etaSeconds * 1000)}`);
+  }
+  return parts.join(" · ");
+}
+
+export interface ProgressSample {
+  readonly at: number;
+  readonly completed: number;
+}
+
+/**
+ * Seconds left, from the bytes-per-second over the last window.
+ *
+ * `null` until the window spans at least 5 s of real movement: a two-sample
+ * burst right after a stage starts extrapolates nonsense. The caller trims
+ * `samples` to a short history so a stall lowers the rate instead of hiding it.
+ */
+export function estimatedRemainingSeconds(
+  samples: readonly ProgressSample[],
+  total: number | null,
+  now: number,
+): number | null {
+  if (total === null || total <= 0 || samples.length < 2) return null;
+  const first = samples.find((sample) => now - sample.at <= 10_000);
+  const last = samples.at(-1);
+  if (!first || !last || now - last.at >= 10_000 || last.at - first.at < 5_000) return null;
+  const span = (now - first.at) / 1000;
+  const gained = last.completed - first.completed;
+  if (gained <= 0) return null;
+  const remaining = total - last.completed;
+  if (remaining <= 0) return 0;
+  return Math.ceil(remaining / (gained / span));
 }
 
 function pad(value: number): string {
@@ -80,6 +155,60 @@ export function pipelineStep(pipeline: string, stage: string): PipelineStep | nu
 export function stepLabel(pipeline: string, stage: string): string {
   const step = pipelineStep(pipeline, stage);
   return step === null ? "" : `第 ${step.index}/${step.total} 步`;
+}
+
+export type StepStatus = "done" | "active" | "pending" | "skipped" | "failed";
+
+export interface PipelineStepEntry {
+  readonly stage: string;
+  readonly status: StepStatus;
+  readonly index: number;
+}
+
+const videoSources = [
+  "select_subtitle", "download_subtitle", "parse_subtitle",
+  "extract_bitmap_subtitle", "ocr_bitmap_subtitle",
+  "detect_region", "sample_frames", "ocr_hardsub",
+  "download_audio", "extract_audio", "vad", "transcribe", "merge_cues",
+];
+
+export function pipelineStages(
+  pipeline: string,
+  stage: string,
+  seen: readonly string[] = [],
+): readonly PipelineStepEntry[] | null {
+  const paths = stagePaths[pipeline];
+  if (paths === undefined) return null;
+  let chosen: readonly string[] | null = null;
+  let bestMatches = -1;
+  for (const path of paths) {
+    const current = path.indexOf(stage);
+    if (current < 0) continue;
+    const matches = seen.filter((entry) => path.includes(entry)).length;
+    if (matches > bestMatches || (matches === bestMatches && path.length < (chosen?.length ?? Infinity))) {
+      chosen = path;
+      bestMatches = matches;
+    }
+  }
+  if (chosen === null) return null;
+  let stages = chosen;
+  if (pipeline === "video_link" && seen.includes("probe_media")) {
+    const tail = chosen.slice(chosen.indexOf("segment"));
+    if (!tail.includes("polish_translation")) tail.splice(tail.indexOf("translate") + 1, 0, "polish_translation");
+    const local = stage === "extract_audio" || seen.includes("extract_audio");
+    const unusedAudio = local ? "download_audio" : "extract_audio";
+    stages = ["probe_media", ...videoSources.filter((source) => source !== unusedAudio), ...tail];
+  }
+  const current = stages.indexOf(stage);
+  const firstSeen = stages.indexOf(seen[0] ?? "");
+  return stages.map((entryStage, index) => {
+    let status: StepStatus = "pending";
+    if (index === current) status = "active";
+    if (index < current) {
+      status = firstSeen >= 0 && index > firstSeen && !seen.includes(entryStage) ? "skipped" : "done";
+    }
+    return { stage: entryStage, index: index + 1, status };
+  });
 }
 
 /** A Job that has shown no event for this long says so instead of hanging silently. */
@@ -130,7 +259,7 @@ export interface JobClock {
  * minute. A terminal Job freezes at `updated_at - created_at`; an unparsable
  * timestamp shows nothing rather than a made-up duration.
  */
-export function elapsedLabel(clock: JobClock, now: number): string {
+export function elapsedLabel(clock: JobClock, now: number, showEventStall = true): string {
   const created = Date.parse(clock.createdAt);
   if (!Number.isFinite(created)) return "";
   const updated = Date.parse(clock.updatedAt);
@@ -140,7 +269,7 @@ export function elapsedLabel(clock: JobClock, now: number): string {
       : created
     : Math.max(created, now);
   const label = `已用 ${formatElapsed(end - created)}`;
-  if (!clock.terminal && Number.isFinite(updated) && now - updated > STALL_AFTER_MS) {
+  if (showEventStall && !clock.terminal && Number.isFinite(updated) && now - updated > STALL_AFTER_MS) {
     return `${label} · 60 秒无新事件`;
   }
   return label;

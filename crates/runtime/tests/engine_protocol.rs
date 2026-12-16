@@ -618,6 +618,20 @@ time.sleep(30)
 }
 
 #[test]
+fn quitting_during_the_first_handshake_cancels_the_pending_start() {
+    let directory = TempDir::new().unwrap();
+    let seen = directory.path().join("received-hello");
+    let script = harness(directory.path(), "stall.py", &format!(
+        "import time\nsys.stdin.readline()\nopen({:?}, 'w').close()\ntime.sleep(30)\n",
+        seen.to_string_lossy(),
+    ));
+    let result = EngineSupervisor::start_cancellable(
+        launch_for(&script), EngineSettings::default(), || seen.is_file(),
+    );
+    assert!(matches!(result, Err(EngineError::Cancelled)));
+}
+
+#[test]
 fn resource_verification_failure_never_spawns() {
     let missing = engine_dir().join("entry-does-not-exist.py");
     let launch = EngineLaunch::new(python())
@@ -815,4 +829,116 @@ os._exit(0)
         wait_until(Duration::from_secs(4), || !process_alive(pid)),
         "engine pid {pid} outlived its parent"
     );
+}
+
+const PROGRESS_DISPATCHER: &str = r#"
+import time
+from transly_engine.protocol.server import build_server
+
+
+class ProgressDispatcher:
+    def dispatch(self, ctx):
+        ctx.report_progress(1024, 4096)
+        time.sleep(0.15)
+        ctx.report_progress(4096, 4096)
+        return {
+            "segments": [
+                {"segment_id": segment["segment_id"], "text": "translated"}
+                for segment in ctx.payload["segments"]
+            ]
+        }
+
+    def close(self):
+        pass
+
+
+raise SystemExit(build_server(ProgressDispatcher()).run())
+"#;
+
+#[test]
+fn run_with_progress_delivers_job_progress_before_the_unit_returns() {
+    let directory = worktree();
+    let script = harness(directory.path(), "progress.py", PROGRESS_DISPATCHER);
+    let supervisor =
+        EngineSupervisor::with_defaults(launch_for(&script)).expect("engine handshake");
+    let job_id = id();
+    let mut seen: Vec<(Stage, u64, Option<u64>)> = Vec::new();
+    let result = supervisor
+        .run_with_progress(
+            run_params(job_id.clone(), 1, "https://fixture.test/one".to_owned()),
+            Duration::from_secs(10),
+            |event| seen.push((event.payload.stage, event.payload.completed, event.payload.total)),
+        )
+        .expect("progress run");
+    assert_eq!(result.job_id, job_id);
+    assert_eq!(
+        seen,
+        vec![
+            (Stage::Translate, 1024, Some(4096)),
+            (Stage::Translate, 4096, Some(4096)),
+        ]
+    );
+    supervisor
+        .shutdown(Duration::from_secs(2))
+        .expect("graceful shutdown");
+}
+
+#[test]
+fn playback_renews_only_on_new_bytes_and_cancels_a_stalled_probe_before_retry() {
+    let directory = worktree();
+    let script = harness(directory.path(), "playback.py", r#"
+import time
+from pathlib import Path
+from transly_engine.protocol.server import build_server
+
+class Playback:
+    def dispatch(self, ctx):
+        if ctx.generation == 1:
+            for count in range(1, 11):
+                ctx.report_progress(count, None)
+                time.sleep(0.12)
+        elif ctx.generation == 2:
+            for _ in range(15):
+                ctx.report_progress(1, None)
+                if ctx.cancel.wait(0.12):
+                    Path(__file__).with_suffix('.cancelled').touch()
+                    break
+        elif ctx.generation == 4:
+            time.sleep(120)  # A responsive control loop but an uncooperative worker.
+        return {}
+
+    def close(self):
+        pass
+
+raise SystemExit(build_server(Playback()).run())
+"#);
+    let settings = EngineSettings {
+        cancel_deadline: Duration::from_millis(500),
+        ..EngineSettings::default()
+    };
+    let supervisor = EngineSupervisor::start(launch_for(&script), settings).expect("engine");
+    let job_id = id();
+    let probe = |generation| {
+        let mut params = run_params(job_id.clone(), generation, "https://fixture.test/video".into());
+        params.input_refs = vec![InputRef::Video(transly_core::InputVideoRef {
+            kind: transly_core::InputVideoTag::Video,
+            url: "https://fixture.test/video".into(),
+            browser: transly_core::Browser::None,
+            profile_ref: Label::try_from("fixture".to_owned()).unwrap(),
+            media_path: None,
+        })];
+        params.unit.stage = Stage::ProbeMedia;
+        params.unit.payload = UnitPayload::Empty(transly_core::EmptyPayload {});
+        supervisor.run_with_progress(params, Duration::from_millis(600), |_| {})
+    };
+    probe(1).expect("a moving transfer outlives the initial wait");
+    assert!(matches!(probe(2), Err(EngineError::Timeout)));
+    assert!(script.with_extension("cancelled").is_file());
+    assert!(supervisor.active_jobs().is_empty());
+    probe(3).expect("the same job can run again");
+    let pid = supervisor.pid().expect("running engine");
+    assert!(matches!(probe(4), Err(EngineError::Timeout)));
+    assert!(wait_until(Duration::from_secs(5), || !process_alive(pid)));
+    assert!(supervisor.active_jobs().is_empty());
+    supervisor.shutdown(Duration::from_secs(2)).expect("shutdown");
 }

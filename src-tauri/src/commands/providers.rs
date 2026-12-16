@@ -85,7 +85,8 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
             // The same resolution a real cloud call uses: an env-file key or a
             // smoke credential counts, so a validation run reports the route as
             // ready without a Keychain entry.
-            let has_secret = host.resolve_credential(&profile).is_some();
+            let has_secret = profile.protocol.requires_credential_for(profile.auth_style)
+                && host.resolve_credential(&profile).is_some();
             test_route(host.db.as_ref(), &profile, has_secret, args.probe)
         }
         "provider_upsert" => {
@@ -185,7 +186,7 @@ fn test_route(
         )
     })?;
     if profile.kind == ProviderKind::Cloud
-        && profile.protocol.requires_credential()
+        && profile.protocol.requires_credential_for(profile.auth_style)
         && !has_secret
     {
         return Err(api_error(
@@ -198,17 +199,29 @@ fn test_route(
     // GET with a short timeout. A transport failure is classified the same way
     // a real request is, so the settings test reports why the route is unusable.
     let status = if probe && profile.kind == ProviderKind::Cloud {
-        Some(
-            probe_cloud(profile, &CancelToken::new())
-                .map_err(|error| JobFailure::from(error).to_api())?,
-        )
+        let result = probe_cloud(profile, &CancelToken::new()).map_err(JobFailure::from);
+        let mut event = crate::logging::LogEvent::new(
+            if result.is_ok() { "info" } else { "warn" },
+            "providers",
+            "provider_probe",
+        );
+        event.target_id = Some(profile.id.as_str().to_owned());
+        match &result {
+            Ok(status) => event.http_status = Some(*status),
+            Err(failure) => {
+                event.error_code = Some(failure.code.as_str().to_owned());
+                event.message_key = Some(failure.message_key);
+            }
+        }
+        crate::logging::log_event(event);
+        Some(result?)
     } else {
         None
     };
     Ok(json!({
         "profile_id": profile.id.as_str(),
         "protocol": profile.protocol.as_str(),
-        "auth_style": plan.auth_style.as_str(),
+        "auth_style": profile.auth_style.as_str(),
         "chat_path": plan.chat_path,
         "cloud_enabled": settings.cloud_enabled,
         "has_secret": has_secret,
@@ -256,13 +269,30 @@ fn upsert(db: &Database, args: ProviderUpsertArgs) -> Result<ProviderProfile, Ap
     };
 
     let plan = ProtocolPlan::for_protocol(args.protocol);
+    let auth_style = args.auth_style.unwrap_or(plan.auth_style);
     let id = args.id.unwrap_or_else(new_id);
     let base_url = Some(args.base_url);
 
     db.write(move |tx| {
         let previous = tx.provider_profile(&id)?;
+        let current = transly_store::fetch::settings(tx.connection())?;
+        let (settings_revision, settings_value) = match current {
+            Some(record) => (record.revision + 1, record.value),
+            None => (1, transly_core::Settings::default()),
+        };
         let replacing = previous.is_some();
         let (revision, created_at) = match previous {
+            Some(stored) if matches!(args.protocol, Protocol::GoogleWeb | Protocol::MicrosoftEdge)
+                && stored.protocol == args.protocol
+                && stored.enabled
+                && stored.base_url == base_url
+                && stored.name == name
+                && stored.models.translate.as_ref() == Some(&model)
+                && stored.auth_style == args.auth_style.unwrap_or(plan.auth_style)
+            => {
+                tx.write_settings(settings_revision, Some(&id), &settings_value, &now())?;
+                return Ok(stored);
+            }
             Some(profile) => (profile.revision + 1, profile.created_at),
             None => (1u32, now()),
         };
@@ -275,14 +305,12 @@ fn upsert(db: &Database, args: ProviderUpsertArgs) -> Result<ProviderProfile, Ap
             enabled: true,
             protocol: args.protocol,
             base_url,
-            // The keyless endpoints keep no reference: there is no secret and
-            // the seeds store NULL, so a saved free preset reads back the same.
-            api_key_ref: if args.protocol.requires_credential() {
+            api_key_ref: if args.protocol.requires_credential_for(auth_style) {
                 Some(format!("provider/{}", id.as_str()))
             } else {
                 None
             },
-            auth_style: args.auth_style.unwrap_or(plan.auth_style),
+            auth_style,
             model_ref: None,
             models: ProviderModels {
                 translate: Some(model.clone()),
@@ -343,11 +371,6 @@ fn upsert(db: &Database, args: ProviderUpsertArgs) -> Result<ProviderProfile, Ap
         }
         tx.insert_provider_profile(&profile)?;
 
-        let current = transly_store::fetch::settings(tx.connection())?;
-        let (settings_revision, settings_value) = match current {
-            Some(record) => (record.revision + 1, record.value),
-            None => (1, transly_core::Settings::default()),
-        };
         tx.write_settings(settings_revision, Some(&id), &settings_value, &updated_at)?;
         Ok(profile)
     })
@@ -510,7 +533,7 @@ mod tests {
 
         let route = test_route(&db, &canonical, true, false).expect("route");
         assert_eq!(route["protocol"], "anthropic-messages");
-        assert_eq!(route["auth_style"], "x-api-key");
+        assert_eq!(route["auth_style"], "bearer");
         assert_eq!(route["has_secret"], true);
         assert!(!route.to_string().contains("sk-secret-value"));
         assert_eq!(

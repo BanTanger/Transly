@@ -31,6 +31,10 @@
       "implementation": "transly_app::commands::jobs::invoke"
     },
     {
+      "name": "approve_job_model_download",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
       "name": "delete_job",
       "implementation": "transly_app::commands::jobs::invoke"
     },
@@ -88,6 +92,10 @@
     },
     {
       "name": "create_audio_job",
+      "implementation": "transly_app::commands::jobs::invoke"
+    },
+    {
+      "name": "resolve_link_preview",
       "implementation": "transly_app::commands::jobs::invoke"
     },
     {

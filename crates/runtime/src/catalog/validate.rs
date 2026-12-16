@@ -62,8 +62,6 @@ pub enum ManifestError {
     UnpinnedSource { url: String },
     #[error("remote member {0:?} has no source")]
     MissingSource(String),
-    #[error("local member {0:?} must not declare a source")]
-    LocalSourcePresent(String),
     #[error("member {path:?} is not a shard but uses index/count {index}/{count}")]
     NotAShard { path: String, index: u32, count: u32 },
     #[error("member {path:?} does not name its GGUF split correctly")]
@@ -126,9 +124,7 @@ impl ManifestError {
             ManifestError::LicenseSourceNotHttps => "license_source",
             ManifestError::FloatingRevision { .. } => "revision",
             ManifestError::InvalidRepo(_) | ManifestError::LocalRepoPresent => "origin",
-            ManifestError::UnpinnedSource { .. }
-            | ManifestError::MissingSource(_)
-            | ManifestError::LocalSourcePresent(_) => "sources",
+            ManifestError::UnpinnedSource { .. } | ManifestError::MissingSource(_) => "sources",
             ManifestError::IncompatibleRuntime { .. } => "runtime_table",
             ManifestError::RoleRuntimeMismatch { .. } | ManifestError::TranslateRuntimeMismatch => "role_runtime",
             ManifestError::TemplateNotVerified
@@ -319,20 +315,14 @@ fn validate_files(manifest: &Manifest) -> Result<(), ManifestError> {
                 reason: "sources must be unique",
             });
         }
-        if local {
-            if !member.sources.is_empty() {
-                return Err(ManifestError::LocalSourcePresent(member.path.clone()));
-            }
-        } else {
-            if member.sources.is_empty() {
-                return Err(ManifestError::MissingSource(member.path.clone()));
-            }
-            for source in &member.sources {
-                if !is_pinned_https(source) {
-                    return Err(ManifestError::UnpinnedSource {
-                        url: source.clone(),
-                    });
-                }
+        if !local && member.sources.is_empty() {
+            return Err(ManifestError::MissingSource(member.path.clone()));
+        }
+        for source in &member.sources {
+            if !is_pinned_https(source) {
+                return Err(ManifestError::UnpinnedSource {
+                    url: source.clone(),
+                });
             }
         }
         let is_split = member.kind == FileKind::Weights
@@ -629,6 +619,12 @@ fn is_pinned_https(source: &str) -> bool {
                 && is_lower_hex(parts[3], 40)
         }
         Some("raw.githubusercontent.com") => parts.len() >= 4 && is_lower_hex(parts[2], 40),
+        Some("github.com") => {
+            parts.len() == 6
+                && parts.iter().all(|part| !part.is_empty())
+                && parts[2..4] == ["releases", "download"]
+                && !is_floating_revision(parts[4])
+        }
         _ => false,
     }
 }

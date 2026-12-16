@@ -1490,6 +1490,8 @@ export const fixtures: readonly ContractFixture[] = [
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": null,
@@ -1508,6 +1510,8 @@ export const fixtures: readonly ContractFixture[] = [
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "video_link",
@@ -1526,6 +1530,8 @@ export const fixtures: readonly ContractFixture[] = [
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": null,
@@ -1544,6 +1550,8 @@ export const fixtures: readonly ContractFixture[] = [
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "desktop",
@@ -1562,6 +1570,8 @@ export const fixtures: readonly ContractFixture[] = [
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": null,
@@ -1580,6 +1590,8 @@ export const fixtures: readonly ContractFixture[] = [
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "video_link",
@@ -1598,6 +1610,8 @@ export const fixtures: readonly ContractFixture[] = [
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "web_link",
@@ -3573,6 +3587,8 @@ export const fixtures: readonly ContractFixture[] = [
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": null,
@@ -3591,6 +3607,8 @@ export const fixtures: readonly ContractFixture[] = [
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "web_link",

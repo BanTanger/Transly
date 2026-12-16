@@ -18,7 +18,7 @@ use transly_core::{
     RuntimeError, Stage, TranslateOutput, UnitOutput, UnitPayload, VideoLinkError, WebLinkError,
 };
 use transly_runtime::engine::EngineError;
-use transly_runtime::llm::{Backend, FailureClass, LlmError};
+use transly_runtime::llm::{Backend, LlmError};
 
 use crate::jobs::{
     InputSubtype as JobInputSubtype, StageCall, StageDispatch, StageFailure,
@@ -441,6 +441,7 @@ fn dispatch_render_pages(
         input_refs: call.input_refs.to_vec(),
         options: call.options.clone(),
         deadline: RENDER_PAGES_DEADLINE,
+        progress: call.progress,
     })
     .map_err(failure)
 }
@@ -455,9 +456,8 @@ fn registry_subtype(subtype: &JobInputSubtype) -> InputSubtype {
     }
 }
 
-/// The video stages run the Python adapter on the workspace media state; 300 s
-/// matches the segment budget so a slow first probe does not time out a media
-/// item mid-run.
+/// The supervisor treats this as an idle limit for `probe_media`. Only new
+/// playback bytes renew it. Other video stages retain their wall-clock budget.
 const VIDEO_DEADLINE: std::time::Duration = std::time::Duration::from_secs(300);
 
 fn dispatch_video(
@@ -479,7 +479,12 @@ fn dispatch_video(
         execution_fingerprint: unit.execution_fingerprint.clone(),
         input_refs: call.input_refs.to_vec(),
         options: call.options.clone(),
-        deadline: VIDEO_DEADLINE,
+        deadline: if unit.stage == Stage::SampleFrames {
+            std::time::Duration::from_secs(4 * 60 * 60)
+        } else {
+            VIDEO_DEADLINE
+        },
+        progress: call.progress,
     })
     .map_err(failure)
 }
@@ -660,14 +665,18 @@ fn web_link_message_key(code: WebLinkError) -> &'static str {
     }
 }
 
-/// A refused image page is an input error: the user must pick another file.
-/// The engine rejects it before any stage runs, so it is never retryable.
-fn image_error_code(_code: ImageError) -> ErrorCode {
-    ErrorCode::InvalidArgument
+fn image_error_code(code: ImageError) -> ErrorCode {
+    match code {
+        ImageError::UnsupportedFormat => ErrorCode::InvalidArgument,
+        ImageError::InferenceFailed => ErrorCode::LocalInferenceFailed,
+    }
 }
 
-fn image_message_key(_code: ImageError) -> &'static str {
-    "image.format"
+fn image_message_key(code: ImageError) -> &'static str {
+    match code {
+        ImageError::UnsupportedFormat => "image.format",
+        ImageError::InferenceFailed => "stage.image_inference_failed",
+    }
 }
 
 fn runtime_error_code(code: RuntimeError) -> ErrorCode {
@@ -764,10 +773,16 @@ fn translation_failure(error: LlmError) -> StageFailure {
     if matches!(error, LlmError::Cancelled) {
         return cancelled();
     }
+    if let LlmError::CloudStatus(status) = &error {
+        let mut event = crate::logging::LogEvent::new("warn", "providers", "translation_http_error");
+        event.http_status = Some(*status);
+        crate::logging::log_event(event);
+    }
+    let failure = crate::jobs::JobFailure::from(error);
     StageFailure {
-        code: error.code(),
-        message_key: "stage.translation_failed",
-        retryable: !matches!(error.failure_class(), FailureClass::Deterministic),
+        code: failure.code,
+        message_key: failure.message_key,
+        retryable: failure.retryable,
         domain_code: None,
         component: None,
     }
@@ -796,6 +811,23 @@ fn invalid_argument(message_key: &'static str) -> StageFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn translation_stage_keeps_the_cloud_failure_reason() {
+        use transly_runtime::llm::{Origin, TransportFailure};
+        let origin = Origin::Cloud;
+        for (error, key) in [
+            (LlmError::Transport { origin, failure: TransportFailure::ConnectionRefused }, "error.cloud_connection_refused"),
+            (LlmError::Transport { origin, failure: TransportFailure::Dns }, "error.cloud_dns"),
+            (LlmError::Timeout { origin }, "error.cloud_timeout"),
+            (LlmError::CloudStatus(503), "error.cloud_http_status"),
+            (LlmError::Protocol { origin, reason: "malformed" }, "error.cloud_bad_response"),
+        ] {
+            let failure = translation_failure(error);
+            assert_eq!(failure.code, ErrorCode::CloudRequestFailed);
+            assert_eq!(failure.message_key, key);
+        }
+    }
 
     #[test]
     fn video_link_errors_map_to_specific_coarse_codes() {
@@ -959,6 +991,21 @@ mod image_domain_tests {
             failure.domain_code,
             Some(DomainCode::Image(ImageError::UnsupportedFormat))
         );
+    }
+
+    #[test]
+    fn detector_failure_is_not_an_input_or_transport_error() {
+        let code = ImageError::InferenceFailed;
+        assert_eq!(code.as_str(), "IMG_INFERENCE_FAILED");
+        let failure = engine_failure(EngineError::Transport {
+            code: transly_core::TransportCode::EngineNotReady,
+            retryable: false,
+            domain_code: Some(DomainCode::Image(code)),
+        });
+        assert_eq!(failure.code, ErrorCode::LocalInferenceFailed);
+        assert_eq!(failure.message_key, "stage.image_inference_failed");
+        assert!(!failure.retryable);
+        assert_eq!(failure.domain_code, Some(DomainCode::Image(code)));
     }
 
     #[test]

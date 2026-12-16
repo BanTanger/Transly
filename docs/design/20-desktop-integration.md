@@ -84,7 +84,7 @@ llama-server：
 - macOS 的guard不是常驻业务服务。Rust的直接子进程为engine与每模型guard，llama是guard的唯一子进程；Windows没有该guard。guard退出时Rust按所登记的llama身份清理，不能因guard已退出就认定GPU已释放。
 - pid 记录必须包含 PID、进程创建时间、canonical 可执行路径、所属 session nonce 与 group / Job 标识。只能终止核验为本应用旧代次的进程，不按名字批量杀进程，不因 PID 存在就判断归属。
 
-单实例先于数据库、全局热键与子进程初始化。Tauri single-instance 插件负责第二次启动转交“显示启动器”；数据根内 `runtime/app.lock` 的 OS 排他锁负责实际写入互斥。macOS 用 `flock`，Windows 用拒绝共享写入的锁文件句柄。锁文件存在不代表锁被占用，不能靠删文件解锁。第二实例拿不到锁就不启动 engine、不迁移数据库、不抢快捷键。不同 OS 用户的数据与锁各自隔离。
+单实例先于日志、数据库、全局热键与子进程初始化。Windows 和 Linux 通过 Tauri single-instance 插件转交“显示启动器”。macOS 用当前登录会话的 `NSDistributedNotificationCenter` 发送无载荷通知，不创建或删除公共 `/tmp` 下的固定路径。数据根内 `runtime/app.lock` 的 OS 排他锁负责实际写入互斥，持有到进程退出。macOS 用 `flock`，Windows 用拒绝共享写入和删除的文件句柄。锁文件存在不代表锁被占用，不能靠删文件解锁。第二实例拿不到锁就不启动 engine、不迁移数据库、不抢快捷键，也不执行主实例的退出清理。不同 OS 用户的数据与锁各自隔离。
 
 ### 2. IPC、事件与分页
 
@@ -139,6 +139,7 @@ WebView -> Rust，禁止任意spawn、任意路径和socket访问：
 	list_text_blocks(segment_id, cursor?, limit<=100, document_revision?)
 	read_text_range(entity_kind, entity_id, field, version, offset, max_bytes)
 	resume_job(job_id)                       # canonical Job命令，不另建状态
+	approve_job_model_download(job_id, declaration) # 用户确认下载后继续当前代次的 Job
 	retain_recording(asset_id)               # 显式保存录音，只转 Asset 保留类别
 	bar_session_start(source, region)         # 挂载 SRT；source 为 document 或一次性 SRT grant
 	bar_session_stop()                       # 释放识别会话与订阅
@@ -152,7 +153,9 @@ WebView -> Rust，禁止任意spawn、任意路径和socket访问：
 
 `kind` 是 `region_image | selection | screen_region | system_audio | microphone`。捕获 ID 是当前进程内标识，不持久化为新实体。大图、PDF、字幕文件与最终音频不用 base64 塞 JSON。Rust 发放仅本 Job 可用的 Asset / 暂存文件引用，engine 只可访问授权根内的 canonical 路径，拒绝符号链接越界和 `..`。cookie 的处理是例外边界，严格引用 [视频链接](18-video-link.md) 的内存读取契约，不经通用 Asset 暂存。
 
-快速结果窗口由两个直接 Tauri 入口管理，不经 `ui_invoke`：`quick_result_trigger(kind, options)` 先按前台焦点读取选区/经同意的剪贴板/框选截图，再创建 Job 并显示浮层；`quick_result_close_window()` 清除会话并销毁窗口，已提交 Job 不受影响。`desktop_quick_result_*` 只读写该会话：选区失败进入 `needs_input`，截图只在显式 `screenshot` 时走 OCR，取消后迟到结果不落成新成功。OS 热键到 `quick_result_trigger` 的回调仍由 T22/T33 的 Carbon/UIA 处理器提供。`kind` 的截图路径要求显式 `display_id` 与物理像素 `rect`；`overlay` 只用于把本应用浮层从帧中排除。
+快速结果窗口由两个直接 Tauri 入口管理，不经 `ui_invoke`：`quick_result_trigger(kind, options)` 先按前台焦点读取选区/经同意的剪贴板/框选截图，再创建 Job 并显示浮层；`quick_result_close_window()` 清除会话并销毁窗口，已提交 Job 不受影响。`desktop_quick_result_*` 只读写该会话：选区失败进入 `needs_input`，截图只在显式 `screenshot` 时走 OCR，取消后迟到结果不落成新成功。OS 热键到 `quick_result_trigger` 的回调仍由 T22/T33 的 Carbon/UIA 处理器提供。
+
+启动器在用户框选后调用 `quick_result_trigger("screenshot", { display_id, rect })`。`rect` 用物理像素表示左上角 `x`、`y` 和宽高 `width`、`height`，不使用字幕区域的归一化 `BBox`。`overlay` 只用于把本应用浮层从帧中排除。
 
 视频任务的常规start.params只包含url/browser，不携带profile_id。用户既有cookie文件走Rust原生picker发出的单Job grant_id，Rust不读取内容，私有engine通道只传受限只读路径，前端不接原路径。resume视频Job必须重新提供与input_fingerprint匹配的URL和显式会话授权，不能从日志或数据库恢复原URL。完整安全读取与临时SQLite内存snapshot按18执行。
 
@@ -511,13 +514,13 @@ Windows cache只删除cache/，不对appCacheDir()根递归清空
 1. Rust 获取 single-instance 与数据根 OS 锁。第二实例只唤醒已有窗口。
 2. 解析资源与数据根。检查数据库版本；未来版本的库报 `DATABASE_TOO_NEW`，不写入、不覆盖。
 3. 清理本应用旧 session 的已核验子进程与 socket。macOS只移除本用户私有运行目录内的陈旧 socket，不扫描删除其他用户目录。保留可续传模型 `.part`。
-4. 注册托盘、快捷键与本地 invoke 白名单。冲突保留可见入口，单个注册失败不让整个 App 启动失败。
-5. spawn engine，读 `hello`。15s 内未就绪就按预算恢复，UI 保留导入、设置、文档查看。
+4. 注册托盘与本地 invoke 白名单，显示启动窗口。`ui_status` 返回 `kind`，值为 `starting`、`ready`、`unavailable` 或 `stopped`。仅 `ready` 挂载业务界面、应用已保存的快捷键和悬浮球设置。快捷键冲突不阻止启动。
+5. 在后台启动 engine，等待 `hello`，握手期限为 15s。首次启动遇到超时等暂时性故障时，按监督器的首个退避间隔自动再试一次。失败后 `unavailable` 带 `message_key` 和 `retries_left`，界面显示原因、“重试”和“打开日志文件夹”，不传原始路径或错误文本。`engine_retry` 仅在失败且有剩余次数时重新解析安装包、启动引擎并打开同一数据根的宿主。每次运行最多手动重试两次，手动重试不触发自动重试。并发请求不替换已就绪的宿主。退出时拒绝新尝试，回收尚未挂载的启动结果。
 6. 模型仅在确有本地任务与租约时拉起。`/health` 就绪后才提交推理。队列等待不得伪装成生成中。
 7. 子进程崩溃后Rust丢弃未提交结果，受影响Job变为 `interrupted`。引擎恢复不等于自动重放。用户点“继续”后校验checkpoint / input fingerprint，再增加attempt与Job generation；engine_generation按进程重启独立增加。相同idempotency_key返回原Job，不生成第二条历史。OOM在尚未提交任何单元时可按16的有界链调整当前attempt；已提交单元则中断，等显式resume，不隐式重放。
 8. 用户退出时进入 `exiting`，先禁用热键 / tap / 新任务，停止屏幕与音频采集，再取消运行中的Job并提交已确认结果。
-9. 先给engine `release_gpu`，确认GPU session释放后停止llama-server与guard，再给engine `shutdown(3000)`。engine迟迟不确认时先终止engine，确认退出后才回收租约；退出期间不再启动任何模型。
-10. 3s 内未停的 engine、2s 内未停的 llama进程组发 TERM，再等2s后KILL；Windows终止对应Job object。总退出宽限不超过10s，资源清理失败不无限卡退出。
+9. JobHost 先取消 provider 请求，再给 engine 发 `shutdown(3000)`。引擎控制线程通知当前阶段取消。Rust 不等阶段返回，也不把确认帧当成进程退出。3s 内引擎未退出，就终止所属进程组或 Windows Job object，最多再等 3s 回收进程。
+10. 引擎停止后最多等 2s 回收 Job 工作线程，再卸载本地模型。若工作线程仍未返回，退出线程不再等待它持有的模型锁。退出期间不再启动模型，总退出宽限不超过 10s。
 11. 确认所有子进程退出后提交SQLite最后事务、关闭数据库，销毁悬浮球与托盘，释放锁。若进程被强杀，下次按checkpoint和PID身份恢复，不靠上次“正在退出”的标记推测完成。
 
 ### 一次划词与一次语音录制

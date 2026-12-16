@@ -1047,7 +1047,7 @@ export const contractsSchema: AnySchemaObject =   {
             "$ref": "#/$defs/ImageError"
           }
         ],
-        "description": "A classified capability failure's closed domain code.\n\nEach family names one pipeline's deterministic rejections: ``VL_*`` for video-link resolution, ``WEB_*`` for web-link URL validation, ``RT_*`` for runtime/ASR packaging pauses (ffmpeg, inference deps, model weights), and ``IMG_*`` for a page the image/OCR stages cannot decode. The variant fixes the `Job.error.domain` the code pairs with, so a code from one family can never be reported under another domain."
+        "description": "A classified capability failure's closed domain code.\n\nEach family names one pipeline's deterministic rejections: ``VL_*`` for video-link resolution, ``WEB_*`` for web-link URL validation, ``RT_*`` for runtime/ASR packaging pauses (ffmpeg, inference deps, model weights), and ``IMG_*`` for image decoding or text detection failures. The variant fixes the `Job.error.domain` the code pairs with, so a code from one family can never be reported under another domain."
       },
       "EffortLevel": {
         "enum": [
@@ -1330,9 +1330,13 @@ export const contractsSchema: AnySchemaObject =   {
             "$ref": "#/$defs/Stage"
           },
           "total": {
+            "description": "`None` when the engine cannot learn the total (no `Content-Length` and no format size). The engine never invents a total just to fill the field.",
             "format": "uint64",
             "minimum": 0.0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2004,9 +2008,10 @@ export const contractsSchema: AnySchemaObject =   {
         "type": "string"
       },
       "ImageError": {
-        "description": "A refused image page: the bytes are not a decodable picture, so the OCR stages can never read a region. Distinct from ``VL_*`` / ``WEB_*`` so a broken image never reads as a model or link problem (#120).",
+        "description": "Image failures distinguish unreadable bytes from a failed text detector.",
         "enum": [
-          "IMG_UNSUPPORTED_FORMAT"
+          "IMG_UNSUPPORTED_FORMAT",
+          "IMG_INFERENCE_FAILED"
         ],
         "type": "string"
       },
@@ -2802,7 +2807,31 @@ export const contractsSchema: AnySchemaObject =   {
               }
             ],
             "default": null,
-            "description": "The missing component's stable name (a Python module, an external binary, or a model id); ``null`` when the failure names no single component."
+            "description": "The missing dependency's stable name (a Python module, an external binary, or a model id)."
+          },
+          "model_download": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ModelDownloadConsent"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Durable consent request. Approval applies only to this Job and catalog model."
+          },
+          "model_install_error": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ModelInstallError"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Full ModelManager failure detail; raw transport diagnostics stay in the model log."
           },
           "segment_id": {
             "anyOf": [
@@ -2818,6 +2847,8 @@ export const contractsSchema: AnySchemaObject =   {
         "required": [
           "asset_id",
           "component",
+          "model_download",
+          "model_install_error",
           "segment_id"
         ],
         "type": "object"
@@ -3199,6 +3230,56 @@ export const contractsSchema: AnySchemaObject =   {
         ],
         "type": "string"
       },
+      "ModelDownloadConsent": {
+        "additionalProperties": false,
+        "properties": {
+          "catalog_id": {
+            "$ref": "#/$defs/Label"
+          },
+          "decision": {
+            "$ref": "#/$defs/ModelDownloadDecision"
+          },
+          "generation": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ModelLicenseSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "size_bytes": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "source_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "catalog_id",
+          "decision",
+          "generation",
+          "license",
+          "size_bytes",
+          "source_url"
+        ],
+        "type": "object"
+      },
+      "ModelDownloadDecision": {
+        "enum": [
+          "pending",
+          "approved"
+        ],
+        "type": "string"
+      },
       "ModelFile": {
         "additionalProperties": false,
         "properties": {
@@ -3233,6 +3314,80 @@ export const contractsSchema: AnySchemaObject =   {
           "torchscript"
         ],
         "type": "string"
+      },
+      "ModelInstallError": {
+        "additionalProperties": false,
+        "properties": {
+          "action_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "code": {
+            "type": "string"
+          },
+          "dependency": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "diagnostic_id": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "message_key": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action_ids",
+          "code",
+          "dependency",
+          "diagnostic_id",
+          "message_key",
+          "retryable"
+        ],
+        "type": "object"
+      },
+      "ModelLicenseSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "requires_acceptance": {
+            "type": "boolean"
+          },
+          "restrictions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "text_sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accepted",
+          "name",
+          "requires_acceptance",
+          "restrictions",
+          "text_sha256"
+        ],
+        "type": "object"
       },
       "ModelMetadata": {
         "additionalProperties": false,
@@ -7222,6 +7377,10 @@ export const contractsSchema: AnySchemaObject =   {
         [
           "queued",
           "running"
+        ],
+        [
+          "queued",
+          "interrupted"
         ],
         [
           "queued",

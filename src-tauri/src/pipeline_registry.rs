@@ -217,6 +217,7 @@ pub struct VideoDispatch<'a> {
     pub input_refs: Vec<InputRef>,
     pub options: JobOptions,
     pub deadline: Duration,
+    pub progress: Option<&'a mut dyn FnMut(Stage, u64, Option<u64>)>,
 }
 
 /// One PDF unit call (`render_pages`). The frozen unit contract carries no PDF
@@ -233,6 +234,7 @@ pub struct RenderPagesDispatch<'a> {
     pub input_refs: Vec<InputRef>,
     pub options: JobOptions,
     pub deadline: Duration,
+    pub progress: Option<&'a mut dyn FnMut(Stage, u64, Option<u64>)>,
 }
 
 pub type SegmentHandler =

@@ -1,12 +1,10 @@
 """32x8 difference hash for burned-in subtitle frame dedup.
 
 The region is downscaled to 32x8 grayscale and each pixel is compared to its
-right neighbour (wrapping at the row edge), yielding exactly 256 bits. A frame
-whose hash is within ``MAX_SKIP_HAMMING`` bits of the previous frame is treated
-as unchanged and skipped, which compresses fades, repeats and karaoke jitter
-(docs/design/22-hardsub-ocr.md §3). The hash operates on plain rows of integers
-so the core stays importable without an imaging runtime; the image downscale
-lives in the frame adapter, which the real path wraps around PIL.
+right neighbour (wrapping at the row edge), yielding exactly 256 bits. The
+batch deduplicator tolerates ``MAX_SKIP_HAMMING`` bits of jitter. Live OCR
+compares hashes for equality because even one word can change just two bits.
+The hash operates on integer rows so the core needs no imaging runtime.
 """
 
 from __future__ import annotations
@@ -24,7 +22,6 @@ __all__ = [
 DHASH_COLUMNS = 32
 DHASH_ROWS = 8
 
-# A region change of <=3 bits is treated as "no change" (docs §3).
 MAX_SKIP_HAMMING = 3
 
 

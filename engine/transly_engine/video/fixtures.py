@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 from transly_engine.video.cookies.errors import VideoLinkError
@@ -194,16 +195,22 @@ def fixture_extractor(store: FixtureMediaStore):
     return extract
 
 
-def fixture_downloader(store: FixtureMediaStore):
+def fixture_downloader(
+    store: FixtureMediaStore,
+    progress: Callable[[int, int | None], None] | None = None,
+):
     """A downloader that copies one fixture file into the work directory.
 
-    A ``fault://<name>`` URL injects the corresponding download-time error.
+    A ``fault://<name>`` URL injects the corresponding download-time error. The
+    copy reports the same ``(completed, total)`` shape the real downloader does,
+    so the driver exercises the progress event without a network.
     """
 
     def download(
         url: str,
         work_dir: Path,
         _headers: tuple[tuple[str, str], ...] = (),
+        _filesize: int | None = None,
     ) -> Path:
         scheme = url.split(":", 1)[0] if ":" in url else ""
         if scheme == "fault":
@@ -215,7 +222,11 @@ def fixture_downloader(store: FixtureMediaStore):
         data = store.bytes(name)
         work_dir.mkdir(parents=True, exist_ok=True)
         target = work_dir / name
+        if progress is not None:
+            progress(0, len(data))
         target.write_bytes(data)
+        if progress is not None:
+            progress(len(data), len(data))
         return target
 
     return download

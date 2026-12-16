@@ -269,7 +269,7 @@ export function mountModelsSection(
       element(
         "p",
         "models-remedy-detail",
-        "安装包不再内置 llama-server。下载后解压，把 llama-server 及其库放到模型的 runtime/llama 目录，本地翻译即可使用。",
+        `把 llama-server 和相邻库解压到 <模型根>/runtime/llama/${url.includes("vulkan") ? "vulkan" : "metal"}/，然后重新检测。`,
       ),
     );
     const actions = element("div", "models-remedy-actions");
@@ -292,7 +292,11 @@ export function mountModelsSection(
         }
       })();
     });
-    actions.append(open);
+    const refresh = element("button", "models-action", "重新检测");
+    refresh.type = "button";
+    refresh.dataset["action"] = "refresh_runtime";
+    refresh.addEventListener("click", () => void reload());
+    actions.append(open, refresh);
     block.append(actions);
     if (state.runtimeDownloadFailure) {
       block.append(
@@ -363,13 +367,13 @@ export function mountModelsSection(
         try {
           const declaration = select.value as LicenseDeclaration;
           await client.acceptLicense(entry.catalog_id, sha, declaration);
-          // The accepted pair travels with this download; the list snapshot is
-          // stale until the reload below, so it cannot supply the declaration.
-          await client.download({
-            catalog_id: entry.catalog_id,
-            intent_key: intentKey(entry.catalog_id),
-            license: { text_sha256: sha, declaration },
-          });
+          if (entry.asset_id === null) {
+            await client.download({
+              catalog_id: entry.catalog_id,
+              intent_key: intentKey(entry.catalog_id),
+              license: { text_sha256: sha, declaration },
+            });
+          }
           state = { ...state, licenseFor: null, failure: null };
           await reload();
         } catch (error) {
@@ -492,6 +496,14 @@ export function mountModelsSection(
       button.dataset["action"] = action;
       button.dataset["catalogId"] = entry.catalog_id;
       button.disabled = state.busy === `${entry.catalog_id}:${action}`;
+      if (action === "load" || action === "unload") {
+        button.disabled = state.busy !== null;
+        if (state.busy === `${entry.catalog_id}:${action}`) {
+          button.textContent = action === "load" ? "正在加载…" : "正在卸载…";
+        } else if (action === "load") {
+          button.textContent = "加载并设为默认";
+        }
+      }
       button.addEventListener("click", () => void run(entry.catalog_id, action));
       actions.append(button);
     }

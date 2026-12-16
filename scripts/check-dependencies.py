@@ -14,7 +14,12 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
+
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+from packaging.version import Version
 
 CORE = "transly-core"
 APP = "transly-app"
@@ -64,6 +69,50 @@ SOURCE_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".mts", ".cts"}
 IMPORT_PATTERN = re.compile(
     r"""(?:\bfrom\s+|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["']([^"']+)["']"""
 )
+
+
+def packaged_requirements(engine: Path) -> list[Requirement]:
+    project = tomllib.loads((engine / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    extras = project["optional-dependencies"]
+    declared = [Requirement(item) for item in project["dependencies"] + extras["pdf"]]
+    for extra, names in (
+        ("test", {"numpy", "pillow"}),
+        ("ocr", {"numpy", "pillow", "onnxruntime"}),
+        ("asr", {"sherpa-onnx"}),
+    ):
+        for item in extras[extra]:
+            requirement = Requirement(item)
+            if canonicalize_name(requirement.name) in names:
+                declared.append(requirement)
+    return declared
+
+
+def check_engine_lock(engine: Path) -> list[str]:
+    lock = (engine / "requirements-build.lock").read_text(encoding="utf-8")
+    violations = []
+    pins = {}
+    for line in lock.replace("\\\n", " ").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        spec, *hashes = line.split("--hash=")
+        requirement = Requirement(spec.strip())
+        name = canonicalize_name(requirement.name)
+        if not hashes or not all(re.fullmatch(r"sha256:[0-9a-f]{64}", h.strip()) for h in hashes):
+            violations.append(f"requirements-build.lock: {name} needs valid SHA-256 hashes")
+        pin = next(iter(requirement.specifier), None)
+        if len(requirement.specifier) != 1 or pin.operator != "==" or "*" in pin.version:
+            violations.append(f"requirements-build.lock: {name} needs an exact version")
+            continue
+        if requirement.marker is None:
+            pins[name] = Version(pin.version)
+    for requirement in packaged_requirements(engine):
+        name = canonicalize_name(requirement.name)
+        if name not in pins:
+            violations.append(f"requirements-build.lock: missing cross-platform pin for {name}")
+        elif pins[name] not in requirement.specifier:
+            violations.append(f"requirements-build.lock: {name}=={pins[name]} is outside {requirement}")
+    return violations
 
 
 def cargo_direct(workspace_manifest: Path) -> dict:
@@ -751,6 +800,7 @@ def main(argv=None) -> int:
             cargo_violations(root)
             + check_frontend(root / "frontend")
             + check_fixture_features(root)
+            + check_engine_lock(root / "engine")
         )
     except (OSError, RuntimeError, KeyError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
@@ -760,7 +810,7 @@ def main(argv=None) -> int:
         print(f"VIOLATION {violation}")
     if violations:
         return 1
-    print("ok: cargo graph and frontend rules")
+    print("ok: cargo graph, frontend rules and engine build lock")
     return 0
 
 

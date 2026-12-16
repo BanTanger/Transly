@@ -251,6 +251,14 @@ def build_sidecar(root: Path, python: Path) -> Path:
             "onnxruntime.capi._pybind_state",
             "--collect-binaries",
             "onnxruntime",
+            "--collect-binaries",
+            "pypdfium2_raw",
+            "--collect-data",
+            "pypdfium2_raw",
+            "--collect-data",
+            "pypdfium2",
+            "--collect-data",
+            "pdfminer",
             str(root / "engine" / "entry.py"),
         ],
         env=env,
@@ -347,8 +355,9 @@ def validate_backend_set(runtime: build.RuntimeInfo | None, platform_name: str, 
         )
 
 
-def tauri_build(root: Path, platform_name: str) -> None:
+def tauri_build(root: Path, platform_name: str, *, arch: str, build_id: str) -> None:
     env = os.environ.copy()
+    env.update(TRANSLY_BUILD_ID=build_id, TRANSLY_BUILD_PLATFORM=platform_name, TRANSLY_BUILD_ARCH=arch)
     for key in (
         "APPLE_CERTIFICATE",
         "APPLE_CERTIFICATE_PASSWORD",
@@ -627,7 +636,7 @@ def main(argv: list[str] | None = None) -> int:
                 "not claim the macOS 13 floor",
                 file=sys.stderr,
             )
-        tauri_build(ROOT, platform_name)
+        tauri_build(ROOT, platform_name, arch=arch, build_id=document["build_id"])
         package = find_package(ROOT, platform_name, document["version"])
         restore_resource_symlinks(resources, package / "Contents" / "Resources")
         if platform_name == "darwin":

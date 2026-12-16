@@ -220,10 +220,6 @@ def test_all_empty_frames_is_region_invalid(monkeypatch, tmp_path):
 
 
 def test_missing_ocr_weights_is_model_unavailable(monkeypatch, tmp_path):
-    # Frames without recognized text route through the real recognizer, which
-    # raises MissingModelError when no weights are granted. That is a classified
-    # MODEL_UNAVAILABLE pause, never an empty success the worker would ingest as
-    # zero segments.
     monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
     fixtures.configure_test_fixtures(FIXTURE_ROOT)
     job = "no-weights"
@@ -239,12 +235,59 @@ def test_missing_ocr_weights_is_model_unavailable(monkeypatch, tmp_path):
         )
         == {}
     )
-    with pytest.raises(CapabilityUnavailable):
+    with pytest.raises(CapabilityUnavailable) as exc:
         dispatcher.dispatch(
             local_video_context(
                 "ocr_hardsub", job_id=job, media_path="hardsub_unrecognized.mp4"
             )
         )
+    assert exc.value.component == "rapidocr-ppocrv5-onnx"
+
+
+@pytest.mark.parametrize("grant_root", [False, True])
+def test_missing_subtitle_model_names_the_install(monkeypatch, tmp_path, grant_root):
+    from transly_engine.pipelines.registrations import hardsub
+
+    if grant_root:
+        monkeypatch.setenv("TRANSLY_MODEL_ASSETS", str(tmp_path))
+    else:
+        monkeypatch.delenv("TRANSLY_MODEL_ASSETS", raising=False)
+    with pytest.raises(CapabilityUnavailable) as exc:
+        hardsub._real_sample_frames("video.mp4", None, hardsub.Region(0, 0, 1, 1))
+    assert exc.value.component == "rapidocr-ppocrv5-onnx"
+
+
+def test_two_bit_caption_change_is_read_once_per_line(monkeypatch, tmp_path):
+    from dataclasses import replace
+    from transly_engine.pipelines.registrations import hardsub
+
+    fifth = 0x632800008C53000095930000834F000060300000000000
+    sixth = 0x632800008C5300009D970000834F000060300000000000
+    hashes = iter([fifth, fifth, sixth, sixth])
+    monkeypatch.setenv("TRANSLY_MODEL_ASSETS", str(tmp_path))
+    monkeypatch.setattr(hardsub, "difference_hash", lambda rows: next(hashes))
+    monkeypatch.setattr(hardsub, "probe_local_file", lambda *a, **kw: types.SimpleNamespace(width=64, height=24))
+
+    def stream(args, *, frame_size):
+        for value in (10, 10, 20, 20):
+            yield bytes([value]) * frame_size
+
+    class Reader:
+        def __init__(self, assets):
+            pass
+
+        def read(self, image, region, frame):
+            text = "FIFTH CAPTION" if image.getpixel((0, 0)) == 10 else "SIXTH CAPTION"
+            return replace(frame, text=text)
+
+    monkeypatch.setattr(hardsub, "stream_video_frames", stream)
+    monkeypatch.setattr(hardsub, "SubtitleReader", Reader)
+    frames, count = hardsub._real_sample_frames("video.mp4", None, hardsub.Region(0, 0, 1, 1))
+    assert count == 2
+    assert [(frame.pts_ms, frame.text) for frame in frames] == [
+        (0, "FIFTH CAPTION"), (500, "FIFTH CAPTION"),
+        (1000, "SIXTH CAPTION"), (1500, "SIXTH CAPTION"),
+    ]
 
 
 def test_suggest_candidates_require_explicit_confirmation(monkeypatch, tmp_path):
@@ -279,3 +322,90 @@ def test_suggest_candidates_without_delivered_data_is_unavailable(monkeypatch, t
     fixtures.configure_test_fixtures(None)
     with pytest.raises(CapabilityUnavailable):
         suggest_candidates(local_video_context("suggest_region", job_id="no-data"))
+
+
+def test_link_uses_downloaded_picture_and_merges_deduped_pts(monkeypatch, tmp_path):
+    import shutil
+    import subprocess
+    from dataclasses import replace
+
+    from transly_engine.pipelines.registrations import hardsub, video
+    from transly_engine.video import fixtures as video_fixtures
+    from transly_engine.video.resolve import MediaInfo
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not shutil.which("ffprobe"):
+        pytest.skip("requires the desktop ffmpeg and ffprobe tools")
+    fixtures.configure_test_fixtures(None)
+    video_fixtures.configure_test_fixtures(None)
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("TRANSLY_MODEL_ASSETS", str(tmp_path))
+    path = tmp_path / "playback.mkv"
+    subprocess.run([
+        ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=black:s=320x200:r=10:d=4",
+        "-vf", "drawbox=x=40:y=150:w=80:h=32:color=white:t=fill:enable='lt(t,2)',"
+        "drawbox=x=180:y=150:w=80:h=32:color=white:t=fill:enable='gte(t,2)'",
+        "-c:v", "ffv1", str(path),
+    ], check=True)
+    reads = []
+
+    class Reader:
+        def __init__(self, assets):
+            pass
+
+        def read(self, image, region, frame):
+            assert image.size == (320, 52)
+            reads.append(frame.pts_ms)
+            text = "First line" if image.getpixel((70, 20)) > 128 else "Second line"
+            return replace(frame, text=text, box=(0.2, 0.8, 0.8, 0.95))
+
+    monkeypatch.setattr(hardsub, "SubtitleReader", Reader)
+    job_id = "downloaded"
+    info = MediaInfo("link", "example", 4000, None, (), (), (), ())
+    monkeypatch.setitem(video._JOBS, job_id, video._Job(info, video_path=path))
+    context = local_video_context("detect_region", job_id=job_id)
+    context.input_refs[0].update(url="https://fixture.test/clip", media_path=None)
+    dispatcher = build_dispatcher()
+    for stage in ("detect_region", "sample_frames", "ocr_hardsub"):
+        dispatcher.dispatch(replace(context, stage=stage))
+    assert reads == [0, 2000]
+    assert not (tmp_path / f"region-{job_id}.json").exists()
+    (tmp_path / f"transcribe-{job_id}.json").write_text(json.dumps({"cues": [
+        {"text": "First line", "start_ms": 100, "end_ms": 1900},
+    ]}))
+    dispatcher.dispatch(replace(context, stage="merge_cues"))
+    merged = json.loads((tmp_path / f"merge_cues-{job_id}.json").read_text())
+    assert [(c["source"], c["text"], c["start_ms"], c["end_ms"]) for c in merged["cues"]] == [
+        ("both", "First line", 100, 1900), ("hardsub", "Second line", 2000, 4000),
+    ]
+
+
+@pytest.mark.parametrize("texts", [["Logo"] * 4, ["A", "B", "A", "B"], ["A", "", "A", "B", "B"]])
+def test_link_rejects_static_or_unstable_text(monkeypatch, tmp_path, texts):
+    from dataclasses import replace
+    from transly_engine.pipelines.registrations import video
+    from transly_engine.video.resolve import MediaInfo
+
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    (tmp_path / "media").mkdir()
+    path = tmp_path / "media" / "clip.mp4"
+    path.with_suffix(".hardsub.json").write_text(json.dumps({"frames": [
+        {"text": text, "pts_ms": index * 500, "dhash": 15 << (index * 4),
+         "box": [0.2, 0.8, 0.8, 0.95]}
+        for index, text in enumerate(texts)
+    ]}))
+    fixtures.configure_test_fixtures(tmp_path)
+    job_id = "static"
+    info = MediaInfo("link", "example", 4000, None, (), (), (), ())
+    monkeypatch.setitem(video._JOBS, job_id, video._Job(info, video_path=path))
+    context = local_video_context("detect_region", job_id=job_id)
+    context.input_refs[0].update(url="https://fixture.test/clip", media_path=None)
+    dispatcher = build_dispatcher()
+    try:
+        dispatcher.dispatch(context)
+        dispatcher.dispatch(replace(context, stage="sample_frames"))
+        with pytest.raises(CapabilityFailure) as exc:
+            dispatcher.dispatch(replace(context, stage="ocr_hardsub"))
+        assert exc.value.domain_code == "VL_HARDSUB_REGION_INVALID"
+    finally:
+        fixtures.configure_test_fixtures(None)

@@ -34,8 +34,9 @@ usage: transly-driver scenario ocr --fixtures <dir>
 
 Real OCR stage acceptance over the frozen Stage routing. --fixtures names the
 tests/fixtures/visual directory holding the manga page and its synthetic detector
-output. --model-assets names the granted models root; without it the manga pause
-path is exercised. --python defaults to TRANSLY_TEST_PYTHON or python3.";
+output. Without --model-assets, the scenario verifies that the comic-text-detector-onnx
+model is reported missing and the OCR stage pauses. --python defaults to
+TRANSLY_TEST_PYTHON or python3.";
 
 pub fn descriptors() -> Vec<ScenarioDescriptor> {
     vec![ScenarioDescriptor {
@@ -186,6 +187,7 @@ fn dispatch_ocr(
         supervisor,
         translation: None,
         observer: &mut observer,
+        progress: None,
     };
     match dispatcher.dispatch(call) {
         Ok(UnitOutput::Ocr(_)) => Ok(()),
@@ -281,9 +283,9 @@ fn execute(config: &Config) -> Result<(), String> {
     let result = read_json(&workspace.join(format!("ocr-{job_id}.json")))?;
     assert_rtl_order(&result)?;
 
-    // --- missing manga model is a classified pause, never a fake success ----
+    // --- missing detector model is a classified pause, never a fake success ----
     // A fresh engine without the fixture seam and without model assets must
-    // classify the missing weight instead of returning an empty translation.
+    // classify the missing detector weight instead of returning an empty translation.
     let missing_supervisor = EngineSupervisor::start(
         engine_launch(
             config,
@@ -314,17 +316,24 @@ fn execute(config: &Config) -> Result<(), String> {
         supervisor: &missing_supervisor,
         translation: None,
         observer: &mut missing_observer,
+        progress: None,
     });
     match missing {
-        Err(StageFailure { code: ErrorCode::ModelUnavailable, .. }) => {}
-        Err(failure) => {
+        Err(StageFailure {
+            code: ErrorCode::DependencyMissing,
+            message_key: "stage.dependency_missing",
+            component: Some(component),
+            ..
+        }) if component.as_str() == "comic-text-detector-onnx" => {}
+        Err(StageFailure { component, code, message_key, .. }) => {
             return Err(format!(
-                "missing manga model must be a classified pause, got {} ({})",
-                failure.message_key,
-                failure.code.as_str()
+                "missing detector model must be a classified pause for comic-text-detector-onnx, got {} ({}) with component {}",
+                message_key,
+                code.as_str(),
+                component.as_ref().map(Label::as_str).unwrap_or("none")
             ))
         }
-        Ok(_) => return Err("missing manga model produced a successful result".to_owned()),
+        Ok(_) => return Err("missing detector model produced a successful result".to_owned()),
     }
 
     supervisor

@@ -36,6 +36,7 @@
  */
 
 import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, resolve } from "node:path";
@@ -128,6 +129,9 @@ async function main() {
   let mock = null;
   const driverArgs = ["run", "-q", "-p", "transly-driver", "--", "scenario", scenario];
   if (provider) {
+    if (scenario === "job-recovery") {
+      process.env.TRANSLY_TEST_HOLD_REPLY = resolve(evidence, `hold-${randomUUID()}`);
+    }
     const port = await freePort();
     const log = resolve(evidence, "mock-requests.jsonl");
     // Never inherit this process's stdio: an orphaned mock would hold the

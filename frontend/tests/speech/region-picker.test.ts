@@ -10,7 +10,11 @@ function data(value: unknown): { schema_version: 1; ok: true; data: unknown } {
   return { schema_version: 1, ok: true, data: value };
 }
 
-function context(root: HTMLElement, transport: FakeTransport): SpeechMountContext {
+function context(
+  root: HTMLElement,
+  transport: FakeTransport,
+  onScreenRegionSelected?: SpeechMountContext["onScreenRegionSelected"],
+): SpeechMountContext {
   return {
     root,
     ipc: {} as SpeechMountContext["ipc"],
@@ -20,6 +24,7 @@ function context(root: HTMLElement, transport: FakeTransport): SpeechMountContex
     windowLabel: "speech-bar-region",
     title: "画面校准",
     speech: createSpeechClient(transport),
+    onScreenRegionSelected,
   };
 }
 
@@ -89,6 +94,39 @@ describe("region picker view", () => {
     expect(calibrationCalls[0]?.display_id).toBe(1);
     expect(calibrationCalls[0]?.rect).toEqual({ x: 0, y: 0, width: 200, height: 100 });
     expect(transport.commands()).toContain("speech_bar_close_region");
+  });
+  it("returns the mapped region for screenshot mode without enabling calibration", async () => {
+    const transport = new FakeTransport();
+    transport.on("desktop_get_state", () => data(desktopState));
+    transport.on("speech_bar_close_region", () => data(null));
+    const selected: Array<{ display_id: number; rect: { x: number; y: number; width: number; height: number } }> = [];
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const previous = window.location.search;
+    window.history.replaceState(null, "", "?capture=screenshot");
+    unmounts.push(
+      mountRegionPickerView(
+        context(root, transport, async (region) => {
+          selected.push(region);
+        }),
+      ),
+    );
+    await settle();
+
+    const canvas = root.querySelector<HTMLElement>(".speech-region-canvas");
+    expect(canvas).not.toBeNull();
+    canvas!.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 3840, height: 1080, right: 3840, bottom: 1080, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    canvas!.dispatchEvent(new MouseEvent("mousedown", { clientX: 0, clientY: 0, bubbles: true }));
+    canvas!.dispatchEvent(new MouseEvent("mousemove", { clientX: 200, clientY: 100, bubbles: true }));
+    canvas!.dispatchEvent(new MouseEvent("mouseup", { clientX: 200, clientY: 100, bubbles: true }));
+    root.querySelector<HTMLButtonElement>(".speech-region-confirm")?.click();
+    await settle();
+
+    expect(selected).toEqual([{ display_id: 1, rect: { x: 0, y: 0, width: 200, height: 100 } }]);
+    expect(transport.commands()).not.toContain("speech_bar_set_calibration");
+    expect(transport.commands()).toContain("speech_bar_close_region");
+    window.history.replaceState(null, "", previous || "/");
   });
 
   it("closes the overlay on cancel", async () => {

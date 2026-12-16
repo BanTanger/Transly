@@ -56,6 +56,49 @@ kbd {
   min-height: 0;
 }
 
+.host-shell {
+  margin: auto;
+  padding: var(--space-6);
+  text-align: center;
+  line-height: 1.7;
+}
+
+.host-shell h1 {
+  margin: 0;
+  font-size: var(--text-h1);
+  font-weight: 600;
+}
+
+.host-shell p {
+  color: var(--ink-2);
+  margin: var(--space-2) 0 var(--space-5);
+}
+
+.host-shell button {
+  font: inherit;
+  color: var(--ink);
+  background: var(--chip);
+  border: none;
+  border-radius: var(--radius-control);
+  padding: var(--space-2) var(--space-4);
+  cursor: pointer;
+}
+
+.host-shell .host-retry {
+  margin-inline-start: var(--space-3);
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.host-shell button:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.host-shell button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 /* Catch-all for any transition that predates the token rule: a reduced-motion
    user never gets a 200 ms fade or a looping animation. */
 @media (prefers-reduced-motion: reduce) {

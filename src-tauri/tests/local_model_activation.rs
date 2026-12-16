@@ -1,11 +1,3 @@
-//! Issue 100 acceptance: an installed GGUF appears with its asset id, `load`
-//! creates the local profile and selects it as default, and a launch failure is
-//! reported instead of a silent dead button.
-//!
-//! The fixture is a receipt + manifest on disk, exactly the shape the installer
-//! leaves after the rename. No weight is downloaded and no process starts: the
-//! host's factory returns a typed missing-executable error so the test can
-//! prove the command reached the runtime boundary without a GPU.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,9 +9,8 @@ use uuid::Uuid;
 use transly_app::jobs::{JobHost, JobHostConfig};
 use transly_app::ui_dispatch::{invoke_checked, UiHost};
 use transly_core::ErrorCode;
-use transly_runtime::catalog::{aggregate_hex, Catalog, Digest, Provenance};
+use transly_runtime::catalog::{Catalog, Provenance};
 use transly_runtime::engine::EngineLaunch;
-use transly_runtime::llm::{LlmError, LocalFailure};
 use transly_runtime::model_install::receipt::{FileHash, Receipt};
 use transly_runtime::secrets::MemorySecretStore;
 
@@ -29,22 +20,14 @@ fn device_uuid() -> Uuid {
     Uuid::now_v7()
 }
 
-/// Write one complete install whose members are one byte each. The real catalog
-/// manifest is cloned so every field the validator checks stays real; only the
-/// sizes and the aggregate they cover are shrunk.
 fn installed_fixture(root: &Path) -> String {
     let catalog = Catalog::embedded().expect("embedded catalog");
-    let mut manifest = catalog
+    let manifest = catalog
         .manifests()
         .iter()
         .find(|manifest| manifest.id == CATALOG_ID)
         .expect("catalog entry")
         .clone();
-    for file in &mut manifest.files {
-        file.size_bytes = 1;
-    }
-    manifest.size_bytes = manifest.files.len() as u64;
-    manifest.aggregate_sha256 = Digest::of_hex(&aggregate_hex(&manifest.files)).expect("aggregate");
 
     let asset_id = device_uuid();
     let directory = root
@@ -57,7 +40,7 @@ fn installed_fixture(root: &Path) -> String {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).expect("member dir");
         }
-        std::fs::write(path, [0u8]).expect("member");
+        std::fs::File::create(path).expect("member").set_len(file.size_bytes).expect("size");
     }
     std::fs::write(
         directory.join("manifest.json"),
@@ -66,7 +49,7 @@ fn installed_fixture(root: &Path) -> String {
     .expect("manifest");
     let receipt = Receipt {
         asset_id,
-        manifest_digest: Digest::of_hex(&"0".repeat(64)).expect("digest"),
+        manifest_digest: transly_runtime::model_install::digest_bytes(b"stale"),
         aggregate_sha256: manifest.aggregate_sha256.clone(),
         file_hashes: manifest
             .files
@@ -93,9 +76,7 @@ fn installed_fixture(root: &Path) -> String {
 fn host(root: &Path) -> UiHost {
     let config = JobHostConfig::new(PathBuf::from(root), EngineLaunch::new("python3"))
         .with_secret_store(Arc::new(MemorySecretStore::new()))
-        .with_local_runtime(Arc::new(|_, _| {
-            Err(LlmError::Local(LocalFailure::MissingExecutable))
-        }));
+        .with_local_runtime(Arc::new(|_, _| panic!("unverified model reached the factory")));
     let host = JobHost::open_hermetic(config).expect("hermetic host");
     UiHost::new(Some(host))
 }
@@ -118,18 +99,12 @@ fn an_installed_model_is_reconciled_and_a_failed_start_keeps_the_selection() {
     assert_eq!(row["asset_id"], asset_id);
     assert_eq!(row["loadable"], true);
 
-    // 2. `models_load` starts the runtime before it changes the selection. The
-    //    package has no runtime here, so the launch is a typed failure and the
-    //    previous provider selection must survive untouched.
     let failure = invoke_checked(
         &ui,
         "models_load",
         Some(json!({ "asset_id": asset_id })),
     )
-    .expect_err("no packaged llama-server in the test tree");
-    // Missing executable is MODEL_UNAVAILABLE, not the old
-    // `stage.local_runtime_missing`: the factory ran and named the missing
-    // piece.
+    .expect_err("stale manifest must fail before launching");
     assert_eq!(failure.code, ErrorCode::ModelUnavailable);
 
     let providers = invoke_checked(&ui, "provider_list", Some(json!({}))).expect("provider_list");

@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from transly_engine.pipelines.registry import Route
+from transly_engine.protocol.components import component_of
 from transly_engine.protocol.errors import CapabilityFailure, CapabilityUnavailable
 from transly_engine.web.errors import (
     BrowserNotFoundError,
@@ -101,7 +102,7 @@ def _write_result(context: Any, stage: str, payload: Mapping[str, Any]) -> None:
 
 
 def _classify(error: WebError) -> CapabilityUnavailable:
-    return CapabilityUnavailable(str(error))
+    return CapabilityUnavailable(str(error), component=component_of(error))
 
 
 def _reject(error: UrlValidationError | PrivateTargetError) -> CapabilityFailure:

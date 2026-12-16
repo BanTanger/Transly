@@ -200,13 +200,24 @@ fn execute(launch: &Launch) -> Result<(), String> {
     // --- Cancelled Job: real in-flight cancel, then a late commit ----------
     let cancel_client = new_client_request_id();
     let cancel_spec = recovery_spec(&host, &cancel_client, CANCELLED_TEXT);
+    let hold = std::env::var_os("TRANSLY_TEST_HOLD_REPLY")
+        .map(|path| {
+            std::fs::File::create_new(&path)
+                .map(|_| tempfile::TempPath::from_path(path))
+                .map_err(|error| format!("hold fixture response: {error}"))
+        })
+        .transpose()?;
     let cancel_job = host.create_text_job(&cancel_spec)?;
     jobs += 1;
     let started = host.wait_model_request(&cancel_job.id)?;
     check(started.stage == transly_core::Stage::Translate, || {
         "the cancelled Job never reached the translate stage".to_owned()
     })?;
-    let _ = host.cancel_job(&cancel_job.id)?;
+    let cancelling = host.cancel_job(&cancel_job.id)?;
+    check(matches!(cancelling.state, JobState::Cancelling | JobState::Cancelled), || {
+        format!("cancel_job left the Job in {}", cancelling.state.as_str())
+    })?;
+    drop(hold);
     host.wait_model_request_finished(&cancel_job.id)?;
     let cancelled = host.wait_terminal(&cancel_job.id)?;
     super::support_text::require_cancelled(&cancelled)?;

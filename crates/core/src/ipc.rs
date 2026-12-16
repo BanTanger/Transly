@@ -1292,15 +1292,17 @@ pub struct EngineEvent {
 pub struct EngineProgressPayload {
     pub stage: Stage,
     pub completed: u64,
-    pub total: u64,
+    /// `None` when the engine cannot learn the total (no `Content-Length` and
+    /// no format size). The engine never invents a total just to fill the field.
+    #[serde(deserialize_with = "crate::values::required_nullable")]
+    pub total: Option<u64>,
 }
 
 impl Validate for EngineProgressPayload {
     fn validate(&self) -> Validation {
-        if self.completed > self.total {
-            Err("INVALID_ARGUMENT")
-        } else {
-            Ok(())
+        match self.total {
+            Some(total) if self.completed > total => Err("INVALID_ARGUMENT"),
+            _ => Ok(()),
         }
     }
 }

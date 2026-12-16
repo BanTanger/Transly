@@ -97,7 +97,7 @@ def assemble_cues(
     stable = [frame for frame in ordered if frame.pts_ms not in unstable]
 
     cues: list[HardsubCue] = []
-    for run in _group_runs(stable):
+    for run in _group_runs(stable, interval_ms):
         if len(run) < min_run:
             continue
         start_ms = run[0].pts_ms
@@ -115,11 +115,15 @@ def assemble_cues(
     return cues, warnings
 
 
-def _group_runs(frames: list[SampledFrame]) -> list[list[SampledFrame]]:
+def _group_runs(frames: list[SampledFrame], interval_ms: int) -> list[list[SampledFrame]]:
     runs: list[list[SampledFrame]] = []
     current: list[SampledFrame] = []
     for frame in frames:
-        if current and normalize_text(current[-1].text) == normalize_text(frame.text):
+        if (
+            current
+            and frame.pts_ms - current[-1].pts_ms <= interval_ms
+            and normalize_text(current[-1].text) == normalize_text(frame.text)
+        ):
             current.append(frame)
         else:
             if current:

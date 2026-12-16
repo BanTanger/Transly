@@ -1,9 +1,8 @@
-//! Native source picker for the launcher modes.
+//! Native file dialogs and explicit image paste for the launcher.
 //!
-//! The WebView cannot turn a `<input type=file>` into an absolute path, so the
-//! six-mode launcher asks Rust for one file at a time. The picker is the only
-//! producer of these paths; the create commands re-validate type and size
-//! before an Asset row exists, so a tampered path is still refused.
+//! The WebView sends pasted image bytes, not a path. Rust stages them in the
+//! same cache as drops. Job creation checks the selected or staged file's
+//! contents and size before creating an Asset.
 
 use serde::Serialize;
 use tauri_plugin_dialog::DialogExt;
@@ -28,13 +27,44 @@ fn filters(kind: &str) -> Option<(&'static str, &'static [&'static str])> {
         "subtitle" => Some(("字幕文件", &["srt"])),
         "video" => Some(("视频文件", &["mp4", "mkv", "mov", "webm", "avi", "m4v"])),
         "audio" => Some(("音频文件", &["mp3", "m4a", "wav", "flac", "aac", "ogg", "opus"])),
-        "image" => Some((
-            "图片文件",
-            &["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "heic", "heif"],
-        )),
+        "image" => Some(("图片文件", crate::drop_stage::IMAGE_EXTENSIONS)),
         "pdf" => Some(("PDF 文件", &["pdf"])),
         _ => None,
     }
+}
+
+/// Stage image bytes received directly from the launcher's explicit paste event.
+#[tauri::command]
+pub async fn desktop_stage_pasted_image(
+    app: tauri::AppHandle,
+    bytes: Vec<u8>,
+) -> Result<String, String> {
+    crate::drop_stage::stage(&app, None, &bytes)
+        .map(|path| path.to_string_lossy().into_owned())
+        .ok_or_else(|| "UNSUPPORTED_OR_OVERSIZED_IMAGE".to_owned())
+}
+
+#[derive(Serialize)]
+pub struct ModelRootGrant {
+    scope_id: Id,
+    handle: String,
+}
+
+#[tauri::command]
+pub async fn desktop_pick_model_root(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, UiHost>,
+) -> Result<Option<ModelRootGrant>, String> {
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().set_title("选择新的模型目录").blocking_pick_folder()
+    })
+    .await
+    .map_err(|_| "无法打开目录选择器".to_owned())?;
+    let Some(selected) = selected else { return Ok(None) };
+    let path = selected.into_path().map_err(|_| "请选择本地目录".to_owned())?;
+    let (scope_id, handle) = state.grant_model_root(&path)
+        .ok_or_else(|| "无法访问该模型目录，请选择其他目录".to_owned())?;
+    Ok(Some(ModelRootGrant { scope_id, handle }))
 }
 
 /// Open the native picker and return the chosen path, or `null` on cancel.
@@ -45,10 +75,15 @@ fn filters(kind: &str) -> Option<(&'static str, &'static [&'static str])> {
 pub async fn desktop_pick_source(app: tauri::AppHandle, kind: String) -> Option<String> {
     let (label, extensions) = filters(&kind)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let extensions: Vec<&str> = extensions.to_vec();
-        app.dialog()
-            .file()
-            .add_filter(label, &extensions)
+        let dialog = app.dialog().file();
+        // NSOpenPanel merges all filters and treats `*` as a literal extension.
+        // Leave it unrestricted so the image loader can sniff extensionless files.
+        let dialog = match kind.as_str() {
+            "image" if cfg!(target_os = "macos") => dialog,
+            "image" => dialog.add_filter(label, extensions).add_filter("所有文件", &["*"]),
+            _ => dialog.add_filter(label, extensions),
+        };
+        dialog
             .blocking_pick_file()
             .and_then(|path| path.into_path().ok())
             .map(|path| path.to_string_lossy().into_owned())
@@ -130,4 +165,34 @@ pub async fn desktop_save_export(
     .await
     .map_err(|_| "INTERNAL_ERROR".to_owned())??;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::filters;
+
+    #[test]
+    fn image_picker_includes_avif() {
+        let (_, extensions) = filters("image").expect("image filter");
+        assert!(extensions.contains(&"avif"));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn image_picker_does_not_offer_heic_without_a_converter() {
+        let (_, extensions) = filters("image").expect("image filter");
+        assert!(!extensions.contains(&"heic"));
+        assert!(!extensions.contains(&"heif"));
+    }
+
+    #[test]
+    fn image_picker_covers_formats_supported_by_the_host() {
+        let (_, extensions) = filters("image").expect("image filter");
+        for extension in crate::jobs::text::IMAGE_EXTENSIONS {
+            if !cfg!(target_os = "macos") && matches!(*extension, "heic" | "heif") {
+                continue;
+            }
+            assert!(extensions.contains(extension), "missing {extension}");
+        }
+    }
 }

@@ -126,3 +126,24 @@ def test_malformed_manifest_is_capability_unavailable(monkeypatch, tmp_path):
     with pytest.raises(CapabilityUnavailable) as exc_info:
         dispatcher.dispatch(context)
     assert "manifest" in str(exc_info.value)
+
+
+def test_missing_ocr_weight_names_the_component(monkeypatch, tmp_path):
+    import json
+
+    from transly_engine.pdf import MissingModelError
+    from transly_engine.pipelines.registrations import pdf
+
+    def missing_weight(*args, **kwargs):
+        raise MissingModelError("rapidocr-ppocrv5-onnx")
+
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    source = tmp_path / "input.pdf"
+    source.touch()
+    (tmp_path / "pdf-job-1.json").write_text(
+        json.dumps({"pdf_path": str(source)}), encoding="utf-8"
+    )
+    monkeypatch.setattr(pdf, "run_render_pages", missing_weight)
+    with pytest.raises(CapabilityUnavailable) as raised:
+        pdf.render_pages(FakeContext("render_pages", {}))
+    assert raised.value.component == "rapidocr-ppocrv5-onnx"

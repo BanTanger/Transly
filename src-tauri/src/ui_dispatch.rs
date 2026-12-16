@@ -2,18 +2,18 @@
 //!
 //! Every call is checked against the generated command table before the Job
 //! host sees it. A name outside the table is `INVALID_ARGUMENT`; a host that is
-//! not mounted is a retryable `INTERNAL_ERROR`, never a silent success.
+//! not mounted reports the classified startup failure and remaining retry policy.
 
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use transly_core::{ApiError, ErrorCode, Id};
 
 use crate::jobs::error::api_error;
-use crate::jobs::host::JobHost;
+use crate::jobs::host::{Host, JobHost};
 use crate::ui_subscription::{Sink, SubscriptionHub};
 
 /// What an in-app install reads from the host before it replaces the app.
@@ -22,29 +22,105 @@ pub(crate) struct UpdateGuard {
     pub data_schema_version: u32,
 }
 
-/// Owns the one `JobHost` and the live event subscriptions. `None` means this
-/// build mounted the window without a usable engine/store; commands answer
-/// `error.host_unavailable` instead of pretending the feature exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HostStatus {
+    Starting,
+    Ready,
+    Unavailable { message_key: &'static str, retries_left: u32 },
+    Stopped,
+}
+
+enum HostState {
+    Starting { retries_left: u32 },
+    Ready(JobHost),
+    Unavailable { message_key: &'static str, retries_left: u32 },
+    Stopping,
+    Stopped,
+}
+
+impl HostState {
+    fn as_ref(&self) -> Option<&JobHost> {
+        match self {
+            Self::Ready(host) => Some(host),
+            _ => None,
+        }
+    }
+}
+
+pub(crate) enum ExitAction {
+    Wait,
+    Stop(JobHost),
+    Exit,
+}
+
 pub struct UiHost {
-    host: Mutex<Option<JobHost>>,
+    host: Mutex<HostState>,
     subscriptions: SubscriptionHub,
 }
 
 impl UiHost {
     pub fn new(host: Option<JobHost>) -> Self {
+        Self::from_state(match host {
+            Some(host) => HostState::Ready(host),
+            None => HostState::Unavailable {
+                message_key: "error.host_unavailable",
+                retries_left: transly_runtime::engine::EngineSettings::default().max_restarts,
+            },
+        })
+    }
+
+    pub(crate) fn starting() -> Self {
+        Self::from_state(HostState::Starting {
+            retries_left: transly_runtime::engine::EngineSettings::default().max_restarts,
+        })
+    }
+
+    fn from_state(host: HostState) -> Self {
         Self {
             host: Mutex::new(host),
             subscriptions: SubscriptionHub::new(),
         }
     }
 
-    pub fn status(&self) -> &'static str {
-        let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
-        if guard.is_some() {
-            "ready"
-        } else {
-            "unavailable"
+    pub fn status(&self) -> HostStatus {
+        match *self.host.lock().unwrap_or_else(|poison| poison.into_inner()) {
+            HostState::Ready(_) => HostStatus::Ready,
+            HostState::Starting { .. } => HostStatus::Starting,
+            HostState::Unavailable { message_key, retries_left } => {
+                HostStatus::Unavailable { message_key, retries_left }
+            }
+            HostState::Stopping | HostState::Stopped => HostStatus::Stopped,
         }
+    }
+
+    fn begin_retry(&self) -> bool {
+        let mut guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+        let HostState::Unavailable { retries_left, .. } = *guard else {
+            return false;
+        };
+        let Some(retries_left) = retries_left.checked_sub(1) else {
+            return false;
+        };
+        *guard = HostState::Starting { retries_left };
+        true
+    }
+
+    /// If quit won the race, the startup worker owns teardown of its late result.
+    pub(crate) fn finish_start(&self, result: Result<JobHost, &'static str>) -> bool {
+        let mut guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+        let HostState::Starting { retries_left } = *guard else {
+            drop(guard);
+            if let Ok(host) = result {
+                host.shutdown();
+            }
+            return false;
+        };
+        *guard = match result {
+            Ok(host) => HostState::Ready(host),
+            Err(message_key) => HostState::Unavailable { message_key, retries_left },
+        };
+        true
     }
 
     /// Resolve one `transly://asset/` request to committed bytes.
@@ -101,28 +177,7 @@ impl UiHost {
     ) -> Option<(std::path::PathBuf, String)> {
         let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
         let host = guard.as_ref()?;
-        let inner = host.host();
-        let document = inner.db.get_document_entity(document_id).ok()?;
-        if document.kind != transly_core::DocumentKind::Video {
-            return None;
-        }
-        if let Ok(Some(asset)) = inner.db.video_asset_for_document(document_id) {
-            let absolute = inner.assets.absolute(&asset.relative_path).ok()?;
-            if absolute.is_file() {
-                return Some((absolute, asset.mime_type));
-            }
-        }
-        let source = match &document.source_ref {
-            transly_core::SourceRef::Video(source) => source,
-            _ => return None,
-        };
-        let path = std::path::PathBuf::from(source.origin.as_str());
-        if !path.is_absolute() || !path.is_file() {
-            return None;
-        }
-        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-        let mime = media_mime(&extension)?;
-        Some((path, mime.to_owned()))
+        document_media_file(host.host(), document_id)
     }
 
     /// Read one already-written export of the document's current revision.
@@ -161,6 +216,11 @@ impl UiHost {
     pub(crate) fn secret_store(&self) -> Option<std::sync::Arc<dyn transly_runtime::secrets::SecretStore>> {
         let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
         guard.as_ref().map(|host| host.host().secrets.clone())
+    }
+
+    pub(crate) fn grant_model_root(&self, path: &std::path::Path) -> Option<(transly_core::Id, String)> {
+        let guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+        guard.as_ref()?.host().model_operations()?.grant_model_root(path)
     }
 
     /// The data root and live schema an in-app install must be compatible with.
@@ -281,14 +341,29 @@ impl UiHost {
         }
     }
 
-    pub fn shutdown(&self) {
+    pub(crate) fn request_exit(&self) -> ExitAction {
+        let mut guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
+        match std::mem::replace(&mut *guard, HostState::Stopping) {
+            HostState::Ready(host) => ExitAction::Stop(host),
+            HostState::Starting { .. } | HostState::Stopping => ExitAction::Wait,
+            HostState::Unavailable { .. } | HostState::Stopped => {
+                *guard = HostState::Stopped;
+                ExitAction::Exit
+            }
+        }
+    }
+
+    pub(crate) fn finish_exit(&self, host: Option<JobHost>) {
         self.subscriptions.close_all();
-        let taken = {
-            let mut guard = self.host.lock().unwrap_or_else(|poison| poison.into_inner());
-            guard.take()
-        };
-        if let Some(host) = taken {
+        if let Some(host) = host {
             host.shutdown();
+        }
+        *self.host.lock().unwrap_or_else(|poison| poison.into_inner()) = HostState::Stopped;
+    }
+
+    pub fn shutdown(&self) {
+        if let ExitAction::Stop(host) = self.request_exit() {
+            self.finish_exit(Some(host));
         }
     }
 
@@ -312,6 +387,16 @@ impl UiHost {
 /// Transport-free command entry. The Tauri command wrapper and the integration
 /// test call the same function.
 pub fn invoke_checked(host: &UiHost, command: &str, args: Option<Value>) -> Result<Value, ApiError> {
+    with_command_host(host, command, |inner| {
+        crate::commands::invoke(inner, command, args.unwrap_or_else(|| json!({})))
+    })
+}
+
+fn with_command_host(
+    host: &UiHost,
+    command: &str,
+    invoke: impl FnOnce(&Host) -> Result<Value, ApiError>,
+) -> Result<Value, ApiError> {
     if !crate::ui_registry::is_registered(command) {
         return Err(api_error(
             ErrorCode::InvalidArgument,
@@ -321,20 +406,29 @@ pub fn invoke_checked(host: &UiHost, command: &str, args: Option<Value>) -> Resu
     }
     let guard = host.host.lock().unwrap_or_else(|poison| poison.into_inner());
     let Some(host) = guard.as_ref() else {
-        return Err(api_error(
-            ErrorCode::InternalError,
-            "error.host_unavailable",
-            true,
-        ));
+        let (message_key, retryable) = match *guard {
+            HostState::Unavailable { message_key, retries_left } => (message_key, retries_left > 0),
+            _ => ("error.host_unavailable", true),
+        };
+        return Err(api_error(ErrorCode::InternalError, message_key, retryable));
     };
-    host.invoke(command, args.unwrap_or(Value::Object(serde_json::Map::new())))
+    if matches!(command, "resolve_link_preview" | "create_image_job") {
+        let inner = Arc::clone(host.host());
+        drop(guard);
+        return invoke(&inner);
+    }
+    invoke(host.host())
 }
 
 /// The WebView command entry: every reply is the §2.9 `Result<T>` envelope, and
 /// a failure is data (`ok:false`) rather than a rejected promise, so the
 /// adapter keeps one code path.
 pub fn invoke_envelope(host: &UiHost, command: &str, args: Option<Value>) -> Value {
-    match invoke_checked(host, command, args) {
+    result_envelope(invoke_checked(host, command, args))
+}
+
+fn result_envelope(result: Result<Value, ApiError>) -> Value {
+    match result {
         Ok(data) => json!({ "schema_version": 1, "ok": true, "data": data }),
         Err(error) => {
             let mut body = json!({
@@ -355,22 +449,20 @@ pub fn invoke_envelope(host: &UiHost, command: &str, args: Option<Value>) -> Val
 }
 
 #[tauri::command]
-pub fn ui_invoke(
-    app: AppHandle,
-    state: State<'_, UiHost>,
-    command: String,
-    args: Option<Value>,
-) -> Value {
-    let envelope = invoke_envelope(&state, &command, args);
-    // Settings are written by the preferences window but every open window
-    // paints from them. Broadcast the canonical theme after a successful write
-    // so the launcher repaints immediately instead of waiting for focus.
-    if (command == "settings_set" || command == "settings_reset") && envelope["ok"] == true {
-        if let Some(theme) = envelope.pointer("/data/theme").cloned() {
-            let _ = app.emit("transly:settings-changed", json!({ "theme": theme }));
+pub async fn ui_invoke(app: AppHandle, command: String, args: Option<Value>) -> Value {
+    tauri::async_runtime::spawn_blocking(move || {
+        let envelope = invoke_envelope(&app.state::<UiHost>(), &command, args);
+        if matches!(command.as_str(), "settings_set" | "settings_reset") && envelope["ok"] == true {
+            if let Some(theme) = envelope.pointer("/data/theme") {
+                let _ = app.emit("transly:settings-changed", json!({ "theme": theme }));
+            }
         }
-    }
-    envelope
+        envelope
+    })
+    .await
+    .unwrap_or_else(|_| {
+        result_envelope(Err(api_error(ErrorCode::InternalError, "error.internal", false)))
+    })
 }
 
 #[tauri::command]
@@ -384,7 +476,15 @@ pub fn ui_mounts() -> Vec<&'static str> {
 }
 
 #[tauri::command]
-pub fn ui_status(state: State<'_, UiHost>) -> &'static str {
+pub fn ui_status(state: State<'_, UiHost>) -> HostStatus {
+    state.status()
+}
+
+#[tauri::command]
+pub fn engine_retry(app: AppHandle, state: State<'_, UiHost>) -> HostStatus {
+    if state.begin_retry() {
+        crate::start_job_host(app, false);
+    }
     state.status()
 }
 
@@ -474,6 +574,33 @@ fn content_type(relative_path: &str) -> &'static str {
     }
 }
 
+pub(crate) fn document_media_file(
+    inner: &crate::jobs::host::Host,
+    document_id: &Id,
+) -> Option<(std::path::PathBuf, String)> {
+    let document = inner.db.get_document_entity(document_id).ok()?;
+    if document.kind != transly_core::DocumentKind::Video {
+        return None;
+    }
+    if let Ok(Some(asset)) = inner.db.video_asset_for_document(document_id) {
+        let absolute = inner.assets.absolute(&asset.relative_path).ok()?;
+        if absolute.is_file() {
+            return Some((absolute, asset.mime_type));
+        }
+    }
+    let source = match &document.source_ref {
+        transly_core::SourceRef::Video(source) => source,
+        _ => return None,
+    };
+    let path = std::path::PathBuf::from(source.origin.as_str());
+    if !path.is_absolute() || !path.is_file() {
+        return None;
+    }
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    let mime = media_mime(&extension)?;
+    Some((path, mime.to_owned()))
+}
+
 /// Closed picture types the result player can serve. A local grant with any
 /// other extension is refused instead of being guessed into `video/mp4`.
 fn media_mime(extension: &str) -> Option<&'static str> {
@@ -483,5 +610,97 @@ fn media_mime(extension: &str) -> Option<&'static str> {
         "webm" => Some("video/webm"),
         "mkv" => Some("video/x-matroska"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod startup_tests {
+    use super::*;
+    use crate::jobs::JobHostConfig;
+    use transly_runtime::engine::EngineLaunch;
+
+    #[test]
+    fn recovery_mounts_one_host_and_preserves_it_on_late_retries() {
+        let ui = UiHost::starting();
+        assert!(!ui.begin_retry());
+        assert!(ui.finish_start(Err("startup.engine_timeout")));
+        let reply = invoke_envelope(&ui, "settings_get", None);
+        assert_eq!(reply["error"]["message_key"], "startup.engine_timeout");
+        assert_eq!(reply["error"]["retryable"], true);
+        assert!(ui.begin_retry());
+        assert!(!ui.begin_retry());
+        let root = tempfile::tempdir().unwrap();
+        let config = JobHostConfig::new(root.path().to_owned(), EngineLaunch::new("unused"));
+        assert!(ui.finish_start(Ok(JobHost::open_hermetic(config).unwrap())));
+        assert_eq!(ui.status(), HostStatus::Ready);
+        assert!(!ui.begin_retry());
+        assert_eq!(invoke_envelope(&ui, "settings_get", None)["ok"], true);
+        ui.shutdown();
+        ui.shutdown();
+        assert_eq!(ui.status(), HostStatus::Stopped);
+        assert!(!ui.begin_retry());
+    }
+
+    #[test]
+    fn racing_retries_consume_one_slot_and_cannot_exceed_the_budget() {
+        let ui = UiHost::starting();
+        for remaining in (0..=2).rev() {
+            assert!(ui.finish_start(Err("startup.engine_spawn")));
+            assert_eq!(json!(ui.status()), json!({
+                "kind": "unavailable", "message_key": "startup.engine_spawn", "retries_left": remaining
+            }));
+            std::thread::scope(|scope| {
+                let a = scope.spawn(|| ui.begin_retry());
+                let b = scope.spawn(|| ui.begin_retry());
+                let starts = usize::from(a.join().unwrap()) + usize::from(b.join().unwrap());
+                assert_eq!(starts, usize::from(remaining > 0));
+            });
+        }
+        assert_eq!(invoke_envelope(&ui, "settings_get", None)["error"]["retryable"], false);
+    }
+
+    #[test]
+    fn quit_during_boot_never_publishes_a_late_host() {
+        let ui = UiHost::starting();
+        assert!(matches!(ui.request_exit(), ExitAction::Wait));
+        assert!(!ui.begin_retry());
+        let root = tempfile::tempdir().unwrap();
+        let config = JobHostConfig::new(root.path().to_owned(), EngineLaunch::new("unused"));
+        assert!(!ui.finish_start(Ok(JobHost::open_hermetic(config).unwrap())));
+        ui.finish_exit(None);
+        assert_eq!(ui.status(), HostStatus::Stopped);
+        assert!(matches!(ui.request_exit(), ExitAction::Exit));
+        assert!(!ui.begin_retry());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jobs::JobHostConfig;
+    use std::sync::mpsc;
+    use std::time::Duration;
+    use transly_runtime::engine::EngineLaunch;
+
+    #[test]
+    fn link_io_does_not_block_other_ui_commands() {
+        let root = tempfile::tempdir().unwrap();
+        let config = JobHostConfig::new(root.path().to_owned(), EngineLaunch::new("python3"));
+        let ui = UiHost::new(Some(JobHost::open_hermetic(config).unwrap()));
+        for command in ["resolve_link_preview", "create_image_job"] {
+            std::thread::scope(|scope| {
+                let (send, receive) = mpsc::channel();
+                let host = &ui;
+                with_command_host(host, command, |_| {
+                    scope.spawn(move || {
+                        let settings = invoke_checked(host, "settings_get", None);
+                        let _ = send.send(settings);
+                    });
+                    receive.recv_timeout(Duration::from_secs(5)).expect(command)
+                })
+                .unwrap();
+            });
+        }
+        ui.shutdown();
     }
 }

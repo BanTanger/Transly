@@ -7,7 +7,7 @@
 //! allow-listed log fields are `timestamp, level, component, code, build_id,
 //! session_id, job_id, generation, duration_ms, byte_count, exit_code, stage,
 //! missing_component, activity_id, action, command, outcome, window,
-//! target_kind, target_id, error_code`; no title, body, selection, OCR/ASR
+//! target_kind, target_id, error_code, message_key, http_status`; no title, body, selection, OCR/ASR
 //! intermediate text, prompt, cookie, Authorization, URL, path or raw
 //! third-party exception text is ever written.
 //!
@@ -97,6 +97,8 @@ pub struct LogEvent {
     pub target_id: Option<String>,
     /// The classified business failure, for example `DEPENDENCY_MISSING`.
     pub error_code: Option<String>,
+    pub message_key: Option<&'static str>,
+    pub http_status: Option<u16>,
 }
 
 impl LogEvent {
@@ -233,6 +235,10 @@ impl Diagnostics {
             &TARGET_KINDS,
         );
         insert_error_code(&mut entry, "error_code", event.error_code.as_deref());
+        insert_identifier(&mut entry, "message_key", event.message_key);
+        if let Some(status @ 100..=599) = event.http_status {
+            entry.insert("http_status".to_owned(), status.into());
+        }
         let line = serde_json::Value::Object(entry).to_string();
         self.logs.write_line(&line)
     }
@@ -353,6 +359,10 @@ pub struct LogEntry {
     pub target_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_status: Option<u16>,
 }
 
 /// One read request. Both ids are optional; when both are set a line matches if
@@ -917,6 +927,8 @@ mod tests {
                 target_kind: Some("job".to_owned()),
                 target_id: Some(job.clone()),
                 error_code: Some("INTERNAL_ERROR".to_owned()),
+                message_key: Some("error.cloud_http_status"),
+                http_status: Some(502),
             })
             .expect("log");
         let names = log_files(&root.path().join("logs"));
@@ -948,6 +960,8 @@ mod tests {
                         | "target_kind"
                         | "target_id"
                         | "error_code"
+                        | "message_key"
+                        | "http_status"
                 ),
                 "unexpected log field: {key}"
             );
@@ -964,6 +978,8 @@ mod tests {
         assert_eq!(line["target_kind"], "job");
         assert_eq!(line["target_id"], job);
         assert_eq!(line["error_code"], "INTERNAL_ERROR");
+        assert_eq!(line["message_key"], "error.cloud_http_status");
+        assert_eq!(line["http_status"], 502);
     }
 
     #[test]

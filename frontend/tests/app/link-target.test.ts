@@ -108,6 +108,18 @@ describe("video link normalization", () => {
     expect(normalizeVideoLink("file:///tmp/a.mp4")).toBe("file:///tmp/a.mp4");
   });
 
+  it.each([
+    "/tmp/movie.mp4",
+    "./video.example.com/clip",
+    "word/clip.mp4",
+    "user@example.com/watch",
+    "example..com/watch",
+    "example.com:99999/watch",
+    "https://",
+  ])("does not turn %s into an HTTPS link", (input) => {
+    expect(normalizeVideoLink(input)).toBe(input);
+  });
+
   it("does not prepend a scheme to blank or multi-token input", () => {
     expect(normalizeVideoLink("")).toBe("");
     expect(normalizeVideoLink("   ")).toBe("");

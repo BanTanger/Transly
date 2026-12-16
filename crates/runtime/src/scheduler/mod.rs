@@ -23,6 +23,7 @@ pub use oom::{
     ComputeBackend, KvCacheKind, OomCandidate, OomDecision, OomFamily, OomStep, OomTracker,
     MAX_COMPAT_PROBES_PER_BACKEND, MAX_TRANSITIONS,
 };
+pub use queue::PendingQueue;
 pub use restart::{FailureClass, RestartBudget, RestartDecision, RestartPolicy};
 pub use runtime::{
     RuntimeScheduler, SchedulerConfig, BATCH_PROMOTION, IDLE_TTL, PENDING_STAGE_LIMIT,

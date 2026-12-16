@@ -12,14 +12,13 @@ use crate::engine::{
 };
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use transly_core::{
-    EngineEvent, EngineRunParams, EngineState, Id, UnitResult, Validate,
+    EngineEvent, EngineRunParams, EngineState, Id, Stage, UnitResult, Validate,
 };
 
 /// Everything the supervisor needs to start one engine process.
@@ -284,14 +283,55 @@ impl EventHub {
 
 struct EngineProcess {
     generation: u32,
-    transport: Mutex<Transport>,
+    transport: Transport,
     pending: Mutex<HashMap<String, Sender<Result<IncomingFrame, EngineError>>>>,
     failure: Mutex<Option<EngineFailure>>,
     failure_tx: Sender<EngineFailure>,
     events: EventHub,
 }
 
+/// How often a progress-tapped wait wakes to drain the event channel.
+const PROGRESS_PUMP_INTERVAL: Duration = Duration::from_millis(50);
+
+/// The per-run view of one Job's progress events.
+struct EventTap<'job, 'callback> {
+    events: Receiver<EngineLifecycleEvent>,
+    job_id: &'job Id,
+    generation: u32,
+    callback: Option<&'callback mut dyn FnMut(&EngineEvent)>,
+    playback_bytes: Option<u64>,
+    cancel_deadline: Duration,
+}
+
+fn drain_progress(tap: &mut EventTap<'_, '_>) -> bool {
+    let mut advanced = false;
+    while let Ok(event) = tap.events.try_recv() {
+        if let EngineLifecycleEvent::Progress(progress) = event {
+            if progress.job_id != *tap.job_id || progress.generation != tap.generation {
+                continue;
+            }
+            if let Some(bytes) = &mut tap.playback_bytes {
+                if progress.payload.stage == Stage::ProbeMedia && progress.payload.completed > *bytes {
+                    *bytes = progress.payload.completed;
+                    advanced = true;
+                }
+            }
+            if let Some(callback) = &mut tap.callback {
+                callback(&progress);
+            }
+        }
+    }
+    advanced
+}
+
 impl EngineProcess {
+    fn cancel(&self, job_id: Id, generation: u32, deadline: Duration) -> Result<(), EngineError> {
+        let request = protocol::cancel(self.generation, generation, job_id);
+        let bytes = encode_request(&request)?;
+        let frame = self.request(bytes, request.request_id.as_str(), deadline)?;
+        protocol::response_accepted(frame)
+    }
+
     fn request(
         &self,
         bytes: Vec<u8>,
@@ -310,26 +350,30 @@ impl EngineProcess {
         request_id: &str,
         deadline: Duration,
     ) -> (bool, Result<IncomingFrame, EngineError>) {
-        if let Some(failure) = self
-            .failure
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone()
-        {
-            return (false, Err(EngineError::Failed(failure)));
+        self.request_written_with_events(bytes, request_id, deadline, None)
+    }
+
+    /// Like [`Self::request_written`], but drains this Job's progress events
+    /// while the answer is outstanding. Events arrive on their own frames, so a
+    /// blocking `recv` would starve them until the stage returned.
+    fn request_written_with_events(
+        &self,
+        bytes: Vec<u8>,
+        request_id: &str,
+        deadline: Duration,
+        mut tap: Option<EventTap<'_, '_>>,
+    ) -> (bool, Result<IncomingFrame, EngineError>) {
+        let failure = self.failure.lock().unwrap_or_else(|poison| poison.into_inner());
+        if let Some(reason) = failure.as_ref() {
+            return (false, Err(EngineError::Failed(reason.clone())));
         }
         let (sender, receiver) = mpsc::channel();
         self.pending
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .insert(request_id.to_owned(), sender);
-        let written = {
-            let mut transport = self
-                .transport
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            transport.send(&bytes)
-        };
+        drop(failure);
+        let written = self.transport.send(&bytes);
         if let Err(error) = written {
             self.pending
                 .lock()
@@ -337,16 +381,55 @@ impl EngineProcess {
                 .remove(request_id);
             return (false, Err(error));
         }
-        match receiver.recv_timeout(deadline) {
+        let waited = if let Some(tap) = tap.as_mut() {
+            let mut expires_at = Instant::now() + deadline;
+            // A short tick keeps progress fresh without polling the transport.
+            loop {
+                let remaining = expires_at.saturating_duration_since(Instant::now());
+                match receiver.recv_timeout(remaining.min(PROGRESS_PUMP_INTERVAL)) {
+                    Ok(result) => {
+                        // Frames arrive in stdout order, so every progress event
+                        // written before the response is already in the channel.
+                        drain_progress(tap);
+                        break Ok(result);
+                    }
+                    Err(RecvTimeoutError::Timeout) => {
+                        if drain_progress(tap) {
+                            expires_at = Instant::now() + deadline;
+                        } else if Instant::now() >= expires_at {
+                            if tap.playback_bytes.is_some() {
+                                // Cancel acknowledges the token, not completion. Wait for the
+                                // original run to release the generation before cleanup.
+                                let grace = tap.cancel_deadline;
+                                if self.cancel(tap.job_id.clone(), tap.generation, grace).is_err()
+                                    || !matches!(receiver.recv_timeout(grace), Ok(Ok(_)))
+                                {
+                                    self.fail(EngineFailure::Timeout);
+                                    self.transport.terminate(grace);
+                                }
+                            }
+                            break Err(EngineError::Timeout);
+                        }
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break Err(EngineError::Stopped),
+                }
+            }
+        } else {
+            match receiver.recv_timeout(deadline) {
+                Ok(result) => Ok(result),
+                Err(RecvTimeoutError::Timeout) => Err(EngineError::Timeout),
+                Err(RecvTimeoutError::Disconnected) => Err(EngineError::Stopped),
+            }
+        };
+        match waited {
             Ok(result) => (true, result),
-            Err(RecvTimeoutError::Timeout) => {
+            Err(error) => {
                 self.pending
                     .lock()
                     .unwrap_or_else(|poison| poison.into_inner())
                     .remove(request_id);
-                (true, Err(EngineError::Timeout))
+                (true, Err(error))
             }
-            Err(RecvTimeoutError::Disconnected) => (true, Err(EngineError::Stopped)),
         }
     }
 
@@ -377,7 +460,10 @@ impl EngineProcess {
             }
             *slot = Some(failure.clone());
         }
-        self.fail_all(EngineError::Failed(failure.clone()));
+        self.fail_all(match &failure {
+            EngineFailure::Shutdown => EngineError::Cancelled,
+            other => EngineError::Failed(other.clone()),
+        });
         let _ = self.failure_tx.send(failure);
     }
 
@@ -392,41 +478,6 @@ impl EngineProcess {
         for (_, sender) in pending {
             let _ = sender.send(Err(clone_error(&error)));
         }
-    }
-
-    fn terminate(&self, grace: Duration) {
-        self.transport
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .terminate(grace);
-    }
-
-    fn shutdown_transport(&self, grace: Duration) -> Option<ExitStatus> {
-        self.transport
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .shutdown(grace)
-    }
-
-    fn close_stdin(&self) {
-        self.transport
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .close_stdin();
-    }
-
-    fn pid(&self) -> u32 {
-        self.transport
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .pid()
-    }
-
-    fn diagnostics(&self) -> Diagnostics {
-        self.transport
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .diagnostics()
     }
 }
 
@@ -591,6 +642,18 @@ pub struct EngineSupervisor {
 
 impl EngineSupervisor {
     pub fn start(launch: EngineLaunch, settings: EngineSettings) -> Result<Self, EngineError> {
+        Self::start_cancellable(launch, settings, || false)
+    }
+
+    /// Cancel a pending first handshake through the same teardown as timeout.
+    pub fn start_cancellable(
+        launch: EngineLaunch,
+        settings: EngineSettings,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Self, EngineError> {
+        if cancelled() {
+            return Err(EngineError::Cancelled);
+        }
         launch.verify()?;
         let session_nonce = protocol::next_request_id();
         let inner = Arc::new(Inner {
@@ -616,7 +679,22 @@ impl EngineSupervisor {
             .spawn(move || run_lifecycle(lifecycle_inner, started_tx))
             .map_err(EngineError::Spawn)?;
         let timeout = inner.settings.handshake_timeout + Duration::from_secs(5);
-        match started_rx.recv_timeout(timeout) {
+        let started = Instant::now();
+        let result = loop {
+            let remaining = timeout.saturating_sub(started.elapsed());
+            if cancelled() {
+                break Err(EngineError::Cancelled);
+            }
+            if remaining.is_zero() {
+                break Err(EngineError::HandshakeTimeout);
+            }
+            match started_rx.recv_timeout(remaining.min(Duration::from_millis(100))) {
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break Err(EngineError::Stopped),
+                Ok(result) => break Ok(result),
+            }
+        };
+        match result {
             Ok(Ok(())) => Ok(Self {
                 inner,
                 lifecycle: Mutex::new(Some(handle)),
@@ -625,15 +703,15 @@ impl EngineSupervisor {
                 let _ = handle.join();
                 Err(error)
             }
-            Err(_) => {
+            Err(error) => {
                 inner.shutdown.store(true, Ordering::SeqCst);
                 inner.expecting_exit.store(true, Ordering::SeqCst);
                 if let Some(process) = inner.clear_current() {
-                    process.close_stdin();
-                    process.terminate(Duration::from_millis(500));
+                    process.transport.close_stdin();
+                    process.transport.terminate(Duration::from_millis(500));
                 }
                 let _ = handle.join();
-                Err(EngineError::HandshakeTimeout)
+                Err(error)
             }
         }
     }
@@ -662,13 +740,13 @@ impl EngineSupervisor {
     }
 
     pub fn pid(&self) -> Option<u32> {
-        self.process().ok().map(|process| process.pid())
+        self.process().ok().map(|process| process.transport.pid())
     }
 
     pub fn diagnostics(&self) -> Diagnostics {
         self.inner
             .current_process()
-            .map(|process| process.diagnostics())
+            .map(|process| process.transport.diagnostics())
             .unwrap_or_default()
     }
 
@@ -683,6 +761,9 @@ impl EngineSupervisor {
     }
 
     fn process(&self) -> Result<Arc<EngineProcess>, EngineError> {
+        if self.inner.shutdown.load(Ordering::SeqCst) {
+            return Err(EngineError::Stopped);
+        }
         match self.inner.phase() {
             EnginePhase::Ready => {
                 let process = self
@@ -718,6 +799,30 @@ impl EngineSupervisor {
         params: EngineRunParams,
         deadline: Duration,
     ) -> Result<UnitResult, EngineError> {
+        self.run_inner(params, deadline, None)
+    }
+
+    /// Dispatch one unit while forwarding its `job.progress` events.
+    ///
+    /// The engine writes progress as its own event frames, so the wait for the
+    /// response pumps this Job's events instead of blocking until the stage
+    /// returns. The callback runs on the calling (Job worker) thread.
+    pub fn run_with_progress(
+        &self,
+        params: EngineRunParams,
+        deadline: Duration,
+        on_progress: impl FnMut(&EngineEvent),
+    ) -> Result<UnitResult, EngineError> {
+        let mut on_progress = on_progress;
+        self.run_inner(params, deadline, Some(&mut on_progress))
+    }
+
+    fn run_inner(
+        &self,
+        params: EngineRunParams,
+        deadline: Duration,
+        on_progress: Option<&mut dyn FnMut(&EngineEvent)>,
+    ) -> Result<UnitResult, EngineError> {
         params.validate().map_err(EngineError::InvalidRequest)?;
         let process = self.process()?;
         let job_id = params.job_id.clone();
@@ -744,6 +849,7 @@ impl EngineSupervisor {
                 },
             );
         }
+        let playback = params.unit.stage == Stage::ProbeMedia;
         let request = protocol::run(process.generation, params);
         let request_id = request.request_id.as_str().to_owned();
         let bytes = match encode_request(&request) {
@@ -757,7 +863,17 @@ impl EngineSupervisor {
                 return Err(error);
             }
         };
-        let (written, result) = process.request_written(bytes, &request_id, deadline);
+        let tap = (playback || on_progress.is_some()).then(|| EventTap {
+            events: process.events.subscribe(),
+            job_id: &job_id,
+            generation: job_generation,
+            callback: on_progress,
+            playback_bytes: playback.then_some(0),
+            cancel_deadline: self.inner.settings.cancel_deadline,
+        });
+        let (written, result) = process.request_written_with_events(
+            bytes, &request_id, deadline, tap,
+        );
         let result = result.and_then(protocol::response_unit);
         match result {
             Ok(unit) => {
@@ -769,7 +885,10 @@ impl EngineSupervisor {
                 Ok(unit)
             }
             Err(error) => {
-                if !written || !keeps_job_active(&error) {
+                if !written
+                    || !keeps_job_active(&error)
+                    || (playback && matches!(error, EngineError::Timeout))
+                {
                     self.inner
                         .active
                         .lock()
@@ -782,12 +901,7 @@ impl EngineSupervisor {
     }
 
     pub fn cancel(&self, job_id: Id, generation: u32) -> Result<(), EngineError> {
-        let process = self.process()?;
-        let request = protocol::cancel(process.generation, generation, job_id);
-        let request_id = request.request_id.as_str().to_owned();
-        let bytes = encode_request(&request)?;
-        let frame = process.request(bytes, &request_id, self.inner.settings.cancel_deadline)?;
-        protocol::response_accepted(frame)
+        self.process()?.cancel(job_id, generation, self.inner.settings.cancel_deadline)
     }
 
     pub fn release_gpu(&self, lease_id: Id) -> Result<(), EngineError> {
@@ -801,7 +915,7 @@ impl EngineSupervisor {
         if result.is_err() {
             self.inner.set_phase(EnginePhase::Backoff);
             process.fail(EngineFailure::IpcEof);
-            process.terminate(self.inner.settings.graceful_exit);
+            process.transport.terminate(self.inner.settings.graceful_exit);
         }
         result
     }
@@ -810,21 +924,24 @@ impl EngineSupervisor {
     /// lifecycle thread. A process that ignores the deadline is killed with its
     /// own group.
     pub fn shutdown(&self, deadline: Duration) -> Result<(), EngineError> {
+        self.stop(Some(deadline))
+    }
+
+    fn stop(&self, deadline: Option<Duration>) -> Result<(), EngineError> {
+        let expires = Instant::now() + deadline.unwrap_or(Duration::from_secs(3));
+        let reap_grace = self.inner.settings.shutdown_grace;
         self.inner.shutdown.store(true, Ordering::SeqCst);
         self.inner.expecting_exit.store(true, Ordering::SeqCst);
-        if let Some(process) = self.inner.current_process() {
-            let request = protocol::shutdown(
-                process.generation,
-                deadline.as_millis().min(u32::MAX as u128) as u32,
-            );
-            if let Ok(bytes) = encode_request(&request) {
-                let _ = process.request(
-                    bytes,
-                    request.request_id.as_str(),
-                    deadline + Duration::from_secs(1),
-                );
+        let mut result = Ok(());
+        if let Some(process) = self.inner.clear_current() {
+            process.fail(EngineFailure::Shutdown);
+            let frame = deadline.and_then(|grace| {
+                let millis = grace.as_millis().min(u32::MAX as u128) as u32;
+                encode_request(&protocol::shutdown(process.generation, millis)).ok()
+            });
+            if process.transport.shutdown(frame, expires, reap_grace).is_none() {
+                result = Err(EngineError::Timeout);
             }
-            process.shutdown_transport(deadline + self.inner.settings.shutdown_grace);
         }
         if let Some(handle) = self
             .lifecycle
@@ -832,9 +949,15 @@ impl EngineSupervisor {
             .unwrap_or_else(|poison| poison.into_inner())
             .take()
         {
+            while !handle.is_finished() {
+                if Instant::now() >= expires + reap_grace {
+                    return Err(EngineError::Timeout);
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
             let _ = handle.join();
         }
-        Ok(())
+        result
     }
 }
 
@@ -853,20 +976,7 @@ impl Drop for EngineSupervisor {
         if self.inner.shutdown.load(Ordering::SeqCst) {
             return;
         }
-        self.inner.shutdown.store(true, Ordering::SeqCst);
-        self.inner.expecting_exit.store(true, Ordering::SeqCst);
-        if let Some(process) = self.inner.current_process() {
-            process.close_stdin();
-            process.shutdown_transport(Duration::from_secs(3));
-        }
-        if let Some(handle) = self
-            .lifecycle
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .take()
-        {
-            let _ = handle.join();
-        }
+        let _ = self.stop(None);
     }
 }
 
@@ -906,7 +1016,7 @@ fn run_lifecycle(inner: Arc<Inner>, started: Sender<Result<(), EngineError>>) {
         let (failure_tx, failure_rx) = mpsc::channel();
         let process = Arc::new(EngineProcess {
             generation,
-            transport: Mutex::new(transport),
+            transport,
             pending: Mutex::new(HashMap::new()),
             failure: Mutex::new(None),
             failure_tx,
@@ -916,6 +1026,13 @@ fn run_lifecycle(inner: Arc<Inner>, started: Sender<Result<(), EngineError>>) {
             .current
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = Some(Arc::clone(&process));
+        if inner.shutdown.load(Ordering::SeqCst) {
+            if let Some(process) = inner.clear_current() {
+                process.transport.terminate(inner.settings.shutdown_grace);
+            }
+            inner.set_phase(EnginePhase::Stopped);
+            return;
+        }
 
         let route_process = Arc::clone(&process);
         if thread::Builder::new()
@@ -931,8 +1048,9 @@ fn run_lifecycle(inner: Arc<Inner>, started: Sender<Result<(), EngineError>>) {
         match handshake(&inner, &process) {
             Ok(()) => {}
             Err(error) => {
-                process.terminate(inner.settings.graceful_exit);
-                inner.clear_current();
+                if let Some(process) = inner.clear_current() {
+                    process.transport.terminate(inner.settings.graceful_exit);
+                }
                 let failure = failure_from_error(&error);
                 if first || failure.is_fatal() {
                     fail_start(&inner, &started, error, failure);
@@ -955,8 +1073,9 @@ fn run_lifecycle(inner: Arc<Inner>, started: Sender<Result<(), EngineError>>) {
             .send(EngineLifecycleEvent::Ready { generation });
 
         let failure = probe(&inner, &process, &failure_rx);
-        process.terminate(inner.settings.graceful_exit);
-        inner.clear_current();
+        if let Some(process) = inner.clear_current() {
+            process.transport.terminate(inner.settings.graceful_exit);
+        }
 
         if inner.shutdown.load(Ordering::SeqCst) || matches!(failure, EngineFailure::Shutdown) {
             inner.set_phase(EnginePhase::Stopped);

@@ -119,3 +119,31 @@ def test_missing_manifest_is_capability_unavailable(monkeypatch, tmp_path):
         dispatcher.dispatch(
             FakeContext("repair_image", {}, job_id="missing-job")
         )
+
+
+def test_textured_repair_requests_hosted_lama(monkeypatch, tmp_path):
+    from transly_engine.image.fixtures import synthesize_page
+    from transly_engine.pipelines.registrations import image
+
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    monkeypatch.setenv("TRANSLY_MODEL_ASSETS", str(tmp_path / "empty"))
+    page = synthesize_page("textured", tmp_path)
+    monkeypatch.setattr(image, "_resolve_page", lambda context: page)
+    with pytest.raises(CapabilityUnavailable) as raised:
+        image.repair_image(FakeContext("repair_image", {}, job_id="job-1"))
+    assert raised.value.component == "lama-onnx"
+
+
+def test_missing_inpainting_runtime_names_the_component(monkeypatch, tmp_path):
+    from transly_engine.image import DependencyError
+    from transly_engine.pipelines.registrations import image
+
+    def missing_runtime(*args, **kwargs):
+        raise DependencyError("onnxruntime")
+
+    monkeypatch.setenv("TRANSLY_WORKSPACE", str(tmp_path))
+    monkeypatch.setattr(image, "_resolve_page", lambda context: None)
+    monkeypatch.setattr(image, "run_repair_image", missing_runtime)
+    with pytest.raises(CapabilityUnavailable) as raised:
+        image.repair_image(FakeContext("repair_image", {}, job_id="job-1"))
+    assert raised.value.component == "onnxruntime"

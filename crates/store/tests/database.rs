@@ -1046,6 +1046,8 @@ fn a_job_error_persisted_before_component_still_loads() {
             segment_id: Some(id()),
             asset_id: None,
             component: None,
+            model_download: None,
+            model_install_error: None,
         },
     });
 

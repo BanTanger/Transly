@@ -16,6 +16,7 @@ use transly_core::{
     JobErrorDetails, JobOptions, JobState, Lang, OutputFormat, Pipeline, Segment, SegmentFlags,
     SegmentKind,
     SegmentUnit, Stage, SubtitleAlignment, SubtitleCue, SubtitleCueSettings, SubtitleRole,
+    Progress, ProgressUnit,
     BlockType, ContainerPath, OcrUnit, OrderSource, Point, Polygon, TextAlign, TextBlock,
     TextBlockStructure, TextBlockStyle, WritingMode, BBox, ProviderProfile,
     SubtitleSource, TerminalOutcome, Time, TranslateInputSegment, TranslateOutput, TranslateUnit,
@@ -83,17 +84,20 @@ pub(crate) fn run(host: &Arc<Host>) {
         job.state = JobState::Running;
         job.event_seq = job.event_seq.saturating_add(1);
         job.updated_at = now();
-        if persist(host, &job).is_err() {
+        if !persist_transition(host, &job) {
             continue;
         }
         let entry_stage = job.stage;
         log_stage_started(&job, entry_stage);
         let stage_started = Instant::now();
         let speech = job.pipeline == Pipeline::Speech;
-        let outcome = run_with_missing_model_retry(host, &mut job, |host, job| {
-            if speech {
-                run_speech(host, job)
-            } else {
+        let mut retries = ModelRetries::new();
+        let outcome = match entry_stage {
+            _ if speech => retries.run(host, &mut job, run_speech),
+            _ if job.pipeline == Pipeline::VideoLink && video_source_stage(entry_stage) => {
+                run_video(host, &mut job, &mut retries)
+            }
+            _ => retries.run(host, &mut job, |host, job| {
                 match entry_stage {
                     Stage::Segment => run_segment(host, job),
                     Stage::RenderPages => run_render_pages(host, job),
@@ -104,19 +108,13 @@ pub(crate) fn run(host: &Arc<Host>) {
                         run_web(host, job)
                     }
                     Stage::Vad | Stage::Transcribe => run_audio(host, job),
-                    Stage::DetectText | Stage::Ocr => run_page_ocr(host, job),
-                    Stage::ProbeMedia
-                    | Stage::SelectSubtitle
-                    | Stage::DownloadSubtitle
-                    | Stage::ParseSubtitle
-                    | Stage::ExtractBitmapSubtitle
-                    | Stage::OcrBitmapSubtitle
-                    | Stage::DownloadAudio
-                    | Stage::ExtractAudio => run_video(host, job),
+                    Stage::DetectText | Stage::Ocr | Stage::RepairImage => {
+                        run_page(host, job, entry_stage)
+                    }
                     _ => Err(JobFailure::invalid("job.stage").at_stage(entry_stage)),
                 }
-            }
-        });
+            }),
+        };
         let stage_duration_ms = stage_started.elapsed().as_millis() as u64;
         log_stage_finished(
             &job,
@@ -128,7 +126,7 @@ pub(crate) fn run(host: &Arc<Host>) {
             Ok(()) => {
                 if job.cancel_requested {
                     finish(host, &mut job, JobState::Cancelled, None);
-                } else if entry_stage == Stage::Export {
+                } else if matches!(entry_stage, Stage::Export | Stage::RepairImage) {
                     finish(host, &mut job, JobState::Succeeded, None);
                 } else {
                     // Speech stops at `transcribe` and commits subtitle cues
@@ -140,9 +138,7 @@ pub(crate) fn run(host: &Arc<Host>) {
                         Ok(())
                     };
                     let tail = match segmented {
-                        Ok(()) => run_with_missing_model_retry(host, &mut job, |host, job| {
-                            finish_job_tail(host, job)
-                        }),
+                        Ok(()) => ModelRetries::new().run(host, &mut job, finish_job_tail),
                         Err(error) => Err(error),
                     };
                     match tail {
@@ -150,6 +146,8 @@ pub(crate) fn run(host: &Arc<Host>) {
                         Err(error) => {
                             if error.code == ErrorCode::Cancelled || job.cancel_requested {
                                 finish(host, &mut job, JobState::Cancelled, None);
+                            } else if error.waits_for_model() || error.code == ErrorCode::LocalInferenceFailed {
+                                interrupt(host, &mut job, error);
                             } else {
                                 finish(host, &mut job, JobState::Failed, Some(error));
                             }
@@ -160,6 +158,8 @@ pub(crate) fn run(host: &Arc<Host>) {
             Err(error) => {
                 if error.code == ErrorCode::Cancelled || job.cancel_requested {
                     finish(host, &mut job, JobState::Cancelled, None);
+                } else if error.waits_for_model() {
+                    interrupt(host, &mut job, error);
                 } else {
                     finish(host, &mut job, JobState::Failed, Some(error));
                 }
@@ -168,46 +168,80 @@ pub(crate) fn run(host: &Arc<Host>) {
     }
 }
 
-/// The most missing models one Job run may auto-install before the failure is
+/// The most missing models a stage group may auto-install before the failure is
 /// final. A gated license, an offline package and an unshipped runtime never
 /// install; a runaway dependency chain still ends after this bound.
 const MAX_MODEL_AUTO_INSTALLS: usize = 3;
 
-/// Run a stage once, auto-installing a missing catalog model before each retry.
-///
-/// The real stage functions (`run_speech`, `run_segment`, the translate/export
-/// tail) report a missing model as a `JobFailure` whose `component` is the
-/// catalog id. When that id is eligible and the install succeeds, the stage is
-/// retried with the same generation; the Job state machine is untouched. A
-/// non-model failure, an ineligible component, a failed/cancelled install or a
-/// cancelled Job returns its failure unchanged.
-fn run_with_missing_model_retry(
-    host: &Arc<Host>,
-    job: &mut Job,
-    mut run: impl FnMut(&Arc<Host>, &mut Job) -> Result<(), JobFailure>,
-) -> Result<(), JobFailure> {
-    let mut installs = 0usize;
-    loop {
-        match run(host, job) {
-            Ok(()) => return Ok(()),
-            Err(error) => {
-                let Some(catalog_id) = host.missing_model_catalog_id(&error) else {
+/// Video stages share one budget. Retries never repeat earlier downloads or
+/// tear down the engine's media, sampled frames and confirmed region.
+struct ModelRetries {
+    remaining: usize,
+}
+
+impl ModelRetries {
+    fn new() -> Self {
+        Self { remaining: MAX_MODEL_AUTO_INSTALLS }
+    }
+
+    fn run<T>(
+        &mut self,
+        host: &Arc<Host>,
+        job: &mut Job,
+        mut run: impl FnMut(&Arc<Host>, &mut Job) -> Result<T, JobFailure>,
+    ) -> Result<T, JobFailure> {
+        let cancel = host.token(&job.id);
+        let check_cancelled = |job: &Job| {
+            if job.cancel_requested || cancel.is_cancelled() {
+                Err(JobFailure::new(ErrorCode::Cancelled, "stage.cancelled", false)
+                    .at_stage(job.stage))
+            } else {
+                Ok(())
+            }
+        };
+        loop {
+            check_cancelled(job)?;
+            let error = match run(host, job) {
+                Ok(output) => return Ok(output),
+                Err(error) => error,
+            };
+            if self.remaining == 0 || error.code == ErrorCode::Cancelled {
+                return Err(error);
+            }
+            let Some(catalog_id) = host.missing_model_catalog_id(&error) else {
+                return Err(error);
+            };
+            check_cancelled(job)?;
+            let approved = job.error.as_ref()
+                .and_then(|stored| stored.details.model_download.as_ref())
+                .is_some_and(|consent| {
+                    consent.catalog_id.as_str() == catalog_id
+                        && consent.generation == job.generation
+                        && consent.decision == transly_core::ModelDownloadDecision::Approved
+                });
+            if !approved {
+                let Some(consent) = host.model_download_consent(&catalog_id, job.generation) else {
                     return Err(error);
                 };
-                if installs >= MAX_MODEL_AUTO_INSTALLS {
-                    return Err(error);
-                }
-                let cancel = host.token(&job.id);
-                if let Err(install_error) =
-                    host.install_catalog_model(&job.id, job.generation, &catalog_id, &cancel)
-                {
-                    return Err(install_error);
-                }
-                job.event_seq = job.event_seq.saturating_add(1);
-                job.updated_at = now();
-                let _ = persist(host, job);
-                installs += 1;
+                return Err(error.model_download(consent));
             }
+            let installed = host.install_catalog_model(&job.id, job.generation, &catalog_id, &cancel);
+            check_cancelled(job)?;
+            installed.map_err(|mut failure| {
+                failure.stage = failure.stage.or(error.stage);
+                if failure.code == ErrorCode::ModelUnavailable && failure.component.is_none() {
+                    failure.component = error.component;
+                }
+                if failure.model_install_error.is_some() {
+                    failure.model_download = job.error.as_mut()
+                        .and_then(|stored| stored.details.model_download.take());
+                }
+                failure
+            })?;
+            job.event_seq = job.event_seq.saturating_add(1);
+            job.updated_at = now();
+            let _ = persist(host, job);
+            self.remaining -= 1;
         }
     }
 }
@@ -218,15 +252,27 @@ fn run_with_missing_model_retry(
 const LANGUAGE_WAIT_BOUND: Duration = Duration::from_secs(600 + 30);
 const LANGUAGE_WAIT_POLL: Duration = Duration::from_secs(1);
 
-/// Drive one video-link Job through its delivered media stages (T19).
-///
-/// The fixed source order (design §字幕与语言) is `text -> graphic -> audio ->
-/// local ASR`, hit-and-stop: the worker skips the graphic/audio/ASR branches
-/// once an earlier branch writes cues, and ingests the ASR cues as segments when
-/// every subtitle branch falls through. A ``VL_*`` rejection on any stage stops
-/// the Job with its domain code in ``Job.error``; the ``cleanup`` stage runs on
-/// every terminal path. The translation/export tail is a later ticket.
-fn run_video(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+fn video_media_dir(workspace: &std::path::Path, job_id: &Id) -> std::path::PathBuf {
+    workspace.join(format!("media-{job_id}"))
+}
+
+/// A queued cancellation or unavailable engine can skip engine cleanup entirely.
+/// The host owns the region manifest even before the first media stage starts.
+pub(crate) fn release_video_source(host: &Host, job_id: &Id) {
+    host.forget_video_ref(job_id);
+    if let Some(workspace) = &host.workspace {
+        let _ = std::fs::remove_file(workspace.join(format!("region-{job_id}.json")));
+        let _ = std::fs::remove_dir_all(video_media_dir(workspace, job_id));
+    }
+}
+
+fn video_source_stage(stage: Stage) -> bool {
+    !matches!(stage, Stage::Segment | Stage::ScreenKeywords | Stage::Translate
+        | Stage::PolishTranslation | Stage::ReflowSubtitles | Stage::Export | Stage::Cleanup)
+}
+
+/// The source belongs to the whole media run, not an individual install attempt.
+fn run_video(host: &Arc<Host>, job: &mut Job, retries: &mut ModelRetries) -> Result<(), JobFailure> {
     let supervisor = host
         .supervisor
         .as_ref()
@@ -240,26 +286,28 @@ fn run_video(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
             JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
                 .at_stage(job.stage)
         })?;
-    let input_refs = vec![input_ref];
-    let mut observer = HostObserver {
-        host: Arc::clone(host),
-        job_id: job.id.clone(),
-        generation: job.generation,
-        profile_id: job.provider_profile_id.clone(),
-        context_ids: Vec::new(),
-        redacted_ids: Vec::new(),
-    };
+    let input_refs = [input_ref];
+    let mut observer = HostObserver::new(host, job);
 
-    let outcome = run_video_sources(host, job, supervisor, &input_refs, &mut observer);
-    // Cleanup runs on every terminal path (success, failure, cancel): temp media
-    // and stage artifacts are deleted and the transient video ref is dropped, so
-    // a signed URL never outlives the run. A cleanup failure overrides success.
-    let cleanup = run_cleanup(host, job, supervisor, &input_refs, &mut observer);
-    match (outcome, cleanup) {
-        (Err(error), _) => Err(error),
-        (Ok(()), Err(error)) => Err(error),
-        (Ok(()), Ok(())) => Ok(()),
+    // Grant the engine a stable directory for this job, including consent waits.
+    if let Some(workspace) = &host.workspace {
+        std::fs::create_dir_all(video_media_dir(workspace, &job.id)).map_err(|_| {
+            JobFailure::new(ErrorCode::StorageError, "error.storage_error", true).at_stage(job.stage)
+        })?;
     }
+    let outcome = run_video_sources(host, job, supervisor, &input_refs, &mut observer, retries);
+    if matches!(&outcome, Err(failure) if failure.waits_for_model()) {
+        return outcome;
+    }
+    let cancel = host.token(&job.id);
+    if !cancel.is_cancelled() && !matches!(&outcome, Err(error) if error.code == ErrorCode::Cancelled) {
+        cache_playback_media(host, job);
+    }
+    let cleanup = run_video_stage(host, job, supervisor, &input_refs, &mut observer, Stage::Cleanup);
+    if cancel.is_cancelled() {
+        return Err(JobFailure::new(ErrorCode::Cancelled, "stage.cancelled", false).at_stage(job.stage));
+    }
+    outcome.and(cleanup)
 }
 
 fn run_video_sources(
@@ -268,56 +316,148 @@ fn run_video_sources(
     supervisor: &EngineSupervisor,
     input_refs: &[InputRef],
     observer: &mut HostObserver,
+    retries: &mut ModelRetries,
 ) -> Result<(), JobFailure> {
-    run_video_stage(host, job, supervisor, input_refs, observer, Stage::ProbeMedia)?;
-    cache_playback_media(host, job);
-    run_select_subtitle_with_wait(host, job, supervisor, input_refs, observer)?;
-    for stage in [Stage::DownloadSubtitle, Stage::ParseSubtitle] {
-        run_video_stage(host, job, supervisor, input_refs, observer, stage)?;
+    // The engine keeps this generation's media while consent is pending. Resume
+    // the failed unit, not the probe or the standalone audio pipeline.
+    let entry = job.stage;
+    let mut skipping = true;
+    let mut required = |job: &mut Job, stage| {
+        if skipping && stage != entry {
+            return Ok(());
+        }
+        skipping = false;
+        retries.run(host, job, |host, job| {
+            if stage == Stage::SelectSubtitle {
+                run_select_subtitle_with_wait(host, job, supervisor, input_refs, observer)
+            } else {
+                run_video_stage(host, job, supervisor, input_refs, observer, stage)
+            }
+        })
+    };
+    if entry == Stage::MergeCues {
+        required(job, Stage::MergeCues)?;
+        return ingest_merged_cues(host, job);
+    }
+    for stage in [
+        Stage::ProbeMedia,
+        Stage::SelectSubtitle,
+        Stage::DownloadSubtitle,
+        Stage::ParseSubtitle,
+    ] {
+        required(job, stage)?;
     }
     if video_cues_artifact(host, &job.id, "parse_subtitle") {
         return Ok(());
     }
     for stage in [Stage::ExtractBitmapSubtitle, Stage::OcrBitmapSubtitle] {
-        run_video_stage(host, job, supervisor, input_refs, observer, stage)?;
+        required(job, stage)?;
     }
     if video_cues_artifact(host, &job.id, "ocr_bitmap_subtitle") {
         return Ok(());
     }
-    // The picture branch (T35): a local file whose user-confirmed region
-    // manifest exists runs detect_region -> sample_frames -> ocr_hardsub ->
-    // merge_cues and ingests the merged cues. A link never carries a region
-    // manifest, so it has no picture branch; a local file without a region
-    // falls through to audio ASR. An invalid or all-empty region surfaces
-    // VL_HARDSUB_REGION_INVALID from the stage instead of a fabricated cue.
-    if is_local_video(input_refs) && video_region_manifest(host, &job.id) {
-        for stage in [
-            Stage::DetectRegion,
-            Stage::SampleFrames,
-            Stage::OcrHardsub,
-            Stage::MergeCues,
-        ] {
-            run_video_stage(host, job, supervisor, input_refs, observer, stage)?;
-        }
-        return ingest_hardsub_cues(host, job);
-    }
-    let audio_stage = if is_local_video(input_refs) {
-        Stage::ExtractAudio
-    } else {
-        Stage::DownloadAudio
+    let local = is_local_video(input_refs);
+    let confirmed = video_region_manifest(host, &job.id);
+    let mut picture = match entry {
+        Stage::DownloadAudio | Stage::ExtractAudio | Stage::Vad | Stage::Transcribe => false,
+        _ => confirmed || (!local && downloaded_playback(host, &job.id)),
     };
-    run_video_stage(host, job, supervisor, input_refs, observer, audio_stage)?;
-
-    // The four-source fallback's last branch: local ASR over the downloaded or
-    // extracted audio. VAD persists chunk boundaries; transcribe returns cues.
-    run_video_asr_stage(host, job, supervisor, input_refs, observer, Stage::Vad)?;
-    let asr = run_video_asr_stage(host, job, supervisor, input_refs, observer, Stage::Transcribe)?;
+    let picture_stages = [Stage::DetectRegion, Stage::SampleFrames, Stage::OcrHardsub];
+    if confirmed && picture {
+        for stage in picture_stages {
+            required(job, stage)?;
+        }
+    } else if picture {
+        for stage in picture_stages {
+            if let Err(error) = run_video_stage(host, job, supervisor, input_refs, observer, stage) {
+                if !picture_source_is_optional(&error) {
+                    return Err(error);
+                }
+                picture = false;
+                break;
+            }
+        }
+    }
+    let audio_stage = if local { Stage::ExtractAudio } else { Stage::DownloadAudio };
+    // When picture cues are available, missing ASR is optional, not an install request.
+    let mut optional = ModelRetries { remaining: 0 };
+    let audio = run_video_audio(
+        host,
+        job,
+        supervisor,
+        input_refs,
+        observer,
+        audio_stage,
+        if picture { &mut optional } else { &mut *retries },
+    );
+    if picture {
+        if let Err(error) = audio {
+            if !asr_source_is_optional(&error) {
+                return Err(error);
+            }
+        }
+        retries.run(host, job, |host, job| {
+            run_video_stage(host, job, supervisor, input_refs, observer, Stage::MergeCues)
+        })?;
+        return ingest_merged_cues(host, job);
+    }
+    let asr = audio?;
     if asr.cues.is_empty() {
         return Err(JobFailure::new(ErrorCode::SourceUnavailable, "error.no_audio_track", false)
             .domain_code(VideoLinkError::NoAudioTrack)
             .at_stage(Stage::Transcribe));
     }
     ingest_asr_cues(host, job, asr.cues)
+}
+
+fn run_video_audio(
+    host: &Arc<Host>,
+    job: &mut Job,
+    supervisor: &EngineSupervisor,
+    input_refs: &[InputRef],
+    observer: &mut HostObserver,
+    audio_stage: Stage,
+    retries: &mut ModelRetries,
+) -> Result<AsrOutput, JobFailure> {
+    if !matches!(job.stage, Stage::Vad | Stage::Transcribe) {
+        retries.run(host, job, |host, job| {
+            run_video_stage(host, job, supervisor, input_refs, observer, audio_stage)
+        })?;
+    }
+    if job.stage != Stage::Transcribe {
+        retries.run(host, job, |host, job| {
+            run_video_asr_stage(host, job, supervisor, input_refs, observer, Stage::Vad)
+        })?;
+    }
+    retries.run(host, job, |host, job| {
+        run_video_asr_stage(host, job, supervisor, input_refs, observer, Stage::Transcribe)
+    })
+}
+
+fn picture_source_is_optional(failure: &JobFailure) -> bool {
+    matches!(
+        failure.code,
+        ErrorCode::ModelUnavailable | ErrorCode::DependencyMissing
+    ) || matches!(failure.domain_code, Some(transly_core::DomainCode::VideoLink(
+        VideoLinkError::HardsubRegionInvalid | VideoLinkError::ExtractionFailed
+    )))
+}
+
+fn asr_source_is_optional(failure: &JobFailure) -> bool {
+    if matches!(
+        failure.code,
+        ErrorCode::ModelUnavailable | ErrorCode::DependencyMissing | ErrorCode::LocalInferenceFailed
+    ) {
+        return true;
+    }
+    matches!(
+        failure.domain_code,
+        Some(transly_core::DomainCode::VideoLink(
+            VideoLinkError::NoAudioTrack
+                | VideoLinkError::NoAudioFormat
+                | VideoLinkError::ExtractionFailed
+        ))
+    )
 }
 
 /// Cache the picture the engine downloaded during `probe_media`.
@@ -363,9 +503,7 @@ fn adopt_playback_media(host: &Arc<Host>, job: &Job) -> Result<(), JobFailure> {
     {
         return Ok(());
     }
-    // The engine writes playback downloads under its fixed `media/` scratch
-    // directory; the artifact carries only the file name.
-    let source = workspace.join("media").join(file);
+    let source = video_media_dir(workspace, &job.id).join(file);
     if !source.is_file() {
         return Ok(());
     }
@@ -505,6 +643,57 @@ fn is_local_video(input_refs: &[InputRef]) -> bool {
         .is_some()
 }
 
+/// The unit a stage's progress counts in. A download counts bytes, page OCR
+/// counts pages, audio stages count media milliseconds and text stages count
+/// segments. The unit changes with the stage, so the UI never reads "12 bytes"
+/// on a translate step.
+fn stage_progress_unit(stage: Stage) -> ProgressUnit {
+    match stage {
+        Stage::DownloadSubtitle | Stage::DownloadAudio | Stage::FetchImages => ProgressUnit::Byte,
+        Stage::ProbeMedia | Stage::ExtractAudio | Stage::Export | Stage::Cleanup => ProgressUnit::Step,
+        Stage::RenderPages | Stage::DetectText | Stage::Ocr => ProgressUnit::Page,
+        Stage::Vad | Stage::Transcribe => ProgressUnit::Millisecond,
+        _ => ProgressUnit::Segment,
+    }
+}
+
+fn publish_progress(host: &Host, job: &mut Job, progress: Progress) {
+    job.progress = progress;
+    job.updated_at = now();
+    job.event_seq = job.event_seq.saturating_add(1);
+    let mut event = public_event(job);
+    event.event = transly_core::JobEventKind::Progress;
+    let _ = host.publish(JobHostEvent::Job(event));
+}
+
+/// Move the Job onto `stage` and reset its progress before the stage runs.
+///
+/// A Job event for a stage change is how the UI knows a step started; without
+/// it the video pipeline looked stuck on `probe_media` for the whole run. A
+/// repeat entry (the source-language wait) keeps the existing event.
+fn enter_stage(host: &Host, job: &mut Job, stage: Stage) -> Result<(), JobFailure> {
+    let unit = stage_progress_unit(stage);
+    if job.stage == stage && job.progress.unit == unit {
+        return Ok(());
+    }
+    job.stage = stage;
+    job.checkpoint.stage = stage;
+    job.progress = Progress {
+        completed: 0,
+        total: matches!(stage, Stage::DetectText | Stage::Ocr | Stage::Export).then_some(1),
+        unit,
+    };
+    job.updated_at = now();
+    job.event_seq = job.event_seq.saturating_add(1);
+    persist(host, job)
+}
+
+fn engine_model_lease(host: &Host) -> Result<std::sync::MutexGuard<'_, ()>, JobFailure> {
+    let lease = host.worker_transition();
+    host.unload_local_runtime().map_err(JobFailure::from)?;
+    Ok(lease)
+}
+
 /// Forward one video ASR unit (vad/transcribe) through the frozen dispatcher.
 fn run_video_asr_stage(
     host: &Arc<Host>,
@@ -514,6 +703,7 @@ fn run_video_asr_stage(
     observer: &mut HostObserver,
     stage: Stage,
 ) -> Result<AsrOutput, JobFailure> {
+    enter_stage(host, job, stage)?;
     let unit = UnitSpec {
         stage,
         unit_key: sha256_str(&format!("video.v1:{}:{}", job.id, stage.as_str())),
@@ -541,7 +731,9 @@ fn run_video_asr_stage(
         supervisor,
         translation: None,
         observer,
+        progress: None,
     };
+    let _lease = engine_model_lease(host)?;
     match host.dispatcher.dispatch(call) {
         Ok(UnitOutput::Asr(output)) => Ok(output),
         Ok(_) => Err(JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
@@ -617,10 +809,7 @@ fn ingest_asr_cues(
     commit_segments(host, job, &document_id, segments)
 }
 
-/// Ingest the merged hardsub cues from the ``merge_cues`` artifact as ordered
-/// sentence segments. The locator is derived from each cue's PTS range, never
-/// from the model, so a retry is stable and the source stays traceable.
-fn ingest_hardsub_cues(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+fn ingest_merged_cues(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     let document_id = job
         .document_id
         .clone()
@@ -635,9 +824,9 @@ fn ingest_hardsub_cues(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
     let segments: Vec<Segment> = cues
         .iter()
         .enumerate()
-        .map(|(index, (text, start_ms, end_ms))| {
-            let locator = format!("hardsub:v1:{start_ms}-{end_ms}");
-            let blocked = screen(text);
+        .map(|(index, cue)| {
+            let locator = format!("{}:v1:{}-{}", cue.source, cue.start_ms, cue.end_ms);
+            let blocked = screen(&cue.text);
             Segment {
                 id: deterministic_id(
                     "transly.segment.v1",
@@ -646,16 +835,16 @@ fn ingest_hardsub_cues(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
                 document_id: document_id.clone(),
                 ordinal: u32::try_from(index).unwrap_or(u32::MAX),
                 kind: SegmentKind::Sentence,
-                source_text: text.clone(),
+                source_text: cue.text.clone(),
                 source_lang: source_lang.clone(),
                 source_revision: 1,
-                origin_key: origin_key("hardsub.v1", &locator),
+                origin_key: origin_key(cue.origin_prefix, &locator),
                 translatable: !blocked.blocked,
                 flags: SegmentFlags {
                     keyword_blocked: blocked.blocked,
                     matched_rule_ids: blocked.rule_ids,
                     keyword_rules_version: keyword_rules_version(),
-                    needs_review: false,
+                    needs_review: cue.needs_review,
                 },
                 created_at: at.clone(),
                 updated_at: at.clone(),
@@ -665,55 +854,76 @@ fn ingest_hardsub_cues(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
     commit_segments(host, job, &document_id, segments)
 }
 
-/// Read the engine's ``merge_cues`` artifact into ``(text, start_ms, end_ms)``.
-/// A missing or malformed artifact is a classified failure, never an empty
-/// success: the engine writes it only after the picture branch produced cues.
-fn read_merge_cues(host: &Host, job_id: &Id) -> Result<Vec<(String, u64, u64)>, JobFailure> {
+struct MergedCue {
+    text: String,
+    start_ms: u64,
+    end_ms: u64,
+    source: &'static str,
+    origin_prefix: &'static str,
+    needs_review: bool,
+}
+
+fn merged_track(source: &str) -> Option<(&'static str, &'static str)> {
+    match source {
+        "hardsub" => Some(("hardsub", "hardsub.v1")),
+        "asr" => Some(("asr", "asr.v1")),
+        "both" => Some(("both", "both.v1")),
+        _ => None,
+    }
+}
+
+fn read_merge_cues(host: &Host, job_id: &Id) -> Result<Vec<MergedCue>, JobFailure> {
     let workspace = host
         .workspace
         .as_ref()
         .ok_or_else(|| JobFailure::new(ErrorCode::InternalError, "error.workspace_unavailable", false))?;
     let path = workspace.join(format!("merge_cues-{job_id}.json"));
-    let bytes = std::fs::read(&path).map_err(|_| {
+    let invalid = || {
         JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
             .at_stage(Stage::MergeCues)
-    })?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| {
-        JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
-            .at_stage(Stage::MergeCues)
-    })?;
+    };
+    let bytes = std::fs::read(&path).map_err(|_| invalid())?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     let cues = value
         .get("cues")
         .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| {
-            JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
-                .at_stage(Stage::MergeCues)
-        })?;
+        .ok_or_else(invalid)?;
     let mut parsed = Vec::with_capacity(cues.len());
     for cue in cues {
         let text = cue
             .get("text")
             .and_then(serde_json::Value::as_str)
-            .ok_or_else(|| {
-                JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
-                    .at_stage(Stage::MergeCues)
-            })?;
+            .ok_or_else(invalid)?;
         let start_ms = cue
             .get("start_ms")
             .and_then(serde_json::Value::as_u64)
-            .ok_or_else(|| {
-                JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
-                    .at_stage(Stage::MergeCues)
-            })?;
+            .ok_or_else(invalid)?;
         let end_ms = cue
             .get("end_ms")
             .and_then(serde_json::Value::as_u64)
-            .ok_or_else(|| {
-                JobFailure::new(ErrorCode::InternalError, "stage.invalid_output", false)
-                    .at_stage(Stage::MergeCues)
-            })?;
-        parsed.push((text.to_owned(), start_ms, end_ms));
+            .ok_or_else(invalid)?;
+        let source = cue
+            .get("source")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(invalid)?;
+        let (source, origin_prefix) = merged_track(source).ok_or_else(invalid)?;
+        let needs_review = cue
+            .get("needs_review")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        if text.trim().is_empty() || end_ms <= start_ms {
+            return Err(invalid());
+        }
+        parsed.push(MergedCue {
+            text: text.to_owned(),
+            start_ms,
+            end_ms,
+            source,
+            origin_prefix,
+            needs_review,
+        });
     }
+    if parsed.is_empty() { return Err(invalid()); }
     Ok(parsed)
 }
 
@@ -725,6 +935,7 @@ fn commit_segments(
     document_id: &Id,
     segments: Vec<Segment>,
 ) -> Result<(), JobFailure> {
+    enter_stage(host, job, Stage::Segment)?;
     let count = u64::try_from(segments.len()).unwrap_or(0);
     let blocked_ids: Vec<Id> = segments
         .iter()
@@ -762,6 +973,8 @@ fn commit_segments(
             message_key: label("warning.keyword_blocked"),
         });
     }
+    job.stage = Stage::ScreenKeywords;
+    job.checkpoint.stage = Stage::ScreenKeywords;
     job.progress.completed = count;
     job.progress.total = Some(count);
     job.updated_at = now();
@@ -769,29 +982,17 @@ fn commit_segments(
     persist(host, job)
 }
 
-/// Dispatch the cleanup stage and drop the transient video ref on every
-/// terminal path. The engine deletes temp media and stage artifacts and pops the
-/// in-memory Job; the host forgets the signed media identity here.
-fn run_cleanup(
-    host: &Arc<Host>,
-    job: &mut Job,
-    supervisor: &EngineSupervisor,
-    input_refs: &[InputRef],
-    observer: &mut HostObserver,
-) -> Result<(), JobFailure> {
-    let result = run_video_stage(host, job, supervisor, input_refs, observer, Stage::Cleanup);
-    host.forget_video_ref(&job.id);
-    result
-}
-
 fn run_video_stage(
-    host: &Arc<Host>,
+    host: &Host,
     job: &mut Job,
     supervisor: &EngineSupervisor,
     input_refs: &[InputRef],
     observer: &mut HostObserver,
     stage: Stage,
 ) -> Result<(), JobFailure> {
+    if stage != Stage::Cleanup {
+        enter_stage(host, job, stage)?;
+    }
     let unit = UnitSpec {
         stage,
         unit_key: sha256_str(&format!("video.v1:{}:{}", job.id, stage.as_str())),
@@ -799,23 +1000,56 @@ fn run_video_stage(
         execution_fingerprint: job.execution_fingerprint.clone(),
         payload: UnitPayload::Empty(EmptyPayload {}),
     };
+    // Own the call's borrowed fields so the progress closure can hold the Job:
+    // the engine reports bytes while the stage runs, and every report must reach
+    // the UI before the stage returns.
+    let job_id_for_call = job.id.clone();
+    let options_for_call = job.options.clone();
+    let generation = job.generation;
+    let mut report = |event_stage: Stage, completed: u64, total: Option<u64>| {
+        if event_stage != stage {
+            return;
+        }
+        let unit = match stage {
+            Stage::ProbeMedia | Stage::ParseSubtitle => ProgressUnit::Byte,
+            _ => stage_progress_unit(stage),
+        };
+        publish_progress(host, job, Progress { completed, total, unit });
+    };
     let call = StageCall {
         pipeline: Pipeline::VideoLink,
         input_subtype: InputSubtype::Video,
         stage,
-        job_id: &job.id,
-        generation: job.generation,
+        job_id: &job_id_for_call,
+        generation,
         unit: &unit,
-        options: &job.options,
+        options: &options_for_call,
         input_refs,
         supervisor,
         translation: None,
         observer,
+        progress: Some(&mut report),
+    };
+    let _lease = if matches!(
+        stage,
+        Stage::OcrBitmapSubtitle | Stage::SampleFrames | Stage::Ocr | Stage::DetectText
+    ) {
+        Some(engine_model_lease(host)?)
+    } else {
+        None
     };
     match host.dispatcher.dispatch(call) {
         Ok(_) => Ok(()),
         Err(failure) => Err(job_failure_from_stage(failure, stage)),
     }
+}
+
+fn downloaded_playback(host: &Host, job_id: &Id) -> bool {
+    let Some(workspace) = host.workspace.as_ref() else { return false; };
+    std::fs::read(workspace.join(format!("probe_media-{job_id}.json")))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .is_some_and(|probe| probe["kind"] == "link")
 }
 
 fn video_cues_artifact(host: &Host, job_id: &Id, stage: &str) -> bool {
@@ -870,6 +1104,7 @@ fn run_speech(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     })?;
 
     // `vad` returns no cues; it persists the chunk boundaries to the workspace.
+    enter_stage(host, job, Stage::Vad)?;
     let _vad = dispatch_speech_asr(
         host,
         job,
@@ -879,6 +1114,7 @@ fn run_speech(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         supervisor,
         Stage::Vad,
     )?;
+    enter_stage(host, job, Stage::Transcribe)?;
     let transcribed = dispatch_speech_asr(
         host,
         job,
@@ -904,6 +1140,7 @@ fn run_speech(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         committed_until_ms,
         overlap_ms: 0,
     });
+    job.progress.unit = ProgressUnit::Segment;
     job.progress.completed = u64::try_from(transcribed.cues.len()).unwrap_or(0);
     job.progress.total = Some(job.progress.completed);
     job.updated_at = now();
@@ -940,6 +1177,7 @@ fn run_audio(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         JobFailure::new(ErrorCode::ModelUnavailable, "error.engine_unavailable", false)
             .at_stage(Stage::Vad)
     })?;
+    enter_stage(host, job, Stage::Vad)?;
     let _vad = dispatch_speech_asr(
         host,
         job,
@@ -949,6 +1187,7 @@ fn run_audio(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         supervisor,
         Stage::Vad,
     )?;
+    enter_stage(host, job, Stage::Transcribe)?;
     let transcribed = dispatch_speech_asr(
         host,
         job,
@@ -967,15 +1206,13 @@ fn run_audio(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         .at_stage(Stage::Transcribe));
     }
     commit_speech_cues(host, &document_id, &transcribed, &source_lang)?;
-    segments_from_speech_cues(host, job)?;
     let committed_until_ms = transcribed
         .cues
         .iter()
         .map(|cue| cue.end_ms)
         .max()
         .unwrap_or(committed_until_ms);
-    job.stage = Stage::Transcribe;
-    job.checkpoint.stage = Stage::Transcribe;
+    job.progress.unit = ProgressUnit::Segment;
     job.checkpoint.asr = Some(AsrCheckpoint {
         asset_id,
         committed_until_ms,
@@ -985,7 +1222,8 @@ fn run_audio(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     job.progress.total = Some(job.progress.completed);
     job.updated_at = now();
     job.event_seq = job.event_seq.saturating_add(1);
-    persist(host, job)
+    persist(host, job)?;
+    segments_from_speech_cues(host, job)
 }
 
 /// Dispatch one ASR stage for the speech pipeline through the fixed dispatcher.
@@ -1013,14 +1251,7 @@ fn dispatch_speech_asr(
         kind: InputSpeechTag::Speech,
         capture_token: label("speech"),
     })];
-    let mut observer = HostObserver {
-        host: Arc::clone(host),
-        job_id: job.id.clone(),
-        generation: job.generation,
-        profile_id: job.provider_profile_id.clone(),
-        context_ids: Vec::new(),
-        redacted_ids: Vec::new(),
-    };
+    let mut observer = HostObserver::new(host, job);
     let call = StageCall {
         pipeline: job.pipeline,
         input_subtype: InputSubtype::Audio,
@@ -1033,7 +1264,9 @@ fn dispatch_speech_asr(
         supervisor,
         translation: None,
         observer: &mut observer,
+        progress: None,
     };
+    let _lease = engine_model_lease(host)?;
     match host.dispatcher.dispatch(call) {
         Ok(UnitOutput::Asr(output)) => Ok(output),
         Ok(_) => Err(JobFailure::new(
@@ -1138,14 +1371,7 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         kind: InputAssetTag::Asset,
         asset_id: asset_id.clone(),
     })];
-    let mut observer = HostObserver {
-        host: Arc::clone(host),
-        job_id: job.id.clone(),
-        generation: job.generation,
-        profile_id: job.provider_profile_id.clone(),
-        context_ids: Vec::new(),
-        redacted_ids: Vec::new(),
-    };
+    let mut observer = HostObserver::new(host, job);
     let supervisor = host.supervisor.as_ref().ok_or_else(|| {
         JobFailure::new(
             ErrorCode::ModelUnavailable,
@@ -1166,6 +1392,7 @@ fn run_segment(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         supervisor,
         translation: None,
         observer: &mut observer,
+        progress: None,
     };
     let output = match host.dispatcher.dispatch(call) {
         Ok(UnitOutput::Segment(output)) => output,
@@ -1295,14 +1522,7 @@ fn run_web(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     })?;
     crate::pipeline_handlers::web::produce_web_manifest(workspace, &job.id, &input_refs)
         .map_err(web_manifest_failure)?;
-    let mut observer = HostObserver {
-        host: Arc::clone(host),
-        job_id: job.id.clone(),
-        generation: job.generation,
-        profile_id: job.provider_profile_id.clone(),
-        context_ids: Vec::new(),
-        redacted_ids: Vec::new(),
-    };
+    let mut observer = HostObserver::new(host, job);
     for (stage, next) in [
         (Stage::ResolveLink, Stage::ExtractWeb),
         (Stage::ExtractWeb, Stage::FetchImages),
@@ -1360,6 +1580,7 @@ fn run_web_stage(
         supervisor,
         translation: None,
         observer,
+        progress: None,
     };
     match host.dispatcher.dispatch(call) {
         Ok(UnitOutput::Empty(_)) => Ok(()),
@@ -1500,19 +1721,10 @@ fn commit_web_segments(
             }
         })
         .collect();
-    commit_segments(host, job, &document_id, segments)?;
-    job.stage = Stage::ScreenKeywords;
-    job.checkpoint.stage = Stage::ScreenKeywords;
-    persist(host, job)
+    commit_segments(host, job, &document_id, segments)
 }
 
-/// Drive one image/comic page Job: detect text regions, run OCR, then commit the
-/// ordered blocks as sentence/bubble segments with their page geometry.
-///
-/// The engine resolves the OCR weights; a missing weight is a classified pause.
-/// An empty recognition is a warning on the Job, never an empty document that
-/// then pretends to have translated.
-fn run_page_ocr(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+fn run_page(host: &Arc<Host>, job: &mut Job, entry_stage: Stage) -> Result<(), JobFailure> {
     let document_id = job
         .document_id
         .clone()
@@ -1531,35 +1743,37 @@ fn run_page_ocr(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     // Validation seam: replace the local OCR adapter with the selected cloud
     // provider's vision model so the rest of the Job runs on real text without
     // downloading local OCR weights. Off unless the operator sets the env.
-    if std::env::var_os("TRANSLY_VISION_OCR").is_some() {
+    if entry_stage != Stage::RepairImage && std::env::var_os("TRANSLY_VISION_OCR").is_some() {
         return run_vision_ocr(host, job, &document, &asset_id, &image_path);
     }
     let supervisor = host.supervisor.as_ref().ok_or_else(|| {
         JobFailure::new(ErrorCode::ModelUnavailable, "error.engine_unavailable", false)
-            .at_stage(Stage::DetectText)
+            .at_stage(entry_stage)
     })?;
     let input_refs = vec![InputRef::Asset(InputAssetRef {
         kind: InputAssetTag::Asset,
         asset_id: asset_id.clone(),
     })];
-    let mut observer = HostObserver {
-        host: Arc::clone(host),
-        job_id: job.id.clone(),
-        generation: job.generation,
-        profile_id: job.provider_profile_id.clone(),
-        context_ids: Vec::new(),
-        redacted_ids: Vec::new(),
+    let mut observer = HostObserver::new(host, job);
+    let stages: &[Stage] = if entry_stage == Stage::RepairImage {
+        &[Stage::RepairImage]
+    } else {
+        &[Stage::DetectText, Stage::Ocr]
     };
-    let media_path = image_path.to_string_lossy().into_owned();
-    for stage in [Stage::DetectText, Stage::Ocr] {
+    for &stage in stages {
+        enter_stage(host, job, stage)?;
         let unit = UnitSpec {
             stage,
             unit_key: sha256_str(&format!("ocr.v1:{}:{}", job.id, stage.as_str())),
             input_fingerprint: job.input_fingerprint.clone(),
             execution_fingerprint: job.execution_fingerprint.clone(),
-            payload: UnitPayload::Ocr(OcrUnit {
-                image_path: media_path.clone(),
-            }),
+            payload: if stage == Stage::RepairImage {
+                UnitPayload::Empty(EmptyPayload {})
+            } else {
+                UnitPayload::Ocr(OcrUnit {
+                    image_path: image_path.to_string_lossy().into_owned(),
+                })
+            },
         };
         let call = StageCall {
             pipeline: Pipeline::Capture,
@@ -1573,9 +1787,12 @@ fn run_page_ocr(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
             supervisor,
             translation: None,
             observer: &mut observer,
+            progress: None,
         };
+        let _lease = engine_model_lease(host)?;
         match host.dispatcher.dispatch(call) {
-            Ok(UnitOutput::Ocr(output)) => {
+            Ok(UnitOutput::Empty(_)) if stage == Stage::RepairImage => return Ok(()),
+            Ok(UnitOutput::Ocr(output)) if stage != Stage::RepairImage => {
                 for warning in output.warnings {
                     job.warnings.push(transly_core::Warning {
                         code: warning.code,
@@ -1598,7 +1815,7 @@ fn run_page_ocr(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
                 return Err(job_failure_from_stage(failure, stage));
             }
         }
-        job.stage = stage;
+        job.progress.completed = 1;
         job.updated_at = now();
         job.event_seq = job.event_seq.saturating_add(1);
         persist(host, job)?;
@@ -1646,6 +1863,7 @@ fn run_vision_ocr(
     asset_id: &Id,
     image_path: &std::path::Path,
 ) -> Result<(), JobFailure> {
+    enter_stage(host, job, Stage::Ocr)?;
     let bytes = std::fs::read(image_path).map_err(|_| {
         JobFailure::new(ErrorCode::SourceUnavailable, "error.source_unavailable", false)
             .at_stage(Stage::Ocr)
@@ -2147,6 +2365,7 @@ fn commit_page_blocks(
     asset_id: &Id,
     blocks: Vec<OcrBlock>,
 ) -> Result<(), JobFailure> {
+    enter_stage(host, job, Stage::Segment)?;
     let at = now();
     let groups = group_page_blocks(&blocks);
     let mut segments = Vec::with_capacity(groups.len());
@@ -2315,6 +2534,7 @@ fn run_render_pages(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         translations.as_ref(),
     )
     .map_err(pdf_manifest_failure)?;
+    enter_stage(host, job, Stage::RenderPages)?;
 
     let unit = UnitSpec {
         stage: Stage::RenderPages,
@@ -2327,14 +2547,7 @@ fn run_render_pages(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         kind: InputAssetTag::Asset,
         asset_id: asset_id.clone(),
     })];
-    let mut observer = HostObserver {
-        host: Arc::clone(host),
-        job_id: job.id.clone(),
-        generation: job.generation,
-        profile_id: job.provider_profile_id.clone(),
-        context_ids: Vec::new(),
-        redacted_ids: Vec::new(),
-    };
+    let mut observer = HostObserver::new(host, job);
     let supervisor = host.supervisor.as_ref().ok_or_else(|| {
         JobFailure::new(
             ErrorCode::ModelUnavailable,
@@ -2343,18 +2556,29 @@ fn run_render_pages(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
         )
         .at_stage(Stage::RenderPages)
     })?;
+    let job_id_for_call = job.id.clone();
+    let options_for_call = job.options.clone();
+    let pipeline = job.pipeline;
+    let generation = job.generation;
+    let mut report = |event_stage: Stage, completed: u64, total: Option<u64>| {
+        if event_stage != Stage::RenderPages {
+            return;
+        }
+        publish_progress(host, job, Progress { completed, total, unit: ProgressUnit::Page });
+    };
     let call = StageCall {
-        pipeline: job.pipeline,
+        pipeline,
         input_subtype: InputSubtype::Page,
         stage: Stage::RenderPages,
-        job_id: &job.id,
-        generation: job.generation,
+        job_id: &job_id_for_call,
+        generation,
         unit: &unit,
-        options: &job.options,
+        options: &options_for_call,
         input_refs: &input_refs,
         supervisor,
         translation: None,
         observer: &mut observer,
+        progress: Some(&mut report),
     };
     match host.dispatcher.dispatch(call) {
         Ok(UnitOutput::Empty(_)) => {}
@@ -2375,12 +2599,7 @@ fn run_render_pages(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     // shared translate/export tail runs. The artifact is the only source of
     // page geometry; a missing one is a classified failure, never success.
     let segments = read_pdf_segments(workspace, &job.id, &document, &asset_id)?;
-    commit_segments(host, job, &document_id, segments)?;
-    job.stage = Stage::ScreenKeywords;
-    job.checkpoint.stage = Stage::ScreenKeywords;
-    job.updated_at = now();
-    job.event_seq = job.event_seq.saturating_add(1);
-    persist(host, job)
+    commit_segments(host, job, &document_id, segments)
 }
 
 /// Read `render_pages-<job>.json` into ordered sentence segments.
@@ -2539,9 +2758,14 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
         })
         .collect();
     let already_done = u64::try_from(total_segments.saturating_sub(pending.len())).unwrap_or(0);
+    job.progress = Progress {
+        completed: already_done,
+        total: Some(u64::try_from(total_segments).unwrap_or(0)),
+        unit: ProgressUnit::Segment,
+    };
     if pending.is_empty() {
         job.stage = Stage::Translate;
-        job.progress.completed = job.progress.total.unwrap_or(0);
+        job.checkpoint.stage = Stage::Translate;
         job.updated_at = now();
         job.event_seq = job.event_seq.saturating_add(1);
         return persist(host, job);
@@ -2559,14 +2783,6 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
             asset_id,
         })],
         None => Vec::new(),
-    };
-    // A model the user loaded stays in the host and is reused across Jobs. A
-    // Job that finds none starts a transient one through the same factory and
-    // stops it when the stage ends. The lease restores or stops on every exit
-    // path, including a failed chunk, so the session cannot stay busy forever.
-    let local_lease = match profile.kind {
-        transly_core::ProviderKind::Local => Some(LocalRuntimeLease::acquire(host, &profile)?),
-        transly_core::ProviderKind::Cloud => None,
     };
     let empty_glossary: Vec<transly_runtime::llm::GlossaryEntry> = Vec::new();
     let credential = host.resolve_credential(&profile);
@@ -2586,11 +2802,13 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
     // therefore keeps every translated chunk and only re-runs the rest.
     job.stage = Stage::Translate;
     job.checkpoint.stage = Stage::Translate;
-    job.progress.completed = already_done;
-    job.progress.total = Some(u64::try_from(total_segments).unwrap_or(0));
     job.updated_at = now();
     job.event_seq = job.event_seq.saturating_add(1);
     persist(host, job)?;
+    let local_lease = match profile.kind {
+        transly_core::ProviderKind::Local => Some(LocalRuntimeLease::acquire(host, &profile)?),
+        transly_core::ProviderKind::Cloud => None,
+    };
 
     // `MAX_SEGMENTS` is the contract ceiling, not a good prompt size. A 256-unit
     // batch made the cloud reply truncate and fail output validation; 128 keeps
@@ -2657,7 +2875,7 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
             }
         }
         let mut observer = HostObserver {
-            host: Arc::clone(host),
+            host,
             job_id: job.id.clone(),
             generation: job.generation,
             profile_id: job.provider_profile_id.clone(),
@@ -2687,6 +2905,7 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
             supervisor,
             translation: Some(&run),
             observer: &mut observer,
+            progress: None,
         };
         let output = match host.dispatcher.dispatch(call) {
             Ok(UnitOutput::Translate(output)) => output,
@@ -2718,37 +2937,36 @@ fn translate_if_needed(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure
     persist(host, job)
 }
 
-/// One Job's claim on a local runtime. `Drop` gives a loaded model back to the
-/// host and stops a transient one, on success or failure alike.
 struct LocalRuntimeLease<'a> {
     host: &'a Host,
     profile_id: Id,
-    from_host: bool,
     runtime: Option<LocalLlmRuntime>,
 }
 
 impl<'a> LocalRuntimeLease<'a> {
     fn acquire(host: &'a Host, profile: &ProviderProfile) -> Result<Self, JobFailure> {
-        if let Some(runtime) = host.take_local_runtime(&profile.id) {
-            return Ok(Self {
-                host,
-                profile_id: profile.id.clone(),
-                from_host: true,
-                runtime: Some(runtime),
-            });
-        }
-        // A session for another model, or one a Job is using, owns the single
-        // GPU slot. Starting a second process would break the one-model rule.
-        if host.local_session_conflict(&profile.id) {
-            return Err(
-                JobFailure::from(LlmError::Local(LocalFailure::Busy)).at_stage(Stage::Translate),
-            );
-        }
+        let _transition = host.worker_transition();
+        let asset_id = profile.model_ref.as_ref().ok_or_else(|| {
+            JobFailure::new(ErrorCode::ModelUnavailable, "error.model_unavailable", false)
+        })?;
+        let asset = host.db.get_asset(asset_id).map_err(JobFailure::from)?;
+        host.load_local_runtime(profile, &asset, false).map_err(|error| {
+            let missing_weights = matches!(error, LlmError::Local(LocalFailure::MissingModel));
+            let failure = JobFailure::from(error).at_stage(Stage::Translate);
+            if missing_weights {
+                if let Some(model) = &asset.metadata.model {
+                    return failure.missing_component(model.catalog_id.clone());
+                }
+            }
+            failure
+        })?;
+        let runtime = host.take_local_runtime(&profile.id).ok_or_else(|| {
+            JobFailure::from(LlmError::Local(LocalFailure::Busy)).at_stage(Stage::Translate)
+        })?;
         Ok(Self {
             host,
             profile_id: profile.id.clone(),
-            from_host: false,
-            runtime: Some(launch_transient_local_runtime(host, profile)?),
+            runtime: Some(runtime),
         })
     }
 }
@@ -2758,50 +2976,16 @@ impl Drop for LocalRuntimeLease<'_> {
         let Some(mut runtime) = self.runtime.take() else {
             return;
         };
-        if self.from_host {
-            if runtime.probe() == Liveness::Crashed {
-                self.host
-                    .discard_crashed_local_runtime(&self.profile_id, runtime);
-            } else {
-                self.host.restore_local_runtime(&self.profile_id, runtime);
-            }
+        if self.host.shutting_down() {
+            return;
+        }
+        let _transition = self.host.worker_transition();
+        if runtime.probe() == Liveness::Crashed {
+            self.host.discard_crashed_local_runtime(&self.profile_id, runtime);
         } else {
-            let mut runtime = runtime;
-            let _ = runtime.stop();
+            self.host.restore_local_runtime(&self.profile_id, runtime);
         }
     }
-}
-
-/// Start one local runtime for a Job when the user has not loaded a model. The
-/// factory is the only place that resolves the packaged executable and the
-/// verified weights, so this path cannot invent a second configuration.
-fn launch_transient_local_runtime(
-    host: &Host,
-    profile: &ProviderProfile,
-) -> Result<LocalLlmRuntime, JobFailure> {
-    let factory = host.local_runtime.as_ref().ok_or_else(|| {
-        JobFailure::new(
-            ErrorCode::LocalInferenceFailed,
-            "stage.local_runtime_missing",
-            false,
-        )
-    })?;
-    let model_asset_id = profile.model_ref.clone().ok_or_else(|| {
-        JobFailure::new(ErrorCode::ModelUnavailable, "error.model_unavailable", false)
-    })?;
-    let asset = host.db.get_asset(&model_asset_id).map_err(JobFailure::from)?;
-    factory(profile, &asset).map_err(|error| {
-        let failure = JobFailure::from(error).at_stage(Stage::Translate);
-        // A missing local GGUF is the same class of failure as a missing
-        // engine model: name its catalog id so the retry wrapper can
-        // auto-install the weights and re-run the stage.
-        if failure.code == ErrorCode::ModelUnavailable {
-            if let Some(model) = &asset.metadata.model {
-                return failure.missing_component(model.catalog_id.clone());
-            }
-        }
-        failure
-    })
 }
 
 fn context_for(ordered: &[Segment], segment: &Segment) -> Vec<transly_runtime::llm::ContextSegment> {
@@ -2829,6 +3013,7 @@ fn context_for(ordered: &[Segment], segment: &Segment) -> Vec<transly_runtime::l
 }
 
 fn run_export(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
+    enter_stage(host, job, Stage::Export)?;
     let document_id = job
         .document_id
         .clone()
@@ -2931,9 +3116,7 @@ fn run_export(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     // inserting a duplicate Asset row.
     match host.db.get_asset(&asset_id) {
         Ok(_existing) => {
-            job.stage = Stage::Export;
-            job.progress.completed = u64::try_from(ordered.len()).unwrap_or(0);
-            job.progress.total = Some(job.progress.completed);
+            job.progress.completed = 1;
             job.updated_at = now();
             job.event_seq = job.event_seq.saturating_add(1);
             return persist(host, job);
@@ -2981,9 +3164,7 @@ fn run_export(host: &Arc<Host>, job: &mut Job) -> Result<(), JobFailure> {
     host.db
         .write(move |tx| tx.insert_asset(&asset))
         .map_err(JobFailure::from)?;
-    job.stage = Stage::Export;
-    job.progress.completed = u64::try_from(ordered.len()).unwrap_or(0);
-    job.progress.total = Some(job.progress.completed);
+    job.progress.completed = 1;
     job.updated_at = created_at;
     job.event_seq = job.event_seq.saturating_add(1);
     persist(host, job)
@@ -3004,6 +3185,8 @@ fn subtitle_source_for(origin_key: &str) -> Option<transly_core::SubtitleSource>
         Some(transly_core::SubtitleSource::Asr)
     } else if origin_key.starts_with("hardsub.v1:") {
         Some(transly_core::SubtitleSource::Hardsub)
+    } else if origin_key.starts_with("both.v1:") {
+        Some(transly_core::SubtitleSource::Both)
     } else if origin_key.starts_with("subtitle.v1:") {
         Some(transly_core::SubtitleSource::Srt)
     } else {
@@ -3149,7 +3332,10 @@ fn persist_translations(
     host.db
         .write(move |tx| {
             let current = tx.job(&job_id)?.ok_or(StoreError::NotFound("job"))?;
-            if current.generation != generation || current.cancel_requested {
+            if current.generation != generation
+                || current.cancel_requested
+                || current.state != JobState::Running
+            {
                 return Err(StoreError::RevisionConflict);
             }
             for (translation_id, text, source) in items {
@@ -3242,7 +3428,34 @@ fn job_input_for(source_text: &str, source_lang: &transly_core::Lang, target_lan
     ))
 }
 
-fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>) {
+pub(crate) fn interrupt(host: &Host, job: &mut Job, failure: JobFailure) {
+    job.state = JobState::Interrupted;
+    job.error = Some(job_error(&failure));
+    job.updated_at = now();
+    job.event_seq = job.event_seq.saturating_add(1);
+    if persist_transition(host, job) {
+        host.forget_token(&job.id);
+    }
+}
+
+pub(crate) fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>) {
+    if job.pipeline == Pipeline::VideoLink
+        && job.state != JobState::Running
+        && video_source_stage(job.stage)
+        && job.error.as_ref().is_some_and(|error| error.details.model_download.is_some())
+    {
+        if let (Some(supervisor), Some(input)) = (&host.supervisor, host.video_ref(&job.id)) {
+            let mut observer = HostObserver::new(host, job);
+            let _ = run_video_stage(host, job, supervisor, &[input], &mut observer, Stage::Cleanup);
+        }
+    }
+    set_terminal(job, state, error.as_ref());
+    if persist_transition(host, job) {
+        cleanup_finished(host, job, error.as_ref());
+    }
+}
+
+fn set_terminal(job: &mut Job, state: JobState, error: Option<&JobFailure>) {
     let at = now();
     job.state = state;
     job.stage = Stage::Cleanup;
@@ -3258,12 +3471,16 @@ fn finish(host: &Host, job: &mut Job, state: JobState, error: Option<JobFailure>
         JobState::Cancelled => Some(TerminalOutcome::Cancelled),
         _ => None,
     };
-    job.error = error.as_ref().map(job_error);
-    log_job_finished(&job, state, error.as_ref());
-    if let Some(failure) = error.as_ref() {
-        log_missing_component(&job.id, failure);
+    job.error = error.map(job_error);
+}
+
+fn cleanup_finished(host: &Host, job: &Job, error: Option<&JobFailure>) {
+    if job.pipeline == Pipeline::VideoLink {
+        release_video_source(host, &job.id);
     }
-    if let Err(error) = persist(host, job) {
+    log_job_finished(job, job.state, error);
+    if let Some(failure) = error {
+        log_missing_component(&job.id, failure);
     }
     host.forget_token(&job.id);
     // An unsaved recording is deleted with its Job generation; an explicit
@@ -3312,7 +3529,8 @@ fn log_job_finished(job: &Job, state: JobState, error: Option<&JobFailure>) {
     let mut event = crate::logging::LogEvent::new(level, "jobs", code);
     event.job_id = Some(job.id.as_str().to_owned());
     event.generation = Some(job.generation);
-    event.stage = Some(job.stage.as_str());
+    event.stage = Some(error.and_then(|failure| failure.stage).unwrap_or(job.stage).as_str());
+    event.message_key = error.map(|failure| failure.message_key);
     event.error_code = error.map(|failure| failure.code.as_str().to_owned());
     crate::logging::log_event(event);
 }
@@ -3371,6 +3589,8 @@ fn job_error(failure: &JobFailure) -> JobError {
             segment_id: None,
             asset_id: None,
             component: failure.component.clone(),
+            model_download: failure.model_download.clone(),
+            model_install_error: failure.model_install_error.clone(),
         },
     }
 }
@@ -3393,6 +3613,31 @@ fn public_event(job: &Job) -> transly_core::JobEvent {
     }
 }
 
+/// A rejected start, interruption or finish must not strand a pending cancellation.
+fn persist_transition(host: &Host, job: &Job) -> bool {
+    match persist(host, job) {
+        Ok(()) => return true,
+        Err(error) if error.code == ErrorCode::RevisionConflict => {}
+        Err(_) => return false,
+    }
+    let id = job.id.clone();
+    let generation = job.generation;
+    let cancelled = host.db.write(move |tx| {
+        let mut current = tx.job(&id)?.ok_or(StoreError::NotFound("job"))?;
+        if current.generation != generation || current.state != JobState::Cancelling || !current.cancel_requested {
+            return Err(StoreError::RevisionConflict);
+        }
+        set_terminal(&mut current, JobState::Cancelled, None);
+        tx.update_job(&current, generation)?;
+        Ok(current)
+    });
+    if let Ok(current) = cancelled {
+        let _ = host.publish(JobHostEvent::Job(public_event(&current)));
+        cleanup_finished(host, &current, None);
+    }
+    false
+}
+
 fn persist(host: &Host, job: &Job) -> Result<(), JobFailure> {
     host.db.update_job(job.clone(), job.generation).map_err(|error| {
         JobFailure::from(error)
@@ -3401,8 +3646,8 @@ fn persist(host: &Host, job: &Job) -> Result<(), JobFailure> {
     Ok(())
 }
 
-struct HostObserver {
-    host: Arc<Host>,
+struct HostObserver<'a> {
+    host: &'a Host,
     job_id: Id,
     generation: u32,
     profile_id: Option<Id>,
@@ -3410,7 +3655,20 @@ struct HostObserver {
     redacted_ids: Vec<Id>,
 }
 
-impl StageObserver for HostObserver {
+impl<'a> HostObserver<'a> {
+    fn new(host: &'a Host, job: &Job) -> Self {
+        Self {
+            host,
+            job_id: job.id.clone(),
+            generation: job.generation,
+            profile_id: job.provider_profile_id.clone(),
+            context_ids: Vec::new(),
+            redacted_ids: Vec::new(),
+        }
+    }
+}
+
+impl StageObserver for HostObserver<'_> {
     fn model_request_started(&mut self, stage: Stage, segment_ids: &[Id], profile_id: &Id) {
         self.profile_id = Some(profile_id.clone());
         self.host.record_observation(ModelCallObservation {
@@ -3639,6 +3897,21 @@ mod tests {
     }
 
     #[test]
+    fn optional_picture_does_not_swallow_link_restrictions() {
+        let region = JobFailure::new(ErrorCode::InvalidArgument, "stage.video_hardsub_region_invalid", false)
+            .domain_code(VideoLinkError::HardsubRegionInvalid);
+        assert!(picture_source_is_optional(&region));
+        let restricted = JobFailure::new(ErrorCode::SourceUnavailable, "stage.video_region_restricted", false)
+            .domain_code(VideoLinkError::RegionRestricted);
+        assert!(!picture_source_is_optional(&restricted));
+        assert!(!asr_source_is_optional(&restricted));
+        let silent = JobFailure::new(ErrorCode::SourceUnavailable, "error.no_audio_track", false)
+            .domain_code(VideoLinkError::NoAudioTrack);
+        assert!(asr_source_is_optional(&silent));
+        assert_eq!(subtitle_source_for("both.v1:both:v1:0-500"), Some(transly_core::SubtitleSource::Both));
+    }
+
+    #[test]
     fn a_video_stage_failure_keeps_its_domain_code_in_job_error() {
         let failure = StageFailure::new(
             ErrorCode::LocalInferenceFailed,
@@ -3844,7 +4117,150 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_catalog_model_is_installed_once_then_the_stage_retries() {
+    fn live_progress_preserves_unknown_bytes_and_page_totals_without_changing_stage() {
+        let root = tempfile::tempdir().expect("data root");
+        let host = retry_host(root.path(), Arc::new(|_, _, _| Ok(())));
+        let receiver = host.subscribe();
+        let mut job = job_fixture();
+        for (stage, unit, completed, total) in [
+            (Stage::ProbeMedia, ProgressUnit::Byte, 4096, None),
+            (Stage::RenderPages, ProgressUnit::Page, 2, Some(12)),
+        ] {
+            job.stage = stage;
+            let previous = job.event_seq;
+            publish_progress(host.host(), &mut job, Progress { completed, total, unit });
+            let JobHostEvent::Job(event) = receiver.try_recv().expect("live event") else {
+                panic!("expected a Job event");
+            };
+            assert_eq!(event.event, transly_core::JobEventKind::Progress);
+            assert_eq!(event.stage, stage);
+            assert_eq!(event.event_seq, previous + 1);
+            assert_eq!(event.progress.completed, completed);
+            assert_eq!(event.progress.total, total);
+            assert_eq!(event.progress.unit, unit);
+        }
+    }
+
+    fn approve_fixture(host: &Host, job: &mut Job, catalog_id: &str) {
+        let mut consent = host.model_download_consent(catalog_id, job.generation).unwrap();
+        consent.decision = transly_core::ModelDownloadDecision::Approved;
+        job.error = Some(job_error(&JobFailure::new(
+            ErrorCode::DependencyMissing, "stage.dependency_missing", false,
+        ).at_stage(job.stage).model_download(consent)));
+    }
+
+    #[test]
+    fn a_missing_remote_catalog_model_is_installed_once_then_the_stage_retries() {
+        assert_model_retry(Stage::Translate, "silero-vad-onnx");
+    }
+
+    #[test]
+    fn local_origin_and_runtime_missing_never_prompt_or_install_on_retry() {
+        use std::sync::Mutex;
+
+        for catalog_id in ["lama-onnx", "whisper-turbo-ggml"] {
+            let root = tempfile::tempdir().expect("data root");
+            let installed = Arc::new(Mutex::new(Vec::new()));
+            let installer: ModelAutoInstaller = {
+                let installed = Arc::clone(&installed);
+                Arc::new(move |catalog_id, _, _| {
+                    installed.lock().unwrap().push(catalog_id.to_owned());
+                    Ok(())
+                })
+            };
+            let host = retry_host(root.path(), installer);
+            let mut job = job_fixture();
+            job.stage = Stage::Translate;
+            let run_missing = |host: &Arc<Host>, job: &mut Job| {
+                ModelRetries::new().run(host, job, |_, _| {
+                    Err::<(), _>(job_failure_from_stage(
+                        StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
+                            .missing_component(label(catalog_id)),
+                        Stage::Translate,
+                    ))
+                })
+            };
+
+            let first = run_missing(host.host(), &mut job)
+                .expect_err("ineligible model stays blocked");
+            assert_eq!(first.code, ErrorCode::DependencyMissing);
+            assert!(first.model_download.is_none(), "ineligible model must not prompt");
+
+            // A stale/forged prior approval still re-enters the same eligibility
+            // gate before installation, so a retry cannot bypass the exclusion.
+            approve_fixture(host.host(), &mut job, catalog_id);
+            let retry = run_missing(host.host(), &mut job).expect_err("model remains blocked");
+            assert_eq!(retry.code, ErrorCode::DependencyMissing);
+            assert!(retry.model_download.is_none(), "retry must not surface a prompt");
+            assert!(installed.lock().unwrap().is_empty(), "no automatic install ran");
+        }
+    }
+
+    #[test]
+    fn qwen_and_license_required_detector_enter_the_job_consent_state() {
+        for (catalog_id, requires_acceptance) in [
+            ("qwen3-4b-q4_k_m", false),
+            ("comic-text-detector-onnx", true),
+        ] {
+            let root = tempfile::tempdir().expect("data root");
+            let installed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let installer: ModelAutoInstaller = {
+                let installed = Arc::clone(&installed);
+                Arc::new(move |_, _, _| {
+                    installed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(())
+                })
+            };
+            let host = retry_host(root.path(), installer);
+            let mut job = job_fixture();
+            job.stage = Stage::Translate;
+            let failure = ModelRetries::new()
+                .run(host.host(), &mut job, |_, _| {
+                    Err::<(), _>(job_failure_from_stage(
+                        StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
+                            .missing_component(label(catalog_id)),
+                        Stage::Translate,
+                    ))
+                })
+                .expect_err("missing supported model must wait for consent");
+            assert_eq!(failure.code, ErrorCode::DependencyMissing);
+            let mut consent = failure.model_download.expect("consent prompt payload");
+            assert_eq!(consent.catalog_id.as_str(), catalog_id);
+            assert_eq!(consent.decision, transly_core::ModelDownloadDecision::Pending);
+            let license = consent.license.as_ref().expect("license summary");
+            assert_eq!(license.requires_acceptance, requires_acceptance);
+            assert_eq!(license.accepted, !requires_acceptance);
+            assert_eq!(installed.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+            if !requires_acceptance {
+                consent.decision = transly_core::ModelDownloadDecision::Approved;
+                job.error = Some(job_error(&JobFailure::new(
+                    ErrorCode::DependencyMissing,
+                    "stage.dependency_missing",
+                    false,
+                ).at_stage(job.stage).model_download(consent)));
+                let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let attempts_for_run = Arc::clone(&attempts);
+                let result = ModelRetries::new().run(host.host(), &mut job, move |_, _| {
+                    let attempt = attempts_for_run.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if attempt == 0 {
+                        Err(job_failure_from_stage(
+                            StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
+                                .missing_component(label(catalog_id)),
+                            Stage::Translate,
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                });
+                assert!(result.is_ok(), "approved Qwen should retry: {result:?}");
+                assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 2);
+                assert_eq!(installed.load(std::sync::atomic::Ordering::SeqCst), 1);
+            }
+        }
+    }
+
+    fn assert_model_retry(stage: Stage, catalog_id: &'static str) {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Mutex;
 
@@ -3860,15 +4276,17 @@ mod tests {
         };
         let host = retry_host(root.path(), installer);
         let mut job = job_fixture();
+        job.stage = stage;
+        approve_fixture(host.host(), &mut job, catalog_id);
 
         let attempts_for_run = Arc::clone(&attempts);
-        let outcome = run_with_missing_model_retry(host.host(), &mut job, move |_host, _job| {
+        let outcome = ModelRetries::new().run(host.host(), &mut job, move |_host, _job| {
             let attempt = attempts_for_run.fetch_add(1, Ordering::SeqCst);
             if attempt == 0 {
                 Err(job_failure_from_stage(
                     StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")
-                        .missing_component(label("silero-vad-onnx")),
-                    Stage::Translate,
+                        .missing_component(label(catalog_id)),
+                    stage,
                 ))
             } else {
                 Ok(())
@@ -3879,8 +4297,59 @@ mod tests {
         assert_eq!(attempts.load(Ordering::SeqCst), 2, "the stage ran twice");
         let calls = installed.lock().unwrap();
         assert_eq!(calls.len(), 1, "the installer ran once");
-        assert_eq!(calls[0], "silero-vad-onnx");
+        assert_eq!(calls[0], catalog_id);
         assert_eq!(job.event_seq, 4, "the retry bumped the event sequence");
+    }
+
+    #[test]
+    fn model_manager_can_still_manually_download_the_hosted_lama_package() {
+        if std::env::var("TRANSLY_TEST_NETWORK").as_deref() != Ok("1") {
+            eprintln!("skip: TRANSLY_TEST_NETWORK=1 required to download LaMA weights");
+            return;
+        }
+        let root = tempfile::tempdir().expect("data root");
+        let config = JobHostConfig::new(
+            root.path().to_path_buf(),
+            transly_runtime::engine::EngineLaunch::new("python3"),
+        )
+        .with_models_root(root.path().join("models"))
+        .without_worker();
+        let host = JobHost::open_hermetic(config).expect("model service");
+        let operations = host.host().model_operations().expect("model service");
+        let snapshot = crate::model_operations::models_download(
+            &operations,
+            host.host().db.as_ref(),
+            crate::model_operations::DownloadArgs {
+                catalog_id: "lama-onnx".to_owned(),
+                source_id: None,
+                intent_key: "test-manual-lama".to_owned(),
+                hardware: None,
+                license_text_sha256: None,
+                declaration: None,
+            },
+        )
+        .expect("explicit model-manager download starts");
+        let operation_id = snapshot.operation_id;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "manual LaMa download did not finish"
+            );
+            let operation = operations
+                .manager()
+                .operation(operation_id)
+                .expect("manual download operation remains available");
+            if operation.phase == transly_runtime::model_install::OperationPhase::Installed {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        assert!(operations
+            .manager()
+            .installed()
+            .iter()
+            .any(|model| model.catalog_id == "lama-onnx"));
     }
 
     #[test]
@@ -3902,7 +4371,7 @@ mod tests {
         let mut job = job_fixture();
 
         let attempts_for_run = Arc::clone(&attempts);
-        let outcome = run_with_missing_model_retry(host.host(), &mut job, move |_host, _job| {
+        let outcome = ModelRetries::new().run::<()>(host.host(), &mut job, move |_host, _job| {
             attempts_for_run.fetch_add(1, Ordering::SeqCst);
             Err(job_failure_from_stage(
                 StageFailure::new(ErrorCode::DependencyMissing, "stage.dependency_missing")

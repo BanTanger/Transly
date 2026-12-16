@@ -34,9 +34,11 @@ python3 scripts/catalog-negative-cases.py           # the same gate, mutated
 hardware row, path, evidence shape, receipt origin, fetch pin) and requires
 exit 1 for each, then exit 0 for the unmodified tree.
 
-## Built-in offline packages
+## Controlled conversions
 
-A non-GGUF model that needs conversion is published as a local built-in offline package, not hosted: `origin.kind = "local"`, `repo = null`, `revision` is the computed `aggregate_sha256`, and every member has an empty `sources` list. The conversion recipe and receipt are committed; the weight artifact is not. T08 imports the package only through the explicit verified offline-package path, applying the same catalog digest, license and receipt checks as a download. There is no general unknown non-GGUF import.
+`origin.kind = "local"` records a controlled conversion. `repo` is null and `revision` is the computed `aggregate_sha256`. We commit the recipe and receipt, not the weights. A conversion can be downloaded when every member has a pinned HTTPS source and the app ships its runtime. `lama-onnx` uses the `models-v1` GitHub release for the ONNX weights, configuration and license. The installer checks each file against its catalog digest.
+
+Members without sources still require a verified offline package. The desktop app does not ship the Transformers runtime, so it omits `manga-ocr-base` from install and capability choices. An existing installation remains removable.
 
 ## Runtime use
 

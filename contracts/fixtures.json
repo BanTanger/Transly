@@ -1482,6 +1482,8 @@
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": null,
@@ -1500,6 +1502,8 @@
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "video_link",
@@ -1518,6 +1522,8 @@
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": null,
@@ -1536,6 +1542,8 @@
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "desktop",
@@ -1554,6 +1562,8 @@
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": null,
@@ -1572,6 +1582,8 @@
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "video_link",
@@ -1590,6 +1602,8 @@
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "web_link",
@@ -3565,6 +3579,8 @@
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": null,
@@ -3583,6 +3599,8 @@
         "details": {
           "asset_id": null,
           "component": null,
+          "model_download": null,
+          "model_install_error": null,
           "segment_id": "019ba100-0000-7000-8000-000000000002"
         },
         "domain": "web_link",

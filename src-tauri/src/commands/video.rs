@@ -43,10 +43,10 @@ pub(crate) fn invoke(host: &Host, command: &str, arguments: Value) -> Result<Val
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SetHardsubRegionArgs {
-    job_id: Id,
-    region: RegionFields,
+#[serde(untagged, deny_unknown_fields)]
+enum SetHardsubRegionArgs {
+    Active { job_id: Id, region: RegionFields },
+    Result { document_id: Id, region: RegionFields },
 }
 
 #[derive(Deserialize)]
@@ -58,49 +58,43 @@ struct RegionFields {
     y1: f64,
 }
 
-/// Write the user-confirmed hardsub region manifest for a local video Job.
-///
-/// The rectangle is validated with the frozen [`BBox`] structural rules (finite
-/// normalized coordinates, `0 <= x0 < x1 <= 1`, `0 <= y0 < y1 <= 1`); the
-/// pixel-minimum check stays in the engine's `detect_region`, which has the
-/// probed frame size. Only a local video Job (a granted media path, never a
-/// link) carries a region; anything else is refused before any file is written.
 fn set_hardsub_region(host: &Host, arguments: Value) -> Result<Value, ApiError> {
+    use crate::jobs::text::{create_video_job, write_video_region};
+    use crate::jobs::types::OptionsArgs;
+    use crate::jobs::util::{label, new_id};
+    use transly_core::{Browser, InputVideoRef, InputVideoTag};
+
     let args: SetHardsubRegionArgs = serde_json::from_value(arguments)
         .map_err(|_| api_error(ErrorCode::InvalidArgument, "command.invalid_arguments", false))?;
-    let region = BBox::new(args.region.x0, args.region.y0, args.region.x1, args.region.y1)
+    let fields = match &args {
+        SetHardsubRegionArgs::Active { region, .. } | SetHardsubRegionArgs::Result { region, .. } => region,
+    };
+    let region = BBox::new(fields.x0, fields.y0, fields.x1, fields.y1)
         .map_err(|_| api_error(ErrorCode::InvalidArgument, "video.region_invalid", false))?;
-    let is_local_video = host
-        .video_ref(&args.job_id)
-        .map(|reference| match reference {
-            InputRef::Video(video) => video
-                .media_path
-                .as_deref()
-                .is_some_and(|path| !path.is_empty()),
-            _ => false,
-        })
-        .unwrap_or(false);
-    if !is_local_video {
-        return Err(api_error(
-            ErrorCode::NotFound,
-            "video.region_requires_local_video",
-            false,
-        ));
+    let unavailable = || api_error(ErrorCode::NotFound, "error.source_unavailable", false);
+    match args {
+        SetHardsubRegionArgs::Active { job_id, .. } => {
+            if !matches!(host.video_ref(&job_id), Some(InputRef::Video(_))) {
+                return Err(unavailable());
+            }
+            write_video_region(host, &job_id, &region).map_err(|error| error.to_api())?;
+            Ok(json!({ "job_id": job_id, "region": region }))
+        }
+        SetHardsubRegionArgs::Result { document_id, .. } => {
+            let (path, _) = crate::ui_dispatch::document_media_file(host, &document_id)
+                .ok_or_else(unavailable)?;
+            let document = host.db.get_document_entity(&document_id).map_err(|_| unavailable())?;
+            let video = InputVideoRef {
+                kind: InputVideoTag::Video,
+                url: String::new(),
+                browser: Browser::None,
+                profile_ref: label("none"),
+                media_path: Some(path.to_str().ok_or_else(unavailable)?.to_owned()),
+            };
+            let options = OptionsArgs { target_lang: Some(document.target_lang), ..Default::default() };
+            let job = create_video_job(host, new_id(), Some(document.source_lang), options, video, Some(region))
+                .map_err(|error| error.to_api())?;
+            Ok(json!(job))
+        }
     }
-    let workspace = host
-        .workspace
-        .as_ref()
-        .ok_or_else(|| api_error(ErrorCode::InternalError, "error.workspace_unavailable", false))?;
-    let manifest = json!({
-        "x0": region.x0(),
-        "y0": region.y0(),
-        "x1": region.x1(),
-        "y1": region.y1(),
-    });
-    let path = workspace.join(format!("region-{}.json", args.job_id));
-    let bytes = serde_json::to_vec(&manifest)
-        .map_err(|_| api_error(ErrorCode::InternalError, "command.serialize", false))?;
-    std::fs::write(&path, bytes)
-        .map_err(|_| api_error(ErrorCode::StorageError, "video.region_write_failed", false))?;
-    Ok(json!({ "job_id": args.job_id, "region": manifest }))
 }

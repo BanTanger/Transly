@@ -4,7 +4,9 @@
 //! shape: a closed `ErrorCode`, a stable `message_key` and a retry flag. Job
 //! errors additionally carry the stage, which is stored on `Job.error`.
 
-use transly_core::{ApiError, ErrorCode, Label, Stage};
+use transly_core::{
+    ApiError, ErrorCode, Label, ModelDownloadConsent, ModelInstallError, Stage,
+};
 
 /// A failure with the exact boundary shape. `message_key` is a static label,
 /// never a provider response, a path or source text.
@@ -20,6 +22,8 @@ pub struct JobFailure {
     /// The missing dependency's stable name (a Python module, an external binary,
     /// or a model id); ``None`` when the failure names no single component.
     pub component: Option<Label>,
+    pub model_download: Option<ModelDownloadConsent>,
+    pub model_install_error: Option<ModelInstallError>,
 }
 
 impl JobFailure {
@@ -31,6 +35,8 @@ impl JobFailure {
             stage: None,
             domain_code: None,
             component: None,
+            model_download: None,
+            model_install_error: None,
         }
     }
 
@@ -46,6 +52,20 @@ impl JobFailure {
 
     pub fn missing_component(mut self, component: Label) -> Self {
         self.component = Some(component);
+        self
+    }
+
+    pub(crate) fn waits_for_model(&self) -> bool {
+        self.model_download.is_some() || self.model_install_error.is_some()
+    }
+
+    pub fn model_download(mut self, consent: ModelDownloadConsent) -> Self {
+        self.model_download = Some(consent);
+        self
+    }
+
+    pub fn model_install_error(mut self, detail: ModelInstallError) -> Self {
+        self.model_install_error = Some(detail);
         self
     }
 

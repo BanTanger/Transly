@@ -47,11 +47,7 @@ export function projectUiState(entry: ModelEntry): UiState {
   return "not_downloaded";
 }
 
-/**
- * Actions a state may offer. A ready model offers load only when the package
- * ships llama-server and the entry is a translate GGUF; a running model offers
- * unload. Without a runtime the buttons would be dead, so they are absent.
- */
+/** A verified installation and a separate runtime are both required to start. */
 export function actionsFor(
   state: UiState,
   entry: ModelEntry,
@@ -92,9 +88,14 @@ function stateActions(
     case "verifying":
       return ["cancel"];
     case "ready":
+      if (entry.asset_id === null) return ["refresh"];
+      if (runtimeAvailable && entry.loadable && entry.license?.requires_acceptance && !entry.license.accepted) {
+        return ["accept_license", "remove"];
+      }
+      if (entry.runtime?.state === "stopped") return runtimeAvailable ? ["load", "unload"] : ["unload"];
       return runtimeAvailable && entry.loadable ? ["load", "remove"] : ["remove"];
     case "running":
-      return runtimeAvailable ? ["unload"] : [];
+      return entry.asset_id === null ? [] : ["unload"];
     case "failed":
       return entry.downloadable ? ["retry", "open_system_settings", "refresh"] : [];
   }

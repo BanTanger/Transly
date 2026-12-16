@@ -40,7 +40,7 @@ export interface FeatureCapability {
 
 const TRANSLATE_PREF = ["qwen3-4b-q4_k_m", "qwen3-8b-q4_k_m", "qwen3-8b-q4_k_s", "qwen3-8b-iq4_xs"];
 const ASR_PREF = ["sensevoice-small-int8", "whisper-turbo-ct2", "whisper-turbo-ggml"];
-const OCR_PREF = ["rapidocr-ppocrv5-onnx", "manga-ocr-base"];
+const OCR_PREF = ["rapidocr-ppocrv5-onnx"];
 const DETECT_PREF = ["comic-text-detector-onnx"];
 const INPAINT_PREF = ["lama-onnx"];
 const OPTIONAL_TRANSLATE = new Set(["hunyuan-mt-7b-q4_k_m"]);
@@ -247,7 +247,10 @@ function speechFeature(entries: readonly ModelEntry[]): FeatureCapability {
 
 function imageFeature(entries: readonly ModelEntry[]): FeatureCapability {
   const detects = prefer(ofRole(entries, "detect"), DETECT_PREF);
-  const ocrs = prefer(ofRole(entries, "ocr"), OCR_PREF);
+  const ocrs = prefer(
+    ofRole(entries, "ocr").filter((entry) => entry.download_blocked !== "runtime_missing"),
+    OCR_PREF,
+  );
   const inpaints = prefer(ofRole(entries, "inpaint"), INPAINT_PREF);
   const detectReady = detects.find(isReady) ?? detects[0] ?? null;
   const ocrReady = ocrs.find(isReady) ?? ocrs[0] ?? null;
@@ -285,7 +288,7 @@ function imageFeature(entries: readonly ModelEntry[]): FeatureCapability {
   return {
     id: "image_ocr",
     title: "图片 / 漫画 OCR",
-    detail: "需要 detect + ocr 各至少一个；涂白修复可再装 inpaint（部分为离线包）。",
+    detail: "需要文字检测和识别模型。修复复杂背景时会按需安装 LaMA。",
     status,
     requirements,
     installCatalogId: status === "ready" ? null : firstInstallId(requirements),

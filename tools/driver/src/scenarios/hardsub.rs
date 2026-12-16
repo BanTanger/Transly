@@ -281,6 +281,7 @@ fn dispatch_video(
         supervisor,
         translation: None,
         observer: &mut observer,
+        progress: None,
     };
     dispatcher.dispatch(call)
 }

@@ -3,8 +3,8 @@
 Time is taken from presentation timestamps (PTS), never "frame number divided by
 fps": a repackaged source's frame numbers drift, but its PTS stays anchored to
 wall time. The schedule targets 2 frames per second and bumps to 3 for short
-lines (rapid dialogue); a 32x8 difference hash within ``MAX_SKIP_HAMMING`` bits
-of the previous frame is skipped before OCR (docs/design/22-hardsub-ocr.md §3).
+lines (rapid dialogue). ``dedupe_frames`` tolerates small changes in a sequence
+of samples. Live OCR reuses a reading only for equal hashes and retains every PTS.
 """
 
 from __future__ import annotations
@@ -32,7 +32,6 @@ class SampledFrame:
 
     pts_ms: int
     dhash: int
-    # Optional already-recognized text (fixture seam) or raw bytes (real path).
     text: str | None = None
     confidence: float = 1.0
     # Optional normalized detection box (x0, y0, x1, y1) from the OCR detection

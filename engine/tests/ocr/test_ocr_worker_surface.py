@@ -1,4 +1,4 @@
-"""Worker surface for the OCR input rejection (#120).
+"""Worker surface for OCR input and detector failures (#120, #128).
 
 The registry-level test (``test_ocr_registry.py``) proves the OCR handlers raise
 ``CapabilityFailure("IMG_UNSUPPORTED_FORMAT", retryable=False)``. This module
@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from transly_engine.ocr.errors import DetectorInferenceError
 from transly_engine.ocr.fixtures import configure_test_fixtures
 from transly_engine.pipelines.dispatch import build_dispatcher
 
@@ -51,7 +52,7 @@ def _handshake(harness: Harness) -> None:
     assert harness.read()["result"] == {"state": "ready"}
 
 
-def _ocr_run(harness: Harness, image_path: str) -> dict:
+def _ocr_run(harness: Harness, image_path: str, stage: str = "ocr") -> dict:
     harness.send(
         run_frame(
             generation=3,
@@ -61,7 +62,7 @@ def _ocr_run(harness: Harness, image_path: str) -> dict:
                 "unit_key": DIGEST,
                 "input_fingerprint": DIGEST,
                 "execution_fingerprint": DIGEST,
-                "stage": "ocr",
+                "stage": stage,
                 "payload": {"image_path": image_path},
             },
         )
@@ -117,6 +118,27 @@ def test_undecodable_page_reaches_the_worker_as_a_classified_rejection(
             "component": None,
         }
         assert "result" not in error
+        _shutdown(harness)
+    finally:
+        harness.close()
+
+
+def test_detect_text_inference_failure_reaches_the_worker_without_retry(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise DetectorInferenceError("invalid detector mask")
+
+    monkeypatch.setattr("transly_engine.pipelines.registrations.ocr.run_detect_text", refuse)
+    harness = Harness(build_dispatcher()).start()
+    try:
+        _handshake(harness)
+        frame = _ocr_run(harness, "/page.avif", stage="detect_text")
+        assert frame["kind"] == "error"
+        assert frame["error"] == {
+            "code": "ENGINE_NOT_READY",
+            "retryable": False,
+            "domain_code": "IMG_INFERENCE_FAILED",
+            "component": None,
+        }
         _shutdown(harness)
     finally:
         harness.close()

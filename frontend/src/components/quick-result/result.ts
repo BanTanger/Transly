@@ -10,7 +10,7 @@
 
 import { dependencyHint, isModelComponent, messageText } from "../../app/messages";
 import type { JobClock } from "../job-progress";
-import { elapsedLabel, formatProgress, stepLabel } from "../job-progress";
+import { elapsedLabel, progressSummary, stepLabel } from "../job-progress";
 
 export type QuickSurfacePhase =
   | "idle"
@@ -142,8 +142,8 @@ export function remedyFor(error: QuickSurfaceError | null): Remedy | null {
   if (key === "error.engine_unavailable") {
     return { label: "打开设置", message: "翻译引擎未就绪", settings: true };
   }
-  if (key === "error.provider_disabled") {
-    return { label: "打开设置", message: "未选择可用的翻译服务", settings: true };
+  if (error.code === "PROVIDER_DISABLED" || key === "error.cloud_credential_rejected") {
+    return { label: "打开设置", message: messageText(key, error.code), settings: true };
   }
   if (error.code === "DEPENDENCY_MISSING") {
     const component = error.component;
@@ -181,7 +181,7 @@ function progressLabel(progress: QuickSurfaceProgress | null): string {
     STATE_LABELS[progress.state] ?? progress.state,
     stepLabel(progress.pipeline, progress.stage),
     STAGE_LABELS[progress.stage] ?? progress.stage,
-    formatProgress(progress),
+    progressSummary(progress),
   ];
   return parts.filter((part) => part !== "").join(" · ");
 }
@@ -220,11 +220,11 @@ export function mountQuickResult(options: {
   progressLine.className = "quick-result-progress";
   progressLine.setAttribute("data-testid", "quick-result-progress");
   progressLine.hidden = true;
-  const progressSummary = document.createElement("span");
+  const progressSummaryNode = document.createElement("span");
   const progressElapsed = document.createElement("span");
   progressElapsed.setAttribute("data-testid", "quick-result-elapsed");
   progressElapsed.setAttribute("role", "timer");
-  progressLine.append(progressSummary, progressElapsed);
+  progressLine.append(progressSummaryNode, progressElapsed);
 
   const progressBar = document.createElement("div");
   progressBar.className = "quick-result-bar";
@@ -364,7 +364,7 @@ export function mountQuickResult(options: {
     const hideSummary =
       progress === "" || view.phase === "succeeded" || view.phase === "cancelled";
     summaryText = hideSummary ? "" : progress;
-    progressSummary.textContent = summaryText;
+    progressSummaryNode.textContent = summaryText;
     clock =
       view.progress === null
         ? null
